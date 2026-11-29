@@ -224,7 +224,7 @@ look), lowest and highest point.
 ## The GPU budget (Intel UHD Graphics, 1080p, Mobile renderer)
 
 The frame now needs about 12 to 13.4 ms of GPU time with the scatter
-(`research/gpu-speed.md`). The limit on a 60 Hz screen is 16.6 ms.
+(wiki: `Broken Friends/Integrated GPU speed`). The limit on a 60 Hz screen is 16.6 ms.
 These are targets for the worst view of each system. A local build row
 measures its system on the Intel GPU (`--gpu-index 0`) before it
 pushes.

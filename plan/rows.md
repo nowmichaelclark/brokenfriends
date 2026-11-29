@@ -233,6 +233,8 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Research: move `plan/research/` to the wiki** (R26). 15 notes. For each note, write one or more wiki articles in `Broken Friends/` (follow the wiki's `CLAUDE.md` and `Wiki/Writing guide.md`), keep in the repo only the result that a spec needs, change the links, and delete the note. Do 4 or 5 notes in a session, and keep this row until the folder is empty.
 
+**Done so far (2026-11-29):** climbing, freezes, gpu-speed, smog-and-budget and smoke-edge are now wiki pages (`Broken Friends/Climbing`, `Desktop freezes`, `Integrated GPU speed`, `Smog and the smoke edge`) and the files are deleted. 10 notes are left: autoplay, bear-animation, bear-model, caves-and-sdf, obstacles, playtest-recorder, ragdoll-and-limbs, scatter, simulations (and the README). **Links that a later lead must fix** (they were in other leads' files): `game/assumed.md` lines 255 (`freezes.md`) and 321 (`gpu-speed.md`); `plan/inbox.md` lines 18 (`climbing.md`) and 85 (`gpu-speed.md`); `tools/check-docs.py` line 53 (`DEFAULT_RESEARCH = 12` counts the notes; it is now 10 files, check what it expects). `game/systems/world.md` links `caves-and-sdf.md`, which is not moved yet.
+
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 ## S-211

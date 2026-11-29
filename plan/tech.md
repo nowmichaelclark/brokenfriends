@@ -200,7 +200,7 @@ all of it. This is more work, but it removes the C++ dependency.
 - **Measure on the Intel GPU.** On Mikey's playtest laptop, start the
   game with `--gpu-index 0` (Intel UHD Graphics). Godot's
   `--gpu-profile` prints the GPU time of each render pass. See
-  `plan/research/gpu-speed.md` for the method.
+  the wiki article "Integrated GPU speed" (`Broken Friends/` in `nowmichaelclark/wiki`) for the method.
 - **Threads.** Run generation and meshing on Rust worker threads
   (`rayon`). The main thread only receives finished data.
 - **The haze is the draw distance.** The smog hides all objects more

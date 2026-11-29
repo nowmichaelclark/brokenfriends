@@ -81,5 +81,5 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|
 | S-207 | Make `tech.md`, the specs and `game/README.md` agree with the plan | Sonnet 5.5, medium | **ready** |
 | S-208 | The weak spots of the first demo 2 wave become rows | Sonnet 5.5, medium | **ready** |
-| S-209 | Research: move `plan/research/` (15 notes) to the wiki | Sonnet 5.5, medium | **ready** |
+| S-209 | Research: move `plan/research/` (10 notes left; 5 done) to the wiki | Sonnet 5.5, medium | **ready** |
 | S-211 | Bird's-eye: sort the inbox and the open lists; check the direction and the cycle | Opus 5.5, high | after the first Tune lead |

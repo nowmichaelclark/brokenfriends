@@ -38,7 +38,7 @@ problems better than we do now. It changes no game code.
 5. **Rank and keep five at most.** Rank by the gain for the cost. A
    surprise idea from outside the field is welcome if its test is cheap.
 6. **Write the shortlist.** Add one line for each candidate to
-   `plan/inbox.md`: `- Scout YYYY-MM-DD: <technique> for <problem>
+   `plan/inbox.md`: `- Scout YYYY-MM-DD: <technique, or own idea> for <problem>
    (<source URL>, <date>). Test: <cheap test>. [unverified]`. If a
    technique needs explaining, write a wiki article with
    `~/dev/wiki/.claude/skills/write-article/SKILL.md`.
@@ -47,9 +47,13 @@ problems better than we do now. It changes no game code.
 
 ## Rules
 
-- Your training data is months old. Find each candidate in a source that
-  you read in this session, with its date. Never suggest one from memory
-  alone.
+- Your training data is months old. A candidate from the field needs a
+  source that you read in this session, with its date. Never present one
+  from memory as current.
+- Your own ideas are welcome: a new combination of methods, a trick that
+  fits our sizes and limits, a piece of math that you work out. Mark such a
+  candidate "own idea". Say the reasoning behind it, and name what you read
+  that is close to it. An own idea always goes to lab mode first.
 - A candidate is a proposal. It goes into the plan only when `/birdseye`
   makes a row for its test.
 - Prefer a candidate that fits the budget of R15: a PS1-level detail

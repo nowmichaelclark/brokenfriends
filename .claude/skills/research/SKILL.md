@@ -1,7 +1,7 @@
 ---
 name: research
 description: Use when Mikey starts a Research session. Researches a question before a new spec and writes what we know as articles in the Workshop Wiki. With lab, tests one idea with a prototype and a measurement. With scout, looks for new techniques, math and tools that could beat what the game does now. Changes no game code, so it can run in the cloud.
-argument-hint: "[a question, scout [area], or lab <idea>]"
+argument-hint: "[a question, scout [area], or lab [idea]]"
 disable-model-invocation: true
 model: claude-sonnet-5-5
 effort: medium
@@ -22,8 +22,9 @@ instead of the steps below. Read "Find what is new" first.
 
 ## Lab mode
 
-If Mikey starts the session with `lab` (`/research lab <idea>`), follow
-`.claude/skills/research/lab.md` instead of the steps below.
+If Mikey starts the session with `lab` (`/research lab`, with or without an
+idea), follow `.claude/skills/research/lab.md` instead of the steps below.
+A row or item whose name starts with "Lab:" or "Scout:" uses that mode.
 
 ## Steps
 

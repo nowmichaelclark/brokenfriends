@@ -1,10 +1,15 @@
 # Lab mode: test an idea with an experiment
 
-Mikey starts it with `/research lab <idea>`, for example
+Mikey starts it with `/research lab`, or `/research lab <idea>`, for example
 `/research lab cheaper cave light with a baked probe grid`. The idea can
 come from a scout line in `plan/inbox.md`, from Mikey, or from you. Scout
 mode reads. Lab mode builds a small prototype and measures it. It finds out
 if an idea beats what the game does now, on our data and our budget.
+
+If Mikey gives no idea, take the first ready Research row whose name starts
+with "Lab:". If there is none, take the best untested "Scout" line in
+`plan/inbox.md`, and say which one you took. If there is none, say so and
+propose `/research scout`.
 
 ## Steps
 

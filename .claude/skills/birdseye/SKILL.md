@@ -42,6 +42,16 @@ sections), and the commits since the last Birdseye lead.
    Do not edit the plan to hide a finding. Mikey decides what to do with it.
 4. Sort `plan/inbox.md`. List what is built, what becomes a row, and what
    stays. Ask Mikey before you delete a line.
+   - **Research ideas** are the lines that start with "Scout", "Radar" or
+     "Lab". You judge them, not Mikey. Pick the best one to three. For each,
+     ask Mikey one plain question: what it makes better in the game, what it
+     costs, and your recommendation, for example "Try a cheaper cave light?
+     It could save about 2 ms a frame. I recommend yes." Mikey never designs
+     the test. On yes, add a Research row "Lab: <idea>" with the test from
+     the line (`STATE.md` and `rows.md`). A lab that won becomes a Build row
+     the same way. On no, delete the line.
+   - If there are no research ideas and the last scout is more than four
+     weeks old, add a Research row "Scout: <the hardest area>".
 5. Give Mikey the open taste questions (`game/assumed.md`,
    "Proposed" in `plan/decisions.md`), with options and a recommendation.
    Write decisions only after he agrees, with his name and the date.

@@ -30,6 +30,7 @@ use crate::detmath::{sin_cos, smoothstep};
 use crate::drainage::flow;
 use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01, hash2};
+use crate::recipe::{Dials, Draw, Knob};
 
 /// The original ground above the pit of an ash crust: a square grid of
 /// heights from before the pit was dug.
@@ -992,6 +993,34 @@ fn dig_pit(zone: &mut Zone, s: &Site, depth: f32) -> (Lid, [f32; 3]) {
         heights,
     };
     (lid, [world(cx), centre_height, world(cz)])
+}
+
+/// The seeded values of the obstacle (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `danger`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `ObstacleParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &ObstacleParams, _dials: &Dials, _draw: &Draw) -> ObstacleParams {
+    base.clone()
+}
+
+/// Repairs the rules between the values of the obstacle, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut ObstacleParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = ObstacleParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base.clone();
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
+    }
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 
 use crate::detmath::sin_cos;
 use crate::noise::{hash01, hash2};
+use crate::recipe::{Dials, Draw, Knob};
 use std::f32::consts::TAU;
 
 /// The gain that makes the sum of the waves fill the range from -1 to 1.
@@ -216,6 +217,34 @@ pub fn tile_noise(size: usize, seed: i64) -> Vec<u8> {
         }
     }
     out
+}
+
+/// The seeded values of the smoke edge (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `smog`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `SmokeParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &SmokeParams, _dials: &Dials, _draw: &Draw) -> SmokeParams {
+    *base
+}
+
+/// Repairs the rules between the values of the smoke edge, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut SmokeParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = SmokeParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base;
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
+    }
 }
 
 #[cfg(test)]

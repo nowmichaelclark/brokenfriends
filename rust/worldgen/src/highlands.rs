@@ -15,6 +15,7 @@ use crate::drainage::{flow, partial_fill_basins, Basin, PartialFill};
 use crate::erosion_filter::{erosion_filter, ErosionParams};
 use crate::heightmap::HeightMap;
 use crate::noise::{fbm, gradient_noise};
+use crate::recipe::{Dials, Draw, Knob};
 use crate::rivers::{add_rivers, RiverInput};
 use crate::water::{choose_ponds, lake_part, make_water, Candidate, Water, WaterKind, WaterParams};
 use rayon::prelude::*;
@@ -698,6 +699,34 @@ impl Zone {
         });
         self.water.damp_shores(&self.heights, &mut out);
         out
+    }
+}
+
+/// The seeded values of the terrain (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `rugged`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `HighlandsParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &HighlandsParams, _dials: &Dials, _draw: &Draw) -> HighlandsParams {
+    base.clone()
+}
+
+/// Repairs the rules between the values of the terrain, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut HighlandsParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = HighlandsParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base.clone();
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
     }
 }
 

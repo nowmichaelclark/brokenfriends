@@ -15,6 +15,7 @@
 use crate::drainage::{fill_basins, Basin};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
+use crate::recipe::{Dials, Draw, Knob};
 pub use crate::rivers::{RiverCell, RiverStep};
 use std::collections::VecDeque;
 
@@ -989,6 +990,34 @@ impl Water {
             target: [world(ex) + dx * look, body.level, world(ez) + dz * look],
             fetch_m: fetch * self.spacing,
         }
+    }
+}
+
+/// The seeded values of the water (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `wet`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `WaterParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &WaterParams, _dials: &Dials, _draw: &Draw) -> WaterParams {
+    base.clone()
+}
+
+/// Repairs the rules between the values of the water, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut WaterParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = WaterParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base.clone();
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
     }
 }
 

@@ -330,3 +330,16 @@ Each line is a choice that a session made because the plans did not answer it. M
   "blocked" after 0.5 s. The GitHub build allows 15 camera clips
   through the ground or a shape in the tour. These are guesses from the
   first runs. Mikey does not have to tune them; S-212 lowers them.
+- **The dial numbers of the recipe** (S-218, `DIAL_TABLE` in
+  `recipe.rs`). `recipe.md` gives only the shape, so these are first
+  guesses [unverified]. One hero in 70% of the zones, two in 30%. A hero
+  has a size of 0.6 to 1.0, other dials at most 0.25. Hero weights:
+  rugged, wet and hollow 1.0, cover and smog 0.8, danger 0.6. `strange` is never a hero.
+  Chance of the plus side: rugged 50%, wet 65%, hollow 60%, danger 40%,
+  cover 50%, smog 50%. `strange` is 0.25 for each zone number, up to 1.
+  The one rule between dials: smog below -0.5 lowers cover to 0.5.
+- **`LookParams` has its own file** (`looks.rs`), not `recipe.rs`, so
+  the rows S-221, S-224 and S-225 change a file of their own.
+  `ZoneRecipe::seeded` runs `water::seeded` and `water::fix` on the
+  `WaterParams` inside `HighlandsParams`. `rivers.rs` and `waterfalls.rs`
+  have no knob table of their own. S-220 can add one.

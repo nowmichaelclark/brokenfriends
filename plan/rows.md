@@ -262,12 +262,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
-## S-218
-
-**Build: the recipe core** (`recipe.md`, "The parts"). Make `rust/worldgen/src/recipe.rs` with `RECIPE_VERSION`, `zone_seed`, `Draw` (our own FNV-1a, `unit`, `signed`, `pick`), `Dial`, `Dials`, `DIAL_TABLE`, `Knob`, `value`, the weight-with-bias helper, `Mode`, `Base`, `ZoneRecipe` with `plain`, `seeded` and `describe`. Add `LookParams` (empty for now). In each system file add `pub const KNOBS: &[Knob] = &[]`, `pub fn seeded(base, dials, draw)` that gives `base` back, and `pub fn fix(&mut params)` that does nothing. Tests: the same name gives the same number; two names give different numbers; `value` with dials 0 and no wobble gives `base` exactly; `value` stays in `lo` to `hi` for 10,000 draws; over 10,000 seeds the hero counts are near the weights; `plain` gives the base structs. Do not change how a zone is made: the fingerprint of S-217 must pass.
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, high.
-
 ## S-219
 
 **Build: the game uses one recipe** (`recipe.md`, risk 3). `BfTerrain::regenerate` makes one `ZoneRecipe` from its exports (the `Base`) and gives it to `generate`, the caves, the obstacles, and through a `#[func]` to `BfScatter` and `BfSmokeEdge`. No node calls `XParams::default()` for a zone. `BfSmokeEdge` keeps its exports, but they go into the `Base` of the terrain, so the caves and the smoke edge read the same `SmokeParams`. Add `--bf-recipe=plain|seeded` (default `plain`) and one dev menu line. Show `describe()` in the dev menu, in `session.json` and at the top of `report.md`, with `RECIPE_VERSION`. Done when the fingerprint passes, the game loads headless, and a test shows that a changed smoke front moves the cave margin.

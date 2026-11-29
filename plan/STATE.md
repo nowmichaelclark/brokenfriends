@@ -1,7 +1,7 @@
 # State
-Updated: 2026-11-29 (Fix: Mikey's falls bug S-248 is fixed: each river sample has its own level, steep river steps are cascades, and the curtain starts at the lip and lands in the pool. New row S-249: the riverbed is a staircase on steep beds.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-11-29 (Build: S-218, the recipe core `recipe.rs`, is on `main`; S-219 and S-227 are ready.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
-**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming (S-163) is the last row before Mikey's first look (S-167). **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are S-218 and S-219 (the fingerprint test, S-217, is done).
+**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming (S-163) is the last row before Mikey's first look (S-167). **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are S-219 (the one-source fix); the fingerprint test (S-217) and the core `recipe.rs` (S-218) are done.
 ## Cycle (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One lead at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix lead can run at any time.
 - **Next lead: Builder.** Wave: S-163, and beside it S-187 and S-186, one after the other; S-218 and S-219 can run beside them. A Fix lead for S-249, S-212 (bugs 1 and 2), S-247 and S-134 can run at any time.
@@ -34,8 +34,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-124 | Playtest replay (a tool) | – | Opus 5.5, high | **ready** |
 | S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | waiting on S-163 |
 | S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
-| S-218 | Recipe: the core (`recipe.rs`) | – | Sonnet 5.5, high | **ready** |
-| S-219 | Recipe: the game uses one recipe, one source for each value | – | Sonnet 5.5, high | waiting on S-218 |
+| S-219 | Recipe: the game uses one recipe, one source for each value | – | Sonnet 5.5, high | **ready** |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on S-219 (and question 4) |
 | S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | waiting on S-219 |
 | S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | waiting on S-219 |
@@ -59,7 +58,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
 | S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | **ready**: first (before S-201) |
 | S-247 | The follow camera goes into obstacle bodies, and the bear on a climb | Sonnet 5.5, medium | **ready** |
-| S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | waiting on S-218 |
+| S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
 
 ## Tune (`/tune`)

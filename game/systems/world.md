@@ -23,6 +23,17 @@ This file is part of what the build is now (`game/README.md`). It tells how this
      basin becomes a lake, and some shallow basins keep their hollow and
      become ponds. Large riverbeds get water (S-162, `rivers.rs`). See
      "`BfWater`" below.
+- **The recipe core** (S-218, `recipe.rs`, `plan/recipe.md`). It is in
+  `bf-worldgen` and the game does not use it yet (S-219). `Draw` gives
+  a number for a name (`hash(zone seed, name)`, our own FNV-1a).
+  `Dials::seeded` makes 7 dials: one or two heroes, the rest near 0.
+  `ZoneRecipe::plain` gives the base structs. `ZoneRecipe::seeded` runs
+  `seeded` and `fix` of each system. Each system file has an empty
+  `KNOBS`. Its `seeded` gives `base` back and its `fix` does nothing.
+  The files are `highlands.rs`, `water.rs`, `caves/mod.rs`,
+  `obstacles.rs`, `scatter.rs`, `smoke.rs` and `looks.rs` (the new
+  `LookParams`).
+  The numbers of the dials are data in `DIAL_TABLE`.
 - **`BfTerrain`** makes a zone of 2048 × 2048 m from a seed on a worker
   thread. It gives the heights and the ground colours to the Terrain3D
   addon. Terrain3D draws the ground and makes the collision. Push F4

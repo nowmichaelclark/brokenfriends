@@ -28,6 +28,7 @@ use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01};
 use crate::obstacles::{Kind, Obstacle};
 use crate::props::{PEBBLE_VARIANTS, ROCK_VARIANTS, SHRUB_VARIANTS};
+use crate::recipe::{Dials, Draw, Knob};
 
 /// The classes of props.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -431,6 +432,34 @@ pub fn chunk_instances(
         }
     }
     out
+}
+
+/// The seeded values of the scatter (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `cover`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `ScatterParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &ScatterParams, _dials: &Dials, _draw: &Draw) -> ScatterParams {
+    base.clone()
+}
+
+/// Repairs the rules between the values of the scatter, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut ScatterParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = ScatterParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base.clone();
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
+    }
 }
 
 #[cfg(test)]

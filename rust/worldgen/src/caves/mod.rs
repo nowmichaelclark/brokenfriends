@@ -36,6 +36,7 @@ pub use field::Block;
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
 use crate::highlands::Zone;
+use crate::recipe::{Dials, Draw, Knob};
 use crate::smoke::SmokeParams;
 
 /// The settings of the cave generator. Lengths are in metres. A slope
@@ -438,5 +439,33 @@ impl Caves {
             }
         }
         h
+    }
+}
+
+/// The seeded values of the caves (`plan/recipe.md`, S-218). None
+/// yet. The row of the system fills the table. Its main dial is `hollow`.
+pub const KNOBS: &[Knob] = &[];
+
+/// Makes the `CaveParams` of a zone from the base, the dials and the
+/// draws. For now it gives `base` back.
+pub fn seeded(base: &CaveParams, _dials: &Dials, _draw: &Draw) -> CaveParams {
+    base.clone()
+}
+
+/// Repairs the rules between the values of the caves, in a fixed
+/// order. It runs after `seeded`. None yet.
+pub fn fix(_params: &mut CaveParams) {}
+
+#[cfg(test)]
+mod recipe_tests {
+    use super::*;
+
+    #[test]
+    fn plain_dials_give_the_base() {
+        let base = CaveParams::default();
+        assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
+        let mut fixed = base.clone();
+        fix(&mut fixed);
+        assert_eq!(fixed, base);
     }
 }

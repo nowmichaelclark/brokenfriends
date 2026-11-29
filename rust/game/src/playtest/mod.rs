@@ -54,6 +54,9 @@ pub struct BearSample {
     /// The lowest seam health of the limbs, 0 to 1 (1: all seams are new).
     #[serde(default)]
     pub seam_min: f32,
+    /// The average wet value of the parts of the fur, 0 (dry) to 1 (soaked) (S-163).
+    #[serde(default)]
+    pub wet: f32,
     /// The water at the feet (S-160). Not in the sample on dry ground.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<WaterSample>,
@@ -72,6 +75,9 @@ pub struct WaterSample {
     pub state: String,
     /// From 0 (water) to 1 (thick tar).
     pub viscosity: f32,
+    /// The speed of the current at the bear, in m/s (0 in a lake) (S-163).
+    #[serde(default)]
+    pub flow_mps: f32,
 }
 
 /// The camera in one sample.

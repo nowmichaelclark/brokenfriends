@@ -191,13 +191,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   `--bf-look-kinds=a,b` and `--bf-look-out=DIR`. `BfLookTour` is the node;
   `rust/game/src/playtest/look.rs` picks the views (pure, seeded, with
   unit tests).
-- **Kinds (28).** steep and flat shore (each also from the bank), river
+- **Kinds (29).** steep and flat shore (each also from the bank), river
   mouth, rapids, tall fall (also from 40 m), cave mouth (also from above),
   tunnel, deep chamber, the chamber of the Cave tour, the 11
-  obstacle types, smoke wall, bear near (2.2 m) and far (30 m), wide view.
+  obstacle types, smoke wall, the bear swimming in a lake (S-163, 1.6 m), bear near (2.2 m) and far (30 m), wide view.
   A kind that a zone does not have is listed as missing in the report.
 - **At each view.** The camera stops. The overlay and the stamina ring
-  hide, and the bear hides (except in the two bear views). The tour
+  hide, and the bear hides (except in the three bear views). The tour
   waits at least `settle_seconds` and until the cave queue is empty, then
   saves a full picture, 5 burst frames (960 px, JPEG) and a caption.
 - **Numbers** in `report.md` and `report.json`: mean brightness (0 to
@@ -214,3 +214,23 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   S-245). `--bf-look-bear=x,z` puts the bear there.
 - **Parts off.** `--bf-look-hide=fog,dust,Water` turns parts off for the
   run: `fog`, `sky`, `ambient`, `sun`, `dust`, or a node name.
+
+## Swim check (S-163)
+
+- **Start.** `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42`.
+  Options: `--bf-swim-kinds=lake,thick,river`, `--bf-swim-trace=1` (the bear
+  twice each second) and `--bf-swim-out=FILE` (Markdown). `BfSwimCheck`
+  (`rust/game/src/swim_check.rs`) is the node. The exit code is 1 if a check
+  fails.
+- **Cases.** For each seed it drops the bear 0.5 m above the deepest place of
+  the largest lake near the centre, of the thickest deep body (viscosity 0.5
+  or more) and of the fastest calm river place. The bear uses
+  `set_test_input` on `Bear`: a fixed push in the world, not the gamepad.
+  - *lake:* floats 4 s with no push (float line within 6 cm, the fur is
+    wet), paddles to the nearest shore (24 directions) and gets out within
+    150 s, then the fur dries in 75 s.
+  - *thick:* the same, but only 10 s of paddle: it tells the paddle speed.
+  - *river:* floats 3 s with no push: it tells the drift against the flow.
+- **Limits.** A river place has no drop of 0.8 m or more in the next 16 m;
+  a seed may have no such place. The current of a narrow river bumps the
+  bear against the banks, so the drift is lower than the flow.

@@ -170,6 +170,13 @@ pub fn kinds() -> Vec<KindSpec> {
         None,
     ));
     out.push(spec(
+        "swim_lake",
+        "Bear swimming",
+        "The bear floats in a lake: its head, ears and back are above the water, and its legs and arms are under it. The fur is dark and flat where it is wet. No gap of sky between the bear and the water, and a few drops at the feet.",
+        false,
+        None,
+    ));
+    out.push(spec(
         "bear_near",
         "Bear, near",
         "The bear (0.40 m tall) stands on the ground, with its four limbs and no gap in its fur.",
@@ -266,6 +273,7 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "deep_chamber" => deep_chamber_view(world),
                 "chamber_tour" => tour_chamber_view(world),
                 "smoke_wall" => smoke_view(world, front_at),
+                "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
                 "bear_far" => bear_view(world, seed, 30.0, 3.0),
                 "wide" => wide_view(world),
@@ -896,6 +904,30 @@ fn smoke_view(world: &LookWorld, front_at: &dyn Fn(f32) -> f32) -> Result<Raw, S
     )
 }
 
+/// The bear in the deepest place of the largest lake near the centre. The
+/// eye is 1.6 m away and 0.45 m above the water. The bear starts 0.3 m above
+/// the surface, falls in and floats (it needs a few seconds to get wet).
+fn swim_lake_view(world: &LookWorld, seed: i64) -> Result<Raw, String> {
+    let water = &world.zone.water;
+    let lake = water
+        .largest_lake_within(NEAR_CENTRE_M)
+        .ok_or("the zone has no lake near the centre")?;
+    let (x, z) = water.world(lake.deepest_sample.0, lake.deepest_sample.1);
+    let level = lake.level;
+    let d = DIRS8[(seed.unsigned_abs() % 8) as usize];
+    let eye = [x - d[0] * 1.6, level + 0.45, z - d[1] * 1.6];
+    Ok(Raw {
+        place: format!(
+            "the bear floats in lake #{} at ({x:.0}, {z:.0}), water level {level:.1} m, seen from 1.6 m",
+            lake.number
+        ),
+        eye,
+        target: [x, level + 0.05, z],
+        bear: Some([x, level + 0.3, z]),
+        hidden: false,
+    })
+}
+
 fn bear_view(world: &LookWorld, seed: i64, dist: f32, height: f32) -> Result<Raw, String> {
     let zone = world.zone;
     let [bx, by, bz] = world.start;
@@ -1370,8 +1402,8 @@ mod tests {
             assert_eq!(pick.kind, spec.id);
         }
         // 9 water and cave kinds and their 4 second views (S-245), 11
-        // obstacles, the wall, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 11 + 1 + 2 + 1);
+        // obstacles, the wall, 1 swimming bear, 2 bears, 1 wide view.
+        assert_eq!(k.len(), 9 + 4 + 11 + 1 + 1 + 2 + 1);
     }
 
     #[test]
@@ -1441,11 +1473,33 @@ mod tests {
         let dn = ((n.eye[0] - n.target[0]).powi(2) + (n.eye[2] - n.target[2]).powi(2)).sqrt();
         let df = ((f.eye[0] - f.target[0]).powi(2) + (f.eye[2] - f.target[2]).powi(2)).sqrt();
         assert!((dn - 2.2).abs() < 0.01 && (df - 30.0).abs() < 0.01);
-        // Other kinds do not show the bear.
+        // Other kinds do not show the bear (the swimming bear does).
         assert!(p
             .iter()
-            .filter(|x| !x.kind.starts_with("bear_"))
+            .filter(|x| !x.kind.starts_with("bear_") && x.kind != "swim_lake")
             .all(|x| x.view.as_ref().is_none_or(|v| v.bear.is_none())));
+    }
+
+    #[test]
+    fn the_swimming_bear_is_in_a_lake_and_the_eye_is_just_above_the_water() {
+        let mut seen = 0;
+        for seed in [1i64, 7, 42] {
+            let b = build(seed as u32);
+            let p = picks(&b, seed);
+            let pick = p.iter().find(|x| x.kind == "swim_lake").unwrap();
+            let Some(v) = &pick.view else {
+                continue;
+            };
+            seen += 1;
+            let bear = v.bear.unwrap();
+            let here = b.zone.water.at(&b.zone.heights, bear[0], bear[2]);
+            let here = here.expect("the bear is over water");
+            assert!(here.depth > 0.5, "seed {seed}: depth {}", here.depth);
+            // The bear starts 0.3 m above the surface and falls in.
+            assert!((bear[1] - here.level - 0.3).abs() < 1e-3);
+            assert!((v.eye[1] - here.level - 0.45).abs() < 1e-3);
+        }
+        assert!(seen >= 2, "most of the seeds have a lake near the centre");
     }
 
     #[test]

@@ -39,6 +39,55 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Cost.** A climb step uses 5 or 6 ray casts. A walk step uses 2
     ray casts at most, and only while the player pushes a direction.
     No physics body moves while the bear climbs.
+- **Wading and swimming** (S-163, `rust/game/src/swim.rs`,
+  `wetness.rs`, `bear/swim_glue.rs`). The rules are plain Rust with unit
+  tests. The glue reads the water at the feet (`Terrain.water_at`) and
+  moves the body. Each value is an `#[export]` on `Bear`.
+  - **States** by the depth at the feet: *shallow* (below 0.15 m) walks
+    at full speed, *wade* (0.15 to 0.25 m) walks at 60% and splashes, and
+    *swim* floats from 0.25 m (it ends below 0.22 m). A bear that falls in
+    starts to swim when its feet are half way down to the float line. Thick
+    water slows the walk by half of its viscosity.
+  - **Float line.** A spring (`float_spring`, `float_damping`) holds the
+    feet 0.18 m below the surface. A soaked bear floats 0.08 m lower (the
+    average wet value of the parts). The line is divided by the density of
+    the body, so mud and tar hold the bear higher. Thick water damps the
+    bob more. A floating bear cannot jump.
+  - **Paddle.** The top speed is 0.8 m/s, or 1.3 m/s with jog. It falls to
+    25% at viscosity 1, and the gait of the limbs scales it (fewer limbs
+    are slower). The acceleration falls with the viscosity (down to 30%),
+    and the drag of a gliding bear rises (1.5 /s in clear water, 6.5 /s at
+    viscosity 1).
+  - **Stamina.** A jog in water uses stamina as on land (20 s). In water
+    thicker than 0.5, each paddle uses stamina too (40 s at viscosity 1).
+    A bear with no stamina floats and paddles at 0.3 m/s. It does not sink
+    and it does not drown. A floating bear that spends nothing fills the
+    stamina in 12 s, and it can jog again at 30%.
+  - **Current.** The speed in the water plus the flow of the river at the
+    bear is the speed of the bear. A bear that does not paddle goes with
+    the flow. A bear can paddle across or against a slow current.
+  - **Bank exit.** A swimming bear that pushes at a wall casts 2 rays. If
+    the top of the bank is less than 0.30 m above the water and flatter than
+    the walk limit, it pulls up in 0.35 s (a mantle). Thick water takes up
+    to 3 times longer. The events are `bank_exit:<rise>m` and
+    `swim_end:bank`. A higher or steeper bank is climbed from the water
+    (the normal grab). A bear that pushes at a bank for 3 s and does not get
+    out gives `bank_stuck:#<body>`.
+  - **Wet fur** (`wetness.rs`). Each part has its own wet value. A part is
+    wet while its centre is below the surface (0.03 m margin). It gets
+    fully wet in 0.3 s. It dries in 60 s in the sun and 180 s in a cave
+    (`dry_seconds`, `cave_dry_factor`). The splash is one `CpuParticles3D`
+    at the surface (`splash_amount`).
+  - **Test input.** `set_test_input(wish, jog)` replaces the keys with a
+    fixed push (the swim check uses it). `clear_test_input()` ends it.
+  - **Not here:** the swim gait of the limbs, the ragdoll in water and the
+    floating lost limbs (S-170), ripples on the water around the bear, and diving.
+  - **Cost.** One look-up of the water in each physics step, 8 transforms
+    for the wet parts only while the bear is near the surface or wet, and 2
+    ray casts in a swim that pushes at something. The splash is up to 20
+    particles. Not measured on the GPU (the Speed lead can measure it: the
+    Water view with the bear in a lake, `--gpu-index 0`, splash on and
+    `splash_amount` 0).
 - **`BfBearModel`** is the visible bear (R17), a child of `BfBear`.
   Rust makes it when the game starts. No model file is used.
   - **Parts.** Each part is a union of SDF shapes (ellipsoids and
@@ -60,8 +109,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     rim light and a little noise on the outline, so it looks fuzzy.
   - **Wet.** Each part has a wet value from 0 to 1. Wet fur is darker,
     flatter and a little shiny. Code sets it with
-    `set_part_wet("LeftArm", 1.0)`. Nothing in the game makes the bear
-    wet yet.
+    `set_part_wet("LeftArm", 1.0)`. The swim sets it (see "Wading and
+    swimming").
   - **Cost.** About 10 000 triangles and 8 draw calls (plus the
     shadow passes). The build takes about 9 ms at the start.
 - **The animation** (R18, `rust/game/src/anim.rs`). The bear has no

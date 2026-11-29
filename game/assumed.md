@@ -132,9 +132,31 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Water meshes are tiles, not one mesh for each lake** (S-160). This
   keeps the water at 16 draw calls or fewer. `demo-2.md` asks for one
   mesh for each lake; a tile holds all water in 1024 m × 1024 m (512 m before S-180).
-- **The float is simple** (S-160). The whole bear gets wet, it cannot
-  jump in water, and the gait does not change the paddle. S-163 makes
-  the real swim.
+- **The swim** (S-163). The numbers are the first guesses of `demo-2.md`:
+  wade at 60%, swim from 0.25 m, float line 0.18 m (0.26 m when soaked),
+  paddle 0.8 m/s (jog 1.3 m/s), 25% of the speed in the thickest water, a
+  pull-up onto a bank up to 0.30 m high in 0.35 s (up to three times longer
+  in thick water). Mikey: is the paddle too slow, is thick water too hard?
+- **A bear cannot sink or drown.** With no stamina it floats and paddles at
+  0.3 m/s. Only a waterfall or a fall into a deep pool can hurt it.
+- **Stamina in water.** A jog uses it (20 s) in any water. A paddle in water
+  thicker than 0.5 uses it too (40 s at viscosity 1). It comes back in 12 s
+  while the bear floats without spending it (also while it paddles in thin
+  water). The bear can jog in water again at 30%.
+- **A wade is not moved by the current.** Only a floating bear goes with the
+  flow of a river. Most river places are deeper than 0.25 m, so the case is
+  rare.
+- **The bear does not tire the river away.** A river of up to 3.5 m/s can
+  carry the bear over a cascade. The fall can make it tumble. There is no
+  rule that keeps the bear out of a fast river. Mikey: should a fast river
+  be a danger or a ride?
+- **Only the parts below the surface get wet.** The head and the ears stay
+  dry in a normal float (the float line is 0.18 m of 0.40 m). A fall from
+  a height does not dunk the head.
+- **Wet fur dries in 60 s in the sun**, three times slower in a cave
+  (in the cave, a place where `in_cave` is true).
+- **The splash is a few white drops.** There are no ripple rings on the water
+  around the bear yet.
 - **Rivers need 50 000 m² of wet area** (S-162). `demo-2.md` proposes
   150 000 m². With that value, seeds 7 and 42 had no river inside the
   smoke wall, and seed 1 had 216 m of river. Closed lakes catch most of

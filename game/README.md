@@ -14,7 +14,7 @@ Read only the files that your row touches.
 | The world | `systems/world.md` | The Rust workspace, the scorched-highlands generator, `BfTerrain`, `BfScatter`, `BfViewDistance`, `BfAtmosphere`, `BfSmokeEdge` |
 | Caves | `systems/caves.md` | The cave layer in `bf-worldgen` and `BfCaves` |
 | Water | `systems/water.md` | `BfWater`: lakes, ponds, rivers and falls |
-| The bear | `systems/bear.md` | `BfBear`, climbing, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
+| The bear | `systems/bear.md` | `BfBear`, climbing, wading and swimming, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
 | Debug and test tools | `systems/debug-tools.md` | `BfDevMenu`, `BfTestRunner`, `BfAutoplay`, `BfDebugOverlay`, `BfFlyCamera`, `BfRecorder` |
 
@@ -184,6 +184,9 @@ Mikey does not build on his laptop (decision R10).
   and makes contact sheets): `-- --bf-test=look-tour --bf-look-out=DIR`. Options:
   `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`; one place:
   `--bf-look-at=seed,x,z,yaw,pitch`, `--bf-look-mark=DIR,N`; parts off: `--bf-look-hide=fog,dust`.
+- Swim check without a window (about 3 min for 3 seeds; floats, gets out,
+  dries):
+  `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42`.
 - Autoplay tour without a window (about 15 s for one seed):
   `godot --headless --path game --fixed-fps 60 -- --bf-autoplay=tour --bf-autoplay-seeds=7`.
   `tools/check.sh` runs it too.

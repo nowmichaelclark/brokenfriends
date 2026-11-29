@@ -116,14 +116,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     blending and uses a second material in the same mesh. About 60% of
     the triangles are opaque in the Water view. The other cuts stay at
     their old values.
-  - **The simple float** (on `BfBear`). Where the water is 0.25 m deep
-    or more, the bear floats: a spring holds its feet 0.18 m below the
-    surface (less in dense water). It paddles at 0.8 m/s (1.3 m/s with
-    jog). Thick water is slower: at viscosity 1, the speed is 25%. A
-    bear that falls into deep water slows to 1.5 m/s at once, so the
-    water stops a tumble. Below 0.22 m, the bear walks again. A floating
-    bear cannot jump. It can grab a steep bank. Its fur gets wet. S-163
-    replaces this with the real swim.
+  - **Swimming** (S-163, on `BfBear`; the rules are in `systems/bear.md`).
+    The bear reads the body at its feet (`Terrain.water_at`: the level, the
+    depth, the viscosity, the density and, in a river, the flow). Thin water
+    is easy, thick water is slow, and a river carries the bear.
   - **The camera** stays 0.2 m above the water (`water_clearance_m`).
   - **The start point** is never in the water.
   - **Waterfalls** (S-165). `rust/worldgen/src/waterfalls.rs` joins the
@@ -170,9 +166,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     command line hides the water.
   - **Recorder.** Each sample has `bear.water` when the feet are in
     water: the body number, the kind, the depth, the state (`shallow`
-    below 0.15 m, `wade`, or `swim`) and the viscosity. The events are
-    `swim_start:#<body>:<kind>` and `swim_end:shallow` or
-    `swim_end:shore`. `report.md` has a "Water" section.
+    below 0.15 m, `wade`, or `swim`) and the viscosity. `bear.wet` is the
+    average wet value of the parts. The events are `swim_start:#<body>:<kind>`,
+    `swim_end:shallow`, `swim_end:shore` or `swim_end:bank`,
+    `bank_exit:<rise>m`, `bank_stuck:#<body>` and `tired:swim`.
+    `report.md` has a "Water" section (the seconds in each state, the
+    starts, the pull-ups, the stuck banks and the wet fur).
   - **Cost.** 59 000 to 142 000 triangles for the full zone, 4 tiles.
     Intel GPU (`--gpu-index 0`), Water view, release build, 3 seeds, one
     process for each setting (S-180). A run has a noise of about 0.5 ms.

@@ -103,7 +103,6 @@ sorts them.
 - Caves: merge the cave chunks into fewer meshes (2 × 2 × 2 chunks) if the Cave tour shows more than 80 cave draw calls in a chamber.
 - Caves: build the collision faces of a chunk from a coarser mesh or split them, if `ConcavePolygonShape3D::set_faces` makes upload frames over 1 ms on the TUF.
 - Caves: the deep cave rock has the smog fog of the outside; S-166 gives it its own fog. Until then, the chambers look flat and pale.
-- Rivers: a recorder line with the flow at the bear (`water.flow`), so S-163 and the playtest show the current that the bear feels.
 - Rivers: "rust orange" more often below ash rock (`demo-2.md`, "Look kinds"); now the look of a river does not read the ground.
 - Rivers: a test that counts the dry samples next to a river that are lower than its level (water that hangs over a low bank).
 - Recipe: a seeded zone size needs the distances in metres of a 2 km zone (`erosion_length_m`, `hard_at_m`, `min_front_m`) as parts of the zone size (`recipe.md`, risk 9).
@@ -116,3 +115,4 @@ sorts them.
 - Upgrade: `glam` 0.34.3 is out (2026-11-08); `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (found 2026-11-29 on crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
 - `.claude/skills/fix/review.md`, "Limits": the look tour now has a second view for shores, the cave mouth and the tall fall, and the `HIDDEN` check (S-245, S-246). Change the line "One view of each kind, from one side" when no other lead edits the skills.
+- Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).

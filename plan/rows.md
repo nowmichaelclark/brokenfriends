@@ -64,12 +64,6 @@ Where: Mikey's Vivobook. Model: Mikey.
 
 Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
 
-## S-163
-
-**Build: swimming and wet fur** (`demo-2.md`, "Swimming"). Replace the float of S-160: wade, swim, float line, viscosity, current, stamina, bank exit, climb from the water, wet parts that dry. Recorder events `swim_*`, `bank_*`. Parallel: S-161, S-162, S-164.
-
-Where: Claude Code (local). Model: Sonnet 5.5, high.
-
 ## S-167
 
 **Play: the first look at water and caves.** Download the newest zip. Start it with `--gpu-index 0`. Run the Water view, the Cave tour and the Benchmark, then play for 10 minutes. Send the zip and one line each on: the water colours, the swim, the first cave, the questions in `demo-2.md`. Also compare the new water (own light, opaque deep quads, no shadows on the water, S-180) with the old look: colour, ripples, sun glint, the bed through clear water (this was S-184). Do S-137 in the same sitting.

@@ -1081,6 +1081,7 @@ impl BfRecorder {
             smoke_m,
             smoke_s,
             seam_min: get_f("seam_min"),
+            wet: get_f("wet"),
             water: d.get("water_body").map(|body| WaterSample {
                 body: body.try_to::<i64>().unwrap_or(0) as u32,
                 kind: d
@@ -1093,6 +1094,7 @@ impl BfRecorder {
                     .map(|v| v.to_string())
                     .unwrap_or_default(),
                 viscosity: get_f("water_viscosity"),
+                flow_mps: get_f("water_flow"),
             }),
         }
     }

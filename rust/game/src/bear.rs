@@ -11,9 +11,11 @@ use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
 use crate::lost_limb::{self, BfLostLimb, LostLimbSpec, BEAR_PARTS_LAYER, LOST_LIMB_GROUP};
 use crate::motion::{angle_difference, approach, jump_speed, JumpTimers};
 use crate::ragdoll::Ragdoll;
+use crate::swim::{self, StuckTimer, SwimParams, WaterState};
 use crate::tear::{Change, Seams, Stage, TearParams};
 use crate::terrain::{BfTerrain, WaterAt, TERRAIN_GROUP};
 use crate::tumble::{get_up_yaw, impact, start_spin, Settle, TumbleParams};
+use crate::wetness::{WetParams, Wetness, PARTS};
 use glam::{Vec2, Vec3};
 use godot::classes::base_material_3d::{BillboardMode, CullMode};
 use godot::classes::cpu_particles_3d::Parameter;
@@ -35,6 +37,8 @@ pub const GRIP_META: &str = "bf_grip";
 /// The collider metadata that gives the softness of an object (0 to 1).
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
+
+mod swim_glue;
 
 /// What the bear does now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -506,60 +510,168 @@ pub struct BfBear {
     /// The collision capsule. It is off while the bear tumbles.
     shape: Option<Gd<CollisionShape3D>>,
 
-    /// The time until wet fur is dry again, in seconds.
+    /// A wet part dries in this time in the sun, in seconds.
     #[export]
-    #[init(val = 40.0)]
+    #[init(val = WetParams::default().dry_seconds)]
     dry_seconds: f32,
 
-    /// The bear floats when the water (level minus ground) is this deep,
-    /// in metres (S-160: a simple float, before the swim of S-163).
+    /// In a cave, the fur dries this many times slower.
     #[export]
-    #[init(val = 0.25)]
+    #[init(val = WetParams::default().cave_dry_factor)]
+    cave_dry_factor: f32,
+
+    /// A part below the water surface gets fully wet in this time, in seconds.
+    #[export]
+    #[init(val = WetParams::default().wet_seconds)]
+    wet_seconds: f32,
+
+    /// A part is wet when its centre is less than this far above the surface, in metres.
+    #[export]
+    #[init(val = 0.03)]
+    wet_margin_m: f32,
+
+    /// Water less deep than this is shallow: the bear walks, in metres.
+    #[export]
+    #[init(val = SwimParams::default().shallow_below_m)]
+    shallow_depth_m: f32,
+
+    /// In a wade (from `shallow_depth_m` to `swim_depth_m`), the walk speed is this part of the normal speed.
+    #[export]
+    #[init(val = SwimParams::default().wade_speed_part)]
+    wade_speed_part: f32,
+
+    /// Thick water slows the walk in a shallow or a wade by this part of its viscosity.
+    #[export]
+    #[init(val = SwimParams::default().walk_thick_slow)]
+    walk_thick_slow: f32,
+
+    /// The bear floats when the water (level minus ground) is this deep,
+    /// in metres.
+    #[export]
+    #[init(val = SwimParams::default().swim_in_m)]
     swim_depth_m: f32,
 
     /// The bear stops to float when the water is less deep than this, in
     /// metres.
     #[export]
-    #[init(val = 0.22)]
+    #[init(val = SwimParams::default().swim_out_m)]
     swim_out_depth_m: f32,
 
-    /// The feet of a floating bear are this far below the surface, in
+    /// The feet of a dry floating bear are this far below the surface, in
     /// metres. A dense body (mud, tar) holds the bear higher.
     #[export]
-    #[init(val = 0.18)]
+    #[init(val = SwimParams::default().float_line_m)]
     float_line_m: f32,
+
+    /// A soaked bear floats this much lower, in metres.
+    #[export]
+    #[init(val = SwimParams::default().soaked_extra_m)]
+    soaked_extra_m: f32,
 
     /// The spring that holds a floating bear at its float line (1/s²).
     #[export]
-    #[init(val = 30.0)]
+    #[init(val = SwimParams::default().float_spring)]
     float_spring: f32,
 
     /// The damping of the float spring (1/s). Less damping bobs more.
     #[export]
-    #[init(val = 7.0)]
+    #[init(val = SwimParams::default().float_damping)]
     float_damping: f32,
+
+    /// In the thickest water, the float damping is this many times more.
+    #[export]
+    #[init(val = SwimParams::default().float_thick_damping)]
+    float_thick_damping: f32,
 
     /// The speed of a floating bear in clear water, in m/s.
     #[export]
-    #[init(val = 0.8)]
+    #[init(val = SwimParams::default().paddle_speed)]
     paddle_speed: f32,
 
     /// The speed of a floating bear with the jog button, in m/s.
     #[export]
-    #[init(val = 1.3)]
+    #[init(val = SwimParams::default().paddle_jog_speed)]
     paddle_jog_speed: f32,
+
+    /// The speed of a floating bear with no stamina, in m/s.
+    #[export]
+    #[init(val = SwimParams::default().tired_paddle_speed)]
+    tired_paddle_speed: f32,
 
     /// In the thickest water (viscosity 1), the paddle speed is this part
     /// of the speed in clear water.
     #[export]
-    #[init(val = 0.25)]
+    #[init(val = SwimParams::default().thick_speed_part)]
     thick_speed_part: f32,
 
     /// How fast a floating bear gets to its paddle speed, in m/s each
     /// second (in clear water).
     #[export]
-    #[init(val = 3.0)]
+    #[init(val = SwimParams::default().paddle_acceleration)]
     paddle_acceleration: f32,
+
+    /// In the thickest water, the paddle acceleration loses this part (0 to 0.95).
+    #[export]
+    #[init(val = SwimParams::default().thick_accel_loss)]
+    thick_accel_loss: f32,
+
+    /// How fast a gliding bear loses speed in clear water, in 1/s.
+    #[export]
+    #[init(val = SwimParams::default().water_drag)]
+    water_drag: f32,
+
+    /// In the thickest water, the drag is this much more, in 1/s.
+    #[export]
+    #[init(val = SwimParams::default().thick_drag)]
+    thick_drag: f32,
+
+    /// A paddle in water thicker than this (viscosity 0 to 1) uses stamina.
+    #[export]
+    #[init(val = SwimParams::default().thick_paddle_viscosity)]
+    thick_paddle_viscosity: f32,
+
+    /// In the thickest water, a paddle empties the stamina in this time, in seconds.
+    #[export]
+    #[init(val = SwimParams::default().thick_paddle_stamina_seconds)]
+    thick_paddle_stamina_seconds: f32,
+
+    /// A floating bear that does not use stamina fills it in this time, in seconds.
+    #[export]
+    #[init(val = SwimParams::default().swim_recover_seconds)]
+    swim_recover_seconds: f32,
+
+    /// A bank whose top is higher than this above the water is climbed, not
+    /// pulled up onto, in metres.
+    #[export]
+    #[init(val = SwimParams::default().bank_max_m)]
+    bank_max_m: f32,
+
+    /// The time to pull up onto a low bank in clear water, in seconds.
+    #[export]
+    #[init(val = SwimParams::default().bank_pull_seconds)]
+    bank_pull_seconds: f32,
+
+    /// In the thickest water, the pull-up takes this part more time.
+    #[export]
+    #[init(val = SwimParams::default().bank_thick_extra)]
+    bank_thick_extra: f32,
+
+    /// How far ahead of its centre the bear looks for a bank, in metres.
+    #[export]
+    #[init(val = 0.30)]
+    bank_reach_m: f32,
+
+    /// The bear pushes at a bank this long before the recorder writes
+    /// `bank_stuck`, in seconds.
+    #[export]
+    #[init(val = SwimParams::default().bank_stuck_seconds)]
+    bank_stuck_seconds: f32,
+
+    /// The most splash particles at the feet of a wading or swimming bear.
+    /// 0 turns the splash off.
+    #[export]
+    #[init(val = 20)]
+    splash_amount: i32,
 
     /// A bear that falls into deep water slows to this fall speed at
     /// once, in m/s. Thus the water stops a tumble.
@@ -592,6 +704,20 @@ pub struct BfBear {
     swimming: bool,
     /// The water at the feet in the last physics step.
     water: Option<WaterAt>,
+    /// What the water does to the bear now (`swim.rs`).
+    water_state: WaterState,
+    /// The bear pushes at a bank and does not get out (the event).
+    bank_stuck: StuckTimer,
+    /// The time of the mantle that runs now, in seconds.
+    mantle_len: f32,
+    /// The test input: it replaces the keys and the gamepad (`set_test_input`).
+    test_input: Option<(Vector2, bool)>,
+    /// The splash at the feet.
+    splash: Option<Gd<CpuParticles3D>>,
+    /// The time until the bear looks again if it is in a cave, in seconds.
+    cave_check_left: f32,
+    /// The bear is in a cave (the fur dries slower).
+    in_cave: bool,
 
     /// The wind from the obstacles: a velocity that carries the bear.
     /// `BfObstacles` sets it before each physics step.
@@ -606,10 +732,10 @@ pub struct BfBear {
     /// An obstacle threw the bear. In the air, with no input, the bear
     /// keeps this velocity on the ground plane (x, z).
     thrown: Option<Vector2>,
-    /// How wet the fur is, from 0 to 1. It dries with time.
-    wet: f32,
-    /// The wet value that the model has now.
-    wet_shown: f32,
+    /// How wet each part of the fur is (`wetness.rs`). It dries with time.
+    wet: Wetness,
+    /// The wet values that the model has now.
+    wet_shown: [f32; PARTS],
 
     timers: JumpTimers,
     jump_was_down: bool,
@@ -672,6 +798,7 @@ impl ICharacterBody3D for BfBear {
         let let_go_pressed = let_go_down && !self.let_go_was_down;
         self.let_go_was_down = let_go_down;
         self.last_wish = wish;
+        self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
 
         match self.mode {
@@ -684,7 +811,7 @@ impl ICharacterBody3D for BfBear {
             self.pose_body(delta);
             self.after_move(delta);
         }
-        self.dry(delta);
+        self.update_wet(delta);
     }
 
     fn input(&mut self, event: Gd<InputEvent>) {
@@ -760,6 +887,8 @@ impl BfBear {
         self.ground_slow = 0.0;
         self.thrown = None;
         self.swimming = false;
+        self.water_state = WaterState::Dry;
+        self.bank_stuck = StuckTimer::default();
         self.event("restart");
     }
 
@@ -937,7 +1066,7 @@ impl BfBear {
     /// Makes the fur wet (1 is fully wet). The fur dries with time.
     #[func]
     pub fn make_wet(&mut self, wet: f32) {
-        self.wet = self.wet.max(wet.clamp(0.0, 1.0));
+        self.wet.soak(wet);
     }
 
     /// Puts the bear at a place on the ground (a dev tool).
@@ -949,6 +1078,21 @@ impl BfBear {
         self.mode = Mode::Walk;
         self.thrown = None;
         self.event("dev:go_to");
+    }
+
+    /// Replaces the keys and the gamepad with a fixed push: the move
+    /// direction in the world (x, z) and the jog button. A test uses it
+    /// (the swim check). `Vector2::ZERO` with `false` makes the bear
+    /// stand; `clear_test_input` gives the keys back.
+    #[func]
+    pub fn set_test_input(&mut self, wish: Vector2, jog: bool) {
+        self.test_input = Some((wish, jog));
+    }
+
+    /// Gives the keys and the gamepad back to the player.
+    #[func]
+    pub fn clear_test_input(&mut self) {
+        self.test_input = None;
     }
 
     /// Gives the gravity on the bear (m/s each second) and the factor
@@ -981,8 +1125,16 @@ impl BfBear {
         let stamina = self.stamina * 100.0;
         let mode = match self.mode {
             Mode::Walk if self.swimming => format!(
-                "float   water {:.2} m   stamina {stamina:.0}%",
-                self.water.map_or(0.0, |w| w.depth)
+                "swim{}   water {:.2} m   viscosity {:.2}   wet {:.0}%   stamina {stamina:.0}%",
+                if self.exhausted { " (tired)" } else { "" },
+                self.water.map_or(0.0, |w| w.depth),
+                self.water.map_or(0.0, |w| w.viscosity),
+                self.wet.mean() * 100.0
+            ),
+            Mode::Walk if self.water_state == WaterState::Wade => format!(
+                "wade   water {:.2} m   wet {:.0}%   stamina {stamina:.0}%",
+                self.water.map_or(0.0, |w| w.depth),
+                self.wet.mean() * 100.0
             ),
             Mode::Walk if self.exhausted => format!("walk (tired)   stamina {stamina:.0}%"),
             Mode::Walk => format!("walk   stamina {stamina:.0}%"),
@@ -1076,19 +1228,19 @@ impl BfBear {
         // The water at the feet (S-160). A bear in the air above the
         // water is not in it.
         let feet_y = self.base().get_global_position().y;
+        d.set("wet", self.wet.mean());
         if let Some(w) = self.water.filter(|w| self.swimming || feet_y < w.level) {
-            let state = if self.swimming {
-                "swim"
-            } else if w.depth >= 0.15 {
-                "wade"
-            } else {
-                "shallow"
+            let state = match self.water_state {
+                _ if self.swimming => "swim",
+                WaterState::Dry => "shallow",
+                other => other.name(),
             };
             d.set("water_body", w.number as i64);
             d.set("water_kind", w.kind);
             d.set("water_depth", w.depth);
             d.set("water_state", state);
             d.set("water_viscosity", w.viscosity);
+            d.set("water_flow", w.flow[0].hypot(w.flow[1]));
         }
         d
     }
@@ -1150,8 +1302,14 @@ impl BfBear {
         } else {
             1.0
         };
+        let water_slow = swim::walk_scale(
+            self.water_state,
+            self.water.map_or(0.0, |w| w.viscosity),
+            &self.swim_params(),
+        );
         let speed = gait.speed_scale
             * slow
+            * water_slow
             * if jogging {
                 self.jog_speed
             } else {
@@ -1290,88 +1448,6 @@ impl BfBear {
         dir * (self.fall_push_accel * push.strength * part * delta).min(room)
     }
 
-    /// Reads the water at the feet. Starts or ends the float. Gives true
-    /// if the bear floats now.
-    fn update_water(&mut self) -> bool {
-        let feet = self.base().get_global_position();
-        self.water = self
-            .base()
-            .get_tree()
-            .get_first_node_in_group(TERRAIN_GROUP)
-            .and_then(|t| t.try_cast::<BfTerrain>().ok())
-            .and_then(|t| t.bind().water_at(feet.x, feet.z));
-        match self.water {
-            Some(w) if !self.swimming => {
-                // Wade in, or fall in from above.
-                let line = self.float_line_m / w.density.max(0.5);
-                if w.depth >= self.swim_depth_m && feet.y <= w.level - line * 0.5 {
-                    self.swimming = true;
-                    let mut velocity = self.base().get_velocity();
-                    velocity.y = velocity.y.max(-self.water_entry_speed.max(0.0));
-                    self.base_mut().set_velocity(velocity);
-                    self.thrown = None;
-                    self.event(&format!("swim_start:#{}:{}", w.number, w.kind));
-                }
-            }
-            Some(w) if w.depth < self.swim_out_depth_m => {
-                self.swimming = false;
-                self.event("swim_end:shallow");
-            }
-            None if self.swimming => {
-                self.swimming = false;
-                self.event("swim_end:shore");
-            }
-            _ => {}
-        }
-        self.swimming
-    }
-
-    /// One step of the simple float (S-160): a spring holds the feet
-    /// below the surface, and the bear paddles slowly. S-163 replaces
-    /// this with the real swim.
-    fn swim(&mut self, delta: f32, wish: Vector2, jog: bool) {
-        let Some(w) = self.water else {
-            return;
-        };
-        let feet = self.base().get_global_position();
-        let mut velocity = self.base().get_velocity();
-        velocity += self.fall_push(delta, velocity);
-        let thick =
-            1.0 - (1.0 - self.thick_speed_part.clamp(0.0, 1.0)) * w.viscosity.clamp(0.0, 1.0);
-        let speed = thick
-            * if jog {
-                self.paddle_jog_speed
-            } else {
-                self.paddle_speed
-            };
-        let target = (wish.x * speed + self.wind.x, wish.y * speed + self.wind.z);
-        let (vx, vz) = approach(
-            (velocity.x, velocity.z),
-            target,
-            self.paddle_acceleration.max(0.1) * thick * delta,
-        );
-        velocity.x = vx;
-        velocity.z = vz;
-        let line = self.float_line_m / w.density.max(0.5);
-        let target_y = w.level - line;
-        velocity.y +=
-            (self.float_spring * (target_y - feet.y) - self.float_damping * velocity.y) * delta;
-        self.base_mut().set_velocity(velocity);
-        self.base_mut().move_and_slide();
-        self.stay_above_ground();
-
-        if wish != Vector2::ZERO {
-            let wanted = wish.x.atan2(wish.y);
-            let step = self.turn_speed_degrees.to_radians() * delta;
-            self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
-        }
-        self.air_time = 0.0;
-        self.timers = JumpTimers::default();
-        self.make_wet(1.0);
-        // A steep bank: the bear can grab it from the water.
-        self.try_grab(delta, wish);
-    }
-
     /// Starts a climb if the bear pushes into a surface that is too
     /// steep to walk. This uses 2 ray casts at most.
     fn try_grab(&mut self, delta: f32, wish: Vector2) {
@@ -1481,6 +1557,7 @@ impl BfBear {
                 // The upright bear looks at the wall that it came from.
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
+                self.mantle_len = self.mantle_time;
                 self.mode = Mode::Mantle {
                     from: self.base().get_global_position(),
                     to: to_godot(feet) + Vector3::new(0.0, 0.02, 0.0),
@@ -1501,7 +1578,7 @@ impl BfBear {
     /// One step of the move from a wall to a place to stand.
     fn mantle(&mut self, delta: f32, from: Vector3, to: Vector3, time: f32) {
         let time = time + delta;
-        let t = (time / self.mantle_time.max(0.01)).min(1.0);
+        let t = (time / self.mantle_len.max(0.01)).min(1.0);
         let ease = t * t * (3.0 - 2.0 * t);
         // A small arc lifts the feet above the edge.
         let lift = (t * std::f32::consts::PI).sin() * 0.04;
@@ -1961,21 +2038,6 @@ impl BfBear {
         p
     }
 
-    /// Dries the fur a little and gives the wet value to the model.
-    fn dry(&mut self, delta: f32) {
-        self.wet = (self.wet - delta / self.dry_seconds.max(0.1)).max(0.0);
-        if (self.wet - self.wet_shown).abs() < 0.02 && (self.wet > 0.0 || self.wet_shown == 0.0) {
-            return;
-        }
-        self.wet_shown = self.wet;
-        if let Some(model) = &mut self.model {
-            let mut model = model.bind_mut();
-            for part in crate::bear_shape::PartId::ALL {
-                model.set_part_wet(GString::from(part.name()), self.wet);
-            }
-        }
-    }
-
     /// Keeps an event for the playtest recorder. At most 64 events wait;
     /// without a recorder, the oldest go.
     fn event(&mut self, name: &str) {
@@ -2155,6 +2217,14 @@ impl BfBear {
 
     /// Reads the keys and the gamepad.
     fn read_input(&self) -> Controls {
+        if let Some((wish, jog)) = self.test_input {
+            return Controls {
+                wish,
+                jog,
+                jump: false,
+                let_go: false,
+            };
+        }
         let tree = self.base().get_tree();
         let Some(camera) = tree.get_first_node_in_group(FOLLOW_CAMERA_GROUP) else {
             return Controls::default();
@@ -2238,6 +2308,7 @@ impl BfBear {
         self.base_mut().add_child(&shape);
         self.shape = Some(shape);
         self.stuffing = Some(self.make_stuffing());
+        self.splash = Some(self.make_splash());
 
         // The model makes its parts when it enters the tree.
         let mut model = BfBearModel::new_alloc();

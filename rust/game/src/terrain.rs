@@ -66,7 +66,7 @@ pub fn grain_texture() -> Option<Gd<ImageTexture>> {
 pub struct WaterAt {
     /// The number of the body.
     pub number: u32,
-    /// "lake" or "pond".
+    /// "lake", "pond" or "river".
     pub kind: &'static str,
     /// The height of the water surface in metres.
     pub level: f32,
@@ -76,6 +76,9 @@ pub struct WaterAt {
     pub viscosity: f32,
     /// 1.0 to 1.6.
     pub density: f32,
+    /// The flow of the water at the place (x, z), in m/s. Zero in a
+    /// lake or a pond.
+    pub flow: [f32; 2],
 }
 
 /// A zone that a worker thread made.
@@ -681,6 +684,7 @@ impl BfTerrain {
             depth: here.depth,
             viscosity: b.viscosity,
             density: b.density,
+            flow: here.flow,
         })
     }
 

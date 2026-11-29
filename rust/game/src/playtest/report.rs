@@ -403,8 +403,9 @@ fn tumble_section(out: &mut String, events: &[Event]) {
     }
 }
 
-/// The lakes and ponds (S-160): the seconds in each water state and the
-/// starts of the float. Each sample is one second.
+/// The water (S-160, S-163): the seconds in each water state, the starts of
+/// the swim, the exits at a bank, the banks that held the bear, the time on
+/// the water and the wet fur. Each sample is one second.
 fn water_section(out: &mut String, samples: &[Sample], events: &[Event]) {
     out.push_str("\n## Water\n\n");
     let mut states: Vec<(String, usize)> = Vec::new();
@@ -423,19 +424,40 @@ fn water_section(out: &mut String, samples: &[Sample], events: &[Event]) {
             None => bodies.push((body, 1)),
         }
     }
-    let starts = events
-        .iter()
-        .filter(|e| e.kind == "bear" && e.info.starts_with("swim_start"))
-        .count();
+    let bear_events = |prefix: &str| {
+        events
+            .iter()
+            .filter(|e| e.kind == "bear" && e.info.starts_with(prefix))
+            .count()
+    };
+    let starts = bear_events("swim_start");
     if states.is_empty() && starts == 0 {
         out.push_str("- the bear was not in water\n");
         return;
     }
-    out.push_str("States: `shallow` (below 0.15 m), `wade`, `swim` (the simple float).\n\n");
+    out.push_str("States: `shallow` (below 0.15 m), `wade`, `swim` (the bear floats).\n\n");
     for (state, n) in &states {
         let _ = writeln!(out, "- {state}: {n} s");
     }
-    let _ = writeln!(out, "- float starts: {starts}");
+    let _ = writeln!(out, "- swim starts: {starts}");
+    let _ = writeln!(out, "- tired in the water: {}", bear_events("tired:swim"));
+    let _ = writeln!(out, "- bank exits (pull-ups): {}", bear_events("bank_exit"));
+    let _ = writeln!(
+        out,
+        "- banks that held the bear for 3 s (`bank_stuck`): {}",
+        bear_events("bank_stuck")
+    );
+    let wet: Vec<f32> = samples
+        .iter()
+        .filter_map(|s| s.bear.as_ref().map(|b| b.wet))
+        .collect();
+    if let Some(most) = wet.iter().copied().reduce(f32::max).filter(|m| *m > 0.0) {
+        let wet_s = wet.iter().filter(|w| **w > 0.05).count();
+        let _ = writeln!(
+            out,
+            "- wet fur (average of the parts): most {most:.2}, more than 0.05 for {wet_s} s"
+        );
+    }
     bodies.sort_by_key(|b| std::cmp::Reverse(b.1));
     for (body, n) in bodies.iter().take(8) {
         let _ = writeln!(out, "- in {body}: {n} s");
@@ -764,12 +786,14 @@ mod tests {
         let in_water = |t: f64, state: &str| Sample {
             t,
             bear: Some(BearSample {
+                wet: 0.6,
                 water: Some(WaterSample {
                     body: 3,
                     kind: "lake".into(),
                     depth: 1.2,
                     state: state.into(),
                     viscosity: 0.1,
+                    flow_mps: 0.0,
                 }),
                 ..Default::default()
             }),
@@ -780,16 +804,27 @@ mod tests {
             in_water(2.0, "swim"),
             in_water(3.0, "swim"),
         ];
-        let events = vec![Event {
+        let bear = |info: &str| Event {
             kind: "bear".into(),
-            info: "swim_start:#3:lake".into(),
+            info: info.into(),
             ..Default::default()
-        }];
+        };
+        let events = vec![
+            bear("swim_start:#3:lake"),
+            bear("bank_exit:0.12m"),
+            bear("bank_stuck:#3"),
+        ];
         let mut out = String::new();
         water_section(&mut out, &samples, &events);
         assert!(out.contains("- swim: 2 s"), "{out}");
         assert!(out.contains("- wade: 1 s"), "{out}");
-        assert!(out.contains("- float starts: 1"), "{out}");
+        assert!(out.contains("- swim starts: 1"), "{out}");
+        assert!(out.contains("- bank exits (pull-ups): 1"), "{out}");
+        assert!(out.contains("(`bank_stuck`): 1"), "{out}");
+        assert!(
+            out.contains("wet fur (average of the parts): most 0.60"),
+            "{out}"
+        );
         assert!(out.contains("- in lake #3 (viscosity 0.10): 3 s"), "{out}");
         let mut dry = String::new();
         water_section(&mut dry, &[], &[]);

@@ -72,11 +72,17 @@ Faults to look for:
   the obstacle and the ground around it (crust, sand).
 - Faults: a moving part (gust, vent, updraft) with hard card edges.
 
-## The rest (smoke_wall, bear_near, bear_far, wide)
+## The rest (smoke_wall, swim_lake, bear_near, bear_far, wide)
 
 - **Smoke wall:** a tall dark wall of smoke at the edge of the zone, soft
   at its foot. Faults: hard card edges, a straight top line, cards that
   cross the ground.
+- **Swim lake (S-163):** the bear floats in the deepest place of the largest
+  lake near the centre, seen from 1.6 m. The head, the ears and the back are
+  above the water, the legs and arms under it, and the wet fur is darker and
+  flatter. Faults: the bear sunk to its head or standing on the lake bed, a
+  gap of sky between the bear and the water, dry fur after the swim started,
+  a water plane that cuts through the body.
 - **Bear near, bear far:** the bear stands on the ground with four limbs,
   no gap in the fur, and is clear at 30 m. Faults: the feet in the ground or
   above it, the bear lost in a fog patch.

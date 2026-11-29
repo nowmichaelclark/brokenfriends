@@ -33,6 +33,8 @@ mod smoke_dose;
 mod smoke_edge;
 mod spring;
 mod stamina;
+mod swim;
+mod swim_check;
 mod tear;
 mod terrain;
 mod test_runner;
@@ -43,6 +45,7 @@ mod water;
 mod water_mesh;
 mod waterfall;
 mod waterfall_mesh;
+mod wetness;
 
 struct BfExtension;
 

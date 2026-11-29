@@ -389,7 +389,7 @@ taste, the look tour (S-215) makes one contact sheet of wide views of
 - **Scale** (R6): the bear is 0.40 m tall, and things have their real
   size.
 - **The bear**: its body, its controls, its movement and its tuning
-  (question 2). The Feel lead needs one bear in all zones.
+  (question 2). The Tune lead needs one bear in all zones.
 - **Fairness**: the shortest warning time of an obstacle, the start
   point on safe ground, no obstacle and no cave mouth near the start,
   a path into each cave that the bear can walk.
@@ -436,7 +436,7 @@ taste, the look tour (S-215) makes one contact sheet of wide views of
    - c. *The base now, the systems later.* The base is the fingerprint
      test, the recipe core and the one-source fix (S-217 to S-219).
      It does not change the build that Mikey plays. The system rows
-     wait for the first Feel lead.
+     wait for the first Tune lead.
    - **Recommended: c.** The base is small, and it stops new code
      from adding more fixed numbers. Demo 2 stays first.
 

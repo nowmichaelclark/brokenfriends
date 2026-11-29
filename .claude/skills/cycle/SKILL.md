@@ -1,0 +1,132 @@
+---
+name: cycle
+description: Use at the start of a lead session, or when Mikey asks which lead is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every lead follows, and the model and effort table.
+---
+
+# The cycle and the rules of every lead
+
+A lead is one Claude Code session on Mikey's laptop (`~/dev/brokenfriends`).
+It runs on the laptop because only the laptop can start Godot, play the
+game and measure speed (CLAUDE.md, "Speed target"). Only one lead runs at
+a time (R27).
+
+## Pick the next type
+
+1. Run `git pull`. Read "Cycle" in `plan/STATE.md`. It names the next lead.
+2. Tell Mikey in a few lines what is done and which lead is next.
+3. Tell Mikey to type `/<type>` (the table below). Each type sets its own
+   model and effort. You cannot start it yourself.
+
+If Mikey names a type, use that type.
+
+## The leads
+
+| Type | Job | Model, effort | STATE.md table |
+|---|---|---|---|
+| `/build` | Runs workers on feature rows | Opus 5.5, medium | Builder |
+| `/speed` | Measures and cuts frame time, alone | Sonnet 5.5, high | Speed |
+| `/fix` | Finds, shows and fixes bugs | Opus 5.5, medium | Fix |
+| `/tune` | Turns Mikey's play into new defaults | Sonnet 5.5, medium | Tune |
+| `/hygiene` | Docs, tests, CI, weak spots, a clean repo | Sonnet 5.5, medium | Hygiene |
+| `/research` | Wiki articles, research for a spec | Sonnet 5.5, medium | Research |
+| `/birdseye` | Sorts, checks the direction, red-teams, plans | Opus 5.5, high | Bird's-eye |
+
+The model and the effort are in the `model` and `effort` lines of each
+skill. They apply to the turn that the command starts. If you change this
+table, change those lines too. Mikey's play (`plan/sessions/play.md`) needs
+no model. `/verify` checks `[unverified]` claims, and it needs web access.
+
+## The cycle (R27)
+
+1. **Build:** one wave of feature rows, until the play gate closes or the
+   ready rows end.
+2. **Speed:** measure the wave on the Intel GPU. Cut what is above its
+   budget.
+3. **Fix:** fix the known bugs, so Mikey does not play them.
+4. **Hygiene:** clean after the wave.
+5. **Mikey plays** all ready play rows in one sitting.
+6. **Tune:** read the zip and the notes, change the defaults, give Mikey a
+   new build. His bugs become rows in the Fix table.
+7. **Birdseye:** every week, or after a play that changes the plan.
+
+The Research lead has no fixed place. Run it before a new spec, or while
+the cycle waits for Mikey. A Fix lead can run at any time, when Mikey
+names a bug that he does not want to wait for. Short Fix and Hygiene leads
+can be one session, one type after the other. A lead can stop early. Then
+it writes in `STATE.md`, "Cycle", which lead is next.
+
+## The play gate (R28)
+
+Count the play rows with the status **ready**. If two or more are ready,
+the gate is closed. The gate opens when Mikey has played.
+
+Each Builder row has a "Play" column. It has the play row that shows the
+work to Mikey, or "–" for a tool that he does not see. While the gate is
+closed, the Build lead starts a row only in two cases. The "Play" column has
+"–", or it has a play row that is ready now. Thus it can finish the wave that
+Mikey is about to play, and it does not start the next one. All other leads
+can run.
+
+Write the gate status in `STATE.md`, "Cycle", as `**Play gate: open**` or
+`**Play gate: closed**`. `tools/check-plan.py` counts the rows and fails if
+the line is wrong.
+
+## Rules of every lead
+
+**Start.**
+
+1. Read `CLAUDE.md`, `plan/HANDOFF.md`, `plan/STATE.md`, `plan/decisions.md`
+   and the skill of your type.
+2. Read the newest commits (`git log -15`). A worker puts its summary and
+   its weak spots in the commit message.
+3. If the wiki is not at `~/dev/wiki`, clone it: `gh repo clone
+   nowmichaelclark/wiki ~/dev/wiki` (R26).
+
+**The agenda.**
+
+- `STATE.md` has one short line for each row, in one table for each lead.
+  `plan/rows.md` has the full text of each row.
+- A lead does the rows of its own table. If it finds work for a different
+  lead, it adds a row to that table. This is the handoff between the leads.
+- Keep `STATE.md` below 90 lines.
+- `tools/check-plan.py` fails in three cases. A row is in only one of the two
+  files. A row waits on a row that is gone. The gate line is wrong. Run it
+  after each change of the agenda.
+
+**Keep the workflow light.** Driftloom, Mikey's other project, became slow
+for three reasons. Do not let them start here.
+
+- A status file with no cap. Keep `STATE.md` short, keep the full rows in
+  `rows.md`, and delete a row when it is done.
+- One value that every change edits in a shared file. The build name is the
+  commit id (`game-build.yml` writes `BUILD.txt`). Keep it so.
+- One feature cut into many items, each with its own handoff. Make one row
+  for one feature that a worker can finish in one session. Split a row only
+  when each part can be tested or played alone.
+
+**Docs stay small.** `tools/check-docs.py` gives each doc a size limit. If a
+doc is over its limit, take out the finished parts. Do not raise the limit.
+
+**Tools (R29).** `tools/README.md` is the toolbox. Look there first. Make a
+tool when you do a thing the second time. Write the faults of a tool in its
+"Limits" cell, and make it better. In the handoff, name the tools that are
+new or changed.
+
+**Ask Mikey** only about feel and taste (CLAUDE.md, "How Claude talks to
+Mikey"). Ask him before you delete or move a file.
+
+**Permissions.** Claude Code asks Mikey before it runs a command. Do not
+change the permission settings. If many prompts slow the work, tell Mikey
+which commands repeat, and let him decide.
+
+**Workers, pictures and speed tests.** Read `.claude/skills/cycle/workers.md`
+before you start a worker. Read `.claude/skills/cycle/play-and-measure.md`
+before you run the game or send a picture.
+
+**End.** Before the context becomes full, or after one big step, write
+`plan/HANDOFF.md` again. Name the next lead type in it and in `STATE.md`,
+"Cycle". Then tell Mikey to type `/<type>`. In the commit message of the
+handoff, write one line "Model check". Give the model and the effort of the
+lead and of each worker. Say if each was enough, too weak, or more than the
+work needed. The Birdseye lead reads these lines and changes the table above.
+Then follow `/finish` for the commit.

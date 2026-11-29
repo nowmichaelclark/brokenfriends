@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report the cost of the workflow, one line for each week (S-231, R29).
 
-The Bird's-eye lead runs it (plan/sessions/lead-birdseye.md). It needs
+The Bird's-eye lead runs it (.claude/skills/birdseye/SKILL.md). It needs
 no packages, only git. It reads the history of the current branch:
 
   tools/workflow-cost.py            the last 8 weeks
@@ -14,7 +14,9 @@ The columns:
   are not counted.
 - Read before work: the words that a lead reads before it starts:
   CLAUDE.md, plan/HANDOFF.md, plan/STATE.md, plan/decisions.md,
-  plan/tech.md and the longest brief in plan/sessions/.
+  plan/tech.md, the cycle skill and the longest session skill
+  (.claude/skills/*/SKILL.md). Before the skills, it was the longest
+  brief in plan/sessions/.
 - STATE.md lines (the cap is 90) and rows.md words.
 
 The sizes are those of the last commit of the week. A week is Monday
@@ -35,7 +37,7 @@ READ_FIRST = [
     "plan/decisions.md",
     "plan/tech.md",
 ]
-BRIEFS = "plan/sessions/"
+BRIEFS = ["plan/sessions/", ".claude/skills/"]
 STATE_CAP = 90  # the same as MAX_LINES in tools/check-plan.py
 
 
@@ -66,11 +68,18 @@ def week_of(day):
 def sizes(commit):
     """Words before work, the longest brief, STATE.md lines, rows.md words."""
     words = sum(len(show(commit, p).split()) for p in READ_FIRST)
+    files = git("ls-tree", "-r", "--name-only", commit, "--", *BRIEFS).split("\n")
     briefs = [
-        p for p in git("ls-tree", "--name-only", commit, BRIEFS).split() if p
+        p for p in files
+        if p.startswith("plan/sessions/") or p.endswith("/SKILL.md")
     ]
-    longest = max(briefs, key=lambda p: len(show(commit, p).split()), default="")
+    # A skill lead reads the cycle skill and its own skill.
+    cycle = ".claude/skills/cycle/SKILL.md"
+    others = [p for p in briefs if p != cycle]
+    longest = max(others, key=lambda p: len(show(commit, p).split()), default="")
     words += len(show(commit, longest).split()) if longest else 0
+    if cycle in briefs:
+        words += len(show(commit, cycle).split())
     state = len(show(commit, "plan/STATE.md").splitlines())
     rows = len(show(commit, "plan/rows.md").split())
     return words, longest, state, rows

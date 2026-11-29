@@ -2,8 +2,7 @@
 
 Written: 2026-11-15, night, at the end of S-206 (a planning lead,
 Fable 5.2), and changed by S-210. **The next lead is a Fix lead**, for the bug tools S-213
-to S-216 (not for the bugs first), then a Builder lead. Mikey starts it with: "Start the Fix lead. Read
-plan/sessions/lead.md."
+to S-216 (not for the bugs first), then a Builder lead. Mikey starts it with `/fix`.
 
 **S-210 is done** (the last Fable 5.2 session): `plan/recipe.md` is
 the foundation for "procedural almost everything". All leads now use
@@ -11,8 +10,8 @@ Opus 5.5 or Sonnet 5.5.
 
 ## Start here
 
-1. Read `CLAUDE.md`, then `plan/sessions/lead.md` (the cycle, the play
-   gate, the workers), then `plan/sessions/lead-builder.md`.
+1. Read `CLAUDE.md`, then `.claude/skills/cycle/SKILL.md` (the cycle, the
+   play gate, the rules of every lead), then the skill of your type.
 2. Read `STATE.md`. It has one line for each row. The full text of a
    row is in `rows.md`.
 3. Read `decisions.md` (R1 to R29) and `demo-2.md`.
@@ -27,16 +26,17 @@ light are on `main` (build 2e2d5f8).
 
 ## What S-206 changed
 
-- **R27:** seven types of lead (Builder, Speed, Fix, Feel, Hygiene,
-  Research, Bird's-eye), one at a time, in a cycle. Each has a brief
-  in `plan/sessions/lead-<type>.md`. The Fix lead is for bugs, and it
+- **R27:** seven types of lead (Builder, Speed, Fix, Tune, Hygiene,
+  Research, Bird's-eye), one at a time, in a cycle. Each has a skill
+  in `.claude/skills/<type>/` (`/build` is the Builder, `/tune` was
+  the Feel lead). The Fix lead is for bugs, and it
   can run at any time.
 - **R28:** the play gate. If two play rows are ready, the Builder
   starts only rows with "–" or a ready play row in the "Play" column.
 - `tools/check-plan.py` (the first step of `tools/check.sh`) checks
   that `STATE.md` and `rows.md` agree and that the gate line is true.
-- The briefs `build.md`, `brain.md` and `play.md` agree with R26 to
-  R28.
+- The skills `/build` and `/birdseye` and the play steps
+  (`plan/sessions/play.md`) agree with R26 to R28.
 - **R29:** we make tools for Claude during the whole project, use
   them and make them better. `tools/README.md` is the toolbox: the
   tools, how to run them, their limits, and wishes.

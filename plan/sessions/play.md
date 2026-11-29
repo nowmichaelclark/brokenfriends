@@ -19,13 +19,13 @@ is necessary. The game records the technical data (R22,
 6. Optional: write notes about feel and taste, in your own words. You
    can name marks, for example "at mark 3 the bear looked strange."
 
-The Feel lead (`lead-feel.md`) writes the notes in
+The Tune lead (`/tune`) writes the notes in
 `plan/play-notes.md`, changes the values and gives the bugs to the Fix
 lead.
 
 If the game crashed, start it one more time and quit. The game then
 makes the zip of the crashed session.
 
-The Feel lead reads `report.md` in the zip first. It looks
+The Tune lead reads `report.md` in the zip first. It looks
 at the screenshots of the marks and the frames in `marks/`. It does
 not ask Mikey technical questions (R22).

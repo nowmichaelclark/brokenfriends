@@ -74,6 +74,19 @@ impl HeightMap {
         top + (bottom - top) * tz
     }
 
+    /// Gives the highest of the four samples around a world point. No
+    /// way to cut the cell into two triangles (the Terrain3D mesh, the
+    /// collision) is above it, so the follow camera uses it (S-212).
+    pub fn cell_max_world(&self, wx: f32, wz: f32) -> f32 {
+        let half = self.size as f32 * 0.5;
+        let x0 = (wx / self.spacing + half).floor() as isize;
+        let z0 = (wz / self.spacing + half).floor() as isize;
+        self.get(x0, z0)
+            .max(self.get(x0 + 1, z0))
+            .max(self.get(x0, z0 + 1))
+            .max(self.get(x0 + 1, z0 + 1))
+    }
+
     /// Gives the lowest and the highest height.
     pub fn min_max(&self) -> (f32, f32) {
         self.data
@@ -116,6 +129,16 @@ mod tests {
             30.0,
             "positions outside the grid are clamped"
         );
+    }
+
+    #[test]
+    fn cell_max_is_above_every_triangle_of_the_cell() {
+        // A saddle: the bilinear middle is 0.5, but one of the two ways to
+        // cut the cell has a triangle at 1.0 there.
+        let m = HeightMap::from_fn(4, 1.0, |x, z| if (x + z) % 2 == 0 { 1.0 } else { 0.0 });
+        assert_eq!(m.sample_world(-1.5, -1.5), 0.5);
+        assert_eq!(m.cell_max_world(-1.5, -1.5), 1.0);
+        assert_eq!(m.cell_max_world(-2.0, -2.0), 1.0);
     }
 
     #[test]

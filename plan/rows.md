@@ -92,6 +92,10 @@ Mikey's first list (2026-11-15, his words in short; he says there are more):
 2. **A thing like bright smog deep in the caves.** Mikey is not sure that it is the smog. First ideas [unverified]: the cave fog takes the smog colour too far from a mouth (S-166), or a thing from outside still draws in the deep cave (the smoke wall cards, the sky, dust, mist; the deep-cave cut hides only the terrain). Run the Cave tour, make pictures in the chambers of seeds 1, 7 and 42, and turn the parts off one at a time.
 3. **The camera sometimes goes through the ground.** First idea [unverified]: the follow camera reads the heightmap, and a ray only near a cave (S-164), so rocks, crust lids, cave rims and steep ground behind the bear can cut the view (`inbox.md` has two lines on this). Add a recorder probe that counts the frames with the camera below the ground or in a mesh, with the place, so the autoplay finds the places.
 
+**State (2026-11-29, Fix lead).** Bug 3 is fixed: the follow camera keeps its full clearance where it stops, above the highest corner of the 1 m cell (`motion.rs`, `HeightMap::cell_max_world`). The bot tour with camera turns (S-237) gave 13, 11 and 10 clips on seeds 1, 7 and 42 before (21 into Terrain3D, 5 near-plane cuts), and 6, 2 and 1 after (only obstacle bodies: S-247). Open:
+- **Bug 1.** The fade at the shore is not the cause: a per-pixel shore fade and a full opacity at the opaque quads changed less than 0.3% of the pixels (taken out). The stair step of `42/shore_steep_land` is at the mouth of river #49 (-430, 26): look at the line where lake samples meet river samples [unverified]. Also the river sheets with square holes at drops (`1/river_mouth`). Use `tools/look-tour.sh --kinds shore_steep_land,river_mouth`.
+- **Bug 2.** Seed 7, deep chamber, brightness 43.5: sun off 36.8; sun and ambient off 28.9; also grading off 23.6. Fog, dust, water, smoke wall, scatter and obstacles change nothing. The last 23.6 come from the cave material with no light: find what (`--hide sun,ambient,grade`). The sun reaches the deep walls because the deep-cave cut turns the shadows off.
+
 Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
@@ -258,18 +262,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
-## S-246
-
-**Fix tool: the look tour sees its subject** (S-216 weak spot). In the first look review, the readers saw no obstacle in 24 of 33 obstacle views, and no bear in `bear_far` on seeds 1 and 7: a crest or a slope is between the eye and the thing. In `look.rs`, test the line from the eye to the subject (its centre and its top) against the ground height. If the ground blocks it, move the eye up or around, up to a limit. If no eye sees the subject, write the check word `hidden` in `report.md`. Done when every obstacle and bear view on seeds 1, 7 and 42 shows its subject, or says `hidden`.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
-## S-245
-
-**Fix tool: the look tour goes to a place** (S-215 weak spot, and a wish in `tools/README.md`). Add the options `--bf-look-at=seed,x,z,yaw,pitch[,height]` (a free view, the same pictures and numbers) and `--bf-look-bear=x,z` so a session can make one picture at the place of a mark or a bug. Add a second view for the kinds that fail only from one side: a shore from the land, a mouth rim from above, the wide fall. Done when a mark of a playtest (seed, bear position, camera direction) gives one picture with no overlay.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
 ## S-218
 
 **Build: the recipe core** (`recipe.md`, "The parts"). Make `rust/worldgen/src/recipe.rs` with `RECIPE_VERSION`, `zone_seed`, `Draw` (our own FNV-1a, `unit`, `signed`, `pick`), `Dial`, `Dials`, `DIAL_TABLE`, `Knob`, `value`, the weight-with-bias helper, `Mode`, `Base`, `ZoneRecipe` with `plain`, `seeded` and `describe`. Add `LookParams` (empty for now). In each system file add `pub const KNOBS: &[Knob] = &[]`, `pub fn seeded(base, dials, draw)` that gives `base` back, and `pub fn fix(&mut params)` that does nothing. Tests: the same name gives the same number; two names give different numbers; `value` with dials 0 and no wobble gives `base` exactly; `value` stays in `lo` to `hi` for 10,000 draws; over 10,000 seeds the hero counts are near the weights; `plain` gives the base structs. Do not change how a zone is made: the fingerprint of S-217 must pass.
@@ -342,8 +334,8 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Mikey's laptop.
 
-## S-237
+## S-247
 
-**Fix tool: the autoplay bot turns the camera** (S-213 weak spot). The bot never turns the follow camera, so the camera probes see only the default view behind the bear. Mikey sees the camera go through the ground (S-212, bug 3), but the tour found only small near-plane cuts of 2 to 6 cm. Make the bot turn the camera with the right stick: a slow full turn at the start of each task, and random turns in wander. Use the seed of the run for the turns. Done when the autoplay tour of seeds 1, 7 and 42 reports the camera probes with the turns, and the summary compares the counts with the S-213 counts (seed 7: 4, seed 1: 5, seed 42: 12, windowed).
+**Fix: the follow camera goes into obstacle bodies** (found by S-237 in S-212). After the S-212 fix, all 9 camera clips of the bot tour (seeds 1, 7, 42) are in obstacle bodies: ash crust (`Crust22`, `Crust10`, `Crust13`), sinking sand (`Sand251`), stepping stones (`Step212_3`) and rocks (`RockBody0`). The camera tests only the heightmap. Make it also stop before these bodies (for example one ray cast from the target to the camera, without the bear's layer). Done when the bot tour with turns has no `in_shape` clip on seeds 1, 7 and 42, and the cost of the ray is in the commit.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.

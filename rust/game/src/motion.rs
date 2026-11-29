@@ -81,6 +81,11 @@ pub fn angle_difference(from: f32, to: f32) -> f32 {
 /// direction from the target to the camera. `wanted` is the distance
 /// without ground. `clearance` is the least height above the ground.
 /// `height` gives the ground height at a position (x, z).
+///
+/// The line may come nearer to the ground near the target (the bear
+/// stands on it), but the camera itself always keeps the full
+/// `clearance` (S-212, bug 3: a camera pushed in to 0.4 m kept only
+/// 0.03 m and went into the Terrain3D mesh).
 pub fn clear_distance(
     target: [f32; 3],
     dir: [f32; 3],
@@ -100,10 +105,13 @@ pub fn clear_distance(
             target[1] + dir[1] * t,
             target[2] + dir[2] * t,
         ];
-        if p[1] < height(p[0], p[2]) + need {
+        let ground = height(p[0], p[2]);
+        if p[1] < ground + need {
             break;
         }
-        clear = t;
+        if p[1] >= ground + clearance {
+            clear = t;
+        }
     }
     clear
 }
@@ -188,5 +196,22 @@ mod tests {
         // With no wall, the camera gets the full distance.
         let d = clear_distance([0.0, 0.4, 0.0], [-1.0, 0.0, 0.0], 4.0, 0.2, ground);
         assert_eq!(d, 4.0);
+    }
+
+    #[test]
+    fn a_camera_pushed_in_keeps_its_full_clearance() {
+        // S-212, bug 3: the camera looks up at the bear from a low angle,
+        // and the ground rises behind the bear. The camera stops nearer,
+        // but never less than the clearance above the ground.
+        let ground = |x: f32, _z: f32| (x - 0.5).max(0.0) * 0.45;
+        let target = [0.0, 0.38, 0.0];
+        let dir = [0.97, -0.24, 0.0];
+        let d = clear_distance(target, dir, 1.8, 0.15, ground);
+        assert!(d > 0.0 && d < 1.8, "distance {d}");
+        let p = [target[0] + dir[0] * d, target[1] + dir[1] * d];
+        assert!(
+            p[1] >= ground(p[0], 0.0) + 0.15 - 1e-5,
+            "camera {p:?} at {d}"
+        );
     }
 }

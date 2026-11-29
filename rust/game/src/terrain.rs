@@ -533,6 +533,16 @@ impl BfTerrain {
             .map_or(0.0, |zone| zone.heights.sample_world(x, z))
     }
 
+    /// The highest of the four heightmap samples around (x, z): no
+    /// triangle of the terrain mesh is above it. The follow camera keeps
+    /// its clearance above this height (S-212, bug 3).
+    #[func]
+    pub fn camera_height_at(&self, x: f32, z: f32) -> f32 {
+        self.zone
+            .as_ref()
+            .map_or(0.0, |zone| zone.heights.cell_max_world(x, z))
+    }
+
     /// Gives the floor for a point, with the caves (S-164): the cave
     /// floor below a point in a cave, the air above a point in rock,
     /// and the ground height where no cave is near. The point is through

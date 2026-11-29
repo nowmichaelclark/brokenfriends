@@ -180,7 +180,7 @@ impl ICamera3D for BfFollowCamera {
         } else if let Some(mut terrain) = tree.get_first_node_in_group(TERRAIN_GROUP) {
             let height = |x: f32, z: f32| {
                 terrain
-                    .call("height_at", &[x.to_variant(), z.to_variant()])
+                    .call("camera_height_at", &[x.to_variant(), z.to_variant()])
                     .to::<f32>()
             };
             // `clear_distance` wants `Fn`: keep the node in a cell.

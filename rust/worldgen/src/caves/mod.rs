@@ -27,12 +27,14 @@
 
 mod build;
 mod field;
+mod landing;
 mod noise3;
 #[cfg(test)]
 mod tests;
 mod walk;
 
 pub use field::Block;
+pub use landing::{mouths_by_distance, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
 use crate::highlands::Zone;

@@ -19,7 +19,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 ## Builder (`/build`). "Play" is the play row that shows the work to Mikey.
 | # | Row | Play | Model, effort | Status |
 |---|---|---|---|---|
-| S-187 | Dev menu: caves on and off, go to the nearest mouth | S-167 | Sonnet 5.5, low | **ready** (check `bear.rs` against S-163) |
 | S-186 | The cave rim looks like the ground | S-167 | Sonnet 5.5, medium | **ready** |
 | S-195 | The cave light on the water | S-173 | Sonnet 5.5, low | **ready** |
 | S-168 | Pools in caves | S-173 | Sonnet 5.5, medium | waiting on S-195 |

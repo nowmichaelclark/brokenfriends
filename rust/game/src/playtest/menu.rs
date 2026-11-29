@@ -48,6 +48,10 @@ pub enum Action {
     ToggleScatter,
     /// Show or hide the lakes and ponds (S-160).
     ToggleWater,
+    /// Turn the caves on or off (S-187).
+    ToggleCaves,
+    /// Put the bear in front of the nearest cave mouth (S-187).
+    NearestMouth,
     /// Throw the bear, so it tumbles. `true` is a hard throw that can
     /// tear limbs.
     Tumble(bool),
@@ -67,6 +71,8 @@ enum Kind {
     NextObstacle,
     Scatter,
     Water,
+    Caves,
+    NearestMouth,
     Limb(usize),
     RestoreLimbs,
     Tumble(bool),
@@ -89,6 +95,8 @@ pub struct MenuState {
     pub scatter: bool,
     /// The lakes and ponds show.
     pub water: bool,
+    /// The caves are on.
+    pub caves: bool,
     /// The index in `VIEW_STEPS`.
     view: usize,
     /// The distance of the smog in metres, for the label of "auto".
@@ -108,6 +116,7 @@ impl Default for MenuState {
             overlay: true,
             scatter: true,
             water: true,
+            caves: true,
             view: 0,
             smog_distance_m: 0.0,
             test_running: false,
@@ -138,6 +147,8 @@ impl MenuState {
                 Kind::Water,
                 Kind::NextObstacle,
                 Kind::Scatter,
+                Kind::Caves,
+                Kind::NearestMouth,
             ],
             Page::Limbs => vec![
                 Kind::Limb(0),
@@ -195,6 +206,8 @@ impl MenuState {
                 on(self.scatter)
             ),
             Kind::Water => format!("Water (lakes, ponds, rivers): {}", on(self.water)),
+            Kind::Caves => format!("Caves: {}", on(self.caves)),
+            Kind::NearestMouth => "Go to the nearest cave mouth".into(),
             Kind::Seed => format!(
                 "Seed: {}   (left, right: change. A: make the zone)",
                 self.seed
@@ -308,6 +321,8 @@ impl MenuState {
             Kind::NextObstacle => Action::NextObstacle,
             Kind::Scatter => Action::ToggleScatter,
             Kind::Water => Action::ToggleWater,
+            Kind::Caves => Action::ToggleCaves,
+            Kind::NearestMouth => Action::NearestMouth,
             Kind::Seed => Action::MakeZone(self.seed),
             Kind::View => self.adjust(1),
             Kind::Save => Action::SavePlaytest,
@@ -381,13 +396,18 @@ mod tests {
     }
 
     #[test]
-    fn the_scatter_toggle_is_the_last_main_item() {
+    fn the_cave_lines_are_the_last_main_items() {
         let mut m = MenuState::default();
         m.up();
-        assert_eq!(m.activate(), Action::ToggleScatter);
+        assert_eq!(m.activate(), Action::NearestMouth);
         assert_eq!(m.page, Page::Main);
-        assert!(m.lines().0.last().unwrap().contains("scatter"));
-        // The next obstacle is the item before it.
+        assert!(m.lines().0.last().unwrap().contains("nearest cave mouth"));
+        m.up();
+        assert_eq!(m.activate(), Action::ToggleCaves);
+        assert!(m.lines().0[m.lines().1].contains("Caves: on"));
+        m.up();
+        assert_eq!(m.activate(), Action::ToggleScatter);
+        // The next obstacle is the item before the scatter.
         m.up();
         assert_eq!(m.activate(), Action::NextObstacle);
     }
@@ -545,10 +565,11 @@ mod tests {
     #[test]
     fn water_toggle_and_water_view() {
         let mut m = MenuState::default();
-        // Up from the first item: scatter, next obstacle, water.
-        m.up();
-        m.up();
-        m.up();
+        // Up from the first item: nearest mouth, caves, scatter, next
+        // obstacle, water.
+        for _ in 0..5 {
+            m.up();
+        }
         assert_eq!(m.activate(), Action::ToggleWater);
         assert!(m.lines().0[m.lines().1].contains("Water"));
         let mut t = MenuState {

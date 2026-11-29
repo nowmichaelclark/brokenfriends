@@ -1077,7 +1077,21 @@ impl BfBear {
         self.base_mut().set_velocity(Vector3::ZERO);
         self.mode = Mode::Walk;
         self.thrown = None;
+        // A teleport ends a swim (S-163): the fur stays as wet as it is.
+        self.swimming = false;
+        self.water_state = WaterState::Dry;
+        self.bank_stuck = StuckTimer::default();
         self.event("dev:go_to");
+    }
+
+    /// Puts the bear at a place on the ground and turns it to look along
+    /// (x, z) (a dev tool: the dev menu "go to the nearest cave mouth").
+    #[func]
+    pub fn go_to_facing(&mut self, position: Vector3, look: Vector2) {
+        self.go_to(position);
+        if look.length() > 0.01 {
+            self.yaw = look.x.atan2(look.y);
+        }
     }
 
     /// Replaces the keys and the gamepad with a fixed push: the move

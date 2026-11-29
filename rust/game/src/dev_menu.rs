@@ -6,6 +6,7 @@
 
 use crate::autoplay::AUTOPLAY_GROUP;
 use crate::bear::BEAR_GROUP;
+use crate::caves::CAVES_GROUP;
 use crate::fly_camera::FLY_CAMERA_GROUP;
 use crate::obstacles::OBSTACLES_GROUP;
 use crate::overlay::OVERLAY_GROUP;
@@ -237,6 +238,9 @@ impl BfDevMenu {
         if let Some(mut water) = self.node(WATER_GROUP) {
             self.state.water = water.call("is_water_shown", &[]).booleanize();
         }
+        if let Some(mut caves) = self.node(CAVES_GROUP) {
+            self.state.caves = caves.call("is_caves_enabled", &[]).booleanize();
+        }
         if let Some(mut view) = self.node(VIEW_DISTANCE_GROUP) {
             let forced = view.call("get_forced_distance", &[]).to::<f32>();
             self.state
@@ -312,6 +316,24 @@ impl BfDevMenu {
                     water.call("set_water_shown", &[(!on).to_variant()]);
                 }
                 self.read_game_state();
+            }
+            Action::ToggleCaves => {
+                if let Some(mut caves) = self.node(CAVES_GROUP) {
+                    let on = caves.call("is_caves_enabled", &[]).booleanize();
+                    caves.call("set_caves_enabled", &[(!on).to_variant()]);
+                }
+                self.read_game_state();
+            }
+            Action::NearestMouth => {
+                if let Some(mut caves) = self.node(CAVES_GROUP) {
+                    let found = caves.call("go_to_nearest_mouth", &[]).to::<VarDictionary>();
+                    if found.is_empty() {
+                        godot_warn!("BfDevMenu: no cave mouth to go to (caves off, or none here).");
+                    } else {
+                        // The bear moves at once; close the menu so Mikey sees it.
+                        self.close();
+                    }
+                }
             }
             Action::SavePlaytest => {
                 if let Some(mut recorder) = self.node(RECORDER_GROUP) {

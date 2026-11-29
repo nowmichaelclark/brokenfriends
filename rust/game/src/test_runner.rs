@@ -134,7 +134,7 @@ impl INode for BfTestRunner {
             if let Some(name) = arg.strip_prefix("--bf-test=") {
                 // The Look tour and the swim check have their own nodes
                 // (`crate::look_tour`, `crate::swim_check`).
-                if name == "look-tour" || name == "swim-check" {
+                if name == "look-tour" || name == "swim-check" || name == "mouth-check" {
                     continue;
                 }
                 match TestKind::from_name(name) {

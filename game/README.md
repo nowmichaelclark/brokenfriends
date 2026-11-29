@@ -80,7 +80,8 @@ makes the zip of the crashed session.
 | Debug overlay | F3 | dev menu |
 | New zone | F4 | dev menu |
 | Save playtest | | dev menu |
-| Go to the next obstacle (dev) | F6 | dev menu (last item) |
+| Go to the next obstacle (dev) | F6 | dev menu |
+| Caves on or off, go to the nearest cave mouth (dev) | | dev menu (last two items) |
 | Playtest mark | F9 | tap Back/Select |
 | Stop the autoplay bot | Esc | Start |
 

@@ -450,6 +450,59 @@ impl BfCaves {
         self.enabled = on;
     }
 
+    /// Puts the bear on dry ground in front of the nearest cave mouth
+    /// (the dev menu, S-187), looking at the mouth. The bear leaves a
+    /// swim; the fur stays as wet as it is. The result has `pos` (the
+    /// landing), `mouth` (the mouth), `kind` and `distance` (the way
+    /// from the bear to the mouth in metres). It is empty if the caves
+    /// are off or the zone has no mouth with a dry spot.
+    #[func]
+    pub fn go_to_nearest_mouth(&mut self) -> VarDictionary {
+        let mut found = VarDictionary::new();
+        let tree = self.base().get_tree();
+        let bear = tree
+            .get_first_node_in_group(BEAR_GROUP)
+            .and_then(|n| n.try_cast::<crate::bear::BfBear>().ok());
+        let (Some(mut bear), Some(world), Some(terrain)) =
+            (bear, self.world.clone(), self.terrain.clone())
+        else {
+            return found;
+        };
+        if !self.enabled {
+            return found;
+        }
+        let from = bear.get_global_position();
+        let wet = |x: f32, z: f32| terrain.bind().water_at(x, z).is_some();
+        let Some(l) = world
+            .caves
+            .nearest_landing(&world.ground, &world.mask, from.x, from.z, wet)
+        else {
+            return found;
+        };
+        let pos = Vector3::new(l.pos[0], l.pos[1] + 0.3, l.pos[2]);
+        bear.bind_mut()
+            .go_to_facing(pos, Vector2::new(l.look[0], l.look[1]));
+        let mouth = Vector3::new(l.mouth.pos[0], l.mouth.pos[1], l.mouth.pos[2]);
+        godot_print!(
+            "BfCaves: the bear is at ({:.0}, {:.0}, {:.0}), in front of a {:?} mouth at ({:.0}, {:.0}, {:.0})",
+            pos.x, pos.y, pos.z, l.mouth.kind, mouth.x, mouth.y, mouth.z
+        );
+        found.set("pos", pos);
+        found.set("mouth", mouth);
+        found.set("kind", format!("{:?}", l.mouth.kind));
+        found.set("distance", (mouth.x - from.x).hypot(mouth.z - from.z));
+        found
+    }
+
+    /// Gives the number of cave mouths in the zone (0 until the zone is
+    /// ready).
+    #[func]
+    pub fn mouth_count(&self) -> i64 {
+        self.world
+            .as_ref()
+            .map_or(0, |w| w.caves.mouths().count() as i64)
+    }
+
     /// Tells if the deep-cave cut is allowed (`--bf-cave-cut=off`).
     #[func]
     pub fn is_deep_cut_enabled(&self) -> bool {

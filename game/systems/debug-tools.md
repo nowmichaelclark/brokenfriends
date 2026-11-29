@@ -9,7 +9,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Main page:** fly camera on or off, overlay on or off, new zone,
     seed (left and right change it, A makes that zone), view distance
     (from the smog, 300, 800 or 3000 m), the "Limbs" page, "Save
-    playtest" and the "Tests" page.
+    playtest" and the "Tests" page. The last items: water, next
+    obstacle, scatter, **Caves** (on or off, `set_caves_enabled`) and
+    **Go to the nearest cave mouth** (S-187, `BfCaves::go_to_nearest_mouth`).
+    The mouth line puts the bear on dry, flat ground 3 to 26 m in front
+    of the nearest mouth (out of a tunnel, or beside a shaft), looking at
+    it. The pick is plain Rust (`caves/landing.rs`, `Caves::nearest_landing`);
+    a mouth with no spot is skipped. `Bear::go_to` ends a swim; the wet
+    fur stays. With the caves off the line does nothing.
   - **Limbs page.** A takes a limb away or gives it back. These are
     the keys 1 to 4 for the gamepad (`set_limb()` on the bear). "Give
     back all limbs" is the key 0 (`restore_limbs()`).
@@ -214,6 +221,17 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   S-245). `--bf-look-bear=x,z` puts the bear there.
 - **Parts off.** `--bf-look-hide=fog,dust,Water` turns parts off for the
   run: `fog`, `sky`, `ambient`, `sun`, `dust`, or a node name.
+
+## Mouth check (S-187)
+
+- **Start.** `godot --headless --path game --fixed-fps 60 -- --bf-test=mouth-check --bf-mouth-seeds=1,7,42`
+  (`--bf-mouth-out=FILE`). `BfMouthCheck` (`rust/game/src/mouth_check.rs`).
+  For each seed: the bear floats in the largest lake, the line runs, and
+  after 2.5 s the bear must not swim, must stand on the ground within 32 m
+  of the mouth, and the fur must still be wet. With the caves off the line
+  must do nothing. The exit code is 1 on a fault. About 1 min.
+- The unit test `a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42`
+  (`rust/worldgen/src/caves/tests.rs`) checks the pick without Godot.
 
 ## Swim check (S-163)
 

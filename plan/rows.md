@@ -154,12 +154,6 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-187
-
-**Build: a dev menu line for the caves** (on and off) and a "go to the nearest mouth" teleport, so Mikey finds a cave without a map.
-
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, low.
-
 ## S-191
 
 **Build: longer rivers, if Mikey wants them** (S-162 in `game/assumed.md`). The rivers are short, steep streams because closed lakes catch most of the rain. Try more full lakes (`full_lake_chance`), a lower `wet_min_area_m2` or wider valley floors, and compare the river length and the rapids of seeds 1, 7 and 42 (`print_rivers_for_wet_areas`).

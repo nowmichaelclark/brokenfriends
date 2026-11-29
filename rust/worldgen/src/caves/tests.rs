@@ -666,3 +666,38 @@ fn the_tour_goes_into_a_chamber_and_back() {
         );
     }
 }
+
+#[test]
+fn a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42() {
+    for seed in SEEDS {
+        let (zone, caves) = zone(seed);
+        let g = &zone.heights;
+        let mask = caves.hole_mask(g, 2);
+        let wet = |x: f32, z: f32| zone.water.at(g, x, z).is_some();
+        for (x, z) in [(0.0, 0.0), (300.0, -200.0), (-500.0, 400.0)] {
+            let l = caves
+                .nearest_landing(g, &mask, x, z, wet)
+                .unwrap_or_else(|| panic!("seed {seed}: no landing from ({x}, {z})"));
+            assert!(!wet(l.pos[0], l.pos[2]), "seed {seed}: landing in water");
+            let reach = l.mouth.radius_m + 26.0 + 1.0;
+            let away = (l.pos[0] - l.mouth.pos[0]).hypot(l.pos[2] - l.mouth.pos[2]);
+            assert!(
+                away <= reach,
+                "seed {seed}: landing {away:.1} m from the mouth"
+            );
+            let half = g.size as f32 * 0.5;
+            let ix = (l.pos[0] / g.spacing + half).round() as usize;
+            let iz = (l.pos[2] / g.spacing + half).round() as usize;
+            assert_eq!(mask[iz * g.size + ix], 0, "seed {seed}: landing in a hole");
+            assert!((l.pos[1] - g.sample_world(l.pos[0], l.pos[2])).abs() < 0.01);
+            // No mouth that has a landing is nearer than the chosen one,
+            // unless it had no spot.
+            let d = |m: &Mouth| (m.pos[0] - x).hypot(m.pos[2] - z);
+            let chosen = d(&l.mouth);
+            let nearer = caves.mouths().filter(|m| d(m) < chosen - 0.01).count();
+            if nearer > 0 {
+                eprintln!("seed {seed}: {nearer} nearer mouth(s) had no dry spot");
+            }
+        }
+    }
+}

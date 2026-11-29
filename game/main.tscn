@@ -43,6 +43,8 @@ mouse_filter = 2
 
 [node name="SwimCheck" type="BfSwimCheck" parent="."]
 
+[node name="MouthCheck" type="BfMouthCheck" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="DevMenu" type="BfDevMenu" parent="."]

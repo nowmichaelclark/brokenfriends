@@ -22,6 +22,7 @@ mod limbs;
 mod look_tour;
 mod lost_limb;
 mod motion;
+mod mouth_check;
 mod obstacle_sim;
 mod obstacles;
 mod overlay;

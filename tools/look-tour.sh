@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The Look tour (S-215): one clean picture of each kind of thing on each
+# seed, with no overlay. Runs the game on the Intel GPU in a full-screen
+# 1080p window, then makes one contact sheet for each kind.
+#
+#   tools/look-tour.sh [--seeds 1,7,42] [--kinds deep_chamber,wide] [--out DIR] [--gpu N]
+#
+# Output (outside the repo): DIR/<seed>/<kind>.png (1080p), <kind>-burst/0..4.jpg,
+# <kind>.txt (the caption), DIR/report.md (brightness and change numbers) and
+# DIR/sheets/<kind>.jpg (the contact sheets). Default DIR:
+# ~/.cache/broken-friends/look-tour/<time>.
+# Needs a built game (`cargo build --release` in rust/, then copy
+# rust/target/release/libbf_game.so to rust/target/debug/), a screen and ImageMagick.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+seeds="1,7,42"; kinds=""; out=""; gpu=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --seeds) seeds="$2"; shift 2 ;;
+    --kinds) kinds="$2"; shift 2 ;;
+    --out) out="$2"; shift 2 ;;
+    --gpu) gpu="$2"; shift 2 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
+godot="${GODOT:-$here/tools/.cache/godot-4.7.1}"
+[ -x "$godot" ] || godot="$(command -v godot)"
+out="${out:-$HOME/.cache/broken-friends/look-tour/$(date +%Y%m%d-%H%M%S)}"
+case "$out" in "$here"/*) echo "the output must be outside the repo" >&2; exit 2 ;; esac
+mkdir -p "$out"
+args=(--bf-test=look-tour "--bf-look-seeds=$seeds" "--bf-look-out=$out")
+[ -n "$kinds" ] && args+=("--bf-look-kinds=$kinds")
+echo "look tour -> $out"
+"$godot" --path "$here/game" --gpu-index "$gpu" --fullscreen -- "${args[@]}" > "$out/godot.log" 2>&1 || true
+[ -f "$out/report.md" ] || { echo "no report: see $out/godot.log" >&2; exit 1; }
+mkdir -p "$out/sheets"
+for f in $(ls "$out"/*/*.png 2>/dev/null | xargs -n1 basename | sort -u); do
+  kind="${f%.png}"
+  files=()
+  for s in $(ls -d "$out"/[0-9]* | xargs -n1 basename | sort -n); do
+    [ -f "$out/$s/$f" ] && files+=(-label "seed $s" "$out/$s/$f")
+  done
+  montage "${files[@]}" -tile 3x1 -geometry 640x360+4+4 -pointsize 18 "$out/sheets/$kind.jpg"
+done
+cat "$out/report.md"
+echo "sheets: $out/sheets"

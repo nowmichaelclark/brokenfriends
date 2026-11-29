@@ -181,3 +181,23 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     as "after a recorder screenshot."
   - **Without a window,** the recorder is off. `-- --bf-record` on the
     command line turns it on (no screenshots then).
+
+## Look tour (S-215)
+
+- **Start.** `tools/look-tour.sh` (Intel GPU, full screen, 1080p), or
+  `-- --bf-test=look-tour` with `--bf-look-seeds=1,7,42`,
+  `--bf-look-kinds=a,b` and `--bf-look-out=DIR`. `BfLookTour` is the node;
+  `rust/game/src/playtest/look.rs` picks the views (pure, seeded, with
+  unit tests).
+- **Kinds (24).** steep and flat shore, river mouth, rapids, tall fall,
+  cave mouth, tunnel, deep chamber, the chamber of the Cave tour, the 11
+  obstacle types, smoke wall, bear near (2.2 m) and far (30 m), wide view.
+  A kind that a zone does not have is listed as missing in the report.
+- **At each view.** The camera stops. The overlay and the stamina ring
+  hide, and the bear hides (except in the two bear views). The tour
+  waits at least `settle_seconds` and until the cave queue is empty, then
+  saves a full picture, 5 burst frames (960 px, JPEG) and a caption.
+- **Numbers** in `report.md` and `report.json`: mean brightness (0 to
+  255) and the largest change between two burst frames. Limits are data
+  in `look.rs` (`kinds()`): the deep chamber, the tunnel and the
+  chamber must be dark; the still kinds must not move.

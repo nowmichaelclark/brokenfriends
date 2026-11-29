@@ -132,6 +132,10 @@ impl INode for BfTestRunner {
         for arg in Os::singleton().get_cmdline_user_args().as_slice() {
             let arg = arg.to_string();
             if let Some(name) = arg.strip_prefix("--bf-test=") {
+                // The Look tour has its own node (`crate::look_tour`).
+                if name == "look-tour" {
+                    continue;
+                }
                 match TestKind::from_name(name) {
                     Some(kind) => self.pending_start = Some(kind),
                     None => godot_error!("BfTestRunner: unknown test '{name}'"),

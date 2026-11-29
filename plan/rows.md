@@ -256,17 +256,17 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
-## S-215
-
-**Fix tool: the look tour** (`diagnostics.md`, "Finding bugs"). `--bf-test=look-tour`: for each of seeds 1, 7 and 42, select from the world data one view of each kind (steep shore, flat shore, river mouth, rapids, tall fall, cave mouth from outside, tunnel, deep chamber, each obstacle type, the smoke wall, the bear near and far, a wide view). Stop the camera, hide the overlay, wait for the streaming, and save a full 1080p picture, a burst of 5 frames, and a caption file (kind, seed, place, what must be true). Add image numbers to the report: average brightness, and the change between the frames of a burst. `tools/look-tour.sh` runs it on the Intel GPU and makes one contact sheet for each kind. Done when the deep chamber pictures show the bright haze of S-212 with no overlay.
-
-Where: Claude Code (local). Model: Sonnet 5.5, high.
-
 ## S-216
 
 **Fix tool: the look review** (`diagnostics.md`, "Finding bugs"). 1) `plan/looks.md`: for each kind of view, what must be true and a list of known faults (square edges, gaps, floating things, wrong fog, holes, z-fighting, popping). 2) A reference set: the pictures that Mikey approved, as `look-reference.zip` on the `game-latest` release (not in the repo). `tools/look-review.sh` compares a new look tour with it and lists the views that changed. 3) The review step: one subagent for each kind of view reads the pictures against `looks.md` and writes the faults with the picture name. Test it: the review must name Mikey's three bugs of S-212 without his words. Write the result, with what it missed, in `diagnostics.md`.
 
 Where: Claude Code (local). Model: Opus 5.5, medium.
+
+## S-245
+
+**Fix tool: the look tour goes to a place** (S-215 weak spot, and a wish in `tools/README.md`). Add the options `--bf-look-at=seed,x,z,yaw,pitch[,height]` (a free view, the same pictures and numbers) and `--bf-look-bear=x,z` so a session can make one picture at the place of a mark or a bug. Add a second view for the kinds that fail only from one side: a shore from the land, a mouth rim from above, the wide fall. Done when a mark of a playtest (seed, bear position, camera direction) gives one picture with no overlay.
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-218
 

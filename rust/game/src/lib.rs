@@ -19,6 +19,7 @@ mod dev_menu;
 mod fly_camera;
 mod follow_camera;
 mod limbs;
+mod look_tour;
 mod lost_limb;
 mod motion;
 mod obstacle_sim;

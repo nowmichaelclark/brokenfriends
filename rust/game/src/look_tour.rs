@@ -1,0 +1,548 @@
+//! The Look tour (S-215, `plan/diagnostics.md`, "Finding bugs").
+//!
+//! `-- --bf-test=look-tour` flies a still camera to one view of each kind
+//! of thing on each seed (`crate::playtest::look` chooses the views from
+//! the zone data). At each view the node hides the overlay, waits for the
+//! streaming, and saves a full picture, a burst of 5 frames and a caption.
+//! The pictures go to a folder outside the repo: `--bf-look-out=PATH`.
+//!
+//! Options: `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`
+//! (a filter on the kind names), `--bf-look-out=PATH`.
+
+use crate::bear::BEAR_GROUP;
+use crate::caves::{BfCaves, CAVES_GROUP};
+use crate::overlay::OVERLAY_GROUP;
+use crate::playtest::look::{
+    burst_change, caption, check, kinds, make_json, make_markdown, mean_luma, select_views,
+    KindSpec, LookView, LookWorld, Pick, ViewResult,
+};
+use crate::recorder::RECORDER_GROUP;
+use crate::smoke_edge::SMOKE_GROUP;
+use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use crate::view_distance::VIEW_CAMERA_GROUP;
+use godot::classes::image::{Format, Interpolation};
+use godot::classes::{Camera3D, CanvasItem, CanvasLayer, INode, Image, Node3D, Os, Time};
+use godot::prelude::*;
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+/// The frames in a burst.
+const BURST_FRAMES: usize = 5;
+
+enum Phase {
+    /// Wait for the zone of the seed.
+    Zone { requested: bool },
+    /// Choose the views of the seed.
+    Select,
+    /// The camera moved to a view. Wait for the streaming.
+    Settle { left: f32, waited: f32 },
+    /// Save the burst.
+    Shoot,
+}
+
+struct Active {
+    seeds: Vec<i64>,
+    seed_index: usize,
+    spec_list: Vec<KindSpec>,
+    /// The views of the seed that runs now, not yet shot.
+    queue: Vec<LookView>,
+    current: Option<LookView>,
+    picks: Vec<(i64, Vec<Pick>)>,
+    results: Vec<ViewResult>,
+    phase: Phase,
+    frames: Vec<Vec<u8>>,
+    size: (i32, i32),
+    out: PathBuf,
+    camera: Gd<Camera3D>,
+    previous_camera: Option<Gd<Camera3D>>,
+    /// The nodes that the tour hid, and if they showed before.
+    hidden: Vec<(Gd<Node>, bool)>,
+    bear_was_visible: bool,
+    filter: Vec<String>,
+}
+
+/// The Look tour test.
+#[derive(GodotClass)]
+#[class(base = Node, init)]
+pub struct BfLookTour {
+    /// The least time to wait at each view, in seconds, so the terrain, the
+    /// scatter and the cave meshes can stream.
+    #[export]
+    #[init(val = 2.5)]
+    settle_seconds: f32,
+
+    /// The longest extra time to wait for the cave meshes, in seconds.
+    #[export]
+    #[init(val = 12.0)]
+    max_extra_seconds: f32,
+
+    /// The field of view of the camera, in degrees.
+    #[export]
+    #[init(val = 75.0)]
+    fov_degrees: f32,
+
+    /// The near plane of the camera, in metres (the follow camera uses 0.03).
+    #[export]
+    #[init(val = 0.05)]
+    near_m: f32,
+
+    /// The width of a burst frame in the files, in pixels (the full
+    /// picture keeps the window size).
+    #[export]
+    #[init(val = 960)]
+    burst_width: i32,
+
+    pending: bool,
+    active: Option<Active>,
+    base: Base<Node>,
+}
+
+#[godot_api]
+impl INode for BfLookTour {
+    fn ready(&mut self) {
+        for arg in Os::singleton().get_cmdline_user_args().as_slice() {
+            if arg.to_string().as_str() == "--bf-test=look-tour" {
+                self.pending = true;
+            }
+        }
+    }
+
+    fn process(&mut self, delta: f64) {
+        if self.active.is_none() {
+            if self.pending {
+                self.try_start();
+            }
+            return;
+        }
+        self.step(delta as f32);
+    }
+
+    fn exit_tree(&mut self) {
+        self.finish(true);
+    }
+}
+
+/// Shows or hides a canvas node. Gives the visibility before.
+fn set_shown(node: &Gd<Node>, shown: bool) -> bool {
+    if let Ok(mut item) = node.clone().try_cast::<CanvasItem>() {
+        let was = item.is_visible();
+        item.set_visible(shown);
+        was
+    } else if let Ok(mut layer) = node.clone().try_cast::<CanvasLayer>() {
+        let was = layer.is_visible();
+        layer.set_visible(shown);
+        was
+    } else {
+        false
+    }
+}
+
+fn arg_value(name: &str) -> Option<String> {
+    let prefix = format!("--bf-look-{name}=");
+    Os::singleton()
+        .get_cmdline_user_args()
+        .as_slice()
+        .iter()
+        .find_map(|a| a.to_string().strip_prefix(&prefix).map(str::to_string))
+}
+
+impl BfLookTour {
+    fn node(&self, group: &str) -> Option<Gd<Node>> {
+        if !self.base().is_inside_tree() {
+            return None;
+        }
+        self.base().get_tree().get_first_node_in_group(group)
+    }
+
+    /// Starts when the first zone shows.
+    fn try_start(&mut self) {
+        let Some(mut terrain) = self.node(TERRAIN_GROUP) else {
+            return;
+        };
+        let ready = !terrain.call("is_generating", &[]).booleanize()
+            && terrain.call("generation_seconds", &[]).to::<f32>() > 0.0;
+        if !ready {
+            return;
+        }
+        self.pending = false;
+        let seeds: Vec<i64> = arg_value("seeds")
+            .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
+            .filter(|v: &Vec<i64>| !v.is_empty())
+            .unwrap_or_else(|| vec![1, 7, 42]);
+        let filter: Vec<String> = arg_value("kinds")
+            .map(|s| s.split(',').map(|v| v.trim().to_string()).collect())
+            .unwrap_or_default();
+        let stamp = Time::singleton()
+            .get_datetime_string_from_system()
+            .to_string()
+            .replace([':', 'T'], "-");
+        let out = match arg_value("out") {
+            Some(p) => PathBuf::from(p),
+            None => PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+                .join(".cache/broken-friends/look-tour")
+                .join(stamp),
+        };
+        if let Err(e) = std::fs::create_dir_all(&out) {
+            godot_error!("BfLookTour: cannot make {}: {e}", out.display());
+            self.base().get_tree().quit();
+            return;
+        }
+        let previous_camera = self.base().get_viewport().and_then(|v| v.get_camera_3d());
+        let mut camera = Camera3D::new_alloc();
+        camera.set_name("LookCamera");
+        camera.set_fov(self.fov_degrees);
+        camera.set_near(self.near_m.max(0.01));
+        camera.add_to_group(VIEW_CAMERA_GROUP);
+        self.base_mut().add_child(&camera);
+        camera.make_current();
+
+        // Hide the overlay and the stamina ring.
+        let mut hidden = Vec::new();
+        if let Some(n) = self.node(OVERLAY_GROUP) {
+            hidden.push(n);
+        }
+        let root = self.base().get_tree().get_root();
+        if let Some(n) = root.find_child_ex("StaminaRing").recursive(true).done() {
+            hidden.push(n);
+        }
+        let hidden: Vec<(Gd<Node>, bool)> = hidden
+            .into_iter()
+            .map(|n| {
+                let was = set_shown(&n, false);
+                (n, was)
+            })
+            .collect();
+        let bear_was_visible = self
+            .node(BEAR_GROUP)
+            .and_then(|b| b.try_cast::<Node3D>().ok())
+            .is_some_and(|b| b.is_visible());
+        godot_print!("BfLookTour: start, seeds {seeds:?}, out {}", out.display());
+        self.active = Some(Active {
+            seeds,
+            seed_index: 0,
+            spec_list: kinds(),
+            queue: Vec::new(),
+            current: None,
+            picks: Vec::new(),
+            results: Vec::new(),
+            phase: Phase::Zone { requested: false },
+            frames: Vec::new(),
+            size: (0, 0),
+            out,
+            camera,
+            previous_camera,
+            hidden,
+            bear_was_visible,
+            filter,
+        });
+    }
+
+    fn step(&mut self, delta: f32) {
+        let Some(mut terrain) = self.node(TERRAIN_GROUP) else {
+            self.finish(true);
+            return;
+        };
+        let generating = terrain.call("is_generating", &[]).booleanize();
+        let current_seed = terrain.call("current_seed", &[]).to::<i64>();
+        let cave_queue = self
+            .node(CAVES_GROUP)
+            .and_then(|c| c.try_cast::<BfCaves>().ok())
+            .map_or(0, |c| c.bind().stats().queue);
+        let settle = self.settle_seconds.max(0.0);
+        let max_extra = self.max_extra_seconds.max(0.0);
+
+        enum Next {
+            Nothing,
+            MakeZone(i64),
+            Select,
+            Shoot,
+        }
+        let mut next = Next::Nothing;
+        {
+            let Some(a) = &mut self.active else {
+                return;
+            };
+            match &mut a.phase {
+                Phase::Zone { requested } => {
+                    let seed = a.seeds[a.seed_index];
+                    if !*requested {
+                        if !generating && current_seed == seed {
+                            a.phase = Phase::Select;
+                        } else if !generating {
+                            *requested = true;
+                            next = Next::MakeZone(seed);
+                        }
+                    } else if !generating {
+                        a.phase = Phase::Select;
+                    }
+                }
+                Phase::Select => next = Next::Select,
+                Phase::Settle { left, waited } => {
+                    *left -= delta;
+                    *waited += delta;
+                    let streaming = generating || cave_queue > 0;
+                    if *left <= 0.0 && (!streaming || *waited > settle + max_extra) {
+                        a.phase = Phase::Shoot;
+                    }
+                }
+                Phase::Shoot => next = Next::Shoot,
+            }
+        }
+        match next {
+            Next::Nothing => {}
+            Next::MakeZone(seed) => {
+                terrain.call("make_zone", &[seed.to_variant()]);
+            }
+            Next::Select => {
+                self.select_seed();
+                self.next_view(settle);
+            }
+            Next::Shoot => {
+                if self.shoot() {
+                    self.next_view(settle);
+                }
+            }
+        }
+    }
+
+    /// Chooses the views of the seed that runs now.
+    fn select_seed(&mut self) {
+        let Some(terrain) = self
+            .node(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<BfTerrain>().ok())
+        else {
+            return;
+        };
+        let smoke = self.node(SMOKE_GROUP).map(RefCell::new);
+        let front_at = |angle: f32| -> f32 {
+            smoke.as_ref().map_or(0.0, |n| {
+                n.borrow_mut()
+                    .call("front_m_at", &[angle.to_variant()])
+                    .to::<f32>()
+            })
+        };
+        let t = terrain.bind();
+        let Some(zone) = t.zone() else {
+            return;
+        };
+        let (sx, sz) = zone.start_point();
+        let start = [sx, zone.heights.sample_world(sx, sz), sz];
+        let cave_world = t.cave_world().cloned();
+        let world = LookWorld {
+            zone,
+            caves: cave_world.as_ref().map(|w| &w.caves),
+            obstacles: t.obstacles(),
+            start,
+        };
+        let seed = zone.seed as i64;
+        let picks = select_views(&world, seed, &front_at);
+        drop(t);
+        let Some(a) = &mut self.active else {
+            return;
+        };
+        for p in &picks {
+            match &p.view {
+                Some(v) => godot_print!("BfLookTour: seed {seed} {}: {}", p.kind, v.place),
+                None => godot_print!("BfLookTour: seed {seed} {}: none ({})", p.kind, p.missing),
+            }
+        }
+        a.queue = picks
+            .iter()
+            .filter(|p| a.filter.is_empty() || a.filter.contains(&p.kind))
+            .filter_map(|p| p.view.clone())
+            .rev()
+            .collect();
+        a.picks.push((seed, picks));
+    }
+
+    /// Goes to the next view, or the next seed, or ends the test.
+    fn next_view(&mut self, settle: f32) {
+        let Some(a) = &mut self.active else {
+            return;
+        };
+        if let Some(view) = a.queue.pop() {
+            a.current = Some(view.clone());
+            a.frames.clear();
+            a.phase = Phase::Settle {
+                left: settle,
+                waited: 0.0,
+            };
+            self.place(&view);
+            return;
+        }
+        a.seed_index += 1;
+        if a.seed_index >= a.seeds.len() {
+            self.finish(false);
+            return;
+        }
+        a.phase = Phase::Zone { requested: false };
+    }
+
+    /// Puts the camera (and the bear) at a view.
+    fn place(&mut self, view: &LookView) {
+        let bear = self.node(BEAR_GROUP);
+        if let Some(mut bear) = bear {
+            let shows = view.bear.is_some();
+            if let Ok(mut b3) = bear.clone().try_cast::<Node3D>() {
+                b3.set_visible(shows);
+            }
+            if let Some(p) = view.bear {
+                bear.call("go_to", &[Vector3::new(p[0], p[1], p[2]).to_variant()]);
+            }
+        }
+        if let Some(a) = &mut self.active {
+            let eye = Vector3::new(view.eye[0], view.eye[1], view.eye[2]);
+            let target = Vector3::new(view.target[0], view.target[1], view.target[2]);
+            a.camera.set_global_position(eye);
+            if eye.distance_to(target) > 0.01 {
+                a.camera.look_at(target);
+            }
+        }
+    }
+
+    /// Reads one frame. Gives the RGB bytes and the size.
+    fn grab(&self) -> Option<(Gd<Image>, Vec<u8>)> {
+        let texture = self.base().get_viewport()?.get_texture()?;
+        let mut image = texture.get_image()?;
+        if image.is_empty() {
+            return None;
+        }
+        image.convert(Format::RGB8);
+        let data = image.get_data().to_vec();
+        Some((image, data))
+    }
+
+    /// Saves one frame of the burst. Gives true when the burst is done.
+    fn shoot(&mut self) -> bool {
+        let Some((image, data)) = self.grab() else {
+            godot_error!("BfLookTour: no picture (a window and a GPU are needed)");
+            self.finish(true);
+            return false;
+        };
+        let bear_pos = self
+            .node(BEAR_GROUP)
+            .and_then(|b| b.try_cast::<Node3D>().ok())
+            .map(|b| b.get_global_position());
+        let burst_width = self.burst_width.max(64);
+        let Some(a) = &mut self.active else {
+            return false;
+        };
+        let Some(view) = a.current.clone() else {
+            return false;
+        };
+        let n = a.frames.len();
+        let dir = a.out.join(format!("{}", view.seed));
+        let _ = std::fs::create_dir_all(&dir);
+        if n == 0 {
+            a.size = (image.get_width(), image.get_height());
+            let _ = image.save_png(
+                dir.join(format!("{}.png", view.kind))
+                    .to_string_lossy()
+                    .as_ref(),
+            );
+        }
+        // The frames of the burst, smaller, as JPEG.
+        let mut small = image.clone();
+        let h = (burst_width as f32 * a.size.1 as f32 / a.size.0.max(1) as f32) as i32;
+        small
+            .resize_ex(burst_width, h.max(16))
+            .interpolation(Interpolation::BILINEAR)
+            .done();
+        let burst_dir = dir.join(format!("{}-burst", view.kind));
+        let _ = std::fs::create_dir_all(&burst_dir);
+        let _ = small.save_jpg(
+            burst_dir
+                .join(format!("{n}.jpg"))
+                .to_string_lossy()
+                .as_ref(),
+        );
+        a.frames.push(data);
+        if a.frames.len() < BURST_FRAMES {
+            return false;
+        }
+        let brightness = mean_luma(&a.frames[0]);
+        let change = burst_change(&a.frames);
+        let bear_error_m = match (view.bear, bear_pos) {
+            (Some(p), Some(b)) => b.distance_to(Vector3::new(p[0], p[1], p[2])),
+            _ => 0.0,
+        };
+        let result = ViewResult {
+            view: view.clone(),
+            brightness,
+            change,
+            size: a.size,
+            file: format!("{}/{}.png", view.seed, view.kind),
+            bear_error_m,
+        };
+        let spec = a.spec_list.iter().find(|s| s.id == view.kind).cloned();
+        if let Some(spec) = &spec {
+            let _ = std::fs::write(
+                dir.join(format!("{}.txt", view.kind)),
+                caption(spec, &result),
+            );
+            godot_print!(
+                "BfLookTour: seed {} {}: brightness {:.1}, change {:.2} {}",
+                view.seed,
+                view.kind,
+                brightness,
+                change,
+                check(spec, &result).join("; ")
+            );
+        }
+        a.results.push(result);
+        a.frames.clear();
+        true
+    }
+
+    /// Writes the report and puts back what the test changed.
+    fn finish(&mut self, cancelled: bool) {
+        let Some(mut a) = self.active.take() else {
+            return;
+        };
+        let markdown = make_markdown(&a.spec_list, &a.picks, &a.results);
+        let json = make_json(&a.picks, &a.results, &a.spec_list);
+        let _ = std::fs::write(a.out.join("report.md"), &markdown);
+        let _ = std::fs::write(a.out.join("report.json"), json.to_string());
+        godot_print!("BfLookTour: {markdown}");
+        if let Some(mut recorder) = self.node(RECORDER_GROUP) {
+            recorder.call(
+                "add_test_result",
+                &[
+                    "look-tour".to_variant(),
+                    markdown.to_variant(),
+                    json.to_string().to_variant(),
+                ],
+            );
+        }
+        if a.camera.is_instance_valid() {
+            a.camera.clear_current();
+            a.camera.queue_free();
+        }
+        if let Some(mut previous) = a.previous_camera.take() {
+            if previous.is_instance_valid() {
+                previous.make_current();
+            }
+        }
+        for (n, was) in &a.hidden {
+            if n.is_instance_valid() {
+                set_shown(n, *was);
+            }
+        }
+        if let Some(bear) = self
+            .node(BEAR_GROUP)
+            .and_then(|b| b.try_cast::<Node3D>().ok())
+        {
+            let mut bear = bear;
+            bear.set_visible(a.bear_was_visible);
+        }
+        godot_print!(
+            "BfLookTour: the test is done{} ({} pictures in {})",
+            if cancelled { " (stopped)" } else { "" },
+            a.results.len(),
+            a.out.display()
+        );
+        if self.base().is_inside_tree() {
+            self.base().get_tree().quit();
+        }
+    }
+}

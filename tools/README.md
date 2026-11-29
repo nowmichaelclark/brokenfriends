@@ -36,6 +36,7 @@ and makes it better.
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps from above only. Only CI builds it on a clean clone. |
 | Playtest recorder | Read what happened in a play | Always on; the zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. Small pictures with the overlay. |
 | Camera probes | Find where the follow camera goes into the ground or a shape, or a shape hides the bear | Always on in the recorder (`camera_clip`, "Camera" in `report.md`); autoplay table, `--bf-camera-limit=N` | The bot never turns the camera (S-237). `in_shape` on Terrain3D can be 1 cm that the eye does not see. No water check. |
+| Look tour | See one clean picture of each kind of thing, with no overlay, and its brightness | `tools/look-tour.sh` (`--seeds`, `--kinds`, `--out`); pictures go outside the repo | Needs a window and a GPU. One view of each kind, from one side. About 10 min. |
 | Marks | See the moment that Mikey names | Back button or F9 | One picture and 10 s of samples. |
 | Benchmark, Draw distance | Compare speed on a fixed path | `-- --bf-test=benchmark`, `--bf-test=draw-distance`, with `--gpu-index 0` | Noise of about 0.5 ms. Valid only on the laptop with no build running. |
 | Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off` | One view of each kind. Can select a small fall. |
@@ -52,7 +53,6 @@ and makes it better.
 
 | Tool | Row |
 |---|---|
-| Look tour (clean pictures of each kind of thing) | S-215 |
 | Look review (faults in pictures, reference pictures) | S-216 |
 | Water sweep (one table of GPU ms for many settings) | S-182 |
 | Recipe audit (ranges, promises and corners on many seeds) | S-227 |
@@ -62,6 +62,6 @@ and makes it better.
 ## Wishes
 
 - A way to go to a place and make one picture from the command line
-  (`seed, x, z, look direction`), for a bug that Mikey names.
+  (`seed, x, z, look direction`), for a bug that Mikey names (S-245).
 - A "GPU parts" test: the GPU time with each part off, one process for
   each part (`inbox.md`).

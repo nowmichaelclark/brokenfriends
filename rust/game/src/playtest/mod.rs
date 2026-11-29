@@ -11,6 +11,7 @@ pub mod camera;
 pub mod cave_tour;
 pub mod detect;
 pub mod frame_parts;
+pub mod look;
 pub mod menu;
 pub mod report;
 pub mod stats;

@@ -1,6 +1,7 @@
 ---
 name: research
-description: Use when Mikey starts a Research session. Researches before a new spec and writes what we know as articles in the Workshop Wiki. Changes no game code, so it can run in the cloud.
+description: Use when Mikey starts a Research session. Researches a question before a new spec and writes what we know as articles in the Workshop Wiki. With scout, looks for new techniques, math and tools that could beat what the game does now. Changes no game code, so it can run in the cloud.
+argument-hint: "[a question, or scout [area]]"
 disable-model-invocation: true
 model: claude-sonnet-5-5
 effort: medium
@@ -12,6 +13,12 @@ Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
 Research lead writes what we know in the Workshop Wiki (R26) and researches
 before a new spec. It does the rows of the "Research" table in `STATE.md`.
 It changes no game code.
+
+## Scout mode
+
+If Mikey starts the session with `scout` (`/research scout`, or
+`/research scout <area>`), follow `.claude/skills/research/scout.md`
+instead of the steps below. Read "Find what is new" first.
 
 ## Steps
 

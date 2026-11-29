@@ -3,8 +3,9 @@
 //! meshes to Godot.
 //!
 //! A river is a grid of 1 m quads over its wet samples. Each vertex has
-//! the level, the flow vector and the foam of the river cell at that
-//! place, so the surface slopes down the river.
+//! the level of its sample, and the flow vector and the foam of the river
+//! cells at that place, so the surface slopes down the river. A steep
+//! quad is a cascade with foam; only a fall curtain replaces it (S-248).
 //!
 //! Each body is a flat grid of quads at its level. A quad is in the mesh
 //! if one of its samples is wet. The quads at the shore reach a little
@@ -40,9 +41,16 @@ pub struct MeshParams {
     /// their quads follow the 1 m detail of the ground.
     pub river_cell_m: f32,
     /// A river quad whose corners differ by more than this in height is
-    /// left out, in metres: it is a waterfall (S-165 draws it). 1 m on a
-    /// quad of 1 m is 45 degrees, the slope of a fall in `WaterParams`.
+    /// left out where the curtain of a fall covers it, in metres (S-165
+    /// draws the fall). 1 m on a quad of 1 m is 45 degrees, the slope of a
+    /// fall in `WaterParams`. Elsewhere a steep quad is a cascade (S-248).
     pub max_quad_drop_m: f32,
+    /// The curtain of a fall reaches this far upstream of its lip, in
+    /// metres (`FallParams::lip_overlap_m` of the game).
+    pub curtain_upstream_m: f32,
+    /// A river surface steeper than this (rise over run) starts to get
+    /// foam; at twice this, it has full foam (a cascade).
+    pub cascade_slope: f32,
     /// A river vertex averages the wet samples up to this many samples
     /// away (2: a square of 5 x 5 samples).
     pub river_smooth_samples: usize,
@@ -64,6 +72,8 @@ impl Default for MeshParams {
             tile_m: 1024.0,
             river_cell_m: 1.0,
             max_quad_drop_m: 1.0,
+            curtain_upstream_m: 1.5,
+            cascade_slope: 0.35,
             river_smooth_samples: 2,
             clarity_scale: 8.0,
             opaque_clarities: 2.0,
@@ -257,11 +267,61 @@ struct RiverVertex {
     foam: f32,
 }
 
+/// Gives true if the curtain of a fall of this body covers the point
+/// (x, z) in world space: it is within the half width of the fall plus
+/// `margin_m` of the path, or of the part of the path that reaches
+/// `upstream_m` above the lip.
+fn under_curtain(
+    water: &Water,
+    body: usize,
+    x: f32,
+    z: f32,
+    upstream_m: f32,
+    margin_m: f32,
+) -> bool {
+    water
+        .falls
+        .iter()
+        .filter(|f| f.body as usize == body)
+        .any(|f| {
+            let reach = f.width_m * 0.5 + margin_m;
+            let top = f.top();
+            let up = [
+                top[0] - f.dir[0] * upstream_m,
+                top[1],
+                top[2] - f.dir[1] * upstream_m,
+            ];
+            std::iter::once([up, top])
+                .chain(f.path.windows(2).map(|w| [w[0], w[1]]))
+                .any(|[a, b]| {
+                    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+                    let len2 = dx * dx + dz * dz;
+                    let t = if len2 > 1e-6 {
+                        (((x - a[0]) * dx + (z - a[2]) * dz) / len2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
+                    (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
+                })
+        })
+}
+
 /// Adds the quads of one river. A quad is in the mesh if one of its
-/// samples is wet. Each vertex averages the level, the flow and the foam
-/// of the wet samples near it (`river_smooth_samples`), so the surface
-/// has no steps from one river cell to the next. A quad that drops more
-/// than `max_quad_drop_m` is a waterfall and is left out.
+/// samples is wet.
+///
+/// A vertex on a wet sample has the level of that sample
+/// (`Water::river_sample_level`, S-248): the surface goes down the river
+/// with no steps and is no higher than the water there. A vertex on a dry
+/// sample at the shore averages the levels of the wet samples near it
+/// (`river_smooth_samples`), but it is never above its own ground, so
+/// the water never lies over a dry bank. The flow and the foam are
+/// averages of the cells near the vertex. A steep vertex (a cascade) gets
+/// more foam.
+///
+/// A quad that drops more than `max_quad_drop_m` is left out only where
+/// the curtain of a fall covers it. Every other steep quad is drawn as a
+/// cascade, so a steep river has no holes.
 fn add_river(
     tiles: &mut HashMap<(i32, i32), TileMesh>,
     water: &Water,
@@ -283,7 +343,7 @@ fn add_river(
     let half = size as f32 * 0.5;
     let world = |s: usize| (s as f32 - half) * spacing;
 
-    // A dense grid of the river cells in the box of the river, with a
+    // A dense grid of the river samples in the box of the river, with a
     // margin: fast look-ups for the averages.
     let margin = k + r + 1;
     let gx0 = (body.min.0 as usize).saturating_sub(margin);
@@ -291,14 +351,20 @@ fn add_river(
     let gx1 = (body.max.0 as usize + margin).min(size - 1);
     let gz1 = (body.max.1 as usize + margin).min(size - 1);
     let gw = gx1 - gx0 + 1;
-    let mut grid = vec![u32::MAX; gw * (gz1 - gz0 + 1)];
+    // The cell and the level of each wet sample.
+    let mut grid = vec![(u32::MAX, 0.0f32); gw * (gz1 - gz0 + 1)];
     let mut quads: Vec<(usize, usize)> = Vec::new();
-    for (&s, &c) in water.river_samples.iter().zip(&water.river_sample_cell) {
+    for ((&s, &c), &l) in water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_cell)
+        .zip(&water.river_sample_level)
+    {
         if water.river_cells[c as usize].body as usize != index {
             continue;
         }
         let (x, z) = (s as usize % size, s as usize / size);
-        grid[(z - gz0) * gw + (x - gx0)] = c;
+        grid[(z - gz0) * gw + (x - gx0)] = (c, l);
         // The quads that have this sample as a corner.
         let (qx, qz) = (x / k * k, z / k * k);
         for (ax, az) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -311,16 +377,16 @@ fn add_river(
     }
     quads.sort_unstable_by_key(|&(x, z)| (z, x));
     quads.dedup();
-    let cell_at = |x: usize, z: usize| -> Option<&crate::water::RiverCell> {
+    let wet_at = |x: usize, z: usize| -> Option<(&crate::water::RiverCell, f32)> {
         if x < gx0 || z < gz0 || x > gx1 || z > gz1 {
             return None;
         }
         match grid[(z - gz0) * gw + (x - gx0)] {
-            u32::MAX => None,
-            c => water.river_cells.get(c as usize),
+            (u32::MAX, _) => None,
+            (c, l) => water.river_cells.get(c as usize).map(|cell| (cell, l)),
         }
     };
-    // The average of the wet samples near a vertex.
+    // The values of a vertex.
     let vertex = |cx: usize, cz: usize| -> Option<RiverVertex> {
         let mut sum = RiverVertex {
             level: 0.0,
@@ -330,8 +396,8 @@ fn add_river(
         let mut n = 0.0f32;
         for z in cz.saturating_sub(r)..=(cz + r).min(size - 1) {
             for x in cx.saturating_sub(r)..=(cx + r).min(size - 1) {
-                if let Some(c) = cell_at(x, z) {
-                    sum.level += c.level;
+                if let Some((c, l)) = wet_at(x, z) {
+                    sum.level += l;
                     sum.flow[0] += c.flow[0];
                     sum.flow[1] += c.flow[1];
                     sum.foam = sum.foam.max(c.foam);
@@ -339,10 +405,46 @@ fn add_river(
                 }
             }
         }
-        (n > 0.0).then(|| RiverVertex {
-            level: sum.level / n,
+        if n == 0.0 {
+            return None;
+        }
+        let ground = heights.get(cx as isize, cz as isize);
+        let level = match wet_at(cx, cz) {
+            Some((_, l)) => l,
+            None => (sum.level / n).min(ground),
+        };
+        // The slope of the surface at the vertex: the largest drop to a
+        // wet sample beside it, for each metre. A cascade gets foam.
+        let here = wet_at(cx, cz).map_or(level, |(_, l)| l);
+        let mut slope = 0.0f32;
+        for (dx, dz) in [
+            (-1isize, -1isize),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ] {
+            let (x, z) = (cx as isize + dx, cz as isize + dz);
+            if x < 0 || z < 0 {
+                continue;
+            }
+            if let Some((_, l)) = wet_at(x as usize, z as usize) {
+                let run = if dx != 0 && dz != 0 {
+                    std::f32::consts::SQRT_2
+                } else {
+                    1.0
+                } * spacing;
+                slope = slope.max((l - here).abs() / run);
+            }
+        }
+        let cascade = ((slope - p.cascade_slope) / p.cascade_slope.max(0.01)).clamp(0.0, 1.0);
+        Some(RiverVertex {
+            level,
             flow: [sum.flow[0] / n, sum.flow[1] / n],
-            foam: sum.foam,
+            foam: sum.foam.max(cascade),
         })
     };
 
@@ -360,10 +462,12 @@ fn add_river(
         if values.len() < 4 {
             continue;
         }
-        // A steep quad is a waterfall: leave it out.
+        // A steep quad under the curtain of a fall: the fall draws it.
         let lo = values.iter().map(|v| v.level).fold(f32::MAX, f32::min);
         let hi = values.iter().map(|v| v.level).fold(f32::MIN, f32::max);
-        if hi - lo > p.max_quad_drop_m {
+        let steep = hi - lo > p.max_quad_drop_m;
+        let (mx, mz) = ((world(x) + world(xe)) * 0.5, (world(z) + world(ze)) * 0.5);
+        if steep && under_curtain(water, index, mx, mz, p.curtain_upstream_m, 0.0) {
             continue;
         }
         let tile = tile_of(water, p, world((x + xe) / 2), world((z + ze) / 2));
@@ -383,9 +487,11 @@ fn add_river(
             });
         }
         let [a, b, c, d] = ids;
+        // A steep quad is white water: it is never in the opaque list.
         let deep_from = body.clarity_m * p.opaque_clarities;
-        let deep =
-            p.opaque_clarities > 0.0 && ids.iter().all(|&i| mesh.uvs[i as usize][0] > deep_from);
+        let deep = !steep
+            && p.opaque_clarities > 0.0
+            && ids.iter().all(|&i| mesh.uvs[i as usize][0] > deep_from);
         let list = if deep {
             &mut mesh.deep_indices
         } else {
@@ -555,25 +661,156 @@ mod tests {
             .filter(|f| f[0] != 0.0 || f[1] != 0.0)
             .count();
         assert!(flowing > 100, "flowing vertices {flowing}");
-        // Each river vertex is within the levels of the river cells.
-        let lo = w
-            .river_cells
-            .iter()
-            .map(|c| c.level)
-            .fold(f32::MAX, f32::min);
+        // Each river vertex is within the levels of the river samples. A
+        // dry vertex at the shore lies on its ground, which can be lower.
+        let lo = w.river_sample_level.iter().fold(f32::MAX, |a, &b| a.min(b));
         let hi = w
             .river_cells
             .iter()
             .map(|c| c.level)
             .fold(f32::MIN, f32::max);
         for m in &meshes {
-            for (v, f) in m.positions.iter().zip(&m.flows) {
+            for ((v, f), uv) in m.positions.iter().zip(&m.flows).zip(&m.uvs) {
                 if f[0] != 0.0 || f[1] != 0.0 {
-                    assert!(v[1] >= lo && v[1] <= hi);
+                    assert!((v[1] >= lo || uv[0] <= 0.0) && v[1] <= hi);
                 }
             }
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             assert!(m.uvs.iter().all(|uv| (0.0..=1.0).contains(&uv[1])));
+        }
+    }
+
+    /// A straight river down a steep slope (1.5 m for each metre, steeper
+    /// than a quad may drop) on a zone of 32 samples: x from 4 to 27, z
+    /// from 12 to 19. The water is 0.3 m deep. It has no falls.
+    fn steep_river() -> (Water, HeightMap) {
+        use crate::rivers::RiverCell;
+        let size = 32;
+        let level = |x: usize| 60.0 - 1.5 * x as f32;
+        let heights = HeightMap::from_fn(size, 1.0, |x, z| {
+            let x = x.min(size - 1);
+            let bank = if (12..=19).contains(&z) { 0.0 } else { 3.0 };
+            level(x) - 0.3 + bank
+        });
+        let mut pond = pond().0.bodies[0].clone();
+        pond.kind = WaterKind::River;
+        pond.min = (4, 12);
+        pond.max = (27, 19);
+        let mut water = Water {
+            size,
+            spacing: 1.0,
+            bodies: vec![pond],
+            owner: vec![0; size * size],
+            ..Water::default()
+        };
+        for x in 4..=27usize {
+            water.river_cells.push(RiverCell {
+                body: 0,
+                sample: (x as u32, 16),
+                level: level(x),
+                bed: level(x) - 0.3,
+                flow: [2.0, 0.0],
+                foam: 0.0,
+                next: u32::MAX,
+                width_m: 8.0,
+            });
+        }
+        for z in 12..=19usize {
+            for x in 4..=27usize {
+                water.owner[z * size + x] = 1;
+            }
+        }
+        for s in 0..size * size {
+            let x = s % size;
+            if water.owner[s] == 1 {
+                water.river_samples.push(s as u32);
+                water.river_sample_cell.push((x - 4) as u32);
+                water.river_sample_level.push(level(x));
+            }
+        }
+        (water, heights)
+    }
+
+    /// The (x, z) of the centre of each river quad that the mesh draws.
+    fn drawn_quads(meshes: &[TileMesh]) -> Vec<(i32, i32)> {
+        let mut out = Vec::new();
+        for m in meshes {
+            for q in m.indices.chunks(6).chain(m.deep_indices.chunks(6)) {
+                let c = |k: usize| m.positions[q[k] as usize];
+                let (x, z) = ((c(0)[0] + c(4)[0]) * 0.5, (c(0)[2] + c(4)[2]) * 0.5);
+                out.push((x.floor() as i32, z.floor() as i32));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn a_steep_river_with_no_fall_has_no_holes() {
+        // S-248: the mesh left out each quad that dropped more than 1 m,
+        // but no fall drew it, so a steep river had holes.
+        let (water, heights) = steep_river();
+        let meshes = build_meshes(&water, &heights, &MeshParams::default());
+        let quads = drawn_quads(&meshes);
+        // Each quad between two wet samples is drawn: 23 x 7.
+        let inner = quads
+            .iter()
+            .filter(|&&(x, z)| (-12..=10).contains(&x) && (-4..=2).contains(&z))
+            .count();
+        assert_eq!(inner, 23 * 7);
+        // A steep quad is a cascade: it has full foam and is never opaque.
+        assert!(meshes.iter().all(|m| m.deep_indices.is_empty()));
+        let foamy = meshes
+            .iter()
+            .flat_map(|m| &m.uvs)
+            .filter(|uv| uv[1] >= 1.0)
+            .count();
+        assert!(foamy > 100, "foamy vertices {foamy}");
+        // A dry vertex at the shore is never above its ground.
+        for m in &meshes {
+            for (p, uv) in m.positions.iter().zip(&m.uvs) {
+                let (x, z) = (p[0] as isize + 16, p[2] as isize + 16);
+                if !(12..=19).contains(&z) || !(4..=27).contains(&x) {
+                    assert!(uv[0] <= 1e-4, "a dry vertex is {} m under water", uv[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fall_cuts_only_the_quads_under_its_curtain() {
+        use crate::waterfalls::{FallFeature, Waterfall};
+        let (mut water, heights) = steep_river();
+        // A fall of 4 m width on the centre line, from x = 0 to x = 4 (world).
+        water.falls.push(Waterfall {
+            number: 0,
+            body: 0,
+            path: vec![[0.0, 36.0, 0.0], [4.0, 30.0, 0.0]],
+            width_m: 4.0,
+            height_m: 6.0,
+            length_m: 4.0,
+            dir: [1.0, 0.0],
+            flow_mps: 2.0,
+            thick: false,
+            colour: [0.3, 0.3, 0.3],
+            feature: FallFeature::Plain,
+        });
+        let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
+        assert!(all.len() < 23 * 7 + 40);
+        // The quads under the curtain (1.5 m above the lip to the foot,
+        // 2 m to each side) are gone, the others are drawn.
+        for x in -12..=10 {
+            for z in -4..=2 {
+                let (cx, cz) = (x as f32 + 0.5, z as f32 + 0.5);
+                // The distance to the line from 1.5 m above the lip to the
+                // foot (round ends).
+                let covered = (cx - cx.clamp(-1.5, 4.0)).hypot(cz) <= 2.0;
+                assert_eq!(
+                    all.binary_search(&(x, z)).is_ok(),
+                    !covered,
+                    "quad ({x}, {z})"
+                );
+            }
         }
     }
 

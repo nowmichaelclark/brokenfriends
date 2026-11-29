@@ -21,7 +21,8 @@
 //!   It is under its gate, so it does not fail the test. A fault that
 //!   grows by a quarter, or a new one, does. A gate of 0 is for a rule that
 //!   must have no fault. **When a fix makes a number smaller, lower the
-//!   gate in the same commit.**
+//!   gate in the same commit.** S-248 (2026-11-29) lowered the gates of the
+//!   five river and bank rules from the numbers after its fix.
 //!
 //! The other numbers that a rule needs (for example the depth at which the
 //! shader shows water) are in [`PARAMS`].
@@ -86,10 +87,10 @@ pub const RULES: &[RuleSpec] = &[
         what: "The same for rivers (not near a waterfall)",
         unit: "m",
         limit: 1.0,
-        gate_count: 167,
-        gate_worst: 17.5,
-        seed_count: 157,
-        seed_worst: 12.4,
+        gate_count: 0,
+        gate_worst: 1.0,
+        seed_count: 0,
+        seed_worst: 1.0,
     },
     RuleSpec {
         id: "river_hole",
@@ -99,10 +100,10 @@ pub const RULES: &[RuleSpec] = &[
                mesh left out, with no fall in it",
         unit: "m",
         limit: 0.0,
-        gate_count: 2030,
-        gate_worst: 17.5,
-        seed_count: 1246,
-        seed_worst: 12.5,
+        gate_count: 0,
+        gate_worst: 0.0,
+        seed_count: 0,
+        seed_worst: 0.0,
     },
     RuleSpec {
         id: "water_edge_over",
@@ -110,10 +111,10 @@ pub const RULES: &[RuleSpec] = &[
                wet: the distance to the nearest wet sample",
         unit: "m",
         limit: 1.0,
-        gate_count: 490,
-        gate_worst: 9.01,
-        seed_count: 345,
-        seed_worst: 5.0,
+        gate_count: 37,
+        gate_worst: 3.75,
+        seed_count: 20,
+        seed_worst: 3.54,
     },
     RuleSpec {
         id: "water_over_bank",
@@ -121,10 +122,10 @@ pub const RULES: &[RuleSpec] = &[
                above a low bank)",
         unit: "m",
         limit: 0.15,
-        gate_count: 3008,
-        gate_worst: 19.9,
-        seed_count: 2000,
-        seed_worst: 18.3,
+        gate_count: 58,
+        gate_worst: 2.97,
+        seed_count: 35,
+        seed_worst: 2.77,
     },
     RuleSpec {
         id: "water_hangs",
@@ -132,9 +133,9 @@ pub const RULES: &[RuleSpec] = &[
                place of its body (a quad that hangs in the air): the extra depth",
         unit: "m",
         limit: 0.5,
-        gate_count: 407,
-        gate_worst: 7.6,
-        seed_count: 138,
+        gate_count: 100,
+        gate_worst: 2.95,
+        seed_count: 25,
         seed_worst: 2.64,
     },
     RuleSpec {

@@ -186,7 +186,7 @@ Where: Claude Code (local). Model: Sonnet 5.5, low.
 
 ## S-201
 
-**Build: look at the falls and tune them.** Look at the tall and the wide fall of seeds 1, 7 and 42 in the Mobile renderer: the jagged edge where the sheet meets the ground, the colour of the curtain, the splash cards, the mist. Fix what shows (`ground_offset_m`, the mask fade in `waterfall_mesh.rs`, `streak_*`, `foam_*`).
+**Build: look at the falls and tune them.** Look at the tall and the wide fall of seeds 1, 7 and 42 in the Mobile renderer (after S-249). S-248 made each steep river step a cascade: its upper part shows the dark deep colour of a silty river between the foam (mark 4 of seed 12); look at the foam of a cascade (`cascade_slope`) too. Also: the jagged edge where the sheet meets the ground, the colour of the curtain, the splash cards, the mist. Fix what shows (`ground_offset_m`, the mask fade in `waterfall_mesh.rs`, `streak_*`, `foam_*`).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -340,19 +340,8 @@ Where: Mikey's laptop.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-248
+## S-249
 
-**Fix: the falls and the steep rivers look wrong** (Mikey, 2026-11-29, playtest `playtest-2026-11-29-18-50-52.zip`, marks 2 and 4, seed 12). His words: the falls come from nowhere and do not start in the right place, they are chunky and square, and often there is no water under them, only a surface layer of water floating above the ground. Do this row with S-212 bug 1 (the same meshes) and before S-201.
-
-Findings of the Fix lead of 2026-11-29 (checked, with the look tour and the audit):
-
-1. **Holes in the river.** `water_mesh.rs` leaves out each 1 m river quad whose corners differ by more than `max_quad_drop_m` (1 m). `rivers.rs` makes a fall only for a drop of more than 2.5 m or 45 degrees between coarse cells. So most steep steps are holes with no fall: 3,681 quads on seed 12, 4,060 on seed 1, 2,030 on seed 7, 3,608 on seed 42. The new audit rule `river_hole` counts the samples inside a river with no water drawn (seed 12: 1,186, worst 3.2 m; seed 1: worst 10 m). The old rule `water_edge_short_river` saw only the shore samples.
-2. **Water over low ground.** Each coarse river cell has one flat level. On a steep bed, the water stands 1 to 2 m over the lower end of the cell (seed 12, river #52 near (190, -102)), and the 5 x 5 vertex average lifts it more (`water_hangs`).
-3. **The curtain** (`waterfall_mesh.rs`, `add_curtain`) is a sheet of one width that lies 0.6 m over the ground, with straight sides. On fall #13 of seed 12 (`tall_fall` view) it starts part way down a stepped slope, and the splash and foam cards are large flat squares in front of it.
-4. **Mark 4 is not water.** With `--hide Water`, the slab stays; with `--hide Caves`, it shows as a ground shelf with a sharp drop. The cave mesh draws over that shelf in a dark rock colour. Look at it with S-186.
-
-Tried and not kept (the diff is not on `main`): draw a steep quad as a foamy cascade where no curtain covers it; a per-sample level `min(level, ground + cell depth)`; a vertex level of at most its ground plus the deepest cell depth near it. The audit got better (`river_hole` worst 10 m to 1.4 m, river `water_hangs` to 0, `water_over_bank` worst 14.6 m to 3.3 m), but `water_edge_over` went from 276 to 513 on seed 1, and above fall #13 the new water drew as a dark sheet with saw-tooth edges. Find why steep quads draw dark (the opaque deep list, or the normal on a steep face) and cut the shore quads of steep parts before you try it again. Then make the curtain follow the river: start at the lip, taper the sides, and land in water.
-
-Done when `river_hole` is near 0 on seeds 1, 7, 42 and 12, the gates of the changed rules are lowered, and the `tall_fall` and mark 2 and mark 4 views of seed 12 show water that starts at a lip and lands in water. Send the before and after pictures to Mikey.
+**Fix: the riverbed is a staircase on a steep bed** (found by the S-248 lead, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
 
 Where: Claude Code (local). Model: Opus 5.5, high.

@@ -94,6 +94,18 @@ pub struct BfWaterfalls {
     #[init(val = FallParams::default().ground_offset_m)]
     ground_offset_m: f32,
 
+    /// The width of the curtain at the lip, as a part of its width at the
+    /// foot (the sides taper).
+    #[export]
+    #[init(val = FallParams::default().lip_width_part)]
+    lip_width_part: f32,
+
+    /// The curtain goes on this far past the foot, under the pool, in
+    /// metres.
+    #[export]
+    #[init(val = FallParams::default().foot_overlap_m)]
+    foot_overlap_m: f32,
+
     /// The most mist cards of one fall.
     #[export]
     #[init(val = FallParams::default().mist_max as i32)]
@@ -169,6 +181,8 @@ impl BfWaterfalls {
         let start = Instant::now();
         let params = FallParams {
             ground_offset_m: self.ground_offset_m.max(0.0),
+            lip_width_part: self.lip_width_part.clamp(0.1, 1.0),
+            foot_overlap_m: self.foot_overlap_m.max(0.0),
             mist_max: self.mist_max.clamp(3, 16) as usize,
             splash_max: self.splash_max.clamp(0, 256) as usize,
             ..FallParams::default()
@@ -217,6 +231,12 @@ impl BfWaterfalls {
     #[func]
     pub fn is_falls_shown(&self) -> bool {
         self.show_falls
+    }
+
+    /// Shows or hides the falls (the look tour, `--hide Waterfalls`).
+    #[func]
+    pub fn set_falls_shown(&mut self, on: bool) {
+        self.show_falls = on;
     }
 
     /// Gives the number of draw calls of the falls that the current

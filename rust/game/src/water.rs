@@ -80,10 +80,17 @@ pub struct BfWater {
     river_cell_m: f32,
 
     /// A river quad whose corners differ by more than this in height is
-    /// left out (a waterfall; S-165 draws it), in metres.
+    /// left out where the curtain of a fall covers it (S-165 draws it), in
+    /// metres. Elsewhere it is a cascade (S-248).
     #[export]
     #[init(val = MeshParams::default().max_quad_drop_m)]
     max_quad_drop_m: f32,
+
+    /// A river surface steeper than this (rise over run) gets foam; at
+    /// twice this, full foam (a cascade).
+    #[export]
+    #[init(val = MeshParams::default().cascade_slope)]
+    cascade_slope: f32,
 
     /// A river vertex averages the river levels up to this many samples
     /// away, so the surface has no steps between the river cells.
@@ -497,6 +504,7 @@ impl BfWater {
             "max_quad_drop_m" => {
                 self.max_quad_drop_m = value.parse().unwrap_or(self.max_quad_drop_m)
             }
+            "cascade_slope" => self.cascade_slope = value.parse().unwrap_or(self.cascade_slope),
             "large_cell_m" => self.large_cell_m = value.parse().unwrap_or(self.large_cell_m),
             "large_area_m2" => self.large_area_m2 = value.parse().unwrap_or(self.large_area_m2),
             "fresnel_alpha" => self.fresnel_alpha = value.parse().unwrap_or(self.fresnel_alpha),
@@ -527,6 +535,7 @@ impl BfWater {
             tile_m: self.tile_m.max(32.0),
             river_cell_m: self.river_cell_m.max(0.5),
             max_quad_drop_m: self.max_quad_drop_m,
+            cascade_slope: self.cascade_slope.max(0.01),
             river_smooth_samples: self.river_smooth_samples.clamp(0, 8) as usize,
             shore_detail_m: self.shore_detail_m,
             opaque_clarities: self.opaque_clarities.max(0.0),

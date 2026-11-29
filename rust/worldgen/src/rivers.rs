@@ -11,6 +11,10 @@
 //!   0.8) of its bed depth. Near a mouth, the surface goes down to the
 //!   water below it. The surface is never higher than the bank beside it.
 //!   It never rises downstream.
+//! - Each wet sample has its own level (S-248): it goes down the river
+//!   line between the levels of the cells, and it is never more than the
+//!   flat-bed depth over the ground of the river line. A sample is wet only
+//!   within half the bed width (plus one sample) of the river line.
 //! - A drop of more than 0.5 m from one cell to the next is a rapid. A
 //!   drop of more than 2.5 m, or steeper than 45 degrees, is a waterfall
 //!   (S-165 draws the falls).
@@ -203,6 +207,9 @@ pub fn add_rivers(
     // The levels. Near the mouth, the river gets less deep, so its surface
     // comes down to the water that it flows into.
     let mut level = vec![f32::NAN; n];
+    // The depth of each cell on a flat bed: with no extra depth for a
+    // steep bed (`least`). The surface at each sample uses it (S-248).
+    let mut calm = vec![0.0f32; n];
     let mut to_mouth = vec![f32::INFINITY; n];
     for &i in inp.order.iter().rev() {
         let i = i as usize;
@@ -219,10 +226,11 @@ pub fn add_rivers(
             f32::INFINITY
         };
         let full = part[sys[i] as usize] * inp.width[i] * inp.depth_ratio;
-        let depth = full
+        let flat = full
             .min(p.river_min_depth_m + p.mouth_slope * to_mouth[i])
-            .max(least[i]);
-        level[i] = inp.bed[i] + depth;
+            .max(p.river_min_depth_m);
+        calm[i] = flat;
+        level[i] = inp.bed[i] + flat.max(least[i]);
     }
 
     // The water is never higher than the bank beside it: the lowest ground
@@ -349,7 +357,84 @@ pub fn add_rivers(
         }
     }
 
-    // The wet samples: the samples of a wet riverbed below its level.
+    // The upstream cells of each wet cell, as linked lists (`first_up`,
+    // then `next_up`).
+    let mut first_up = vec![u32::MAX; n];
+    let mut next_up = vec![u32::MAX; n];
+    for i in (0..n).filter(|&i| wet[i]) {
+        let r = receiver(i);
+        if r != i && wet[r] {
+            next_up[i] = first_up[r];
+            first_up[r] = i as u32;
+        }
+    }
+    // The level of the water at one sample of a cell (S-248). One flat
+    // level for each cell of 2 m made steps, and on a steep bed the water
+    // stood 1 to 2 m over the low end of the cell. The sample takes the
+    // nearest segment of the river line that touches its cell (to the
+    // receiver, or from an upstream cell). Along that segment, the level
+    // and the depth go linearly from one cell to the next. The surface is
+    // the lower of that level and the ground of the river line plus the
+    // depth. So it is flat across the river and follows the true bed down
+    // a steep reach. The depth here is the depth on a flat bed (`calm`):
+    // the extra depth of a steep cell (`least`) made a deep, dark slab
+    // over the steps above a fall.
+    let centre = |c: usize| {
+        let (x, z) = sample_of(c);
+        (x as f32, z as f32)
+    };
+    let half = size as f32 * 0.5;
+    // `None`: the sample is outside the bed (more than half the bed width
+    // plus one sample from the river line). The stamp of a bed reaches
+    // further, and on a steep bed the pool of a step stood over the lower
+    // bank beside it (S-248, seed 12 near (-220, 287)).
+    let surface = |s: usize, c: usize| -> Option<f32> {
+        let (px, pz) = ((s % size) as f32, (s / size) as f32);
+        // (squared distance, t, a, b, point on the line)
+        let mut best: Option<(f32, f32, usize, usize, f32, f32)> = None;
+        let mut segment = |a: usize, b: usize| {
+            let ((ax, az), (bx, bz)) = (centre(a), centre(b));
+            let (dx, dz) = (bx - ax, bz - az);
+            let len2 = dx * dx + dz * dz;
+            let t = if len2 > 0.0 {
+                (((px - ax) * dx + (pz - az) * dz) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (qx, qz) = (ax + dx * t, az + dz * t);
+            let d2 = (px - qx).powi(2) + (pz - qz).powi(2);
+            if best.is_none_or(|b| d2 < b.0) {
+                best = Some((d2, t, a, b, qx, qz));
+            }
+        };
+        let r = receiver(c);
+        if r != c && wet[r] {
+            segment(c, r);
+        }
+        let mut u = first_up[c];
+        while u != u32::MAX {
+            segment(u as usize, c);
+            u = next_up[u as usize];
+        }
+        let Some((d2, t, a, b, qx, qz)) = best else {
+            return Some(level[c]);
+        };
+        let width = inp.width[a] + (inp.width[b] - inp.width[a]) * t;
+        let reach = width * 0.5 / spacing + 1.0;
+        if d2 > reach * reach {
+            return None;
+        }
+        let line = level[a] + (level[b] - level[a]) * t;
+        let (da, db) = (
+            (level[a] - inp.bed[a]).min(calm[a]),
+            (level[b] - inp.bed[b]).min(calm[b]),
+        );
+        let depth = da + (db - da) * t;
+        let ground = heights.sample_world((qx - half) * spacing, (qz - half) * spacing);
+        Some(line.min(ground + depth))
+    };
+
+    // The wet samples: the samples of a wet riverbed below their level.
     let systems = mouths.len();
     let mut count = vec![0u32; systems];
     let mut cells_of = vec![0u32; systems];
@@ -357,7 +442,7 @@ pub fn add_rivers(
     for i in (0..n).filter(|&i| wet[i]) {
         cells_of[sys[i] as usize] += 1;
     }
-    let mut samples: Vec<(u32, u32)> = Vec::new();
+    let mut samples: Vec<(u32, u32, f32)> = Vec::new();
     for (s, &c) in inp.stamp_cell.iter().enumerate() {
         if c == u32::MAX {
             continue;
@@ -366,7 +451,10 @@ pub fn add_rivers(
         if !wet[c] || water.owner[s] != 0 {
             continue;
         }
-        let depth = level[c] - heights.data[s];
+        let Some(here) = surface(s, c) else {
+            continue;
+        };
+        let depth = here - heights.data[s];
         if depth <= 0.0 {
             continue;
         }
@@ -375,7 +463,7 @@ pub fn add_rivers(
         if depth > deepest[k].0 {
             deepest[k] = (depth, s);
         }
-        samples.push((s as u32, c as u32));
+        samples.push((s as u32, c as u32, here));
     }
 
     // Keep the systems that are large enough. They get their numbers in
@@ -460,9 +548,9 @@ pub fn add_rivers(
     }
 
     // The samples: the owner, the box of each body and the cell lists.
-    samples.retain(|&(_, c)| compact[c as usize] != u32::MAX);
-    samples.sort_unstable();
-    for &(s, c) in &samples {
+    samples.retain(|&(_, c, _)| compact[c as usize] != u32::MAX);
+    samples.sort_unstable_by_key(|&(s, _, _)| s);
+    for &(s, c, _) in &samples {
         let body = cells[compact[c as usize] as usize].body as usize;
         water.owner[s as usize] = body as u16 + 1;
         let b = &mut water.bodies[body];
@@ -470,8 +558,12 @@ pub fn add_rivers(
         b.min = (b.min.0.min(x), b.min.1.min(z));
         b.max = (b.max.0.max(x), b.max.1.max(z));
     }
-    water.river_samples = samples.iter().map(|&(s, _)| s).collect();
-    water.river_sample_cell = samples.iter().map(|&(_, c)| compact[c as usize]).collect();
+    water.river_samples = samples.iter().map(|&(s, _, _)| s).collect();
+    water.river_sample_cell = samples
+        .iter()
+        .map(|&(_, c, _)| compact[c as usize])
+        .collect();
+    water.river_sample_level = samples.iter().map(|&(_, _, l)| l).collect();
     water.river_steps = steps
         .into_iter()
         .filter(|&(i, r, _, _)| compact[i] != u32::MAX && compact[r] != u32::MAX)
@@ -685,10 +777,22 @@ mod tests {
             let speed = (c.flow[0] * c.flow[0] + c.flow[1] * c.flow[1]).sqrt();
             assert!(speed <= p.water.flow_max_mps + 1e-3);
         }
-        // Each wet river sample is below its level and has its body.
-        for (&s, &c) in w.river_samples.iter().zip(&w.river_sample_cell) {
+        // Each wet river sample is below its level and has its body. Its
+        // level is never above the highest level of the cells around it.
+        let top = w
+            .river_cells
+            .iter()
+            .map(|c| c.level)
+            .fold(f32::MIN, f32::max);
+        for ((&s, &c), &l) in w
+            .river_samples
+            .iter()
+            .zip(&w.river_sample_cell)
+            .zip(&w.river_sample_level)
+        {
             let cell = &w.river_cells[c as usize];
-            assert!(zone.heights.data[s as usize] < cell.level);
+            assert!(zone.heights.data[s as usize] < l);
+            assert!(l <= top);
             assert_eq!(w.owner[s as usize] as u32, cell.body + 1);
         }
         for s in &w.river_steps {
@@ -706,11 +810,12 @@ mod tests {
         let s = w.river_samples[w.river_samples.len() / 2] as usize;
         let (x, z) = (s % w.size, s / w.size);
         let cell = w.river_cell_at_sample(x, z).unwrap();
-        assert_eq!(w.level_at_sample(x, z), Some(cell.level));
+        let level = w.river_sample_level[w.river_samples.len() / 2];
+        assert_eq!(w.level_at_sample(x, z), Some(level));
         let (wx, wz) = w.world(x as u32, z as u32);
         let here = w.at(&zone.heights, wx, wz).unwrap();
         assert_eq!(here.body.kind, WaterKind::River);
-        assert_eq!(here.level, cell.level);
+        assert_eq!(here.level, level);
         assert_eq!(here.flow, cell.flow);
         let v = w.river_view(4000.0, 3.0).unwrap();
         assert!(v.eye[1] > v.target[1]);

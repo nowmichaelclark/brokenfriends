@@ -1,9 +1,9 @@
 # Handoff to the next lead session
 
-Written: 2026-11-29, at the end of a Fix lead (Opus 5.5, medium). **The
-next lead is a Builder lead.** Mikey starts it with `/build`. A Fix lead
-for S-248 (Mikey's falls) and S-212 can run at any time (the cycle allows
-it).
+Written: 2026-11-29, at the end of the S-248 Fix lead (Opus 5.5, medium).
+**The next lead is a Builder lead.** Mikey starts it with `/build`. A Fix
+lead for S-249 (the riverbed staircase) and S-212 can run at any time (the
+cycle allows it).
 
 ## Start here
 
@@ -20,21 +20,26 @@ world. Demo 1 is built and waits for Mikey's feel notes (S-137). Demo 2
 (water and caves) is in work. Swimming (S-163) is the last row before
 Mikey's first look (S-167).
 
-## What this Fix lead did (2026-11-29, second Fix lead)
+## What this Fix lead did (2026-11-29, S-248: Mikey's falls)
 
-Mikey played build d251d5f and named two bugs, with marks 2 to 6 of
-`playtest-2026-11-29-18-50-52.zip` (seed 12).
-
-- **Fixed: the camera went into the bear** (marks 5 and 6). The S-212
-  bug 3 fix tested the line to the camera against the highest corner of
-  each 1 m cell. On a steep slope that corner is above the bear's head,
-  so the camera stopped at 0.05 m, in the bear. Now the line uses the
-  surface and only the camera point uses the highest corner. Test:
-  `the_camera_does_not_go_into_the_bear_on_a_steep_slope`. New probe kind
-  `in_bear` (the shape probe leaves the bear out, so it could not see it).
-- **Not fixed: the falls and the steep rivers.** The causes are found and
-  written in S-248, with a tried fix that was not good enough. New audit
-  rule `river_hole`, gated at today's numbers.
+- **Fixed: holes in steep rivers** (marks 2 and 4 of seed 12). Each wet
+  river sample now has its own level (`Water::river_sample_level`). The
+  level goes down the river line between the cells. It is at most the
+  flat-bed depth over the ground of that line. The mesh draws each steep
+  quad as a foamy cascade. Only a fall curtain replaces it. `river_hole`
+  is 0 on seeds 1 to 50 (it was up to 1,186 on a seed).
+- **Fixed: water over low ground.** The level no longer stands 1 to 4 m
+  over the low end of a steep cell, and the water stays within its bed
+  width. `water_edge_over` went from 135 to 276 on each seed to 0 to 16.
+- **Fixed: the square curtain.** It tapers to 0.7 of its width at the
+  lip, starts with a ragged edge on the river, and goes 1.5 m into the
+  pool. The foam at the foot is as wide as the river, not 12 m.
+- **Tool fixed: `--hide Water` of the look tour.** `BfWater` showed itself
+  again each frame. With a true hide, the slab of mark 4 is water (the
+  steep face of the river), not the cave mesh. The last lead's finding 4
+  was wrong.
+- **Not fixed: the staircase bed** (S-249). On a steep bed the ground is a
+  stair of 2 m steps, so the water is a ladder of pools.
 
 ## Mikey's three bugs (S-212, now ready)
 
@@ -57,7 +62,8 @@ inbox has the smaller look findings.
 
 The contact sheets and the tour report of 2026-11-29 are in
 `~/dev/bf-look/2026-11-29/` (not in the repo). Mikey has seen the steep
-shore and deep chamber sheets.
+shore and deep chamber sheets. The S-248 before and after pictures are in
+`~/dev/bf-look/2026-11-29-s248/` (`send/`: the four pairs Mikey got).
 
 ## Lessons for a lead
 
@@ -66,6 +72,9 @@ shore and deep chamber sheets.
 - Workers that share `STATE.md` and `tools/README.md` give merge conflicts
   each time. Resolve them in the worktree, then fast-forward `main`.
 - The usage limit stopped two workers. A `SendMessage` resumed them.
+- A new worktree has no Terrain3D and no `.godot` cache. Copy
+  `game/addons/terrain_3d` from the main checkout and run Godot once with
+  `--import`, or the look tour loads no game classes.
 
 ## Open questions for Mikey (taste only)
 
@@ -73,3 +82,5 @@ shore and deep chamber sheets.
   questions of `recipe.md`.
 - Which look tour pictures look right to him (they become the reference
   set, `looks.md`).
+- Is a white cascade the right look for a steep river step (S-248,
+  `assumed.md`)?

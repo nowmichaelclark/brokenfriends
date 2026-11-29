@@ -266,6 +266,16 @@ impl BfLookTour {
                 name => match root.find_child_ex(name).recursive(true).owned(false).done() {
                     Some(n) => match n.try_cast::<Node3D>() {
                         Ok(mut n3) => {
+                            // The water and the falls show themselves again
+                            // each frame from their own switch (S-248).
+                            if let Ok(mut water) = n3.clone().try_cast::<crate::water::BfWater>() {
+                                water.bind_mut().set_water_shown(false);
+                            }
+                            if let Ok(mut falls) =
+                                n3.clone().try_cast::<crate::waterfall::BfWaterfalls>()
+                            {
+                                falls.bind_mut().set_falls_shown(false);
+                            }
                             n3.set_visible(false);
                             true
                         }

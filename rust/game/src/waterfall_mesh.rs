@@ -46,6 +46,15 @@ pub struct FallParams {
     pub lip_overlap_m: f32,
     /// The curtain lies this far above the ground, in metres.
     pub ground_offset_m: f32,
+    /// The width of the curtain at the lip, as a part of its width at the
+    /// foot: the sides taper (S-248).
+    pub lip_width_part: f32,
+    /// The curtain goes on this far past the foot, in metres, a little
+    /// under the water of the pool: it lands in the water (S-248).
+    pub foot_overlap_m: f32,
+    /// The curtain is this far under the pool level past the foot, in
+    /// metres.
+    pub foot_depth_m: f32,
     /// The most mist cards of one fall.
     pub mist_max: usize,
     /// The most splash particles of one fall.
@@ -65,6 +74,9 @@ impl Default for FallParams {
             column_m: 1.5,
             lip_overlap_m: 1.5,
             ground_offset_m: 0.6,
+            lip_width_part: 0.7,
+            foot_overlap_m: 1.5,
+            foot_depth_m: 0.15,
             mist_max: 8,
             splash_max: 64,
             splash_min: 32,
@@ -230,11 +242,17 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
 }
 
 /// Adds the curtain of a fall. It goes from `lip_overlap_m` upstream of
-/// the lip to a little below the foot. Each vertex lies
+/// the lip to `foot_overlap_m` past the foot. Each vertex lies
 /// `ground_offset_m` above the ground and never above the level of the
 /// lip, never below the level of the pool, and never higher than the
 /// vertex above it. A vertex on ground that is higher than the water
 /// there has the mask 0.
+///
+/// The curtain starts at the lip and lands in the water (S-248): the
+/// mask grows from 0 to 1 upstream of the lip, so the sheet starts with a
+/// ragged edge on the river; past the foot the sheet goes a little under
+/// the pool. The sides taper: the sheet is `lip_width_part` of its width
+/// at the lip and gets its full width at the foot.
 fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallParams) {
     let top = f.top();
     let bottom = f.bottom();
@@ -244,30 +262,53 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
     };
     let half = f.width_m * 0.5;
     let columns = ((f.width_m / p.column_m.max(0.25)).ceil() as usize + 1).clamp(3, 32);
-    let rows = (((f.length_m + p.lip_overlap_m) / p.row_m.max(0.25)).ceil() as usize + 1).max(2);
+    let span = p.lip_overlap_m + f.length_m + p.foot_overlap_m;
+    let rows = ((span / p.row_m.max(0.25)).ceil() as usize + 1).max(2);
     let speed = fall_speed(f);
     let flag = if f.thick { THICK_FLAG } else { 0.0 };
     let base = t.curtain.positions.len() as i32;
     // The lowest y so far of each column: the curtain never goes up.
     let mut floor = vec![top[1]; columns];
     for row in 0..rows {
-        let d = -p.lip_overlap_m + (f.length_m + p.lip_overlap_m) * row as f32 / (rows - 1) as f32;
+        let d = -p.lip_overlap_m + span * row as f32 / (rows - 1) as f32;
+        let past = d - f.length_m;
         let (pos, dir) = if d < 0.0 {
             // Upstream of the lip: go back along the first segment.
             let (a, dir) = f.at_distance(0.0);
             ([a[0] + dir[0] * d, a[1], a[2] + dir[1] * d], dir)
+        } else if past > 0.0 {
+            // Past the foot: go on along the last segment.
+            let n = f.path.len();
+            let (a, b) = (f.path[n - 2], f.path[n - 1]);
+            let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+            let len = (dx * dx + dz * dz).sqrt().max(1e-4);
+            let dir = [dx / len, dz / len];
+            ([b[0] + dir[0] * past, b[1], b[2] + dir[1] * past], dir)
         } else {
             f.at_distance(d)
         };
         let side = [-dir[1], dir[0]];
         let level = pos[1].clamp(bottom[1], top[1]);
+        // The taper of the sides and the start of the sheet on the river.
+        let along = (d / f.length_m.max(0.1)).clamp(0.0, 1.0);
+        let taper =
+            p.lip_width_part + (1.0 - p.lip_width_part) * along * along * (3.0 - 2.0 * along);
+        let start = if d < 0.0 {
+            (1.0 + d / p.lip_overlap_m.max(0.01)).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let row_half = half * taper;
         for (c, floor_y) in floor.iter_mut().enumerate() {
             let s = if columns > 1 {
                 c as f32 / (columns - 1) as f32 * 2.0 - 1.0
             } else {
                 0.0
             };
-            let (x, z) = (pos[0] + side[0] * s * half, pos[2] + side[1] * s * half);
+            let (x, z) = (
+                pos[0] + side[0] * s * row_half,
+                pos[2] + side[1] * s * row_half,
+            );
             // The highest ground within 1 m: the sheet clears small bumps
             // and the coarse triangles of the far terrain.
             let ground = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
@@ -276,17 +317,20 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
                 .fold(f32::MIN, f32::max);
             // The water mask: 1 if the ground is below the surface here.
             let above = ground - level;
-            let mask = (1.0 - (above - 0.3) / 2.0).clamp(0.0, 1.0);
-            let y = (ground + p.ground_offset_m)
-                .clamp(bottom[1], top[1])
-                .min(*floor_y);
+            let mask = (1.0 - (above - 0.3) / 2.0).clamp(0.0, 1.0) * start;
+            let y = if past > 0.0 {
+                bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
+            } else {
+                (ground + p.ground_offset_m).clamp(bottom[1], top[1])
+            }
+            .min(*floor_y);
             *floor_y = y;
             t.curtain.positions.push([x, y, z]);
             t.curtain
                 .colours
                 .push([colour[0], colour[1], colour[2], mask]);
-            t.curtain.uvs.push([s * half, d]);
-            t.curtain.uvs2.push([speed, half + flag]);
+            t.curtain.uvs.push([s * row_half, d]);
+            t.curtain.uvs2.push([speed, row_half + flag]);
         }
     }
     for row in 0..rows - 1 {
@@ -312,8 +356,10 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
         ]
     };
     let n = f.number;
-    // The foam: a square on the pool, a little over the water.
-    let half = (f.width_m * 0.8 + 2.0 + f.height_m * 0.06).clamp(3.0, 28.0);
+    // The foam: a round patch on the pool, a little over the water. It
+    // is about as wide as the river, so it does not lie over the banks
+    // (S-248: it was a flat square 12 m wide on a river of 5 m).
+    let half = (f.width_m * 0.6 + f.height_m * 0.03).clamp(1.5, 28.0);
     let centre = [
         bottom[0] + dir[0] * half * 0.35,
         bottom[1] + 0.04,

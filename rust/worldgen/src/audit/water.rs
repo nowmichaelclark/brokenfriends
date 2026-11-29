@@ -209,8 +209,8 @@ pub(super) fn run(
             true_level[i] = water.bodies[o as usize - 1].level;
         }
     }
-    for (&s, &c) in water.river_samples.iter().zip(&water.river_sample_cell) {
-        true_level[s as usize] = water.river_cells[c as usize].level;
+    for (&s, &l) in water.river_samples.iter().zip(&water.river_sample_level) {
+        true_level[s as usize] = l;
     }
     let wet: Vec<bool> = (0..size * size)
         .map(|i| true_level[i] - ground[i] > PARAMS.visible_depth_m)

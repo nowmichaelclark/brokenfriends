@@ -304,6 +304,9 @@ pub struct Water {
     pub river_samples: Vec<u32>,
     /// For each item of `river_samples`: its index in `river_cells`.
     pub river_sample_cell: Vec<u32>,
+    /// For each item of `river_samples`: the level of the water there
+    /// (S-248). It goes down the river between the levels of the cells.
+    pub river_sample_level: Vec<f32>,
     /// The rapids and the waterfalls of the rivers.
     pub river_steps: Vec<RiverStep>,
     /// The waterfalls: the fall steps of the rivers, joined (S-165).
@@ -724,8 +727,9 @@ impl Water {
         let body = self.body_at_sample(x, z)?;
         let (level, flow) = match body.kind {
             WaterKind::River => {
-                let cell = self.river_cell_at_sample(x, z)?;
-                (cell.level, cell.flow)
+                let i = self.river_sample_index(x, z)?;
+                let cell = &self.river_cells[self.river_sample_cell[i] as usize];
+                (self.river_sample_level[i], cell.flow)
             }
             _ => (body.level, [0.0, 0.0]),
         };
@@ -748,19 +752,26 @@ impl Water {
             .then_some((x as usize, z as usize))
     }
 
+    /// Gives the index of a wet river sample in `river_samples`.
+    fn river_sample_index(&self, x: usize, z: usize) -> Option<usize> {
+        let s = (z * self.size + x) as u32;
+        self.river_samples.binary_search(&s).ok()
+    }
+
     /// Gives the river cell of a wet river sample.
     pub fn river_cell_at_sample(&self, x: usize, z: usize) -> Option<&RiverCell> {
-        let s = (z * self.size + x) as u32;
-        let i = self.river_samples.binary_search(&s).ok()?;
+        let i = self.river_sample_index(x, z)?;
         self.river_cells.get(self.river_sample_cell[i] as usize)
     }
 
     /// Gives the water level at a wet sample: the level of the lake or
-    /// pond, or the level of the river cell there.
+    /// pond, or the level of the river at that sample.
     pub fn level_at_sample(&self, x: usize, z: usize) -> Option<f32> {
         let body = self.body_at_sample(x, z)?;
         match body.kind {
-            WaterKind::River => self.river_cell_at_sample(x, z).map(|c| c.level),
+            WaterKind::River => self
+                .river_sample_index(x, z)
+                .map(|i| self.river_sample_level[i]),
             _ => Some(body.level),
         }
     }

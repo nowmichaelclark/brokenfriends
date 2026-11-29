@@ -46,7 +46,7 @@ not raise the limit (`tools/check-docs.py`).
 - **Skills.** Each skill in `.claude/skills/` is still true. Run
   `tools/check-docs.py`.
 - **Disk.** Old `target/` folders, and old worktrees (`git worktree list`,
-  also `.claude/worktrees/`, where the app makes them). Remove a worktree
+  also the app's worktree folder, .claude/worktrees). Remove a worktree
   only if `git status` in it is clean and its commits are on `main`
   (`git merge-base --is-ancestor <commit> origin/main`). Then run
   `git worktree remove <path>` and `git branch -d <branch>`. Never force.

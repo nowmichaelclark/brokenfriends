@@ -90,8 +90,11 @@ def frontmatter(path):
 
 def ignored(p):
     """True if git ignores the path: a folder that a tool makes."""
-    r = subprocess.run(["git", "check-ignore", "-q", p], cwd=ROOT)
-    return r.returncode == 0
+    # A folder that is not there yet matches a "dir/" rule only with its "/".
+    for q in (p, p.rstrip("/") + "/"):
+        if subprocess.run(["git", "check-ignore", "-q", q], cwd=ROOT).returncode == 0:
+            return True
+    return False
 
 
 def check_untracked_skills():

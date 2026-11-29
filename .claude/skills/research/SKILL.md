@@ -28,6 +28,31 @@ It changes no game code.
    (`~/dev/wiki/.claude/skills/finish/SKILL.md`). Then commit and push this
    repo.
 
+## Find what is new
+
+Your training data stops months before today. Never trust memory for what
+is current. Look at the sources themselves. Search results can be days
+behind, so go to the place where news first appears:
+
+- **Releases and changes.** Use `gh` for the projects that we use: Godot
+  (`godotengine/godot`), godot-rust (`godot-rust/gdext`), Terrain3D
+  (`TokisanGames/Terrain3D`) and the crates in `rust/Cargo.toml`. Read the
+  newest releases, the merged pull requests and the open proposals:
+  `gh release list -R <repo>`, `gh pr list -R <repo> --state merged`.
+- **The makers' own posts.** Read the Godot blog and the release notes.
+  For a method, read the newest papers (arXiv, conference pages) and the
+  talks and posts of the people who make it.
+- **Recent code.** Search GitHub for new repos and commits that solve the
+  same problem (`gh search repos <words> --sort updated`).
+- **Fresh search.** Use extended web search with the year and the month
+  in the query, and look at the date of each result.
+
+Write the date of each new fact. A fact from a preprint, a pull request
+or a blog post is new, not settled. Mark it `[unverified]` until a test in
+this repo shows it. A new method goes to the spec only with a row that
+tests it. Background articles in the wiki use settled sources only
+(`write-article`). Put new findings in the project article, with dates.
+
 ## Rules
 
 - The wiki has its own writing rules. The plain style of this repo

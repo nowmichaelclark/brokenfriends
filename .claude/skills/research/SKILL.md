@@ -15,17 +15,18 @@ It changes no game code.
 
 ## Steps
 
-1. Read the wiki's `CLAUDE.md` (`~/dev/wiki/CLAUDE.md`). It has the writing
-   rules and the check. A `write-article` skill will come there. When it
-   exists, use it for step 3.
+1. Read the wiki's `CLAUDE.md` (`~/dev/wiki/CLAUDE.md`). Then read
+   `~/dev/wiki/.claude/skills/write-article/SKILL.md`, and use it for
+   step 3.
 2. For a research row, use subagents to read external sources. Each one
    sends back a short summary: the method, the cost, the licence.
 3. Write the article in `~/dev/wiki/Broken Friends/`. Never invent a source.
    Link to background articles. Do not repeat them.
 4. In this repo, keep only the result that a spec needs, with a link to the
    article.
-5. Run the wiki's check (its `CLAUDE.md` names it). Then commit and push the
-   wiki. Then commit and push this repo.
+5. Follow the wiki's `finish` skill
+   (`~/dev/wiki/.claude/skills/finish/SKILL.md`). Then commit and push this
+   repo.
 
 ## Rules
 

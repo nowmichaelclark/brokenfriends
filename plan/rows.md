@@ -256,11 +256,11 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
-## S-216
+## S-246
 
-**Fix tool: the look review** (`diagnostics.md`, "Finding bugs"). 1) `plan/looks.md`: for each kind of view, what must be true and a list of known faults (square edges, gaps, floating things, wrong fog, holes, z-fighting, popping). 2) A reference set: the pictures that Mikey approved, as `look-reference.zip` on the `game-latest` release (not in the repo). `tools/look-review.sh` compares a new look tour with it and lists the views that changed. 3) The review step: one subagent for each kind of view reads the pictures against `looks.md` and writes the faults with the picture name. Test it: the review must name Mikey's three bugs of S-212 without his words. Write the result, with what it missed, in `diagnostics.md`.
+**Fix tool: the look tour sees its subject** (S-216 weak spot). In the first look review, the readers saw no obstacle in 24 of 33 obstacle views, and no bear in `bear_far` on seeds 1 and 7: a crest or a slope is between the eye and the thing. In `look.rs`, test the line from the eye to the subject (its centre and its top) against the ground height. If the ground blocks it, move the eye up or around, up to a limit. If no eye sees the subject, write the check word `hidden` in `report.md`. Done when every obstacle and bear view on seeds 1, 7 and 42 shows its subject, or says `hidden`.
 
-Where: Claude Code (local). Model: Opus 5.5, medium.
+Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-245
 

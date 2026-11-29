@@ -150,7 +150,7 @@ taste.
 
 ## Finding bugs: three layers
 
-Status: plan from S-206 (2026-11-15). S-213 and S-215 are done. The other rows are S-214 and S-216.
+Status: plan from S-206 (2026-11-15). S-213 to S-216 are done.
 Mikey found three bugs that no tool found: a square water edge, a
 bright haze deep in the caves, and a camera that goes through the
 ground. The recorder and the autoplay check the bear and the speed.
@@ -175,10 +175,21 @@ renderer and a real GPU, so a lead runs them on the laptop.
   the smoke wall, the bear. It saves full pictures with no overlay, a
   short burst of frames for things that move, and a caption: what the
   view shows and what must be true in it.
-- **Look review** (S-216): a session reads each picture against a
-  list of faults for that kind of view, and compares it with the last
-  picture that Mikey approved. Simple image numbers help: a deep
-  chamber must be dark, a still view must not change between frames.
+- **Look review** (S-216, built: `tools/look-review.sh`, `plan/looks.md`,
+  `.claude/skills/fix/review.md`): the script lists the views that changed
+  since the pictures that Mikey approved. Then 4 subagents read the
+  pictures against `looks.md`.
+
+**First look review** (S-216, the tour of 2026-11-29, with no words of
+Mikey). Bug 1, the square water edge: found in all water kinds (for
+example `1/shore_steep`, `1/river_mouth`, `1/rapids`: stepped edges and
+square holes). Bug 2, the haze in caves: found (`tunnel`, `deep_chamber`:
+the floor and the far end are lit, not dark; it also named the minerals,
+which are by design). Bug 3, the camera in the
+ground: missed. A still view does not use the follow camera, so the
+camera probes (S-213, S-237) must find it. Also found: the readers saw no
+obstacle in 24 of 33 obstacle views, and no bear in `bear_far` 1 and
+7 (S-246). Sinking sand cut by the ground, stepped cave rims (S-186).
 
 **Layer 3: Mikey.** A mark, or one line of words. Mikey is the only
 judge of taste. He is also the test of layers 1 and 2: see the rule.

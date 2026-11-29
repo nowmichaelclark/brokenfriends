@@ -41,6 +41,7 @@ LIMITS = {
     "plan/diagnostics.md": 11,
     "plan/demo-2.md": 17,
     "plan/recipe.md": 29,
+    "plan/looks.md": 6,  # the look review reads it for each tour (S-216)
     "plan/local-setup.md": 4,
     "tools/README.md": 6,
     # Every build worker reads the index in full. Keep it short: one line for

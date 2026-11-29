@@ -1,0 +1,13 @@
+# Limits of tools/look-review.sh (S-216): kind, then the largest change that
+# is not a fault. The change is the RMSE of the two pictures at 480x270, as a
+# part of full scale (0 to 1). Water, falls and smoke move, so a new run of the
+# same build changes them more. The limits come from the burst frames of the
+# tour of 2026-11-29 (seeds 1, 7, 42): still views 0.001 to 0.004, falls and
+# rapids up to 0.024 between frames of one view.
+default 0.02
+tall_fall 0.05
+rapids 0.05
+shore_steep 0.03
+shore_flat 0.03
+river_mouth 0.03
+smoke_wall 0.03

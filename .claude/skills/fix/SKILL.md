@@ -22,7 +22,8 @@ The play gate does not stop a Fix lead. It can run at any time.
 - **Layer 1, numbers:** the world audit and the play probes. They run in
   `cargo test`, in each GitHub build and each night.
 - **Layer 2, pictures:** the look tour and the look review. Run them on the
-  laptop at the start of each Fix lead, and read the pictures.
+  laptop at the start of each Fix lead. The steps of the review are in
+  `.claude/skills/fix/review.md`, and the rules of each view in `plan/looks.md`.
 - **Layer 3, Mikey:** his marks and his words.
 
 The Fix lead owns these tools. The rows that make or change a tool are in

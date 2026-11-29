@@ -279,12 +279,6 @@ Where: Claude Code (local). Model: Sonnet 5.5, high.
 
 Where: Claude Code (local). Model: Opus 5.5, medium.
 
-## S-217
-
-**Fix tool: the zone fingerprint** (`recipe.md`, risk 1). A function in `bf-worldgen` (no Godot) gives one 64-bit number for a zone: a hash of the bits of the heights, the riverbed and lakebed maps, each water body (kind, level, look, area), the falls, the cave graph (nodes, edges, mouths), the obstacles (after `place_obstacles`), and the scatter instances of the 4 chunks at the start point for each class. Use the settings of the game: size 2048, spacing 1.0, all `Default` params, caves on. Add a test with the stored numbers of seeds 1, 7 and 42, and print each part's number when the test fails, so a session sees which system changed. Add `--fingerprint` to the preview example. A session that changes a plain zone on purpose stores the new numbers and says so in its commit. Add the tool to `tools/README.md`. Done when the test passes on Linux in `tools/check.sh` and in the GitHub build; write in the summary if the Windows build runs it too.
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
-
 ## S-218
 
 **Build: the recipe core** (`recipe.md`, "The parts"). Make `rust/worldgen/src/recipe.rs` with `RECIPE_VERSION`, `zone_seed`, `Draw` (our own FNV-1a, `unit`, `signed`, `pick`), `Dial`, `Dials`, `DIAL_TABLE`, `Knob`, `value`, the weight-with-bias helper, `Mode`, `Base`, `ZoneRecipe` with `plain`, `seeded` and `describe`. Add `LookParams` (empty for now). In each system file add `pub const KNOBS: &[Knob] = &[]`, `pub fn seeded(base, dials, draw)` that gives `base` back, and `pub fn fix(&mut params)` that does nothing. Tests: the same name gives the same number; two names give different numbers; `value` with dials 0 and no wobble gives `base` exactly; `value` stays in `lo` to `hi` for 10,000 draws; over 10,000 seeds the hero counts are near the weights; `plain` gives the base structs. Do not change how a zone is made: the fingerprint of S-217 must pass.

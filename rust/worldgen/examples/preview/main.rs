@@ -7,6 +7,10 @@
 //! - `--size N`: the number of samples on each side (default 2048).
 //! - `--spacing M`: the distance between samples in metres (default 1).
 //! - `--out DIR`: the folder for the images (default `preview`).
+//! - `--fingerprint` (S-217): print the zone fingerprint of each seed
+//!   (a number for each part, as the game makes the zone) and write no
+//!   images. It ignores `--size` and `--spacing`. Use it to store new
+//!   numbers in `fingerprint.rs` after a change on purpose.
 //!
 //! For each seed, the tool writes four images of the ground:
 //! - `seed_N_height.png`: the heights, 16 bits, black is low.
@@ -47,6 +51,7 @@ fn main() {
     let mut size = 2048usize;
     let mut spacing = 1.0f32;
     let mut out = PathBuf::from("preview");
+    let mut fingerprint = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
@@ -55,11 +60,24 @@ fn main() {
             "--size" => size = value().parse().expect("the size must be a number"),
             "--spacing" => spacing = value().parse().expect("the spacing must be a number"),
             "--out" => out = PathBuf::from(value()),
+            "--fingerprint" => fingerprint = true,
             other => panic!("unknown option {other}"),
         }
     }
     if seeds.is_empty() {
         seeds.push(1);
+    }
+    if fingerprint {
+        for seed in seeds {
+            let start = Instant::now();
+            let print = bf_worldgen::fingerprint::zone_fingerprint(seed);
+            println!(
+                "{} ({:.1} s)",
+                print.report(),
+                start.elapsed().as_secs_f32()
+            );
+        }
+        return;
     }
     std::fs::create_dir_all(&out).expect("could not make the output folder");
 

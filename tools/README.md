@@ -41,6 +41,7 @@ and makes it better.
 | Cave tour | Measure and see the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Autoplay tour | Let the bot play fixed tasks | `-- --bf-autoplay=tour --bf-autoplay-seeds=1,7,42` | Does not swim or go into caves yet (S-171). |
 | Nightly wander | Find stuck places and falls on more seeds | GitHub, each night; `autoplay-nightly.md` on the `game-latest` release | Headless: no picture, no GPU numbers. |
+| Zone fingerprint | Find out that a change moved a plain zone. `cargo test -p bf-worldgen fingerprint` (in `check.sh`) compares 8 numbers (heights, riverbed, lakebed, water, falls, caves, obstacles, scatter) of seeds 1, 7 and 42 with `EXPECTED` in `rust/worldgen/src/fingerprint.rs`. A failure names the part that changed. A session that changes a plain zone on purpose runs `cargo run --release -p bf-worldgen --example preview -- --fingerprint --seed 1 --seed 7 --seed 42`, stores the new numbers and says so in its commit | The test and the tool | About 9 s for the 3 seeds. It hashes the zone as the game makes it with all defaults (size 2048, spacing 1.0, caves on), so a zone with changed exports is not covered. It does not see the zone of the dev menu or a seeded recipe. Scatter: only the 4 chunks at the start point. Only the Linux CI job runs the test; the Windows job only builds. Floats are the same in each run and with 1 or many threads. It is not shown that Windows gives the same numbers [unverified] |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad or the keys. |
 
 `game/README.md` ("Tests") and `game/systems/debug-tools.md` have the details of each test and option.
@@ -54,7 +55,6 @@ and makes it better.
 | Look tour (clean pictures of each kind of thing) | S-215 |
 | Look review (faults in pictures, reference pictures) | S-216 |
 | Water sweep (one table of GPU ms for many settings) | S-182 |
-| Zone fingerprint (a test fails when the zone of a seed changes) | S-217 |
 | Recipe audit (ranges, promises and corners on many seeds) | S-227 |
 | Corner recipes and cost numbers (the speed of the worst recipe) | S-228 |
 | Playtest replay | S-124 |

@@ -1,118 +1,81 @@
 # Handoff to the next lead session
 
-Written: 2026-11-15, night, at the end of S-206 (a planning lead,
-Fable 5.2), and changed by S-210. **The next lead is a Fix lead**, for the bug tools S-213
-to S-216 (not for the bugs first), then a Builder lead. Mikey starts it with `/fix`.
-
-**S-210 is done** (the last Fable 5.2 session): `plan/recipe.md` is
-the foundation for "procedural almost everything". All leads now use
-Opus 5.5 or Sonnet 5.5.
+Written: 2026-11-29, at the end of a Fix lead (Opus 5.5, medium). **The
+next lead is a Builder lead.** Mikey starts it with `/build`. A Fix lead
+for S-212 can run at any time (the cycle allows it).
 
 ## Start here
 
-1. Read `CLAUDE.md`, then `.claude/skills/cycle/SKILL.md` (the cycle, the
-   play gate, the rules of every lead), then the skill of your type.
-2. Read `STATE.md`. It has one line for each row. The full text of a
-   row is in `rows.md`.
+1. Read `CLAUDE.md`, then `.claude/skills/cycle/SKILL.md`, then the skill
+   of your type.
+2. Read `STATE.md` (one line for each row) and `rows.md` (the full rows).
 3. Read `decisions.md` (R1 to R29) and `demo-2.md`.
 
 ## The game in short
 
-Broken Friends is a 3D PC game in Godot 4.7.1 and Rust (godot-rust).
-The player is an old teddy bear, 0.40 m tall, in a procedural, hot,
-smoggy world. Demo 1 is built and waits for Mikey's feel notes. Demo 2
-(water and caves) is in work: lakes, rivers, falls, caves and the cave
-light are on `main` (build 2e2d5f8).
+Broken Friends is a 3D PC game in Godot 4.7.1 and Rust (godot-rust). The
+player is an old teddy bear, 0.40 m tall, in a procedural, hot, smoggy
+world. Demo 1 is built and waits for Mikey's feel notes (S-137). Demo 2
+(water and caves) is in work. Swimming (S-163) is the last row before
+Mikey's first look (S-167).
 
-## What S-206 changed
+## What this Fix lead did
 
-- **R27:** seven types of lead (Builder, Speed, Fix, Tune, Hygiene,
-  Research, Bird's-eye), one at a time, in a cycle. Each has a skill
-  in `.claude/skills/<type>/` (`/build` is the Builder, `/tune` was
-  the Feel lead). The Fix lead is for bugs, and it
-  can run at any time.
-- **R28:** the play gate. If two play rows are ready, the Builder
-  starts only rows with "–" or a ready play row in the "Play" column.
-- `tools/check-plan.py` (the first step of `tools/check.sh`) checks
-  that `STATE.md` and `rows.md` agree and that the gate line is true.
-- The skills `/build` and `/birdseye` and the play steps
-  (`plan/sessions/play.md`) agree with R26 to R28.
-- **R29:** we make tools for Claude during the whole project, use
-  them and make them better. `tools/README.md` is the toolbox: the
-  tools, how to run them, their limits, and wishes.
-- `STATE.md` has one table for each lead and short rows. `rows.md` is
-  new and has the full row texts.
-- S-184 is now part of S-167, so Mikey plays one sitting.
-- New rows: S-207 and S-208 (Hygiene), S-209 and S-210 (Research),
-  S-211 (Bird's-eye), S-212 (Fix: the bugs that Mikey sees now).
+It made the bug tools of `diagnostics.md`, "Finding bugs". It fixed no
+bug, as Mikey asked. Each tool is in `tools/README.md`.
 
-## The recipe (S-210, `recipe.md`)
+- **S-217, zone fingerprint:** `cargo test -p bf-worldgen fingerprint`
+  fixes the worlds of seeds 1, 7 and 42 (8 part numbers each). A session
+  that changes a plain zone on purpose stores the new numbers.
+- **S-213, camera probes:** `camera_clip` events in the recorder, a
+  "Camera" part in `report.md`, counts in the autoplay, and
+  `--bf-camera-limit=15` in the GitHub build. The tour finds near-plane
+  cuts of 2 to 6 cm on steep faces, but never a camera below the ground.
+  The bot never turns the camera (S-237).
+- **S-214, world audit:** `--example audit` checks 18 shape rules; the
+  nightly job runs 50 seeds with gates. `water_mesh.rs` and
+  `cave_mesh.rs` moved to `rust/worldgen` (the game re-exports them).
+- **S-215, look tour:** `tools/look-tour.sh` saves 24 clean views on each
+  of seeds 1, 7 and 42 (about 10 min, needs the screen and the GPU). In 24
+  of 33 obstacle views, the obstacle is not in the picture (S-246).
+- **S-216, look review:** `plan/looks.md`, `tools/look-review.sh` and the
+  review step in `.claude/skills/fix/review.md`. No reference set exists
+  yet, because Mikey has approved no picture.
 
-A seed will choose the character of a zone, not only the places of
-things. The seed sets a few dials (wet, rugged, hollow, danger, cover,
-smog, strange). One or two dials are heroes and go far. Each system
-has a table of knobs with hard ranges, and a dial moves its knobs
-together. The plain recipe is the world of today, bit for bit, and
-tests and speed tests use it.
+## Mikey's three bugs (S-212, now ready)
 
-- The base rows change nothing that Mikey plays: S-217 (a test that
-  fixes the zones of seeds 1, 7 and 42; do it first, in the Fix
-  lead), S-218 (the core), S-219 (one recipe in the game).
-- The system rows S-220 to S-225 are one system each and can run
-  beside each other after S-219. They show only in "seeded" mode.
-- Mikey has four questions in `recipe.md` (how different, does the
-  bear change, can a zone lack a thing, when to start). The rows
-  build the recommended option until he answers.
-- `recipe.md` lists ten risks in the code. The worst: no test fixes
-  the world of a seed, and the caves and the smoke edge read the
-  smoke values from two places.
+The tools found two of the three without his words.
 
-## Mikey's bugs (S-212)
+1. **Square water edge:** the audit gives up to 1.4 m on lakes and 8 to
+   10 m on rivers at steep steps. The look tour shows stair steps on all
+   water kinds (seed 1 steep shore and river mouth are clear).
+2. **Haze deep in caves:** the look tour shows a flat grey fill and a pale
+   disc at the far end of tunnels. The deep chambers are not near black
+   (brightness 43 to 53 of 255). The cause is not found yet.
+3. **Camera through the ground:** not found. Still pictures cannot show
+   it, and the probes saw only small cuts. Do S-237 first.
 
-Mikey said on 2026-11-15 that the game has visual bugs and collision
-bugs now. His first three are in `rows.md`, S-212: the water edge is
-square and does not follow the ground, a bright haze shows deep in the
-caves, and the camera sometimes goes through the ground. He says there
-are more. Do not ask him for seeds or numbers (R22): one line of
-words, or a mark, for each bug.
+The audit also found many pebbles and rocks on deep lake beds (75,000 to
+92,000 for each seed) and river sheets that hang in the air at drops. The
+inbox has the smaller look findings.
 
-Mikey does not want these bugs fixed first. He wants a way of working
-that finds such bugs without him. `diagnostics.md`, "Finding bugs",
-has the plan: numbers (world audit, play probes), pictures (look tour,
-look review), then Mikey. The three bugs are the test: a tool must
-show each one before a session fixes it. Evidence from S-206: the
-Cave tour pictures of 18:27 already show bright blobs and haze in the
-chambers, behind the debug overlay. No session looked at them for
-faults. The water bug and S-181 change the
-same files, so do not run them at the same time.
+## Pictures
 
-## The first wave
-
-1. **S-163** (swimming, Sonnet 5.5, high). Beside it, one after the
-   other: **S-187** and **S-186** (their play row is S-167 too). Check
-   the files first: S-187 and S-163 can both change `bear.rs`.
-2. When S-163 is on `main`, S-167 is ready and the gate closes. Tell
-   Mikey to play S-137 and S-167 in one sitting.
-3. Then a Speed lead (S-182, S-183, S-181, S-205), a Fix lead (S-134,
-   S-212) and a Hygiene lead. A Research lead (S-209) can use a wait.
-4. Write a "Model check" line in the commit of your handoff
-   (`lead.md`, "End").
+The contact sheets and the tour report of 2026-11-29 are in
+`~/dev/bf-look/2026-11-29/` (not in the repo). Mikey has seen the steep
+shore and deep chamber sheets.
 
 ## Lessons for a lead
 
-- Copy `tools/.cache` and `game/addons/terrain_3d` into each worktree,
-  so `tools/check.sh` downloads nothing.
-- Only the Speed lead measures, with the GitHub build and one process
-  for each setting.
-- The usage limit stopped two Opus workers once. A `SendMessage`
-  resumed them with no lost work.
-- Mikey likes to see each new thing. Send the pictures.
+- Run `tools/check-docs.py` before each push. A worker's merge pushed
+  `tools/README.md` over its 6 KB limit once, and CI failed.
+- Workers that share `STATE.md` and `tools/README.md` give merge conflicts
+  each time. Resolve them in the worktree, then fast-forward `main`.
+- The usage limit stopped two workers. A `SendMessage` resumed them.
 
 ## Open questions for Mikey (taste only)
 
-- The three demo 2 questions in `demo-2.md`: water colours, light in
-  deep caves, thick water as a danger.
-- Longer rivers (S-191) and true cliffs for the big falls (S-202).
-- The new water look after S-180 (in S-167).
-- Demo 1: are the obstacles the right kinds? The visual style.
-- The four questions of `recipe.md`.
+- The three demo 2 questions in `demo-2.md`, S-191, S-202, and the four
+  questions of `recipe.md`.
+- Which look tour pictures look right to him (they become the reference
+  set, `looks.md`).

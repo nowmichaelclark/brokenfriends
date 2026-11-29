@@ -132,6 +132,13 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "cave_rim",
+            "Cave mouth rim, close",
+            "The lip of a mouth from about 10 m, low. The terrain edge and the rim mesh have the same colour and grain, the edge has no step and no crack, and the opening is dark rock, not a flat grey haze.",
+            true,
+            None,
+        ),
+        spec(
             "tunnel",
             "Tunnel",
             "Rock walls and a dark far end. The light drops with the distance from the mouth. No outside things (smoke cards, sky) show.",
@@ -269,6 +276,7 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "rapids" => rapids_view(world),
                 "tall_fall" => fall_view(world, 15.0),
                 "cave_mouth" => cave_mouth_view(world),
+                "cave_rim" => cave_rim_view(world),
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
                 "chamber_tour" => tour_chamber_view(world),
@@ -606,6 +614,46 @@ fn cave_mouth_view(world: &LookWorld) -> Result<Raw, String> {
         eye,
         [m.pos[0], m.pos[1] + 1.5, m.pos[2]],
     )
+}
+
+/// The lip of the widest hillside mouth, close: the eye is about 8 m out,
+/// 1.3 m above the ground or higher if the ground hides the mouth, and
+/// looks at the ground edge of the hole at the side of the mouth (S-186).
+fn cave_rim_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let Some((si, m)) = widest_mouth(caves) else {
+        return Err("the zone has no hillside mouth".to_string());
+    };
+    let zone = world.zone;
+    let r = m.radius_m;
+    let side = [-m.facing[1], m.facing[0]];
+    let (tx, tz) = (m.pos[0] + side[0] * r * 0.8, m.pos[2] + side[1] * r * 0.8);
+    let lip = [tx, ground(zone, tx, tz) + 0.3, tz];
+    let mid = [m.pos[0], m.pos[1] + 1.0, m.pos[2]];
+    let (eye, hidden) = eye_that_sees(
+        zone,
+        [m.pos[0], m.pos[2]],
+        m.facing,
+        r + 6.0,
+        &[1.3, 2.0, 3.0, 5.0],
+        &[lip, mid],
+    );
+    Ok(Raw {
+        place: format!(
+            "lip of the hillside mouth of cave system {si} at ({:.0}, {:.0}, {:.0}), radius {:.1} m, seen from about {:.0} m, low",
+            m.pos[0], m.pos[1], m.pos[2], r, r + 6.0
+        ),
+        eye,
+        target: [
+            (lip[0] + mid[0]) * 0.5,
+            (lip[1] + mid[1]) * 0.5,
+            (lip[2] + mid[2]) * 0.5,
+        ],
+        bear: None,
+        hidden,
+    })
 }
 
 /// The widest hillside mouth, seen from above and in front: the eye is
@@ -1401,9 +1449,9 @@ mod tests {
         for (pick, spec) in p.iter().zip(&k) {
             assert_eq!(pick.kind, spec.id);
         }
-        // 9 water and cave kinds and their 4 second views (S-245), 11
+        // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 11
         // obstacles, the wall, 1 swimming bear, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 11 + 1 + 1 + 2 + 1);
+        assert_eq!(k.len(), 9 + 4 + 1 + 11 + 1 + 1 + 2 + 1);
     }
 
     #[test]

@@ -148,12 +148,6 @@ Where: Claude Code (local). Model: Sonnet 5.5, low.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-186
-
-**Build: the cave rim looks like the ground.** Look at the mouths of seeds 1, 7 and 42 in the Mobile renderer: the hole edge, a step at the terrain edge, the colour and the grain. Fix the seams that show (`rim_ring_cells`, `rim_sink_m`, the colour).
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
 ## S-191
 
 **Build: longer rivers, if Mikey wants them** (S-162 in `game/assumed.md`). The rivers are short, steep streams because closed lakes catch most of the rain. Try more full lakes (`full_lake_chance`), a lower `wet_min_area_m2` or wider valley floors, and compare the river length and the rapids of seeds 1, 7 and 42 (`print_rivers_for_wet_areas`).
@@ -327,3 +321,9 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 **Fix: the riverbed is a staircase on a steep bed** (found by the S-248 lead, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
+
+## S-253
+
+**Fix: a thin dark line along the terrain edge of a cave rim** (found by S-186). On seed 1 (mouth at (-128, 321, 56), look tour kind `cave_mouth_above`) and seed 42 (mouth at (368, 172, 152), kind `cave_rim`), a 1 px dark sawtooth line (period about 1 cell) runs along the edge where the Terrain3D hole meets the rim mesh. It stays when the first ring cell sinks 0.5 cm, 1 cm or 2 cm, so it is not a height step [unverified: it may be the sun shadow of the terrain edge on the mesh, or a normal at the hole edge]. Test by turning the sun shadows off (`--hide sun`), by giving the rim mesh `shadow_mode` off and by a different hole edge normal in `terrain_light.gdshader`. Done when the line is gone in the three seeds, or the cause is written in `game/systems/caves.md`.
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.

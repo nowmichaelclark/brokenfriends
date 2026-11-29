@@ -236,6 +236,18 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: NO,
     },
     RuleSpec {
+        id: "cave_rim_step",
+        what: "A vertex of the cave mesh in the ring under the terrain edge of a mouth that is \
+               above the terrain (it shows as a step or a pale patch): its height over \
+               the heightmap",
+        unit: "m",
+        limit: 0.02,
+        gate_count: 0,
+        gate_worst: 0.0,
+        seed_count: 0,
+        seed_worst: 0.0,
+    },
+    RuleSpec {
         id: "start_slope",
         what: "The slope of the ground at the start point (rise over run, 2 m around)",
         unit: "",

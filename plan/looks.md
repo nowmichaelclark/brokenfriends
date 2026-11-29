@@ -45,11 +45,14 @@ Faults to look for:
   Faults: a gap between the curtain and the rock, a curtain that ends in
   the air, a pool that is not level.
 
-## Caves (cave_mouth, tunnel, deep_chamber, chamber_tour)
+## Caves (cave_mouth, cave_rim, tunnel, deep_chamber, chamber_tour)
 
 - **Cave mouth:** a dark opening in a hill. The rim looks like the ground.
   Faults: a gap or sky in the rock, a rim with a different colour or
-  texture, a hard ring around the opening.
+  texture, a hard ring around the opening. `cave_rim` (about 10 m, low)
+  shows the lip: the patch of rim mesh must have the colour and grain of
+  the terrain around it. A pale grey patch means the fog colour is wrong.
+  A thin dark line along the terrain edge is known (row S-253).
 - **Tunnel, chamber:** rock walls. The light is less with each metre from
   the mouth, and the far end is dark.
 - **Deep chamber** (far from every mouth): almost black. Only near rock can

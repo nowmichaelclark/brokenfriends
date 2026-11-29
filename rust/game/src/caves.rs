@@ -826,12 +826,24 @@ impl BfCaves {
         material.set_shader_parameter("brightness", &self.brightness.to_variant());
         material.set_shader_parameter("dark_level", &self.dark_level.clamp(0.0, 1.0).to_variant());
         let rgb = |c: Color| Vector3::new(c.r, c.g, c.b).to_variant();
-        material.set_shader_parameter("cave_fog_colour", &rgb(self.cave_fog_colour));
+        // The fog colours are sRGB in the Inspector. The shader holds them in
+        // linear light, as the smog of the Environment does (S-186).
+        let linear = |c: Color| {
+            let f = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            Vector3::new(f(c.r), f(c.g), f(c.b)).to_variant()
+        };
+        material.set_shader_parameter("cave_fog_colour", &linear(self.cave_fog_colour));
         material.set_shader_parameter(
             "cave_fog_density",
             &self.cave_fog_density.max(0.0).to_variant(),
         );
-        material.set_shader_parameter("smog_fog_colour", &rgb(self.smog_fog_colour));
+        material.set_shader_parameter("smog_fog_colour", &linear(self.smog_fog_colour));
         material.set_shader_parameter(
             "smog_fog_density",
             &self.smog_fog_density.max(0.0).to_variant(),

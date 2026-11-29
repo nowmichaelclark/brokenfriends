@@ -53,10 +53,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **The rim.** The air value holds the ground too. A chunk keeps the
     ground part of its mesh only in the holes, the band and a ring of
     2 samples more (`rim_ring_cells`). The ring sinks 8 cm
-    (`rim_sink_m`) under the terrain edge, so no crack shows. The rim
+    (`rim_sink_m`) under the terrain edge, so no crack shows. The first
+    ring cell sinks one eighth of that (1 cm: the step at the terrain
+    edge). A ring vertex that Surface Nets put above the terrain is
+    pulled under it (audit rule `cave_rim_step`). The rim
     chunks always have a mesh. The ground colour of the colour map and
     the grain texture of the terrain give the rim the look of the ground.
     Deeper, the colour goes to `rock_colour` in 4 m.
+  - **Fog colour.** The cave shader has its own fog (`fog_disabled`).
+    `BfCaves` gives the fog colours to it in linear light (the Inspector
+    holds sRGB), as the smog of the Environment does. Before S-186 the
+    sRGB values went in as linear light: the rim patch and the opening
+    looked pale grey. The cave fog has no height smog [unverified: a
+    mouth below `smog_height` (90 m) may still show a small colour
+    step].
   - **Near the camera.** Wall chunks within 96 m of the camera get a
     mesh (`mesh_radius_m`). The meshes cast no shadows. If the camera is
     outside and more than 70 m from all mouths (`outside_view_m`), only

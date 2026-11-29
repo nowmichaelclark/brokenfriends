@@ -25,6 +25,9 @@ struct ChunkData {
     edges: Vec<(Q, Q)>,
     /// The vertices near the rim (x, z).
     rim_vertices: Vec<[f32; 2]>,
+    /// The ground vertices of the rim ring: (x, z, height of the vertex
+    /// above the terrain, in metres).
+    ring_steps: Vec<[f32; 3]>,
 }
 
 pub(super) fn run(
@@ -34,9 +37,10 @@ pub(super) fn run(
     let mut open = Acc::new("cave_open_edge");
     let mut double = Acc::new("cave_double_face");
     let mut gap = Acc::new("cave_rim_gap");
+    let mut step = Acc::new("cave_rim_step");
     if g.caves.systems.is_empty() {
         facts.push(("caves", "none".into()));
-        return vec![open.finish(), double.finish(), gap.finish()];
+        return vec![open.finish(), double.finish(), gap.finish(), step.finish()];
     }
     let ground = g.zone.heights.clone();
     let colours = g.zone.ground_colours();
@@ -85,9 +89,21 @@ pub(super) fn run(
                 .filter(|p| world.rim.at(p[0], p[2]) <= ring + 1)
                 .map(|p| [p[0], p[2]])
                 .collect();
+            // The ring lies under the terrain edge. A vertex above the
+            // terrain shows as a step or a pale patch (S-186).
+            let ring_steps = m
+                .positions
+                .iter()
+                .filter(|p| {
+                    let d = world.rim.at(p[0], p[2]);
+                    (1..=ring).contains(&d) && p[1] > world.ground.sample_world(p[0], p[2]) - 1.0
+                })
+                .map(|p| [p[0], p[2], p[1] - world.ground.sample_world(p[0], p[2])])
+                .collect();
             ChunkData {
                 edges,
                 rim_vertices,
+                ring_steps,
             }
         })
         .collect();
@@ -196,5 +212,14 @@ pub(super) fn run(
         });
     }
     facts.push(("hole samples", holes.to_string()));
-    vec![open.finish(), double.finish(), gap.finish()]
+    for d in &data {
+        for v in &d.ring_steps {
+            step.see(v[2], || Place {
+                x: v[0],
+                z: v[1],
+                note: format!("a ring vertex {:.3} m above the terrain", v[2]),
+            });
+        }
+    }
+    vec![open.finish(), double.finish(), gap.finish(), step.finish()]
 }

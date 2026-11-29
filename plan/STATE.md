@@ -19,7 +19,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 ## Builder (`/build`). "Play" is the play row that shows the work to Mikey.
 | # | Row | Play | Model, effort | Status |
 |---|---|---|---|---|
-| S-186 | The cave rim looks like the ground | S-167 | Sonnet 5.5, medium | **ready** |
 | S-195 | The cave light on the water | S-173 | Sonnet 5.5, low | **ready** |
 | S-168 | Pools in caves | S-173 | Sonnet 5.5, medium | waiting on S-195 |
 | S-169 | The far walls of big chambers | S-173 | Opus 5.5, high | **ready** |
@@ -56,6 +55,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
 | S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | **ready**: first (before S-201) |
 | S-247 | The follow camera goes into obstacle bodies, and the bear on a climb | Sonnet 5.5, medium | **ready** |
+| S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
 

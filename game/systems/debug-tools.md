@@ -198,8 +198,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   `--bf-look-kinds=a,b` and `--bf-look-out=DIR`. `BfLookTour` is the node;
   `rust/game/src/playtest/look.rs` picks the views (pure, seeded, with
   unit tests).
-- **Kinds (29).** steep and flat shore (each also from the bank), river
-  mouth, rapids, tall fall (also from 40 m), cave mouth (also from above),
+- **Kinds (30).** steep and flat shore (each also from the bank), river
+  mouth, rapids, tall fall (also from 40 m), cave mouth (also from above, and the close lip `cave_rim`, S-186),
   tunnel, deep chamber, the chamber of the Cave tour, the 11
   obstacle types, smoke wall, the bear swimming in a lake (S-163, 1.6 m), bear near (2.2 m) and far (30 m), wide view.
   A kind that a zone does not have is listed as missing in the report.

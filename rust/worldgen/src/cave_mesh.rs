@@ -401,10 +401,13 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             out.has_rim = true;
             // The terrain edge is at the first ring: a small sink there
             // keeps the step small; the full sink is under the terrain.
+            // A vertex that Surface Nets put above the terrain goes under
+            // it too (S-186): the audit rule `cave_rim_step`.
             if d == 1 {
-                pos[1] -= p.rim_sink_m * 0.25;
+                let sink = p.rim_sink_m * 0.125;
+                pos[1] = (pos[1] - sink).min(h - sink);
             } else if d >= 2 {
-                pos[1] -= p.rim_sink_m;
+                pos[1] = (pos[1] - p.rim_sink_m).min(h - p.rim_sink_m);
             }
         }
         let t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);

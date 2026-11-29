@@ -2,7 +2,8 @@
 
 Written: 2026-11-29, at the end of a Fix lead (Opus 5.5, medium). **The
 next lead is a Builder lead.** Mikey starts it with `/build`. A Fix lead
-for S-212 can run at any time (the cycle allows it).
+for S-248 (Mikey's falls) and S-212 can run at any time (the cycle allows
+it).
 
 ## Start here
 
@@ -19,28 +20,21 @@ world. Demo 1 is built and waits for Mikey's feel notes (S-137). Demo 2
 (water and caves) is in work. Swimming (S-163) is the last row before
 Mikey's first look (S-167).
 
-## What this Fix lead did
+## What this Fix lead did (2026-11-29, second Fix lead)
 
-It made the bug tools of `diagnostics.md`, "Finding bugs". It fixed no
-bug, as Mikey asked. Each tool is in `tools/README.md`.
+Mikey played build d251d5f and named two bugs, with marks 2 to 6 of
+`playtest-2026-11-29-18-50-52.zip` (seed 12).
 
-- **S-217, zone fingerprint:** `cargo test -p bf-worldgen fingerprint`
-  fixes the worlds of seeds 1, 7 and 42 (8 part numbers each). A session
-  that changes a plain zone on purpose stores the new numbers.
-- **S-213, camera probes:** `camera_clip` events in the recorder, a
-  "Camera" part in `report.md`, counts in the autoplay, and
-  `--bf-camera-limit=15` in the GitHub build. The tour finds near-plane
-  cuts of 2 to 6 cm on steep faces, but never a camera below the ground.
-  The bot never turns the camera (S-237).
-- **S-214, world audit:** `--example audit` checks 18 shape rules; the
-  nightly job runs 50 seeds with gates. `water_mesh.rs` and
-  `cave_mesh.rs` moved to `rust/worldgen` (the game re-exports them).
-- **S-215, look tour:** `tools/look-tour.sh` saves 24 clean views on each
-  of seeds 1, 7 and 42 (about 10 min, needs the screen and the GPU). In 24
-  of 33 obstacle views, the obstacle is not in the picture (S-246).
-- **S-216, look review:** `plan/looks.md`, `tools/look-review.sh` and the
-  review step in `.claude/skills/fix/review.md`. No reference set exists
-  yet, because Mikey has approved no picture.
+- **Fixed: the camera went into the bear** (marks 5 and 6). The S-212
+  bug 3 fix tested the line to the camera against the highest corner of
+  each 1 m cell. On a steep slope that corner is above the bear's head,
+  so the camera stopped at 0.05 m, in the bear. Now the line uses the
+  surface and only the camera point uses the highest corner. Test:
+  `the_camera_does_not_go_into_the_bear_on_a_steep_slope`. New probe kind
+  `in_bear` (the shape probe leaves the bear out, so it could not see it).
+- **Not fixed: the falls and the steep rivers.** The causes are found and
+  written in S-248, with a tried fix that was not good enough. New audit
+  rule `river_hole`, gated at today's numbers.
 
 ## Mikey's three bugs (S-212, now ready)
 

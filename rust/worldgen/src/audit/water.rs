@@ -162,6 +162,7 @@ pub(super) fn run(
     let heights = &g.zone.heights;
     let mut short = Acc::new("water_edge_short");
     let mut short_river = Acc::new("water_edge_short_river");
+    let mut hole = Acc::new("river_hole");
     let mut over = Acc::new("water_edge_over");
     let mut bank = Acc::new("water_over_bank");
     let mut hangs = Acc::new("water_hangs");
@@ -170,6 +171,7 @@ pub(super) fn run(
         return vec![
             short.finish(),
             short_river.finish(),
+            hole.finish(),
             over.finish(),
             bank.finish(),
             hangs.finish(),
@@ -299,6 +301,18 @@ pub(super) fn run(
                         z: world_z(i),
                         note: note(i),
                     });
+                } else if !visible[i]
+                    && water.bodies[water.owner[i] as usize - 1].kind == WaterKind::River
+                {
+                    // A hole inside a river: the edge rule above does not
+                    // see it (Mikey, 2026-11-29: the water floated with
+                    // nothing under it).
+                    let d = to_visible[i].min(max_d) * spacing;
+                    hole.see(d, || Place {
+                        x: world(i),
+                        z: world_z(i),
+                        note: note(i),
+                    });
                 }
             }
             if visible[i] && !wet[i] && !pit[i] {
@@ -350,6 +364,7 @@ pub(super) fn run(
     vec![
         short.finish(),
         short_river.finish(),
+        hole.finish(),
         over.finish(),
         bank.finish(),
         hangs.finish(),

@@ -336,6 +336,23 @@ Where: Mikey's laptop.
 
 ## S-247
 
-**Fix: the follow camera goes into obstacle bodies** (found by S-237 in S-212). After the S-212 fix, all 9 camera clips of the bot tour (seeds 1, 7, 42) are in obstacle bodies: ash crust (`Crust22`, `Crust10`, `Crust13`), sinking sand (`Sand251`), stepping stones (`Step212_3`) and rocks (`RockBody0`). The camera tests only the heightmap. Make it also stop before these bodies (for example one ray cast from the target to the camera, without the bear's layer). Done when the bot tour with turns has no `in_shape` clip on seeds 1, 7 and 42, and the cost of the ray is in the commit.
+**Fix: the follow camera goes into obstacle bodies** (found by S-237 in S-212). After the S-212 fix, all 9 camera clips of the bot tour (seeds 1, 7, 42) are in obstacle bodies: ash crust (`Crust22`, `Crust10`, `Crust13`), sinking sand (`Sand251`), stepping stones (`Step212_3`) and rocks (`RockBody0`). The camera tests only the heightmap. Make it also stop before these bodies (for example one ray cast from the target to the camera, without the bear's layer). Done when the bot tour with turns has no `in_shape` clip on seeds 1, 7 and 42, and the cost of the ray is in the commit. Also look at the 8 short `in_bear` clips of the bot tour of 2026-11-29 (seeds 12, 1, 7, 42; 0.1 to 1.7 s, 6 of them in the `climb` task): on a wall, even the highest pitch has no room.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
+
+## S-248
+
+**Fix: the falls and the steep rivers look wrong** (Mikey, 2026-11-29, playtest `playtest-2026-11-29-18-50-52.zip`, marks 2 and 4, seed 12). His words: the falls come from nowhere and do not start in the right place, they are chunky and square, and often there is no water under them, only a surface layer of water floating above the ground. Do this row with S-212 bug 1 (the same meshes) and before S-201.
+
+Findings of the Fix lead of 2026-11-29 (checked, with the look tour and the audit):
+
+1. **Holes in the river.** `water_mesh.rs` leaves out each 1 m river quad whose corners differ by more than `max_quad_drop_m` (1 m). `rivers.rs` makes a fall only for a drop of more than 2.5 m or 45 degrees between coarse cells. So most steep steps are holes with no fall: 3,681 quads on seed 12, 4,060 on seed 1, 2,030 on seed 7, 3,608 on seed 42. The new audit rule `river_hole` counts the samples inside a river with no water drawn (seed 12: 1,186, worst 3.2 m; seed 1: worst 10 m). The old rule `water_edge_short_river` saw only the shore samples.
+2. **Water over low ground.** Each coarse river cell has one flat level. On a steep bed, the water stands 1 to 2 m over the lower end of the cell (seed 12, river #52 near (190, -102)), and the 5 x 5 vertex average lifts it more (`water_hangs`).
+3. **The curtain** (`waterfall_mesh.rs`, `add_curtain`) is a sheet of one width that lies 0.6 m over the ground, with straight sides. On fall #13 of seed 12 (`tall_fall` view) it starts part way down a stepped slope, and the splash and foam cards are large flat squares in front of it.
+4. **Mark 4 is not water.** With `--hide Water`, the slab stays; with `--hide Caves`, it shows as a ground shelf with a sharp drop. The cave mesh draws over that shelf in a dark rock colour. Look at it with S-186.
+
+Tried and not kept (the diff is not on `main`): draw a steep quad as a foamy cascade where no curtain covers it; a per-sample level `min(level, ground + cell depth)`; a vertex level of at most its ground plus the deepest cell depth near it. The audit got better (`river_hole` worst 10 m to 1.4 m, river `water_hangs` to 0, `water_over_bank` worst 14.6 m to 3.3 m), but `water_edge_over` went from 276 to 513 on seed 1, and above fall #13 the new water drew as a dark sheet with saw-tooth edges. Find why steep quads draw dark (the opaque deep list, or the normal on a steep face) and cut the shore quads of steep parts before you try it again. Then make the curtain follow the river: start at the lip, taper the sides, and land in water.
+
+Done when `river_hole` is near 0 on seeds 1, 7, 42 and 12, the gates of the changed rules are lowered, and the `tall_fall` and mark 2 and mark 4 views of seed 12 show water that starts at a lip and lands in water. Send the before and after pictures to Mikey.
+
+Where: Claude Code (local). Model: Opus 5.5, high.

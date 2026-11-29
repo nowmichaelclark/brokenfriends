@@ -92,6 +92,19 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 12.4,
     },
     RuleSpec {
+        id: "river_hole",
+        what: "A river sample inside the river (not at its shore, not near a \
+               waterfall) where the data says water but the mesh draws none: the \
+               distance to the nearest drawn water. A step of the river that the \
+               mesh left out, with no fall in it",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 2030,
+        gate_worst: 17.5,
+        seed_count: 1246,
+        seed_worst: 12.5,
+    },
+    RuleSpec {
         id: "water_edge_over",
         what: "Water that the shader shows over ground that the data does not call \
                wet: the distance to the nearest wet sample",

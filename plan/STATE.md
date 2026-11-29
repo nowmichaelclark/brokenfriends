@@ -1,11 +1,11 @@
 # State
-Updated: 2026-11-29 (Fix: S-245, S-246 and S-237 are done (look tour at a place or a mark, `HIDDEN` subjects, the bot turns the camera); S-212 bug 3 (camera in the ground) is fixed; bugs 1 and 2 are still open with findings in `rows.md`.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-11-29 (Fix: Mikey's camera bug is fixed (the camera went into the bear on steep slopes; new probe `in_bear`); his falls bug is S-248, with the causes found and the audit rule `river_hole`.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming (S-163) is the last row before Mikey's first look (S-167). **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are S-218 and S-219 (the fingerprint test, S-217, is done).
 ## Cycle (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One lead at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix lead can run at any time.
-- **Next lead: Builder.** Wave: S-163, and beside it S-187 and S-186, one after the other; S-218 and S-219 can run beside them. A Fix lead for S-212 (bugs 1 and 2), S-247 and S-134 can run at any time.
-- **Play gate: open** (1 play row is ready). It closes when S-163 is on `main` (S-167 becomes ready). Then the Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-248. A worker numbers its new rows from the range in its brief.
+- **Next lead: Builder.** Wave: S-163, and beside it S-187 and S-186, one after the other; S-218 and S-219 can run beside them. A Fix lead for S-248, S-212 (bugs 1 and 2), S-247 and S-134 can run at any time.
+- **Play gate: open** (1 play row is ready). It closes when S-163 is on `main` (S-167 becomes ready). Then the Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-249. A worker numbers its new rows from the range in its brief.
 
 ## Mikey plays (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -57,7 +57,8 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | # | Row | Model, effort | Status |
 |---|---|---|---|
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
-| S-247 | The follow camera goes into obstacle bodies | Sonnet 5.5, medium | **ready** |
+| S-248 | Mikey's falls: holes in steep rivers, water over low ground, a square curtain | Opus 5.5, high | **ready**: first (findings in the row) |
+| S-247 | The follow camera goes into obstacle bodies, and the bear on a climb | Sonnet 5.5, medium | **ready** |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | waiting on S-218 |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
 

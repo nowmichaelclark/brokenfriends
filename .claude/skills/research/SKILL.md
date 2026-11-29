@@ -36,9 +36,18 @@ behind, so go to the place where news first appears:
 
 - **Releases and changes.** Use `gh` for the projects that we use: Godot
   (`godotengine/godot`), godot-rust (`godot-rust/gdext`), Terrain3D
-  (`TokisanGames/Terrain3D`) and the crates in `rust/Cargo.toml`. Read the
+  (`TokisanGames/Terrain3D`) and the crates in `rust/Cargo.toml`. Godot's
+  betas and release candidates are in `godotengine/godot-builds`. Read the
   newest releases, the merged pull requests and the open proposals:
   `gh release list -R <repo>`, `gh pr list -R <repo> --state merged`.
+- **If `gh` fails** (a cloud session often has no access to other
+  repos), use the public REST API with `curl`. It allows about 60 calls an
+  hour, so keep them few:
+  `https://api.github.com/repos/<owner>/<repo>/releases?per_page=5`, and
+  `.../pulls?state=closed&sort=updated&direction=desc&per_page=30` (keep
+  the ones with a recent `merged_at`). `git ls-remote --tags <url>` also
+  works. Crates: `curl -A research https://crates.io/api/v1/crates/<name>`.
+  Papers: `https://export.arxiv.org/api/query?search_query=cat:<cat>&sortBy=submittedDate&sortOrder=descending`.
 - **The makers' own posts.** Read the Godot blog and the release notes.
   For a method, read the newest papers (arXiv, conference pages) and the
   talks and posts of the people who make it.

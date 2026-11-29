@@ -15,8 +15,8 @@ The columns:
 - Read before work: the words that a lead reads before it starts:
   CLAUDE.md, plan/HANDOFF.md, plan/STATE.md, plan/decisions.md,
   plan/tech.md, the cycle skill and the longest session skill
-  (.claude/skills/*/SKILL.md). Before the skills, it was the longest
-  brief in plan/sessions/.
+  (.claude/skills/*/SKILL.md). Before the skills (2026-11-29), it was the
+  longest brief in plan/sessions/. Old commits still count that folder.
 - STATE.md lines (the cap is 90) and rows.md words.
 
 The sizes are those of the last commit of the week. A week is Monday

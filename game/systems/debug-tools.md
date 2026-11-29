@@ -87,6 +87,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     deaths and the obstacle events. For 2 s after a teleport or a
     restart, a bear below the ground counts only as "after teleport":
     Terrain3D makes the collision near the camera only.
+  - **Camera.** The bot has its own camera probe (the same rules as
+    the recorder, not for 2 s after a teleport). The table has the
+    columns "Camera in ground" (the camera or its near plane below
+    the floor), "Camera in shape" and "Camera blocked", and a "Camera"
+    part lists the worst places of each seed (the seed, the place of
+    the camera and of the bear, the task). The bot never turns the
+    camera: it looks one way for the whole run. `--bf-camera-limit=N`
+    fails the run when the clips through the ground or a shape pass N
+    (`blocked` does not count). Without it, the clips are only counted.
   - **The report.** One row for each seed and one line for each task:
     did it reach what it expected (for example a "grab" in the climb)?
     A missed task does not fail the run. The text goes into
@@ -134,8 +143,24 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     monitors. They give the slowest step of the last second, and
     `process_ms` includes the draw and the present. They are not
     script times.
+  - **Camera probes** (S-213, `camera_probe.rs`, `playtest/camera.rs`).
+    In each frame, after the camera moved, the recorder checks the
+    follow camera. Four kinds of clip:
+    `below_ground` (below the terrain or the cave floor, from
+    `floor_at`), `near_plane` (a corner of the near plane is below it,
+    nine points), `in_shape` (a collision shape is in the box from the
+    camera to the near plane) and `blocked` (a shape is on the line
+    from the bear to the camera for more than 0.5 s).
+    Each clip gives `camera_clip` at its start, with a picture (30 at
+    most, one each 4 s). It gives `camera_clip_end` with the length and
+    the deepest point. The report has a "Camera" part. The limits are
+    `camera_*` exports of the recorder. `camera_probe = false` turns
+    the probe off.
+    Cost: one `floor_at` and two physics queries in each frame. Nine
+    more `floor_at` calls come only within 0.1 m of the ground. The
+    Speed lead reads `recorder_ms` with the probe on and off.
   - **Events:** hitch, low fps, stuck, climb loop, through the ground,
-    the bear's state changes (jump, grab, slide, let go and why,
+    camera clips, the bear's state changes (jump, grab, slide, let go and why,
     mantle, long landing, restart), new zone, marks, and the errors
     and warnings of the Godot log.
   - **Screenshots:** one each 30 s, one at each mark, and one at a

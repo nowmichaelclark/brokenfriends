@@ -85,6 +85,7 @@ pub fn make_report(r: &ReportInput) -> String {
     tumble_section(&mut out, r.events);
     water_section(&mut out, r.samples, r.events);
     cave_section(&mut out, r.samples, r.events);
+    camera_section(&mut out, r.events);
     event_section(&mut out, r.events);
     out
 }
@@ -477,6 +478,57 @@ fn cave_section(out: &mut String, samples: &[Sample], events: &[Event]) {
     }
 }
 
+/// The camera probes (S-213): the clips by kind and the worst places.
+fn camera_section(out: &mut String, events: &[Event]) {
+    out.push_str("\n## Camera\n\n");
+    let starts: Vec<&Event> = events.iter().filter(|e| e.kind == "camera_clip").collect();
+    let ends: Vec<&Event> = events
+        .iter()
+        .filter(|e| e.kind == "camera_clip_end")
+        .collect();
+    if starts.is_empty() && ends.is_empty() {
+        out.push_str("- no camera clip: the camera stayed out of the ground and shapes, and the view of the bear was free\n");
+        return;
+    }
+    out.push_str(
+        "Kinds: `below_ground` (the camera is below the terrain or the cave floor), `near_plane` (the camera is above it, but the near plane cuts it), `in_shape` (a collision shape touches the near plane), `blocked` (a shape blocks the line to the bear for more than 0.5 s).\n\n",
+    );
+    for kind in ["below_ground", "near_plane", "in_shape", "blocked"] {
+        let mine = |e: &&&Event| e.info.starts_with(kind);
+        let n = starts.iter().filter(mine).count();
+        if n > 0 {
+            let _ = writeln!(out, "- {kind}: {n} clips");
+        }
+    }
+    let _ = writeln!(
+        out,
+        "- pictures: {} (see the `shot` column)\n",
+        starts.iter().filter(|e| e.shot.is_some()).count()
+    );
+    out.push_str("| time | clip | bear | picture |\n|---|---|---|---|\n");
+    let mut shown: Vec<&&Event> = starts.iter().collect();
+    // Clips in a loading time or with no picture go last.
+    shown.sort_by_key(|e| (e.loading, e.shot.is_none()));
+    for e in shown.iter().take(10) {
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} |",
+            clock(e.t),
+            e.info.replace('|', "/"),
+            place(e.pos),
+            e.shot.as_deref().unwrap_or("-")
+        );
+    }
+    if !ends.is_empty() {
+        out.push_str("\nThe longest or deepest clips (end events):\n\n");
+        let mut worst: Vec<&&Event> = ends.iter().collect();
+        worst.sort_by(|a, b| b.value.unwrap_or(0.0).total_cmp(&a.value.unwrap_or(0.0)));
+        for e in worst.iter().take(5) {
+            let _ = writeln!(out, "- {} at {}: {}", clock(e.t), place(e.pos), e.info);
+        }
+    }
+}
+
 fn count<'a>(list: &mut Vec<(&'a str, &'a str, usize)>, limb: &'a str, what: &'a str) {
     match list.iter_mut().find(|c| c.0 == limb && c.1 == what) {
         Some(c) => c.2 += 1,
@@ -772,5 +824,47 @@ mod tests {
         let mut none = String::new();
         cave_section(&mut none, &[], &[]);
         assert!(none.contains("not in a cave"));
+    }
+
+    #[test]
+    fn report_lists_the_camera_clips() {
+        let ev = |kind: &str, info: &str, value: f64, shot: Option<&str>| Event {
+            kind: kind.into(),
+            info: info.into(),
+            value: Some(value),
+            pos: Some([10.0, 2.0, -5.0]),
+            shot: shot.map(String::from),
+            ..Default::default()
+        };
+        let events = vec![
+            ev(
+                "camera_clip",
+                "below_ground: the camera is 0.12 m below the ground",
+                0.12,
+                Some("0003-00m10s-camera.jpg"),
+            ),
+            ev(
+                "camera_clip_end",
+                "below_ground: 1.5 s, deepest 0.40 m",
+                0.4,
+                None,
+            ),
+            ev(
+                "camera_clip",
+                "blocked: StaticBody3D rock blocks the line",
+                0.0,
+                None,
+            ),
+        ];
+        let mut out = String::new();
+        camera_section(&mut out, &events);
+        assert!(out.contains("## Camera"), "{out}");
+        assert!(out.contains("- below_ground: 1 clips"), "{out}");
+        assert!(out.contains("- blocked: 1 clips"), "{out}");
+        assert!(out.contains("0003-00m10s-camera.jpg"), "{out}");
+        assert!(out.contains("deepest 0.40 m"), "{out}");
+        let mut none = String::new();
+        camera_section(&mut none, &[]);
+        assert!(none.contains("no camera clip"), "{none}");
     }
 }

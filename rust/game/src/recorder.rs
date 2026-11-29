@@ -18,7 +18,9 @@
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::bear::BEAR_GROUP;
+use crate::camera_probe::CameraProbe;
 use crate::caves::CAVES_GROUP;
+use crate::playtest::camera::{CameraFound, CameraParams, ClipEpisode, ClipKind};
 use crate::playtest::detect::{Detectors, Found, FrameInput};
 use crate::playtest::frame_parts::{FrameMarks, FrameParts};
 use crate::playtest::report::{append_tests, make_report, ReportInput};
@@ -171,6 +173,35 @@ pub struct BfRecorder {
     #[init(val = 1.5)]
     loading_seconds: f64,
 
+    /// Check the camera in each frame (S-213): below the ground, in a
+    /// shape, a near plane that cuts the ground, a blocked line of sight.
+    /// Each check is a few queries; turn it off to measure without it.
+    #[export]
+    #[init(val = true)]
+    camera_probe: bool,
+
+    /// The camera is "below the ground" this far below the terrain or
+    /// the cave floor, in metres.
+    #[export]
+    #[init(val = 0.02)]
+    camera_tolerance_m: f32,
+
+    /// The line from the camera to the bear must be blocked this long
+    /// before it is a `camera_clip`, in seconds.
+    #[export]
+    #[init(val = 0.5)]
+    camera_blocked_seconds: f64,
+
+    /// The shortest time between two screenshots of camera clips, in seconds.
+    #[export]
+    #[init(val = 4.0)]
+    camera_shot_gap: f64,
+
+    /// At most this many screenshots of camera clips in a session.
+    #[export]
+    #[init(val = 30)]
+    max_camera_screenshots: i32,
+
     active: bool,
     headless: bool,
     /// The playtests folder and the folder of this session.
@@ -220,6 +251,9 @@ pub struct BfRecorder {
     note: Option<Gd<Label>>,
     note_until: f64,
     finished: bool,
+    camera_state: Option<CameraProbe>,
+    camera_shots: i32,
+    last_camera_shot: f64,
     base: Base<Node>,
 }
 
@@ -533,6 +567,8 @@ impl BfRecorder {
         self.detectors.params.low_fps_seconds = self.low_fps_seconds;
         self.next_shot = 5.0;
         self.last_event_shot = -1.0e9;
+        self.last_camera_shot = -1.0e9;
+        self.camera_state = Some(CameraProbe::new(CameraParams::default()));
         self.active = true;
 
         // Measure the CPU and GPU time of the main viewport.
@@ -634,6 +670,7 @@ impl BfRecorder {
         }
         self.bear_events(t);
         self.cave_events(t);
+        self.camera_events(t, loading);
 
         // The frames for the marks.
         let input = Input::singleton();
@@ -774,6 +811,107 @@ impl BfRecorder {
                 self.shot_frame = true;
             }
         }
+        self.write_event(event);
+    }
+
+    /// Checks the camera (S-213) and writes `camera_clip` when a clip
+    /// starts, and `camera_clip_end` when it ends.
+    fn camera_events(&mut self, t: f64, loading: bool) {
+        if !self.camera_probe {
+            return;
+        }
+        let Some(mut probe) = self.camera_state.take() else {
+            return;
+        };
+        probe.detector.params.tolerance_m = self.camera_tolerance_m;
+        probe.detector.params.blocked_seconds = self.camera_blocked_seconds;
+        let tree = self.base().get_tree();
+        let found = probe.check(&tree, t, loading, self.camera_tolerance_m);
+        self.camera_state = Some(probe);
+        for f in found {
+            match f {
+                CameraFound::Start {
+                    kind,
+                    depth,
+                    what,
+                    camera,
+                } => self.camera_clip_start(t, loading, kind, depth, &what, camera),
+                CameraFound::End(ep) => self.camera_clip_end(t, loading, &ep),
+            }
+        }
+    }
+
+    fn camera_clip_start(
+        &mut self,
+        t: f64,
+        loading: bool,
+        kind: ClipKind,
+        depth: f32,
+        what: &str,
+        camera: [f32; 3],
+    ) {
+        let info = match kind {
+            ClipKind::BelowGround => format!("the camera is {depth:.2} m below the ground"),
+            ClipKind::NearPlane => {
+                format!("the near plane is {depth:.2} m below the ground (the camera is above it)")
+            }
+            ClipKind::InShape => format!("the camera is in or at a shape: {what}"),
+            ClipKind::Blocked => format!(
+                "{what} blocks the line from the camera to the bear for {:.1} s",
+                self.camera_blocked_seconds
+            ),
+        };
+        let mut event = self.event_here(
+            "camera_clip",
+            format!("{}: {info}, camera at {}", kind.name(), point_text(camera)),
+        );
+        event.value = Some(depth as f64);
+        event.loading = loading;
+        let shot_ok = !loading
+            && t - self.last_camera_shot >= self.camera_shot_gap
+            && self.camera_shots < self.max_camera_screenshots;
+        if shot_ok {
+            event.shot = self.screenshot("camera");
+            if event.shot.is_some() {
+                self.last_camera_shot = t;
+                self.camera_shots += 1;
+                self.shot_frame = true;
+            }
+        }
+        self.write_event(event);
+    }
+
+    fn camera_clip_end(&mut self, t: f64, loading: bool, ep: &ClipEpisode) {
+        let deepest = match ep.kind {
+            ClipKind::BelowGround | ClipKind::NearPlane => {
+                format!(", deepest {:.2} m", ep.max_depth)
+            }
+            _ => String::new(),
+        };
+        let what = if ep.what.is_empty() {
+            String::new()
+        } else {
+            format!(", {}", ep.what)
+        };
+        let mut event = self.event_here(
+            "camera_clip_end",
+            format!(
+                "{}: {:.1} s{deepest}{what}, camera at {}",
+                ep.kind.name(),
+                ep.seconds,
+                point_text(ep.camera)
+            ),
+        );
+        event.t = t;
+        event.value = Some(match ep.kind {
+            ClipKind::BelowGround | ClipKind::NearPlane => ep.max_depth as f64,
+            _ => ep.seconds,
+        });
+        // The bear at the worst point: more exact than the bear now.
+        if ep.bear.is_some() {
+            event.pos = ep.bear;
+        }
+        event.loading = loading;
         self.write_event(event);
     }
 
@@ -1035,6 +1173,14 @@ impl BfRecorder {
         }
         self.finished = true;
         let t = self.now();
+        // Clips that still run end now.
+        if let Some(mut probe) = self.camera_state.take() {
+            for f in probe.detector.flush() {
+                if let CameraFound::End(ep) = f {
+                    self.camera_clip_end(t, false, &ep);
+                }
+            }
+        }
         let event = self.event_here("recorder", format!("recording stopped after {t:.0} s"));
         self.write_event(event);
         self.flush();
@@ -1194,6 +1340,10 @@ impl BfRecorder {
     fn scrub_pairs(&self) -> Vec<(String, String)> {
         scrub_pairs(&self.root)
     }
+}
+
+fn point_text(p: [f32; 3]) -> String {
+    format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])
 }
 
 fn stick(input: &Gd<Input>, x: JoyAxis, y: JoyAxis) -> [f32; 2] {

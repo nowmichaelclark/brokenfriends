@@ -243,7 +243,7 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 ## S-212
 
-**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-213 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (S-134 has it).
+**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (S-134 has it).
 
 Mikey's first list (2026-11-15, his words in short; he says there are more):
 
@@ -254,12 +254,6 @@ Mikey's first list (2026-11-15, his words in short; he says there are more):
 Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
-
-## S-213
-
-**Fix tool: play probes for the camera** (`diagnostics.md`, "Finding bugs"). The recorder checks the camera in each physics tick: below the terrain or the cave floor, inside a collision shape, the near plane cuts the ground, the line from the camera to the bear is blocked for more than 0.5 s. Event `camera_clip` with the place and a picture. A "Camera" section in `report.md`, a count in the autoplay result, and a limit in the GitHub build. Done when the autoplay tour of seeds 1, 7 and 42 finds one or more places where the camera goes through the ground (Mikey sees this bug, S-212), or shows with data that the tour does not go to such places.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-214
 
@@ -350,3 +344,9 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 **Mikey plays: seeded zones.** Mikey turns on "Recipe: seeded" in the dev menu and goes through five seeds (F4), about two minutes each. He says which zones feel different, which feel wrong, and which hero he likes. He also looks at the contact sheet of 12 zones. Then he answers the four questions of `recipe.md`. A Brain session writes his answers in `decisions.md` and changes the tables.
 
 Where: Mikey's laptop.
+
+## S-237
+
+**Fix tool: the autoplay bot turns the camera** (S-213 weak spot). The bot never turns the follow camera, so the camera probes see only the default view behind the bear. Mikey sees the camera go through the ground (S-212, bug 3), but the tour found only small near-plane cuts of 2 to 6 cm. Make the bot turn the camera with the right stick: a slow full turn at the start of each task, and random turns in wander. Use the seed of the run for the turns. Done when the autoplay tour of seeds 1, 7 and 42 reports the camera probes with the turns, and the summary compares the counts with the S-213 counts (seed 7: 4, seed 1: 5, seed 42: 12, windowed).
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.

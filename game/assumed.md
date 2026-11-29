@@ -325,3 +325,8 @@ Each line is a choice that a session made because the plans did not answer it. M
   than with the default shader of Terrain3D.
 - **The ambient light is flat.** It does not come from the sky map.
   The difference was small in a screenshot on the playtest laptop.
+- **The camera probe limits (S-213).** A camera point or near-plane
+  point is "below the ground" 2 cm below the floor. A view is
+  "blocked" after 0.5 s. The GitHub build allows 15 camera clips
+  through the ground or a shape in the tour. These are guesses from the
+  first runs. Mikey does not have to tune them; S-212 lowers them.

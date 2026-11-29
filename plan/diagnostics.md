@@ -150,7 +150,7 @@ taste.
 
 ## Finding bugs: three layers
 
-Status: plan from S-206 (2026-11-15). The rows are S-213 to S-216.
+Status: plan from S-206 (2026-11-15). S-213 is done. The other rows are S-214 to S-216.
 Mikey found three bugs that no tool found: a square water edge, a
 bright haze deep in the caves, and a camera that goes through the
 ground. The recorder and the autoplay check the bear and the speed.
@@ -163,7 +163,7 @@ run in `cargo test`, in each GitHub build and each night on many seeds.
 - **World audit** (S-214): rules on the data of a zone. Examples: the
   water edge is near the true shore line, no water hangs over a low
   bank, no rock floats or lies under water, cave chunks have no holes.
-- **Play probes** (S-213): rules while the bot plays. Examples: the
+- **Play probes** (S-213, built): rules while the bot plays. Examples: the
   camera is not in the ground or in a mesh, and no thing blocks the
   line from the camera to the bear for long.
 

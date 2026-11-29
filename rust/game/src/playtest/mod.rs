@@ -7,6 +7,7 @@
 
 pub mod autoplay;
 pub mod bench;
+pub mod camera;
 pub mod cave_tour;
 pub mod detect;
 pub mod frame_parts;
@@ -156,7 +157,7 @@ pub struct Event {
     /// The time since the start of the session, in seconds.
     pub t: f64,
     /// hitch, low_fps, low_fps_end, stuck, climb_loop, through_ground,
-    /// mark, bear (a state change), zone, error, warning, recorder.
+    /// camera_clip, camera_clip_end, mark, bear (a state change), zone, error, warning, recorder.
     pub kind: String,
     /// A short text for people.
     pub info: String,

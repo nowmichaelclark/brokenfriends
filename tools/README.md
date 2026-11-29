@@ -35,6 +35,7 @@ and makes it better.
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps from above only. Only CI builds it on a clean clone. |
 | Playtest recorder | Read what happened in a play | Always on; the zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. Small pictures with the overlay. |
+| Camera probes | Find the places where the follow camera goes through the ground or a shape, or where a shape blocks the view of the bear | Always on in the recorder (`camera_clip` events and the "Camera" part of `report.md`). In the autoplay: a table and the worst places in its report, and `--bf-camera-limit=N` fails the run above N clips | The bot never turns the camera (it looks one way), so the tour sees the places on its own path only. `in_shape` on Terrain3D can be 1 cm of collision that the eye does not see (check the picture). Does not see the water surface. Pictures need a window. |
 | Marks | See the moment that Mikey names | Back button or F9 | One picture and 10 s of samples. |
 | Benchmark, Draw distance | Compare speed on a fixed path | `-- --bf-test=benchmark`, `--bf-test=draw-distance`, with `--gpu-index 0` | Noise of about 0.5 ms. Valid only on the laptop with no build running. |
 | Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off` | One view of each kind. Can select a small fall. |
@@ -50,7 +51,6 @@ and makes it better.
 
 | Tool | Row |
 |---|---|
-| Camera probes (`camera_clip`) | S-213 |
 | World audit (shape rules on many seeds) | S-214 |
 | Look tour (clean pictures of each kind of thing) | S-215 |
 | Look review (faults in pictures, reference pictures) | S-216 |

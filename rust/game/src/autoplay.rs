@@ -17,12 +17,14 @@
 //! through the ground or a zone did not load.
 
 use crate::bear::{BfBear, BEAR_GROUP};
+use crate::camera_probe::CameraProbe;
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::obstacles::OBSTACLES_GROUP;
 use crate::playtest::autoplay::{
     build, smoke_angles, stick_for, tour_tasks, wander_tasks, AutoReport, BearState, Ctx, Mode,
     ObstacleInfo, Pad, Request, SeedResult, TaskKind, TaskRun, View, TOUR_SEEDS,
 };
+use crate::playtest::camera::{CameraFound, CameraParams};
 use crate::playtest::detect::{Detectors, Found, FrameInput};
 use crate::playtest::menu::LIMB_NAMES;
 use crate::recorder::RECORDER_GROUP;
@@ -67,6 +69,8 @@ struct Active {
     seed: SeedResult,
     results: Vec<SeedResult>,
     detectors: Detectors,
+    /// The camera probes (S-213).
+    camera: CameraProbe,
     /// The game time of this seed, in seconds.
     seed_t: f64,
     /// The time after a teleport, in which a bear below the ground
@@ -102,12 +106,28 @@ pub struct BfAutoplay {
     #[init(val = 120.0)]
     zone_timeout_seconds: f32,
 
+    /// The camera is "below the ground" this far below the terrain or
+    /// the cave floor, in metres (S-213).
+    #[export]
+    #[init(val = 0.02)]
+    camera_tolerance_m: f32,
+
+    /// The line from the camera to the bear must be blocked this long
+    /// before it counts, in seconds (S-213).
+    #[export]
+    #[init(val = 0.5)]
+    camera_blocked_seconds: f64,
+
     /// The minutes of a wander run on each seed (the command line
     /// `--bf-autoplay-minutes=` changes it).
     #[export]
     #[init(val = 3.0)]
     wander_minutes: f32,
 
+    /// The most camera clips through the ground or a shape in a whole
+    /// run. More fails the run. The command line `--bf-camera-limit=N`
+    /// sets it. Without it, the clips are only counted.
+    camera_limit: Option<u32>,
     active: Option<Active>,
     /// A run from the command line. It starts when the first zone shows.
     pending: Option<(Mode, Vec<i64>, f32, Option<String>)>,
@@ -247,6 +267,8 @@ impl BfAutoplay {
                 if let Ok(m) = m.parse::<f32>() {
                     minutes = m.max(0.1);
                 }
+            } else if let Some(n) = arg.strip_prefix("--bf-camera-limit=") {
+                self.camera_limit = n.parse().ok();
             } else if let Some(path) = arg.strip_prefix("--bf-autoplay-out=") {
                 out = Some(path.to_string());
             }
@@ -323,6 +345,11 @@ impl BfAutoplay {
             seed: SeedResult::default(),
             results: Vec::new(),
             detectors: Detectors::default(),
+            camera: CameraProbe::new(CameraParams {
+                tolerance_m: self.camera_tolerance_m,
+                blocked_seconds: self.camera_blocked_seconds,
+                ..Default::default()
+            }),
             seed_t: 0.0,
             grace_left: 0.0,
             sent: Pad::default(),
@@ -471,6 +498,8 @@ impl BfAutoplay {
             .unwrap_or(false);
         // The cave floor in a cave (S-164).
         let ground = terrain.bind().floor_at(pos.x, pos.y, pos.z);
+        let tree = self.base().get_tree();
+        let camera_tolerance = self.camera_tolerance_m;
 
         let Some(a) = &mut self.active else {
             return;
@@ -532,6 +561,37 @@ impl BfAutoplay {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // The camera (S-213). Not right after a teleport: the old camera
+        // is still at the old place for a moment.
+        let task = a.run.as_ref().map_or("?", |r| r.name()).to_string();
+        for f in a
+            .camera
+            .check(&tree, a.seed_t, a.grace_left > 0.0, camera_tolerance)
+        {
+            match f {
+                CameraFound::Start {
+                    kind,
+                    depth,
+                    what,
+                    camera,
+                } => {
+                    a.seed.counts.camera.start(kind);
+                    godot_print!(
+                        "BfAutoplay: seed {} camera_clip {} {depth:.2} m {what} camera ({:.1}, {:.1}, {:.1}) bear ({:.1}, {:.1}, {:.1}), task {task}",
+                        a.seed.seed,
+                        kind.name(),
+                        camera[0],
+                        camera[1],
+                        camera[2],
+                        pos.x,
+                        pos.y,
+                        pos.z
+                    );
+                }
+                CameraFound::End(ep) => a.seed.counts.camera.end(ep, &task),
             }
         }
 
@@ -658,10 +718,15 @@ impl BfAutoplay {
             a.seed.tasks.push(run.result());
         }
         a.seed.seconds = a.seed_t as f32;
+        for f in a.camera.detector.flush() {
+            if let CameraFound::End(ep) = f {
+                a.seed.counts.camera.end(ep, "end of the seed");
+            }
+        }
         let done = std::mem::take(&mut a.seed);
         let c = &done.counts;
         godot_print!(
-            "BfAutoplay: seed {} done in {:.0} s: {} of {} tasks reached, below ground {}, put back {}, small put-back {}, after teleport {}, stuck {}, climb loops {}",
+            "BfAutoplay: seed {} done in {:.0} s: {} of {} tasks reached, below ground {}, put back {}, small put-back {}, after teleport {}, stuck {}, climb loops {}, camera clips {} (ground {}, near plane {}, shape {}, blocked {})",
             done.seed,
             done.seconds,
             done.tasks.iter().filter(|t| t.reached).count(),
@@ -671,7 +736,12 @@ impl BfAutoplay {
             c.small_put_back,
             c.after_teleport,
             c.stuck,
-            c.climb_loops
+            c.climb_loops,
+            c.camera.total(),
+            c.camera.below_ground,
+            c.camera.near_plane,
+            c.camera.in_shape,
+            c.camera.blocked
         );
         a.results.push(done);
         a.seed_index += 1;
@@ -736,6 +806,11 @@ impl BfAutoplay {
                 a.seed.tasks.push(run.result());
             }
             a.seed.seconds = a.seed_t as f32;
+            for f in a.camera.detector.flush() {
+                if let CameraFound::End(ep) = f {
+                    a.seed.counts.camera.end(ep, "stopped");
+                }
+            }
             a.results.push(std::mem::take(&mut a.seed));
         }
         if let Some(mut bear) = self.bear() {
@@ -753,6 +828,7 @@ impl BfAutoplay {
             cancelled,
             headless: DisplayServer::singleton().get_name() == "headless",
             wall_seconds: wall,
+            camera_limit: self.camera_limit,
         };
         let markdown = report.markdown();
         let data = serde_json::to_string_pretty(&report).unwrap_or_default();

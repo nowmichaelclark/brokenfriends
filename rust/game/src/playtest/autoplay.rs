@@ -8,6 +8,7 @@
 //! seeded random input of "wander" and the report. The Godot node is
 //! `crate::autoplay::BfAutoplay`.
 
+use super::camera::CameraCounts;
 use bf_worldgen::HeightMap;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -1138,6 +1139,8 @@ pub struct Counts {
     pub obstacles: BTreeMap<String, u32>,
     /// The deepest place below the terrain, in metres.
     pub deepest_m: f32,
+    /// The camera clips (S-213).
+    pub camera: CameraCounts,
 }
 
 impl Counts {
@@ -1200,12 +1203,24 @@ pub struct AutoReport {
     pub headless: bool,
     /// The real time of the run, in seconds.
     pub wall_seconds: f32,
+    /// The most camera clips through the ground or a shape in the run
+    /// before it fails (S-213). `None`: no limit, the clips are only
+    /// counted.
+    pub camera_limit: Option<u32>,
 }
 
 impl AutoReport {
     /// Gives the problems that fail the build. Empty means "pass".
     pub fn failures(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(limit) = self.camera_limit {
+            let total = self.camera_through();
+            if total > limit {
+                out.push(format!(
+                    "the camera went through the ground or a shape {total} times (the limit is {limit})"
+                ));
+            }
+        }
         for s in &self.seeds {
             if !s.ran {
                 out.push(format!("seed {}: the zone did not load in time", s.seed));
@@ -1218,6 +1233,11 @@ impl AutoReport {
             }
         }
         out
+    }
+
+    /// The camera clips through the ground or a shape in all seeds.
+    pub fn camera_through(&self) -> u32 {
+        self.seeds.iter().map(|s| s.counts.camera.through()).sum()
     }
 
     pub fn passed(&self) -> bool {
@@ -1253,14 +1273,14 @@ impl AutoReport {
             }
         ));
         s.push_str(
-            "| Seed | Time | Tasks reached | Below ground | Put back | Small put-back | After teleport | Stuck | Climb loops | Grabs | Jumps | Deaths |\n",
+            "| Seed | Time | Tasks reached | Below ground | Put back | Small put-back | After teleport | Stuck | Climb loops | Grabs | Jumps | Deaths | Camera in ground | Camera in shape | Camera blocked |\n",
         );
-        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for r in &self.seeds {
             let reached = r.tasks.iter().filter(|t| t.reached).count();
             let c = &r.counts;
             s.push_str(&format!(
-                "| {} | {:.0} s | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {:.0} s | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 r.seed,
                 r.seconds,
                 reached,
@@ -1273,10 +1293,14 @@ impl AutoReport {
                 c.climb_loops,
                 c.grabs,
                 c.jumps,
-                c.deaths
+                c.deaths,
+                c.camera.below_ground + c.camera.near_plane,
+                c.camera.in_shape,
+                c.camera.blocked
             ));
         }
         s.push('\n');
+        s.push_str(&self.camera_markdown());
         for r in &self.seeds {
             if r.tasks.is_empty() {
                 continue;
@@ -1303,6 +1327,52 @@ impl AutoReport {
             }
             s.push('\n');
         }
+        s
+    }
+}
+
+impl AutoReport {
+    /// The "Camera" part of the text: the limit and the worst places
+    /// of each seed (S-213).
+    fn camera_markdown(&self) -> String {
+        let mut s = String::new();
+        let total: u32 = self.seeds.iter().map(|r| r.counts.camera.total()).sum();
+        s.push_str("#### Camera\n\n");
+        match self.camera_limit {
+            Some(limit) => s.push_str(&format!(
+                "Clips through the ground or a shape: {} (limit {limit}). Clips with a blocked view: {}.\n\n",
+                self.camera_through(),
+                self.seeds.iter().map(|r| r.counts.camera.blocked).sum::<u32>()
+            )),
+            None => s.push_str(&format!(
+                "Camera clips: {total} (no limit set). `Camera in ground` counts the camera and its near plane below the terrain or the cave floor.\n\n"
+            )),
+        }
+        for r in &self.seeds {
+            for p in &r.counts.camera.worst {
+                let e = &p.episode;
+                let at = |v: [f32; 3]| format!("({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]);
+                let measure = if e.kind.is_through() && e.max_depth > 0.0 {
+                    format!("{:.2} m below the ground", e.max_depth)
+                } else {
+                    format!("{:.1} s", e.seconds)
+                };
+                s.push_str(&format!(
+                    "- seed {}, {}, {measure}, camera {}, bear {}, task {}{}\n",
+                    r.seed,
+                    e.kind.name(),
+                    at(e.camera),
+                    e.bear.map_or("-".to_string(), at),
+                    p.task,
+                    if e.what.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", e.what)
+                    }
+                ));
+            }
+        }
+        s.push('\n');
         s
     }
 }
@@ -1552,6 +1622,7 @@ mod tests {
             cancelled: false,
             headless: true,
             wall_seconds: 10.0,
+            camera_limit: None,
         };
         assert!(report.passed());
         assert!(report.markdown().contains("**pass**"));
@@ -1565,6 +1636,52 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(report.failures().len(), 2);
+    }
+
+    #[test]
+    fn the_camera_limit_fails_the_run() {
+        use crate::playtest::camera::{ClipEpisode, ClipKind};
+        let mut c = Counts::default();
+        for _ in 0..3 {
+            c.camera.start(ClipKind::BelowGround);
+        }
+        c.camera.start(ClipKind::Blocked);
+        c.camera.end(
+            ClipEpisode {
+                kind: ClipKind::BelowGround,
+                start_t: 1.0,
+                seconds: 2.0,
+                max_depth: 0.4,
+                camera: [1.0, 2.0, 3.0],
+                bear: Some([1.0, 2.0, 5.0]),
+                what: String::new(),
+            },
+            "far_walk",
+        );
+        let mut report = AutoReport {
+            mode: Mode::Tour,
+            seeds: vec![SeedResult {
+                seed: 42,
+                ran: true,
+                counts: c,
+                ..Default::default()
+            }],
+            cancelled: false,
+            headless: true,
+            wall_seconds: 1.0,
+            camera_limit: None,
+        };
+        // No limit: counted, not failed.
+        assert!(report.passed());
+        let text = report.markdown();
+        assert!(text.contains("#### Camera"), "{text}");
+        assert!(text.contains("seed 42, below_ground, 0.40 m below the ground"));
+        // A blocked view does not count for the limit.
+        report.camera_limit = Some(3);
+        assert!(report.passed());
+        report.camera_limit = Some(2);
+        assert!(!report.passed());
+        assert!(report.failures()[0].contains("3 times"));
     }
 
     #[test]

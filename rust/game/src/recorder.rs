@@ -510,7 +510,15 @@ impl BfRecorder {
             }
         }
         self.session["look"] = look;
-        let zone = json!({"t": t, "seed": seed, "generation_s": seconds, "import_ms": import, "obstacles": obstacles});
+        // The recipe of the zone (S-219): the version, the mode and the
+        // one-line text. The report shows it at the top.
+        let recipe = json!({
+            "version": terrain.call("recipe_version", &[]).to::<i32>(),
+            "mode": if terrain.call("is_recipe_seeded", &[]).booleanize() { "seeded" } else { "plain" },
+            "text": terrain.call("recipe_text", &[]).to_string(),
+        });
+        self.session["recipe"] = recipe.clone();
+        let zone = json!({"t": t, "seed": seed, "generation_s": seconds, "import_ms": import, "obstacles": obstacles, "recipe": recipe});
         if let Some(zones) = self.session["zones"].as_array_mut() {
             zones.push(zone);
         } else {

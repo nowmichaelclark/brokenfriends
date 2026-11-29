@@ -365,3 +365,10 @@ Each line is a choice that a session made because the plans did not answer it. M
   `ZoneRecipe::seeded` runs `water::seeded` and `water::fix` on the
   `WaterParams` inside `HighlandsParams`. `rivers.rs` and `waterfalls.rs`
   have no knob table of their own. S-220 can add one.
+- **How the exports meet the recipe** (S-219). The exports of `BfScatter`
+  (density, size, on or off) are factors on the scatter values of the
+  recipe, not the base. The smoke exports of `BfSmokeEdge` are the base of
+  `recipe.smoke`: the terrain finds the node among its siblings. A change of
+  an export shows after the next zone, not at once. With `seeded`, the
+  scatter factors still apply. `recipe_seeded` is an export, and the
+  dev menu line makes the zone again at once.

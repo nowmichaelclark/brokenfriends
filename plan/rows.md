@@ -244,12 +244,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
-## S-219
-
-**Build: the game uses one recipe** (`recipe.md`, risk 3). `BfTerrain::regenerate` makes one `ZoneRecipe` from its exports (the `Base`) and gives it to `generate`, the caves, the obstacles, and through a `#[func]` to `BfScatter` and `BfSmokeEdge`. No node calls `XParams::default()` for a zone. `BfSmokeEdge` keeps its exports, but they go into the `Base` of the terrain, so the caves and the smoke edge read the same `SmokeParams`. Add `--bf-recipe=plain|seeded` (default `plain`) and one dev menu line. Show `describe()` in the dev menu, in `session.json` and at the top of `report.md`, with `RECIPE_VERSION`. Done when the fingerprint passes, the game loads headless, and a test shows that a changed smoke front moves the cave margin.
-
-Where: Claude Code (local). Model: Sonnet 5.5, high.
-
 ## S-220
 
 **Build: the water recipe** (`recipe.md`, "What each system row does"). System: `worldgen/water.rs`, `rivers.rs`, `waterfalls.rs`. Dial: `wet`; `strange` for the looks. Move the look weights of `pick_look`, `RIVER_LOOK_WEIGHTS` and the look tables (colour, clarity, density, viscosity) into data in `WaterParams`. Knobs, as a start: `lake_part_min`, `full_lake_chance`, `pond_part`, `wet_min_area_m2`, `river_part_min`, `river_part_max`, `flow_max_mps`. The bias of the look weights for `strange`: more milky, rust, mud and tar. Keep `bank_margin_m`, `min_depth_m` and the fall limits fixed.

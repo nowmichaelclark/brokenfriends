@@ -24,7 +24,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
      become ponds. Large riverbeds get water (S-162, `rivers.rs`). See
      "`BfWater`" below.
 - **The recipe core** (S-218, `recipe.rs`, `plan/recipe.md`). It is in
-  `bf-worldgen` and the game does not use it yet (S-219). `Draw` gives
+  `bf-worldgen`. The game uses it since S-219 (see "One recipe" below). `Draw` gives
   a number for a name (`hash(zone seed, name)`, our own FNV-1a).
   `Dials::seeded` makes 7 dials: one or two heroes, the rest near 0.
   `ZoneRecipe::plain` gives the base structs. `ZoneRecipe::seeded` runs
@@ -34,6 +34,23 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   `obstacles.rs`, `scatter.rs`, `smoke.rs` and `looks.rs` (the new
   `LookParams`).
   The numbers of the dials are data in `DIAL_TABLE`.
+- **One recipe** (S-219). `BfTerrain::regenerate` makes one `ZoneRecipe`
+  for each zone: `ZoneRecipe::plain` or `seeded`, from `--bf-recipe=plain|seeded`
+  (default `plain`, also the export `recipe_seeded` and the dev menu
+  line). The base comes from the exports: the 12 terrain values, the
+  obstacle values, and the smoke values of `BfSmokeEdge` (the terrain
+  finds that node among its siblings and reads its exports). The recipe
+  goes to `make_world` (`terrain.rs`): `generate`, the caves
+  (`Caves::generate(zone, recipe.smoke, recipe.caves)`) and the
+  obstacles. Thus a changed smoke front moves the cave margin. The
+  recipe is stored with the zone. `BfScatter` reads `recipe.scatter` and
+  its exports are factors on it. `BfSmokeEdge::on_zone` reads
+  `recipe.smoke`. Both use `BfTerrain::recipe()`. The functions
+  `recipe_text` (`describe()`), `recipe_version`, `is_recipe_seeded` and
+  `set_recipe_mode` are for the dev menu and the recorder.
+  No node calls `XParams::default()` for a zone. `HighlandsParams` still
+  has 30 values and the exports cover 12 of them. With `plain` the zone
+  is the same as before (the fingerprint test).
 - **`BfTerrain`** makes a zone of 2048 × 2048 m from a seed on a worker
   thread. It gives the heights and the ground colours to the Terrain3D
   addon. Terrain3D draws the ground and makes the collision. Push F4

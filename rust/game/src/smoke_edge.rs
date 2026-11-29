@@ -21,7 +21,7 @@
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::bear::BEAR_GROUP;
 use crate::smoke_dose::SmokeDose;
-use crate::terrain::TERRAIN_GROUP;
+use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::noise::hash01;
 use bf_worldgen::smoke::{tile_noise, SmokeEdge, SmokeParams};
 use godot::builtin::Aabb;
@@ -368,7 +368,14 @@ impl BfSmokeEdge {
         };
         let seed = terrain.call("current_seed", &[]).to::<i64>();
         let half = terrain.get("zone_size_m").to::<f32>() * 0.5;
-        let params = self.params();
+        // The values of the zone come from its recipe, the same ones that
+        // the caves read (S-219). Before the first zone, the exports.
+        let params = terrain
+            .clone()
+            .try_cast::<BfTerrain>()
+            .ok()
+            .and_then(|t| t.bind().recipe().map(|r| r.smoke))
+            .unwrap_or_else(|| self.params());
         let edge = SmokeEdge::new(seed, half, params);
         // The ground height for each angle: the highest of 5 places
         // along the range that the front can reach.
@@ -454,6 +461,12 @@ impl BfSmokeEdge {
 }
 
 impl BfSmokeEdge {
+    /// Gives the smoke values of the exports. The terrain puts them in
+    /// the base of its recipe (S-219).
+    pub fn smoke_params(&self) -> SmokeParams {
+        self.params()
+    }
+
     fn params(&self) -> SmokeParams {
         let d = SmokeParams::default();
         SmokeParams {

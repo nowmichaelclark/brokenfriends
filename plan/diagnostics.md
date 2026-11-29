@@ -24,6 +24,8 @@ feel and taste. Those are the only questions for him.
 - the renderer, the render scale, the vsync mode and all project
   settings that change speed
 - the seed and the zone generation time
+- the recipe of the zone (S-219): `RECIPE_VERSION`, the mode (plain or
+  seeded) and the `describe()` line. `report.md` shows it at the top
 
 **Each second** (`samples.jsonl`, one line for each second):
 - fps; frame time average, p95 and max; CPU and GPU frame time (Godot

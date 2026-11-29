@@ -71,6 +71,17 @@ pub fn make_report(r: &ReportInput) -> String {
         "no (the game stopped without a normal quit; this report was made at the next start)"
     };
     let _ = writeln!(out, "- normal quit: {quit}");
+    // The recipe of the last zone (S-219). An old session has none.
+    let recipe = &s["recipe"];
+    if recipe.is_object() {
+        let _ = writeln!(
+            out,
+            "- recipe: version {}, {}, {}",
+            value_text(&recipe["version"]),
+            value_text(&recipe["mode"]),
+            value_text(&recipe["text"])
+        );
+    }
 
     out.push_str("\n## Hardware\n\n");
     object_list(&mut out, s.get("hardware"));
@@ -631,6 +642,7 @@ mod tests {
             "started": "2026-11-14T15:30:02",
             "hardware": {"cpu": "Test CPU", "gpu": "Test GPU"},
             "settings": {"renderer": "mobile"},
+            "recipe": {"version": 1, "mode": "seeded", "text": "Seed 7: wet +0.8"},
         });
         let samples: Vec<Sample> = (1..=3)
             .map(|i| Sample {
@@ -665,6 +677,12 @@ mod tests {
             quit_normally: true,
         });
         assert!(text.contains("build: abc1234"), "{text}");
+        assert!(
+            text.contains("- recipe: version 1, seeded, Seed 7: wet +0.8"),
+            "{text}"
+        );
+        // The recipe line is in the first lines, before the hardware.
+        assert!(text.find("- recipe:").unwrap() < text.find("## Hardware").unwrap());
         assert!(text.contains("cpu: Test CPU"));
         assert!(text.contains("1% low 60.1"), "{text}");
         assert!(text.contains("seconds below 55 fps: 1 of 3"));

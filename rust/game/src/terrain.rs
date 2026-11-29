@@ -5,10 +5,12 @@
 //! (`Object::call`, `Object::set`). All of these calls are in this file.
 
 use crate::cave_mesh::CaveWorld;
+use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
-use bf_worldgen::caves::{CaveParams, Caves};
+use bf_worldgen::caves::Caves;
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
+use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
 use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::Zone;
 use godot::classes::image::Format;
@@ -91,6 +93,54 @@ struct Generated {
     /// The part of `seconds` for the caves.
     cave_seconds: f32,
     seconds: f32,
+    /// The recipe that made the zone (S-219).
+    recipe: Arc<ZoneRecipe>,
+}
+
+/// The parts of a zone that the worker thread makes from one recipe.
+struct World {
+    zone: Zone,
+    obstacles: Vec<Obstacle>,
+    /// The cave graph, if the caves are on.
+    caves: Option<Caves>,
+    /// The time for the cave graph, in seconds.
+    cave_seconds: f32,
+}
+
+/// Makes the zone, the caves and the obstacles from one recipe (S-219).
+/// All values come from the recipe: nothing here calls `XParams::default()`.
+/// `pad_cells` is the band and the ring of the cave mouths, in samples.
+fn make_world(
+    recipe: &ZoneRecipe,
+    size: usize,
+    spacing: f32,
+    caves_on: bool,
+    pad_cells: usize,
+) -> World {
+    let mut zone = generate(recipe.zone_seed(), size, spacing, &recipe.highlands);
+    // The caves read the heights before the obstacles dig their pits
+    // (S-164). No obstacle stands at a mouth. The caves read the smoke
+    // front of the recipe: the smoke edge reads the same values.
+    let cave_start = Instant::now();
+    let caves = caves_on.then(|| Caves::generate(&zone, &recipe.smoke, &recipe.caves));
+    let mut obstacle_params = recipe.obstacles.clone();
+    if let Some(caves) = &caves {
+        let pad = pad_cells as f32 * spacing + 3.0;
+        obstacle_params.keep_out = caves
+            .mouths()
+            .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m + pad])
+            .collect();
+    }
+    let cave_seconds = cave_start.elapsed().as_secs_f32();
+    // The obstacles come after the terrain. The ash crusts dig their
+    // pits into the heights.
+    let obstacles = place_obstacles(&mut zone, &obstacle_params);
+    World {
+        zone,
+        obstacles,
+        caves,
+        cave_seconds,
+    }
 }
 
 /// Makes the zone in Rust (scorched highlands) and shows it with
@@ -244,6 +294,15 @@ pub struct BfTerrain {
     #[init(val = true)]
     caves_enabled: bool,
 
+    /// If this is on, the seed chooses the character of the zone (the
+    /// recipe, S-219): dials and knobs. If it is off, the zone is the
+    /// plain one. `--bf-recipe=plain` or `--bf-recipe=seeded` on the
+    /// command line sets it for one process. The default is off, until
+    /// Mikey agrees (`plan/recipe.md`, question 4).
+    #[export]
+    #[init(val = false)]
+    recipe_seeded: bool,
+
     /// The band of hole cells around each cave mouth, in samples. The
     /// cave mesh follows the ground in the band.
     #[export]
@@ -276,6 +335,10 @@ pub struct BfTerrain {
     /// The caves of the current zone (S-164).
     cave_world: Option<Arc<CaveWorld>>,
 
+    /// The recipe of the zone on the screen (S-219). The scatter and the
+    /// smoke edge read their values from it.
+    recipe: Option<Arc<ZoneRecipe>>,
+
     /// The time to make the current zone on the worker thread, in seconds.
     generation_seconds: f32,
 
@@ -303,6 +366,14 @@ impl INode3D for BfTerrain {
         {
             if *arg == "--bf-caves=off" {
                 self.caves_enabled = false;
+            }
+            match arg.to_string().strip_prefix("--bf-recipe=") {
+                Some("plain") => self.recipe_seeded = false,
+                Some("seeded") => self.recipe_seeded = true,
+                Some(other) => {
+                    godot_warn!("BfTerrain: --bf-recipe={other} is not known. Use plain or seeded.")
+                }
+                None => {}
             }
         }
         self.regenerate();
@@ -358,37 +429,20 @@ impl BfTerrain {
         let seed = self.seed as u32;
         let size = self.sample_count();
         let spacing = self.vertex_spacing.max(0.25);
-        let params = self.params();
         let caves_on = self.caves_enabled;
         let band = self.hole_band_cells.clamp(0, 8) as usize;
         let ring = self.rim_ring_cells.clamp(1, 8) as u8;
-        let mut obstacle_params = ObstacleParams {
-            density: self.obstacle_density.max(0.0),
-            clear_start_m: self.obstacle_clear_start_m.max(0.0),
-            hard_at_m: self.obstacle_hard_at_m.max(50.0),
-            ..ObstacleParams::default()
-        };
+        let recipe = Arc::new(self.make_recipe(seed));
         let (sender, receiver) = channel();
         self.join_worker();
         let worker = std::thread::spawn(move || {
             let start = Instant::now();
-            let mut zone = generate(seed, size, spacing, &params);
-            // The caves read the heights before the obstacles dig their
-            // pits (S-164). No obstacle stands at a mouth.
-            let cave_start = Instant::now();
-            let caves = caves_on
-                .then(|| Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default()));
-            if let Some(caves) = &caves {
-                let pad = (band + ring as usize) as f32 * spacing + 3.0;
-                obstacle_params.keep_out = caves
-                    .mouths()
-                    .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m + pad])
-                    .collect();
-            }
-            let mut cave_seconds = cave_start.elapsed().as_secs_f32();
-            // The obstacles come after the terrain. The ash crusts dig
-            // their pits into the heights.
-            let obstacles = place_obstacles(&mut zone, &obstacle_params);
+            let World {
+                zone,
+                obstacles,
+                caves,
+                mut cave_seconds,
+            } = make_world(&recipe, size, spacing, caves_on, band + ring as usize);
             let colours = zone.ground_colours();
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
@@ -405,6 +459,7 @@ impl BfTerrain {
                 caves,
                 cave_seconds,
                 seconds,
+                recipe,
             });
         });
         self.pending = Some(receiver);
@@ -506,6 +561,44 @@ impl BfTerrain {
             Some(node) if node.is_instance_valid() => node.get("mesh_lods").to::<i32>(),
             _ => 0,
         }
+    }
+
+    /// Gives the recipe of the zone on the screen as one line, for the
+    /// dev menu and the report (S-219). Gives "no zone yet" before the
+    /// first zone.
+    #[func]
+    pub fn recipe_text(&self) -> GString {
+        GString::from(
+            self.recipe
+                .as_ref()
+                .map_or_else(|| "no zone yet".into(), |r| r.describe())
+                .as_str(),
+        )
+    }
+
+    /// Gives the version of the recipe maths (`RECIPE_VERSION`).
+    #[func]
+    pub fn recipe_version(&self) -> i32 {
+        RECIPE_VERSION as i32
+    }
+
+    /// Tells if the next zone is made from a seeded recipe (true) or
+    /// from the plain one (false).
+    #[func]
+    pub fn is_recipe_seeded(&self) -> bool {
+        self.recipe_seeded
+    }
+
+    /// Sets the recipe mode and makes the zone again (the dev menu).
+    /// Gives false if a zone is in work now. Then the caller must try again.
+    #[func]
+    pub fn set_recipe_mode(&mut self, seeded: bool) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.recipe_seeded = seeded;
+        self.regenerate();
+        true
     }
 
     /// Gives the seed of the current zone.
@@ -666,6 +759,51 @@ impl BfTerrain {
 }
 
 impl BfTerrain {
+    /// Gives the recipe of the zone on the screen, if there is one
+    /// (S-219). The caves, the obstacles, the scatter and the smoke edge
+    /// all read their values from it.
+    pub fn recipe(&self) -> Option<&Arc<ZoneRecipe>> {
+        self.recipe.as_ref()
+    }
+
+    /// Gives the base of the recipe: the middle values from the exports
+    /// of the nodes (S-219). The smoke edge keeps its own exports, and
+    /// they go in here, so the caves and the wall read the same front.
+    fn recipe_base(&self) -> RecipeBase {
+        let smoke = self
+            .base()
+            .get_parent()
+            .and_then(|parent| {
+                parent
+                    .get_children()
+                    .iter_shared()
+                    .find_map(|n| n.try_cast::<BfSmokeEdge>().ok())
+            })
+            .map_or_else(SmokeParams::default, |edge| edge.bind().smoke_params());
+        let d = ObstacleParams::default();
+        RecipeBase {
+            highlands: self.params(),
+            obstacles: ObstacleParams {
+                density: self.obstacle_density.max(0.0),
+                clear_start_m: self.obstacle_clear_start_m.max(0.0),
+                hard_at_m: self.obstacle_hard_at_m.max(50.0),
+                ..d
+            },
+            smoke,
+            ..RecipeBase::default()
+        }
+    }
+
+    /// Makes the recipe of the next zone from the base and the mode.
+    fn make_recipe(&self, seed: u32) -> ZoneRecipe {
+        let base = self.recipe_base();
+        if self.recipe_seeded {
+            ZoneRecipe::seeded(seed, 0, 0, &base)
+        } else {
+            ZoneRecipe::plain(seed, &base)
+        }
+    }
+
     /// Gives the current zone, if there is one.
     pub fn zone(&self) -> Option<&Zone> {
         self.zone.as_ref()
@@ -841,9 +979,11 @@ impl BfTerrain {
             caves,
             cave_seconds,
             seconds,
+            recipe,
         } = generated;
         self.obstacles = obstacles;
         self.cave_world = caves;
+        self.recipe = Some(recipe.clone());
         let start = Instant::now();
         let map = &zone.heights;
         let size = map.size as i32;
@@ -935,18 +1075,98 @@ impl BfTerrain {
         godot_print!(
             "BfTerrain: seed {}, {size} x {size} samples, heights {lo:.0} to {hi:.0} m, \
              generation {seconds:.1} s, Terrain3D import {show_ms:.0} ms, water bodies: {}, \
-             {}, cave systems: {} ({cave_seconds:.2} s), obstacles: {}",
+             {}, cave systems: {} ({cave_seconds:.2} s), obstacles: {}, recipe v{RECIPE_VERSION}: {}",
             zone.seed,
             zone.water.bodies.len(),
-            zone.water.falls_report(&self.params().water),
+            zone.water.falls_report(&recipe.highlands.water),
             self.cave_world
                 .as_ref()
                 .map_or(0, |w| w.caves.systems.len()),
-            self.obstacle_text()
+            self.obstacle_text(),
+            recipe.describe()
         );
         self.zone = Some(zone);
         self.generation_seconds = seconds;
         self.import_ms = show_ms as f32;
         self.signals().zone_changed().emit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bf_worldgen::caves::{safe_radius, CaveParams};
+    use bf_worldgen::recipe::Base;
+
+    /// 512 samples of 4 m: the full zone size, a fast build.
+    const SIZE: usize = 512;
+    const SPACING: f32 = 4.0;
+
+    fn plain(seed: u32, base: &Base) -> ZoneRecipe {
+        ZoneRecipe::plain(seed, base)
+    }
+
+    #[test]
+    fn a_changed_smoke_front_moves_the_cave_margin() {
+        // The caves and the smoke edge read the same `SmokeParams` of the
+        // recipe (S-219). If the front comes in, the caves stay inside it.
+        let mut base = Base::default();
+        let far = make_world(&plain(7, &base), SIZE, SPACING, true, 4);
+        base.smoke.front_fraction = 0.50;
+        let near = make_world(&plain(7, &base), SIZE, SPACING, true, 4);
+        let (far, near) = (far.caves.unwrap(), near.caves.unwrap());
+        let half = 1024.0;
+        let margin = CaveParams::default().edge_margin_m;
+        assert_eq!(
+            far.safe_radius_m,
+            safe_radius(half, &SmokeParams::default(), margin)
+        );
+        assert_eq!(near.safe_radius_m, safe_radius(half, &base.smoke, margin));
+        assert!(
+            far.safe_radius_m - near.safe_radius_m > 200.0,
+            "safe radius {} and {}",
+            far.safe_radius_m,
+            near.safe_radius_m
+        );
+        // Each mouth of the near caves is inside the new margin.
+        for m in near.mouths() {
+            let r = (m.pos[0] * m.pos[0] + m.pos[2] * m.pos[2]).sqrt();
+            assert!(r <= near.safe_radius_m + 1.0, "mouth at {r:.0} m");
+        }
+    }
+
+    #[test]
+    fn the_plain_recipe_makes_the_old_zone() {
+        // With the plain recipe, the world is the one that the game made
+        // before the recipe (the default structs).
+        let seed = 42;
+        let world = make_world(&plain(seed, &Base::default()), SIZE, SPACING, true, 4);
+        // The way that `regenerate` made the zone before S-219.
+        let mut old = generate(seed, SIZE, SPACING, &HighlandsParams::default());
+        let old_caves = Caves::generate(&old, &SmokeParams::default(), &CaveParams::default());
+        let old_params = ObstacleParams {
+            keep_out: old_caves
+                .mouths()
+                .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m + 4.0 * SPACING + 3.0])
+                .collect(),
+            ..ObstacleParams::default()
+        };
+        let old_obstacles = place_obstacles(&mut old, &old_params);
+        assert_eq!(world.zone.heights.data, old.heights.data);
+        assert_eq!(world.obstacles.len(), old_obstacles.len());
+        assert_eq!(
+            world.caves.as_ref().unwrap().checksum(),
+            old_caves.checksum()
+        );
+    }
+
+    #[test]
+    fn the_obstacles_come_from_the_recipe() {
+        let mut base = Base::default();
+        base.obstacles.density = 0.0;
+        let none = make_world(&plain(1, &base), SIZE, SPACING, false, 4);
+        assert!(none.obstacles.is_empty());
+        let some = make_world(&plain(1, &Base::default()), SIZE, SPACING, false, 4);
+        assert!(!some.obstacles.is_empty());
     }
 }

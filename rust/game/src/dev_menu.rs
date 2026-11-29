@@ -79,6 +79,17 @@ impl ICanvasLayer for BfDevMenu {
     }
 
     fn process(&mut self, delta: f64) {
+        if is_open() {
+            // The new zone shows some seconds after a change of the
+            // recipe. Show its text then.
+            if let Some(mut terrain) = self.node(TERRAIN_GROUP) {
+                let text = terrain.call("recipe_text", &[]).to_string();
+                if text != self.state.recipe_text {
+                    self.state.recipe_text = text;
+                    self.refresh();
+                }
+            }
+        }
         let held = Input::singleton().is_joy_button_pressed(0, JoyButton::BACK);
         if !held {
             self.back_held = 0.0;
@@ -200,7 +211,7 @@ impl BfDevMenu {
     fn make_panel(&mut self) {
         let mut panel = ColorRect::new_alloc();
         panel.set_position(Vector2::new(48.0, 48.0));
-        panel.set_size(Vector2::new(1100.0, 560.0));
+        panel.set_size(Vector2::new(1100.0, 840.0));
         panel.set_color(Color::from_rgba(0.06, 0.05, 0.04, 0.86));
 
         let mut title = Label::new_alloc();
@@ -240,6 +251,11 @@ impl BfDevMenu {
         }
         if let Some(mut caves) = self.node(CAVES_GROUP) {
             self.state.caves = caves.call("is_caves_enabled", &[]).booleanize();
+        }
+        if let Some(mut terrain) = self.node(TERRAIN_GROUP) {
+            self.state.recipe_seeded = terrain.call("is_recipe_seeded", &[]).booleanize();
+            self.state.recipe_text = terrain.call("recipe_text", &[]).to_string();
+            self.state.recipe_version = terrain.call("recipe_version", &[]).to::<i32>();
         }
         if let Some(mut view) = self.node(VIEW_DISTANCE_GROUP) {
             let forced = view.call("get_forced_distance", &[]).to::<f32>();
@@ -321,6 +337,17 @@ impl BfDevMenu {
                 if let Some(mut caves) = self.node(CAVES_GROUP) {
                     let on = caves.call("is_caves_enabled", &[]).booleanize();
                     caves.call("set_caves_enabled", &[(!on).to_variant()]);
+                }
+                self.read_game_state();
+            }
+            Action::SetRecipe(seeded) => {
+                if let Some(mut terrain) = self.node(TERRAIN_GROUP) {
+                    let done = terrain
+                        .call("set_recipe_mode", &[seeded.to_variant()])
+                        .booleanize();
+                    if !done {
+                        godot_warn!("BfDevMenu: a zone is in work now. Try the recipe line again.");
+                    }
                 }
                 self.read_game_state();
             }
@@ -412,6 +439,11 @@ impl BfDevMenu {
         for (i, line) in lines.iter().enumerate() {
             text.push_str(if i == cursor { "> " } else { "   " });
             text.push_str(line);
+            text.push('\n');
+        }
+        if let Some(line) = self.state.recipe_line() {
+            text.push('\n');
+            text.push_str(&line);
             text.push('\n');
         }
         text.push_str(

@@ -1,7 +1,7 @@
 # State
-Updated: 2026-11-29 (Build: swimming and wet fur, S-163, are on `main`: wade, swim, float line, viscosity, current, stamina, bank exit, climb from the water, wet parts that dry. S-167, S-170 and S-171 are ready. Before: the recipe core, S-218.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-11-30 (Build: the game uses one recipe, S-219: the caves, the obstacles, the scatter and the smoke edge read the same values; `--bf-recipe=plain|seeded`. S-221 to S-225 are ready. Before: swimming and wet fur, S-163.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
-**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are S-219 (the one-source fix); the fingerprint test (S-217) and the core `recipe.rs` (S-218) are done.
+**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are done: the fingerprint test (S-217), the core `recipe.rs` (S-218) and the one recipe for the game (S-219, `--bf-recipe=plain|seeded`). The knob tables are empty, so `seeded` still makes the plain zone.
 ## Cycle (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One lead at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix lead can run at any time.
 - **Next lead: Builder.** Wave: S-163, and beside it S-187 and S-186, one after the other; S-218 and S-219 can run beside them. A Fix lead for S-249, S-212 (bugs 1 and 2), S-247 and S-134 can run at any time.
@@ -32,13 +32,12 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | **ready** |
 | S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | **ready** |
 | S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
-| S-219 | Recipe: the game uses one recipe, one source for each value | – | Sonnet 5.5, high | **ready** |
-| S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on S-219 (and question 4) |
-| S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | waiting on S-219 |
-| S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | waiting on S-219 |
-| S-223 | Recipe: obstacles | S-229 | Sonnet 5.5, medium | waiting on S-219 |
-| S-224 | Recipe: scatter and seeded prop shapes | S-229 | Sonnet 5.5, medium | waiting on S-219 |
-| S-225 | Recipe: smog, sky and smoke edge | S-229 | Sonnet 5.5, medium | waiting on S-219 |
+| S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
+| S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | **ready** |
+| S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | **ready** |
+| S-223 | Recipe: obstacles | S-229 | Sonnet 5.5, medium | **ready** |
+| S-224 | Recipe: scatter and seeded prop shapes | S-229 | Sonnet 5.5, medium | **ready** |
+| S-225 | Recipe: smog, sky and smoke edge | S-229 | Sonnet 5.5, medium | **ready** |
 | S-226 | Recipe: traits and promises, the first trait | S-229 | Opus 5.5, high | waiting on S-220, S-227 |
 
 ## Speed (`/speed`)

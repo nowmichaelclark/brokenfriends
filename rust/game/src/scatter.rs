@@ -416,9 +416,15 @@ impl BfScatter {
 }
 
 impl BfScatter {
-    /// Gives the settings of the placement from the exported values.
+    /// Gives the settings of the placement: the scatter values of the
+    /// zone recipe (S-219), changed by the exported values. The exports
+    /// are factors: density and size scale, and a class can be off.
     fn params(&self) -> ScatterParams {
-        let mut p = ScatterParams::default();
+        let mut p = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().recipe().map(|r| r.scatter.clone()))
+            .unwrap_or_default();
         let set = |c: &mut bf_worldgen::scatter::ClassParams, on: bool, density: f32, size: f32| {
             c.chance *= if on { density.max(0.0) } else { 0.0 };
             let size = size.max(0.05);

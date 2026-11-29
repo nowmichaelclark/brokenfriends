@@ -52,6 +52,9 @@ pub enum Action {
     ToggleCaves,
     /// Put the bear in front of the nearest cave mouth (S-187).
     NearestMouth,
+    /// Change the recipe mode (plain or seeded) and make the zone again
+    /// (S-219). The bool is the new mode: true is seeded.
+    SetRecipe(bool),
     /// Throw the bear, so it tumbles. `true` is a hard throw that can
     /// tear limbs.
     Tumble(bool),
@@ -73,6 +76,7 @@ enum Kind {
     Water,
     Caves,
     NearestMouth,
+    Recipe,
     Limb(usize),
     RestoreLimbs,
     Tumble(bool),
@@ -97,6 +101,12 @@ pub struct MenuState {
     pub water: bool,
     /// The caves are on.
     pub caves: bool,
+    /// The next zone is made from a seeded recipe (S-219).
+    pub recipe_seeded: bool,
+    /// The recipe of the zone on the screen, as one line (`describe()`).
+    pub recipe_text: String,
+    /// The version of the recipe maths.
+    pub recipe_version: i32,
     /// The index in `VIEW_STEPS`.
     view: usize,
     /// The distance of the smog in metres, for the label of "auto".
@@ -117,6 +127,9 @@ impl Default for MenuState {
             scatter: true,
             water: true,
             caves: true,
+            recipe_seeded: false,
+            recipe_text: String::new(),
+            recipe_version: 0,
             view: 0,
             smog_distance_m: 0.0,
             test_running: false,
@@ -149,6 +162,7 @@ impl MenuState {
                 Kind::Scatter,
                 Kind::Caves,
                 Kind::NearestMouth,
+                Kind::Recipe,
             ],
             Page::Limbs => vec![
                 Kind::Limb(0),
@@ -208,6 +222,14 @@ impl MenuState {
             Kind::Water => format!("Water (lakes, ponds, rivers): {}", on(self.water)),
             Kind::Caves => format!("Caves: {}", on(self.caves)),
             Kind::NearestMouth => "Go to the nearest cave mouth".into(),
+            Kind::Recipe => format!(
+                "Recipe: {}   (A: change; the zone is made again)",
+                if self.recipe_seeded {
+                    "seeded"
+                } else {
+                    "plain"
+                }
+            ),
             Kind::Seed => format!(
                 "Seed: {}   (left, right: change. A: make the zone)",
                 self.seed
@@ -278,6 +300,13 @@ impl MenuState {
         }
     }
 
+    /// The line under the main page: the recipe of the zone on the
+    /// screen with the version (S-219).
+    pub fn recipe_line(&self) -> Option<String> {
+        (self.page == Page::Main && !self.recipe_text.is_empty())
+            .then(|| format!("Recipe v{}: {}", self.recipe_version, self.recipe_text))
+    }
+
     /// The lines of the page and the index of the line with the cursor.
     pub fn lines(&self) -> (Vec<String>, usize) {
         let kinds = self.kinds();
@@ -323,6 +352,10 @@ impl MenuState {
             Kind::Water => Action::ToggleWater,
             Kind::Caves => Action::ToggleCaves,
             Kind::NearestMouth => Action::NearestMouth,
+            Kind::Recipe => {
+                self.recipe_seeded = !self.recipe_seeded;
+                Action::SetRecipe(self.recipe_seeded)
+            }
             Kind::Seed => Action::MakeZone(self.seed),
             Kind::View => self.adjust(1),
             Kind::Save => Action::SavePlaytest,
@@ -399,9 +432,14 @@ mod tests {
     fn the_cave_lines_are_the_last_main_items() {
         let mut m = MenuState::default();
         m.up();
+        assert_eq!(m.activate(), Action::SetRecipe(true));
+        assert!(m.lines().0.last().unwrap().contains("Recipe: seeded"));
+        assert_eq!(m.activate(), Action::SetRecipe(false));
+        assert!(m.lines().0.last().unwrap().contains("Recipe: plain"));
+        m.up();
         assert_eq!(m.activate(), Action::NearestMouth);
         assert_eq!(m.page, Page::Main);
-        assert!(m.lines().0.last().unwrap().contains("nearest cave mouth"));
+        assert!(m.lines().0[m.lines().1].contains("nearest cave mouth"));
         m.up();
         assert_eq!(m.activate(), Action::ToggleCaves);
         assert!(m.lines().0[m.lines().1].contains("Caves: on"));
@@ -410,6 +448,20 @@ mod tests {
         // The next obstacle is the item before the scatter.
         m.up();
         assert_eq!(m.activate(), Action::NextObstacle);
+    }
+
+    #[test]
+    fn the_recipe_line_shows_the_describe_text() {
+        let mut m = MenuState::default();
+        assert_eq!(m.recipe_line(), None);
+        m.recipe_text = "Seed 7: wet +0.8".into();
+        m.recipe_version = 1;
+        assert_eq!(
+            m.recipe_line().as_deref(),
+            Some("Recipe v1: Seed 7: wet +0.8")
+        );
+        m.page = Page::Tests;
+        assert_eq!(m.recipe_line(), None);
     }
 
     #[test]
@@ -565,9 +617,9 @@ mod tests {
     #[test]
     fn water_toggle_and_water_view() {
         let mut m = MenuState::default();
-        // Up from the first item: nearest mouth, caves, scatter, next
-        // obstacle, water.
-        for _ in 0..5 {
+        // Up from the first item: recipe, nearest mouth, caves, scatter,
+        // next obstacle, water.
+        for _ in 0..6 {
             m.up();
         }
         assert_eq!(m.activate(), Action::ToggleWater);

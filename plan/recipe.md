@@ -458,7 +458,9 @@ taste, the look tour (S-215) makes one contact sheet of wide views of
    But `game/smoke_edge.rs:457` makes the smoke edge from its own
    exports. If a session tunes the smoke front, a cave can be under
    the smoke. `BfTerrain` copies only 12 of the 30 terrain values,
-   and `WaterParams` has no way in from Godot. Row: **S-219**.
+   and `WaterParams` has no way in from Godot. Row: **S-219** (done:
+   the caves, the obstacles, the scatter and the smoke edge read one recipe;
+   the 12 terrain exports are still the only ones that reach the `Base`).
 4. **Seeds have no structure.** `terrain.rs:355` cuts the 64-bit seed
    to 32 bits, and `smoke.rs:103` folds it in a different way. Each
    file has its own salts, with no list of them. No code knows a zone

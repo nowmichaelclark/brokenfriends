@@ -17,6 +17,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     it. The pick is plain Rust (`caves/landing.rs`, `Caves::nearest_landing`);
     a mouth with no spot is skipped. `Bear::go_to` ends a swim; the wet
     fur stays. With the caves off the line does nothing.
+  - **Recipe line** (S-219, the last item): "plain" or "seeded". A
+    makes the zone again. A line under the list shows `describe()` and
+    the version. Command line: `--bf-recipe=plain|seeded`.
   - **Limbs page.** A takes a limb away or gives it back. These are
     the keys 1 to 4 for the gamepad (`set_limb()` on the bear). "Give
     back all limbs" is the key 0 (`restore_limbs()`).
@@ -133,7 +136,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 - **`BfRecorder`** is the playtest recorder (R22,
   `plan/diagnostics.md`). It is always on when the game has a window.
   - **Files.** It writes `session.json` (build, hardware, settings,
-    zones), `samples.jsonl` (one line each second), `events.jsonl`,
+    zones, `recipe`; `report.md` shows it at the top), `samples.jsonl` (one line each second), `events.jsonl`,
     `frametimes.json` (all frame times in bins of 0.1 ms), `shots/`
     (JPEG, 960 x 540) and `marks/`.
   - **Each second:** fps, the average, P95 and max frame time, the CPU

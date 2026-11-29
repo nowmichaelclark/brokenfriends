@@ -8,20 +8,41 @@
 //!
 //! Options: `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`
 //! (a filter on the kind names), `--bf-look-out=PATH`.
+//!
+//! A free view (S-245) makes one picture at a place, with no other view:
+//! `--bf-look-at=seed,x,z,yaw,pitch[,height]` (yaw 0 looks to -Z, yaw 90 to
+//! -X, pitch up is positive, height above the ground, default 1.5 m), or
+//! `--bf-look-mark=DIR,N` (mark N of an unzipped playtest folder: the
+//! seed, the camera and the bear of the mark). `--bf-look-bear=x,z` puts
+//! the bear on the ground there. These options start the tour alone.
+//!
+//! `--bf-look-hide=fog,dust,Water` turns parts off for the whole run, to
+//! find which part makes a fault (S-212). The words: `fog` (the fog of the
+//! environment), `sky` (a black background), `ambient`, `grade` (the colour
+//! grading), `sun`, `dust`, or
+//! the name of a node of the scene (`Water`, `Scatter`, `SmokeEdge`,
+//! `Obstacles`, `Terrain3D`, `Caves` ...). The air words stop the refresh
+//! of `BfAtmosphere`. The test quits at the end, so nothing is put back.
 
+use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::bear::BEAR_GROUP;
 use crate::caves::{BfCaves, CAVES_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::playtest::look::{
-    burst_change, caption, check, kinds, make_json, make_markdown, mean_luma, select_views,
-    KindSpec, LookView, LookWorld, Pick, ViewResult,
+    burst_change, caption, check, free_look_view, free_spec, kinds, make_json, make_markdown,
+    mark_view, mean_luma, parse_look_at, parse_look_bear, select_views, FreeView, KindSpec,
+    LookView, LookWorld, Pick, ViewResult, FREE_KIND,
 };
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use crate::view_distance::VIEW_CAMERA_GROUP;
+use godot::classes::environment::BgMode;
 use godot::classes::image::{Format, Interpolation};
-use godot::classes::{Camera3D, CanvasItem, CanvasLayer, INode, Image, Node3D, Os, Time};
+use godot::classes::{
+    Camera3D, CanvasItem, CanvasLayer, DirectionalLight3D, GpuParticles3D, INode, Image, Node3D,
+    Os, Time, WorldEnvironment,
+};
 use godot::prelude::*;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -59,6 +80,8 @@ struct Active {
     hidden: Vec<(Gd<Node>, bool)>,
     bear_was_visible: bool,
     filter: Vec<String>,
+    /// The one view of a free run (S-245).
+    free: Option<FreeView>,
 }
 
 /// The Look tour test.
@@ -101,7 +124,11 @@ pub struct BfLookTour {
 impl INode for BfLookTour {
     fn ready(&mut self) {
         for arg in Os::singleton().get_cmdline_user_args().as_slice() {
-            if arg.to_string().as_str() == "--bf-test=look-tour" {
+            let arg = arg.to_string();
+            if arg == "--bf-test=look-tour"
+                || arg.starts_with("--bf-look-at=")
+                || arg.starts_with("--bf-look-mark=")
+            {
                 self.pending = true;
             }
         }
@@ -146,7 +173,116 @@ fn arg_value(name: &str) -> Option<String> {
         .find_map(|a| a.to_string().strip_prefix(&prefix).map(str::to_string))
 }
 
+/// The free view of the command line, if there is one.
+fn free_from_args() -> Result<Option<FreeView>, String> {
+    let mut free = match (arg_value("at"), arg_value("mark")) {
+        (Some(_), Some(_)) => return Err("give --bf-look-at or --bf-look-mark, not both".into()),
+        (Some(at), None) => Some(parse_look_at(&at)?),
+        (None, Some(mark)) => {
+            let (dir, n) = mark.rsplit_once(',').ok_or("--bf-look-mark needs DIR,N")?;
+            let n: u32 = n
+                .trim()
+                .parse()
+                .map_err(|_| format!("mark '{n}' is not a number"))?;
+            let dir = PathBuf::from(dir);
+            let read = |p: PathBuf| {
+                std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))
+            };
+            let events = read(dir.join("events.jsonl"))?;
+            let frames = read(dir.join("marks").join(format!("mark-{n:02}.jsonl")))?;
+            Some(mark_view(&events, &frames, n)?)
+        }
+        (None, None) => None,
+    };
+    if let Some(bear) = arg_value("bear") {
+        let at = parse_look_bear(&bear)?;
+        match &mut free {
+            Some(f) => f.bear = Some((at, None)),
+            None => return Err("--bf-look-bear needs --bf-look-at or --bf-look-mark".into()),
+        }
+    }
+    Ok(free)
+}
+
 impl BfLookTour {
+    /// Turns off the parts of `--bf-look-hide`. Gives the words that it used.
+    fn hide_parts(&self, words: &[String]) -> Vec<String> {
+        let root = self.base().get_tree().get_root();
+        let all = |class: &str| -> Vec<Gd<Node>> {
+            root.find_children_ex("*")
+                .type_(class)
+                .recursive(true)
+                .owned(false)
+                .done()
+                .iter_shared()
+                .collect()
+        };
+        // The atmosphere gives its values to the environment, the sun and
+        // the dust again each 0.5 s: stop it, or it undoes the change.
+        let air = ["fog", "sky", "ambient", "grade", "sun", "dust"];
+        if words.iter().any(|w| air.contains(&w.as_str())) {
+            if let Some(mut atmosphere) = self.node(ATMOSPHERE_GROUP) {
+                atmosphere.set_process(false);
+            }
+        }
+        let mut done = Vec::new();
+        for w in words {
+            let ok = match w.as_str() {
+                "fog" | "sky" | "ambient" | "grade" => {
+                    let mut any = false;
+                    for n in all("WorldEnvironment") {
+                        let Some(mut env) = n.cast::<WorldEnvironment>().get_environment() else {
+                            continue;
+                        };
+                        match w.as_str() {
+                            "fog" => env.set_fog_enabled(false),
+                            "grade" => env.set_adjustment_enabled(false),
+                            "sky" => {
+                                env.set_background(BgMode::COLOR);
+                                env.set_bg_color(Color::BLACK);
+                            }
+                            _ => env.set_ambient_light_energy(0.0),
+                        }
+                        any = true;
+                    }
+                    any
+                }
+                "sun" | "dust" => {
+                    let class = if w == "sun" {
+                        "DirectionalLight3D"
+                    } else {
+                        "GPUParticles3D"
+                    };
+                    let list = all(class);
+                    for n in &list {
+                        if let Ok(mut l) = n.clone().try_cast::<DirectionalLight3D>() {
+                            l.set_visible(false);
+                        } else if let Ok(mut p) = n.clone().try_cast::<GpuParticles3D>() {
+                            p.set_visible(false);
+                        }
+                    }
+                    !list.is_empty()
+                }
+                name => match root.find_child_ex(name).recursive(true).owned(false).done() {
+                    Some(n) => match n.try_cast::<Node3D>() {
+                        Ok(mut n3) => {
+                            n3.set_visible(false);
+                            true
+                        }
+                        Err(_) => false,
+                    },
+                    None => false,
+                },
+            };
+            if ok {
+                done.push(w.clone());
+            } else {
+                godot_warn!("BfLookTour: --bf-look-hide: no part '{w}'");
+            }
+        }
+        done
+    }
+
     fn node(&self, group: &str) -> Option<Gd<Node>> {
         if !self.base().is_inside_tree() {
             return None;
@@ -165,10 +301,26 @@ impl BfLookTour {
             return;
         }
         self.pending = false;
+        let free = match free_from_args() {
+            Ok(f) => f,
+            Err(e) => {
+                godot_error!("BfLookTour: {e}");
+                self.base().get_tree().quit();
+                return;
+            }
+        };
         let seeds: Vec<i64> = arg_value("seeds")
             .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
             .filter(|v: &Vec<i64>| !v.is_empty())
             .unwrap_or_else(|| vec![1, 7, 42]);
+        let seeds = match &free {
+            Some(f) => vec![f.seed],
+            None => seeds,
+        };
+        let mut spec_list = kinds();
+        if free.is_some() {
+            spec_list.push(free_spec());
+        }
         let filter: Vec<String> = arg_value("kinds")
             .map(|s| s.split(',').map(|v| v.trim().to_string()).collect())
             .unwrap_or_default();
@@ -196,6 +348,18 @@ impl BfLookTour {
         self.base_mut().add_child(&camera);
         camera.make_current();
 
+        let hide: Vec<String> = arg_value("hide")
+            .map(|s| {
+                s.split(',')
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !hide.is_empty() {
+            let done = self.hide_parts(&hide);
+            godot_print!("BfLookTour: parts off: {done:?}");
+        }
         // Hide the overlay and the stamina ring.
         let mut hidden = Vec::new();
         if let Some(n) = self.node(OVERLAY_GROUP) {
@@ -220,7 +384,7 @@ impl BfLookTour {
         self.active = Some(Active {
             seeds,
             seed_index: 0,
-            spec_list: kinds(),
+            spec_list,
             queue: Vec::new(),
             current: None,
             picks: Vec::new(),
@@ -234,6 +398,7 @@ impl BfLookTour {
             hidden,
             bear_was_visible,
             filter,
+            free,
         });
     }
 
@@ -335,7 +500,15 @@ impl BfLookTour {
             start,
         };
         let seed = zone.seed as i64;
-        let picks = select_views(&world, seed, &front_at);
+        let free = self.active.as_ref().and_then(|a| a.free.clone());
+        let picks = match &free {
+            Some(f) => vec![Pick {
+                kind: FREE_KIND.to_string(),
+                view: Some(free_look_view(zone, f)),
+                missing: String::new(),
+            }],
+            None => select_views(&world, seed, &front_at),
+        };
         drop(t);
         let Some(a) = &mut self.active else {
             return;
@@ -348,7 +521,7 @@ impl BfLookTour {
         }
         a.queue = picks
             .iter()
-            .filter(|p| a.filter.is_empty() || a.filter.contains(&p.kind))
+            .filter(|p| a.free.is_some() || a.filter.is_empty() || a.filter.contains(&p.kind))
             .filter_map(|p| p.view.clone())
             .rev()
             .collect();

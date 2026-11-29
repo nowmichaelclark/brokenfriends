@@ -76,6 +76,20 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "shore_steep_land",
+            "Steep shore from the land",
+            "The same shore as shore_steep, seen from the bank: the water edge follows the ground with no square steps, and no flat plate of water lies over the slope.",
+            false,
+            None,
+        ),
+        spec(
+            "shore_flat_land",
+            "Flat shore from the land",
+            "The same shore as shore_flat, seen from the bank: a soft edge that follows the ground, no square quads.",
+            false,
+            None,
+        ),
+        spec(
             "river_mouth",
             "River mouth",
             "The river joins the lake or the ground with no step, no wall and no gap. Both water levels agree at the joint.",
@@ -97,9 +111,23 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "tall_fall_wide",
+            "Tall fall, wide",
+            "The tall fall from far, with its lip, its pool and the ground around it. The curtain meets the rock and the pool, with no gap.",
+            false,
+            None,
+        ),
+        spec(
             "cave_mouth",
             "Cave mouth from outside",
             "A dark opening in a hill. The rim looks like the ground, with no gap and no sky in the rock.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_mouth_above",
+            "Cave mouth from above",
+            "The same mouth as cave_mouth, seen from above and outside: the rim looks like the ground around it, with no gap, no hard ring and no sky in the rock.",
             true,
             None,
         ),
@@ -177,6 +205,9 @@ pub struct LookView {
     pub target: [f32; 3],
     /// Where the bear stands for this view (the feet), if it shows.
     pub bear: Option<[f32; 3]>,
+    /// The ground hides the subject from every eye that the tour tried
+    /// (S-246). The report gives the check word HIDDEN.
+    pub hidden: bool,
 }
 
 /// The result for one kind: a view, or the reason that the zone has none.
@@ -221,11 +252,15 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
         .into_iter()
         .map(|k| {
             let result = match k.id.as_str() {
-                "shore_steep" => shore_view(world, true),
-                "shore_flat" => shore_view(world, false),
+                "shore_steep" => shore_view(world, true, false),
+                "shore_flat" => shore_view(world, false, false),
+                "shore_steep_land" => shore_view(world, true, true),
+                "shore_flat_land" => shore_view(world, false, true),
+                "tall_fall_wide" => fall_view(world, 40.0),
+                "cave_mouth_above" => cave_mouth_above_view(world),
                 "river_mouth" => river_mouth_view(world),
                 "rapids" => rapids_view(world),
-                "tall_fall" => fall_view(world),
+                "tall_fall" => fall_view(world, 15.0),
                 "cave_mouth" => cave_mouth_view(world),
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
@@ -249,6 +284,7 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                         eye: v.eye,
                         target: v.target,
                         bear: v.bear,
+                        hidden: v.hidden,
                     }),
                     missing: String::new(),
                 },
@@ -268,6 +304,7 @@ struct Raw {
     eye: [f32; 3],
     target: [f32; 3],
     bear: Option<[f32; 3]>,
+    hidden: bool,
 }
 
 fn raw(place: String, eye: [f32; 3], target: [f32; 3]) -> Result<Raw, String> {
@@ -276,6 +313,7 @@ fn raw(place: String, eye: [f32; 3], target: [f32; 3]) -> Result<Raw, String> {
         eye,
         target,
         bear: None,
+        hidden: false,
     })
 }
 
@@ -352,7 +390,9 @@ fn shores(zone: &Zone) -> Vec<Shore> {
     out
 }
 
-fn shore_view(world: &LookWorld, steep: bool) -> Result<Raw, String> {
+/// A view of the steepest (or the flattest) lake shore. From the water
+/// (`land` false) or from the bank, 6 m up the slope (`land` true).
+fn shore_view(world: &LookWorld, steep: bool, land: bool) -> Result<Raw, String> {
     let zone = world.zone;
     let mut best: Option<(&Shore, (i32, u32))> = None;
     let all = shores(zone);
@@ -395,23 +435,35 @@ fn shore_view(world: &LookWorld, steep: bool) -> Result<Raw, String> {
             "no lake shore with a slope below 5 degrees and open water".to_string()
         });
     };
-    let eye = [
-        s.pos[0] + s.out[0] * 12.0,
-        s.level + 2.0,
-        s.pos[1] + s.out[1] * 12.0,
-    ];
-    let top = ground(zone, s.pos[0], s.pos[1]).max(s.level);
-    let target = [s.pos[0], top + 1.0, s.pos[1]];
+    let (eye, target) = if land {
+        let (ex, ez) = (s.pos[0] - s.out[0] * 6.0, s.pos[1] - s.out[1] * 6.0);
+        let eye = [ex, ground(zone, ex, ez).max(s.level) + 1.5, ez];
+        let target = [
+            s.pos[0] + s.out[0] * 6.0,
+            s.level,
+            s.pos[1] + s.out[1] * 6.0,
+        ];
+        (eye, target)
+    } else {
+        let eye = [
+            s.pos[0] + s.out[0] * 12.0,
+            s.level + 2.0,
+            s.pos[1] + s.out[1] * 12.0,
+        ];
+        let top = ground(zone, s.pos[0], s.pos[1]).max(s.level);
+        (eye, [s.pos[0], top + 1.0, s.pos[1]])
+    };
     let deg = s.rise.atan().to_degrees();
     raw(
         format!(
-            "{} shore of lake #{} at ({:.0}, {:.0}), slope {:.0} degrees, {:.0} m2",
+            "{} shore of lake #{} at ({:.0}, {:.0}), slope {:.0} degrees, {:.0} m2, from the {}",
             if steep { "steep" } else { "flat" },
             s.body,
             s.pos[0],
             s.pos[1],
             deg,
-            s.area_m2
+            s.area_m2,
+            if land { "bank" } else { "water" }
         ),
         eye,
         target,
@@ -483,22 +535,24 @@ fn rapids_view(world: &LookWorld) -> Result<Raw, String> {
     }
 }
 
-fn fall_view(world: &LookWorld) -> Result<Raw, String> {
+/// The tallest fall near the centre, seen from `distance_m`.
+fn fall_view(world: &LookWorld, distance_m: f32) -> Result<Raw, String> {
     let zone = world.zone;
     match zone
         .water
-        .fall_view(&zone.heights, NEAR_CENTRE_M, true, 15.0)
+        .fall_view(&zone.heights, NEAR_CENTRE_M, true, distance_m)
     {
         Some(v) => {
             let f = &zone.water.falls[v.fall as usize];
             raw(
                 format!(
-                    "fall #{} ({}, {:.0} m high, {:.0} m wide) on river #{}",
+                    "fall #{} ({}, {:.0} m high, {:.0} m wide) on river #{}, seen from {:.0} m",
                     f.number,
                     f.feature.name(),
                     f.height_m,
                     f.width_m,
-                    f.body
+                    f.body,
+                    distance_m
                 ),
                 v.eye,
                 v.target,
@@ -543,6 +597,29 @@ fn cave_mouth_view(world: &LookWorld) -> Result<Raw, String> {
         ),
         eye,
         [m.pos[0], m.pos[1] + 1.5, m.pos[2]],
+    )
+}
+
+/// The widest hillside mouth, seen from above and in front: the eye is
+/// 7 m out and above the top of the rim, and looks down at the rim.
+fn cave_mouth_above_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let Some((si, m)) = widest_mouth(caves) else {
+        return Err("the zone has no hillside mouth".to_string());
+    };
+    let zone = world.zone;
+    let (ex, ez) = (m.pos[0] - m.facing[0] * 7.0, m.pos[2] - m.facing[1] * 7.0);
+    let rim_top = m.pos[1] + m.radius_m;
+    let eye = [ex, ground(zone, ex, ez).max(rim_top) + 6.0, ez];
+    raw(
+        format!(
+            "hillside mouth of cave system {si} at ({:.0}, {:.0}, {:.0}), radius {:.1} m, seen from above, 7 m outside",
+            m.pos[0], m.pos[1], m.pos[2], m.radius_m
+        ),
+        eye,
+        [m.pos[0], m.pos[1] + m.radius_m * 0.5, m.pos[2]],
     )
 }
 
@@ -670,6 +747,53 @@ fn chamber_view(world: &LookWorld, caves: &Caves, si: usize, ci: usize) -> Resul
 
 // ----- Obstacles, smoke, bear, wide -------------------------------------
 
+/// The line from `eye` to `p` stays this far above the ground, in metres.
+const SIGHT_CLEARANCE_M: f32 = 0.05;
+
+/// Tells if the ground is not between `eye` and `p` (S-246). It tests 40
+/// points on the line; the last 5% next to `p` are left out, because the
+/// subject stands on the ground.
+pub fn sees(zone: &Zone, eye: [f32; 3], p: [f32; 3]) -> bool {
+    (1..40).all(|i| {
+        let t = i as f32 / 40.0 * 0.95;
+        let q = [
+            eye[0] + (p[0] - eye[0]) * t,
+            eye[1] + (p[1] - eye[1]) * t,
+            eye[2] + (p[2] - eye[2]) * t,
+        ];
+        q[1] > ground(zone, q[0], q[2]) + SIGHT_CLEARANCE_M
+    })
+}
+
+/// The first eye that sees all `points`: it goes around `centre` at the
+/// distance `dist` (first along `dir`, then 45 degrees more each time)
+/// and tries each height of `lifts` above the ground. Gives the eye and
+/// false, or the first eye and true (hidden) if no eye sees them.
+fn eye_that_sees(
+    zone: &Zone,
+    centre: [f32; 2],
+    dir: [f32; 2],
+    dist: f32,
+    lifts: &[f32],
+    points: &[[f32; 3]],
+) -> ([f32; 3], bool) {
+    let mut first = None;
+    for &lift in lifts {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let (s, c) = a.sin_cos();
+            let d = [dir[0] * c - dir[1] * s, dir[0] * s + dir[1] * c];
+            let (ex, ez) = (centre[0] - d[0] * dist, centre[1] - d[1] * dist);
+            let eye = [ex, ground(zone, ex, ez) + lift, ez];
+            first.get_or_insert(eye);
+            if points.iter().all(|&p| sees(zone, eye, p)) {
+                return (eye, false);
+            }
+        }
+    }
+    (first.unwrap_or([centre[0], 0.0, centre[1]]), true)
+}
+
 /// A size of the obstacle that sets how far the camera stands, in metres.
 fn extent(k: &Kind) -> f32 {
     match k {
@@ -686,6 +810,11 @@ fn extent(k: &Kind) -> f32 {
     }
 }
 
+/// The heights of the eye above the ground that an obstacle view tries.
+const OBSTACLE_LIFTS: [f32; 4] = [3.0, 6.0, 10.0, 16.0];
+/// The heights of the eye above `height` that a bear view tries.
+const BEAR_LIFTS: [f32; 4] = [0.0, 1.5, 4.0, 8.0];
+
 fn obstacle_view(world: &LookWorld, name: &str) -> Result<Raw, String> {
     let zone = world.zone;
     let (sx, sz) = (world.start[0], world.start[2]);
@@ -701,20 +830,37 @@ fn obstacle_view(world: &LookWorld, name: &str) -> Result<Raw, String> {
     };
     let d = (extent(&o.kind) * 2.0 + 6.0).clamp(10.0, 45.0);
     let dir = unit2(o.dir, [1.0, 0.0]);
-    let (ex, ez) = (o.pos[0] - dir[0] * d, o.pos[2] - dir[1] * d);
-    let eye = [ex, ground(zone, ex, ez) + 3.0, ez];
     let up = match &o.kind {
         Kind::Updraft { height, .. } => height * 0.3,
         _ => 0.5,
     };
-    raw(
-        format!(
-            "{name} #{} at ({:.0}, {:.0}, {:.0}), difficulty {:.2}, seen from {:.0} m",
-            o.id, o.pos[0], o.pos[1], o.pos[2], o.difficulty, d
+    let target = [o.pos[0], o.pos[1] + up, o.pos[2]];
+    // The centre and the top of the obstacle must show (S-246).
+    let top = [o.pos[0], o.pos[1] + up * 2.0, o.pos[2]];
+    let (eye, hidden) = eye_that_sees(
+        zone,
+        [o.pos[0], o.pos[2]],
+        dir,
+        d,
+        &OBSTACLE_LIFTS,
+        &[target, top],
+    );
+    Ok(Raw {
+        place: format!(
+            "{name} #{} at ({:.0}, {:.0}, {:.0}), difficulty {:.2}, seen from {:.0} m, {:.0} m up",
+            o.id,
+            o.pos[0],
+            o.pos[1],
+            o.pos[2],
+            o.difficulty,
+            d,
+            eye[1] - ground(zone, eye[0], eye[2])
         ),
         eye,
-        [o.pos[0], o.pos[1] + up, o.pos[2]],
-    )
+        target,
+        bear: None,
+        hidden,
+    })
 }
 
 fn smoke_view(world: &LookWorld, front_at: &dyn Fn(f32) -> f32) -> Result<Raw, String> {
@@ -753,35 +899,26 @@ fn smoke_view(world: &LookWorld, front_at: &dyn Fn(f32) -> f32) -> Result<Raw, S
 fn bear_view(world: &LookWorld, seed: i64, dist: f32, height: f32) -> Result<Raw, String> {
     let zone = world.zone;
     let [bx, by, bz] = world.start;
-    let first = (seed.unsigned_abs() % 8) as usize;
-    let mut chosen = None;
-    for k in 0..8 {
-        let d = DIRS8[(first + k) % 8];
-        let (ex, ez) = (bx + d[0] * dist, bz + d[1] * dist);
-        let ey = ground(zone, ex, ez) + height;
-        // The line of sight must stay 0.3 m above the ground.
-        let clear = (1..=10).all(|i| {
-            let t = i as f32 / 10.0;
-            let (x, z) = (ex + (bx - ex) * t, ez + (bz - ez) * t);
-            let y = ey + (by + 0.2 - ey) * t;
-            y > ground(zone, x, z) + 0.3
-        });
-        if clear {
-            chosen = Some([ex, ey, ez]);
-            break;
-        }
-        if chosen.is_none() && k == 7 {
-            chosen = Some([ex, ey, ez]);
-        }
-    }
-    let eye = chosen.unwrap_or([bx + dist, by + height, bz]);
+    let first = DIRS8[(seed.unsigned_abs() % 8) as usize];
+    // The middle and the top of the bear must show (S-246).
+    let lifts: Vec<f32> = BEAR_LIFTS.iter().map(|l| l + height).collect();
+    let (eye, hidden) = eye_that_sees(
+        zone,
+        [bx, bz],
+        [-first[0], -first[1]],
+        dist,
+        &lifts,
+        &[[bx, by + 0.2, bz], [bx, by + 0.4, bz]],
+    );
     Ok(Raw {
         place: format!(
-            "the bear at the start point ({bx:.0}, {by:.1}, {bz:.0}), seen from {dist:.1} m"
+            "the bear at the start point ({bx:.0}, {by:.1}, {bz:.0}), seen from {dist:.1} m, {:.1} m up",
+            eye[1] - ground(zone, eye[0], eye[2])
         ),
         eye,
         target: [bx, by + 0.2, bz],
         bear: Some([bx, by + 0.1, bz]),
+        hidden,
     })
 }
 
@@ -809,6 +946,183 @@ fn wide_view(world: &LookWorld) -> Result<Raw, String> {
         eye,
         [x + d[0] * 300.0, h - 15.0, z + d[1] * 300.0],
     )
+}
+
+// ----- Free views (S-245) -----------------------------------------------
+
+/// The id of the kind of a free view.
+pub const FREE_KIND: &str = "free";
+
+/// The kind of a free view: a place from the command line or a mark.
+pub fn free_spec() -> KindSpec {
+    spec(
+        FREE_KIND,
+        "Free view",
+        "The place of a mark or a bug. Read the picture against `plan/looks.md`, \"All kinds\".",
+        false,
+        None,
+    )
+}
+
+/// The height of the eye of a free view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EyeHeight {
+    /// Metres above the ground at the eye.
+    AboveGround(f32),
+    /// A world height in metres (a mark knows it).
+    At(f32),
+}
+
+/// A view at a place that a session names (`--bf-look-at`, `--bf-look-bear`,
+/// `--bf-look-mark`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeView {
+    pub seed: i64,
+    /// The eye, x and z in metres.
+    pub x: f32,
+    pub z: f32,
+    pub height: EyeHeight,
+    /// Degrees. Yaw 0 looks to -Z, yaw 90 looks to -X (Godot's turn about
+    /// +Y). Pitch is positive up.
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    /// The feet of the bear: x, z, and y if it is known (else the ground).
+    pub bear: Option<([f32; 2], Option<f32>)>,
+    /// Where the view comes from, in words.
+    pub source: String,
+}
+
+/// The unit direction of a yaw and a pitch in degrees (see `FreeView`).
+pub fn look_dir(yaw_deg: f32, pitch_deg: f32) -> [f32; 3] {
+    let (sy, cy) = yaw_deg.to_radians().sin_cos();
+    let (sp, cp) = pitch_deg.to_radians().sin_cos();
+    [-sy * cp, sp, -cy * cp]
+}
+
+/// The yaw and the pitch in degrees of a direction (the inverse of `look_dir`).
+pub fn yaw_pitch(dir: [f32; 3]) -> (f32, f32) {
+    let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
+        .sqrt()
+        .max(1e-6);
+    let d = [dir[0] / l, dir[1] / l, dir[2] / l];
+    let yaw = (-d[0]).atan2(-d[2]).to_degrees();
+    let pitch = d[1].clamp(-1.0, 1.0).asin().to_degrees();
+    (yaw, pitch)
+}
+
+fn numbers(text: &str, what: &str) -> Result<Vec<f32>, String> {
+    text.split(',')
+        .map(|v| {
+            v.trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("{what}: '{v}' is not a number"))
+        })
+        .collect()
+}
+
+/// Reads `seed,x,z,yaw,pitch[,height]` (the height above the ground,
+/// default 1.5 m).
+pub fn parse_look_at(text: &str) -> Result<FreeView, String> {
+    let n = numbers(text, "--bf-look-at")?;
+    if n.len() != 5 && n.len() != 6 {
+        return Err("--bf-look-at needs seed,x,z,yaw,pitch[,height]".to_string());
+    }
+    Ok(FreeView {
+        seed: n[0] as i64,
+        x: n[1],
+        z: n[2],
+        height: EyeHeight::AboveGround(n.get(5).copied().unwrap_or(1.5)),
+        yaw_deg: n[3],
+        pitch_deg: n[4],
+        bear: None,
+        source: format!("--bf-look-at={text}"),
+    })
+}
+
+/// Reads `x,z`: the bear stands on the ground there.
+pub fn parse_look_bear(text: &str) -> Result<[f32; 2], String> {
+    match numbers(text, "--bf-look-bear")?.as_slice() {
+        [x, z] => Ok([*x, *z]),
+        _ => Err("--bf-look-bear needs x,z".to_string()),
+    }
+}
+
+/// The free view of mark `n` of a playtest: `events` is the text of
+/// `events.jsonl`, `frames` the text of `marks/mark-NN.jsonl`. The seed is
+/// the zone before the mark. The eye and the bear are the last frame of the
+/// mark. An old mark has no camera direction: the eye then looks at the bear.
+pub fn mark_view(events: &str, frames: &str, n: u32) -> Result<FreeView, String> {
+    let events: Vec<super::Event> = super::parse_lines(events);
+    let mark = events
+        .iter()
+        .find(|e| e.kind == "mark" && e.value == Some(n as f64))
+        .ok_or_else(|| format!("events.jsonl has no mark {n}"))?;
+    let seed = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == "zone" && e.t <= mark.t)
+        .and_then(|e| e.value)
+        .ok_or_else(|| format!("no zone event before mark {n}"))? as i64;
+    let frames: Vec<super::FrameRecord> = super::parse_lines(frames);
+    let last = frames
+        .iter()
+        .rev()
+        .find(|f| f.camera.is_some())
+        .ok_or_else(|| format!("mark {n} has no frame with a camera"))?;
+    let eye = last.camera.unwrap_or_default();
+    let bear = last.bear.or(mark.pos);
+    let dir = match (last.cam_dir, bear) {
+        (Some(d), _) => d,
+        (None, Some(b)) => [b[0] - eye[0], b[1] + 0.2 - eye[1], b[2] - eye[2]],
+        (None, None) => return Err(format!("mark {n} has no camera direction and no bear")),
+    };
+    let (yaw_deg, pitch_deg) = yaw_pitch(dir);
+    Ok(FreeView {
+        seed,
+        x: eye[0],
+        z: eye[2],
+        height: EyeHeight::At(eye[1]),
+        yaw_deg,
+        pitch_deg,
+        bear: bear.map(|b| ([b[0], b[2]], Some(b[1]))),
+        source: format!("mark {n} at {:.1} s", mark.t),
+    })
+}
+
+/// The camera view of a free view in its zone.
+pub fn free_look_view(zone: &Zone, f: &FreeView) -> LookView {
+    let eye_y = match f.height {
+        EyeHeight::AboveGround(h) => ground(zone, f.x, f.z) + h,
+        EyeHeight::At(y) => y,
+    };
+    let eye = [f.x, eye_y, f.z];
+    let d = look_dir(f.yaw_deg, f.pitch_deg);
+    let target = [
+        eye[0] + d[0] * 10.0,
+        eye[1] + d[1] * 10.0,
+        eye[2] + d[2] * 10.0,
+    ];
+    let bear = f
+        .bear
+        .map(|([x, z], y)| [x, y.unwrap_or_else(|| ground(zone, x, z) + 0.1), z]);
+    let mut place = format!(
+        "{}: eye ({:.1}, {:.1}, {:.1}), yaw {:.0}, pitch {:.0}",
+        f.source, eye[0], eye[1], eye[2], f.yaw_deg, f.pitch_deg
+    );
+    if let Some(b) = bear {
+        let _ = write!(place, ", bear at ({:.1}, {:.1}, {:.1})", b[0], b[1], b[2]);
+    }
+    LookView {
+        kind: FREE_KIND.to_string(),
+        seed: f.seed,
+        place,
+        eye,
+        target,
+        bear,
+        hidden: false,
+    }
 }
 
 // ----- Image numbers ----------------------------------------------------
@@ -885,6 +1199,11 @@ pub fn check(spec: &KindSpec, r: &ViewResult) -> Vec<String> {
             "MOVES: change {:.2} between frames, the limit is {:.1}",
             r.change, STILL_LIMIT
         ));
+    }
+    if r.view.hidden {
+        out.push(
+            "HIDDEN: the ground hides the subject from every eye that the tour tried".to_string(),
+        );
     }
     if r.bear_error_m > 1.0 {
         out.push(format!(
@@ -1050,8 +1369,9 @@ mod tests {
         for (pick, spec) in p.iter().zip(&k) {
             assert_eq!(pick.kind, spec.id);
         }
-        // 9 water and cave kinds, 11 obstacles, the wall, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 11 + 1 + 2 + 1);
+        // 9 water and cave kinds and their 4 second views (S-245), 11
+        // obstacles, the wall, 2 bears, 1 wide view.
+        assert_eq!(k.len(), 9 + 4 + 11 + 1 + 2 + 1);
     }
 
     #[test]
@@ -1177,6 +1497,7 @@ mod tests {
             eye: [0.0; 3],
             target: [1.0, 0.0, 0.0],
             bear: None,
+            hidden: false,
         };
         let mut r = ViewResult {
             view,
@@ -1202,5 +1523,101 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn obstacle_and_bear_views_see_their_subject() {
+        for seed in [1u32, 7, 42] {
+            let b = build(seed);
+            let mut shown = 0;
+            for pick in picks(&b, seed as i64) {
+                let subject = pick.kind.starts_with("obstacle_") || pick.kind.starts_with("bear_");
+                let Some(v) = pick.view.filter(|_| subject) else {
+                    continue;
+                };
+                if !v.hidden {
+                    assert!(sees(&b.zone, v.eye, v.target), "{} seed {seed}", v.kind);
+                    shown += 1;
+                }
+            }
+            assert!(shown > 0, "seed {seed}: no subject shows");
+        }
+    }
+
+    #[test]
+    fn a_ridge_hides_a_point() {
+        let b = build(1);
+        let (x, z) = (0.0, 0.0);
+        let g = ground(&b.zone, x, z);
+        // Straight down from high above: nothing is between.
+        assert!(sees(&b.zone, [x, g + 50.0, z + 0.1], [x, g + 0.2, z]));
+        // From 100 m under the ground: the ground is between.
+        assert!(!sees(&b.zone, [x + 30.0, g - 100.0, z], [x, g + 0.2, z]));
+    }
+
+    #[test]
+    fn yaw_and_pitch_go_both_ways() {
+        assert!((look_dir(0.0, 0.0)[2] + 1.0).abs() < 1e-6);
+        assert!((look_dir(90.0, 0.0)[0] + 1.0).abs() < 1e-6);
+        for (y, p) in [(0.0, 0.0), (37.0, -12.0), (-150.0, 40.0), (179.0, 5.0)] {
+            let (y2, p2) = yaw_pitch(look_dir(y, p));
+            assert!(
+                (y - y2).abs() < 1e-3 && (p - p2).abs() < 1e-3,
+                "{y} {p}: {y2} {p2}"
+            );
+        }
+    }
+
+    #[test]
+    fn free_view_from_the_command_line() {
+        let f = parse_look_at("7,-256,201,90,-10").unwrap();
+        assert_eq!((f.seed, f.x, f.z), (7, -256.0, 201.0));
+        assert_eq!(f.height, EyeHeight::AboveGround(1.5));
+        assert_eq!(
+            parse_look_at("7,1,2,3,4,0.5").unwrap().height,
+            EyeHeight::AboveGround(0.5)
+        );
+        assert!(parse_look_at("7,1,2").is_err());
+        assert!(parse_look_at("7,1,x,3,4").is_err());
+        assert_eq!(parse_look_bear("3,-4").unwrap(), [3.0, -4.0]);
+        assert!(parse_look_bear("3").is_err());
+        let b = build(7);
+        let mut f = f;
+        f.bear = Some(([-255.0, 201.0], None));
+        let v = free_look_view(&b.zone, &f);
+        let g = ground(&b.zone, -256.0, 201.0);
+        assert!((v.eye[1] - g - 1.5).abs() < 1e-3);
+        assert!(v.target[0] < v.eye[0], "yaw 90 looks to -X");
+        let bear = v.bear.unwrap();
+        assert!((bear[1] - ground(&b.zone, -255.0, 201.0) - 0.1).abs() < 1e-3);
+        assert_eq!(v.kind, FREE_KIND);
+    }
+
+    #[test]
+    fn mark_gives_the_view_of_the_player() {
+        let events = concat!(
+            r#"{"t":1.0,"kind":"zone","info":"","value":1.0}"#,
+            "\n",
+            r#"{"t":5.0,"kind":"zone","info":"","value":42.0}"#,
+            "\n",
+            r#"{"t":9.0,"kind":"mark","info":"Mark 1","value":1.0,"pos":[10.0,3.0,20.0]}"#,
+            "\n",
+            r#"{"t":20.0,"kind":"zone","info":"","value":7.0}"#,
+            "\n",
+        );
+        let frames = concat!(
+            r#"{"t":8.9,"ms":16.0,"bear":[10.0,3.0,20.0],"camera":[10.0,4.0,23.0],"cam_dir":[0.0,0.0,-1.0],"move":[0,0],"look":[0,0]}"#,
+            "\n",
+        );
+        let f = mark_view(events, frames, 1).unwrap();
+        assert_eq!(f.seed, 42);
+        assert_eq!(f.height, EyeHeight::At(4.0));
+        assert!(f.yaw_deg.abs() < 1e-3 && f.pitch_deg.abs() < 1e-3);
+        assert_eq!(f.bear, Some(([10.0, 20.0], Some(3.0))));
+        // An old mark with no direction looks at the bear.
+        let old = r#"{"t":8.9,"ms":16.0,"bear":[10.0,3.0,20.0],"camera":[10.0,3.2,23.0],"move":[0,0],"look":[0,0]}"#;
+        let f = mark_view(events, old, 1).unwrap();
+        assert!(f.yaw_deg.abs() < 1e-3);
+        assert!(mark_view(events, frames, 2).is_err());
     }
 }

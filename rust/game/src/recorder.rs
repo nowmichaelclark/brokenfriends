@@ -682,7 +682,9 @@ impl BfRecorder {
             .and_then(|d| d.get("state"))
             .map(|v| v.to_string())
             .unwrap_or_default();
-        let camera = self.camera_sample().map(|c| c.pos);
+        let camera_now = self.camera_sample();
+        let camera = camera_now.as_ref().map(|c| c.pos);
+        let cam_dir = camera_now.map(|c| c.dir);
         self.frames.push_back(FrameRecord {
             t,
             ms,
@@ -690,6 +692,7 @@ impl BfRecorder {
             velocity: velocity.map(|v| [v.x, v.y, v.z]),
             state,
             camera,
+            cam_dir,
             move_stick: stick(&input, JoyAxis::LEFT_X, JoyAxis::LEFT_Y),
             look: stick(&input, JoyAxis::RIGHT_X, JoyAxis::RIGHT_Y),
         });

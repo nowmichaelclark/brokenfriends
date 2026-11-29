@@ -105,6 +105,31 @@ pub struct Pad {
     pub jump: bool,
     /// Hold the let-go button.
     pub let_go: bool,
+    /// The right stick (x right, y down, -1 to 1): it turns the follow
+    /// camera (S-237), so the camera probes see more views.
+    pub look: [f32; 2],
+}
+
+/// The right stick of the slow full turn at the start of each task.
+pub const TURN_STICK: f32 = 0.25;
+/// The time of the full turn, in seconds: 360 degrees at the default turn
+/// speed of the follow camera (150 degrees per second) times `TURN_STICK`.
+pub const TURN_SECONDS: f32 = 360.0 / (150.0 * TURN_STICK);
+/// The up and down part of the turn: the camera goes low in the first half
+/// and high in the second half.
+pub const TURN_PITCH_STICK: f32 = 0.3;
+
+/// The right stick of the full turn at time `t` of a task (zero after it).
+pub fn turn_look(t: f32) -> [f32; 2] {
+    if t >= TURN_SECONDS {
+        return [0.0, 0.0];
+    }
+    let y = if t < TURN_SECONDS * 0.5 {
+        -TURN_PITCH_STICK
+    } else {
+        TURN_PITCH_STICK
+    };
+    [TURN_STICK, y]
 }
 
 /// Changes a world direction (x, z) into the left stick (x right, y
@@ -799,6 +824,9 @@ struct LegState {
     last_moved_t: f32,
     /// For "Wander".
     rng: Option<Rng>,
+    /// For "Wander": the camera turns, with their own numbers, so the moves
+    /// stay the same as before S-237.
+    look_rng: Option<Rng>,
     segment_left: f32,
     segment: Pad,
     jump_rate: f32,
@@ -918,6 +946,10 @@ impl TaskRun {
         }
         pad.jump |= self.jump.step(v.dt);
         pad.let_go |= self.let_go.step(v.dt);
+        // The slow full turn of the camera at the start of the task (S-237).
+        if self.t < TURN_SECONDS {
+            pad.look = turn_look(self.t);
+        }
         (pad, request)
     }
 
@@ -1073,6 +1105,15 @@ impl TaskRun {
                         let back = norm2([-here[0], -here[1]]);
                         s.segment.dir = back;
                     }
+                    // A random camera turn in 40% of the segments (S-237).
+                    let look = s
+                        .look_rng
+                        .get_or_insert_with(|| Rng::new(seed ^ 0x100C_CA4E));
+                    s.segment.look = if look.chance(0.4) {
+                        [look.range(-0.8, 0.8), look.range(-0.6, 0.6)]
+                    } else {
+                        [0.0, 0.0]
+                    };
                 }
                 if s.jump_rate > 0.0 && rng.chance(s.jump_rate * v.dt) {
                     self.jump.press();
@@ -1419,6 +1460,24 @@ mod tests {
             let wish = [s[0] * cos + s[1] * sin, -s[0] * sin + s[1] * cos];
             assert!((wish[0] - dir[0]).abs() < 1e-5 && (wish[1] - dir[1]).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn the_camera_turns_once_at_the_start() {
+        // The full turn: 360 degrees at 150 degrees per second times the stick.
+        let mut yaw = 0.0f32;
+        let mut pitch_low = false;
+        let dt = 1.0 / 60.0;
+        let mut t = 0.0;
+        while t < TURN_SECONDS + 2.0 {
+            let l = turn_look(t);
+            yaw += l[0] * 150.0 * dt;
+            pitch_low |= l[1] < 0.0;
+            t += dt;
+        }
+        assert!((yaw - 360.0).abs() < 3.0, "{yaw}");
+        assert!(pitch_low);
+        assert_eq!(turn_look(TURN_SECONDS + 0.1), [0.0, 0.0]);
     }
 
     #[test]

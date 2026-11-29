@@ -766,6 +766,8 @@ impl BfAutoplay {
         for (axis, value, old) in [
             (JoyAxis::LEFT_X, stick[0], a.sent_stick[0]),
             (JoyAxis::LEFT_Y, stick[1], a.sent_stick[1]),
+            (JoyAxis::RIGHT_X, pad.look[0], a.sent.look[0]),
+            (JoyAxis::RIGHT_Y, pad.look[1], a.sent.look[1]),
         ] {
             if (value - old).abs() > 1e-4 {
                 let mut e = InputEventJoypadMotion::new_gd();

@@ -169,7 +169,7 @@ run in `cargo test`, in each GitHub build and each night on many seeds.
 
 **Layer 2: pictures that a session reads.** They need the Mobile
 renderer and a real GPU, so a lead runs them on the laptop.
-- **Look tour** (S-215, built: `tools/look-tour.sh`, 24 kinds on 3 seeds, about 10 minutes): the game flies to one view of each kind of
+- **Look tour** (S-215, S-245, S-246, built: `tools/look-tour.sh`, 28 kinds on 3 seeds, about 10 minutes; one place with `--at` or `--mark`): the game flies to one view of each kind of
   thing on each seed: a steep shore, a flat shore, a river mouth, a
   fall, a cave mouth, a tunnel, a deep chamber, each obstacle type,
   the smoke wall, the bear. It saves full pictures with no overlay, a

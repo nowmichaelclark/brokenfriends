@@ -92,8 +92,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     columns "Camera in ground" (the camera or its near plane below
     the floor), "Camera in shape" and "Camera blocked", and a "Camera"
     part lists the worst places of each seed (the seed, the place of
-    the camera and of the bear, the task). The bot never turns the
-    camera: it looks one way for the whole run. `--bf-camera-limit=N`
+    the camera and of the bear, the task). The bot turns the camera
+    with the right stick (S-237): a slow full turn at the start of
+    each task (low in the first half, high in the second), and seeded
+    random turns in 40% of the wander segments. `--bf-camera-limit=N`
     fails the run when the clips through the ground or a shape pass N
     (`blocked` does not count). Without it, the clips are only counted.
   - **The report.** One row for each seed and one line for each task:
@@ -189,8 +191,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   `--bf-look-kinds=a,b` and `--bf-look-out=DIR`. `BfLookTour` is the node;
   `rust/game/src/playtest/look.rs` picks the views (pure, seeded, with
   unit tests).
-- **Kinds (24).** steep and flat shore, river mouth, rapids, tall fall,
-  cave mouth, tunnel, deep chamber, the chamber of the Cave tour, the 11
+- **Kinds (28).** steep and flat shore (each also from the bank), river
+  mouth, rapids, tall fall (also from 40 m), cave mouth (also from above),
+  tunnel, deep chamber, the chamber of the Cave tour, the 11
   obstacle types, smoke wall, bear near (2.2 m) and far (30 m), wide view.
   A kind that a zone does not have is listed as missing in the report.
 - **At each view.** The camera stops. The overlay and the stamina ring
@@ -200,4 +203,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 - **Numbers** in `report.md` and `report.json`: mean brightness (0 to
   255) and the largest change between two burst frames. Limits are data
   in `look.rs` (`kinds()`): the deep chamber, the tunnel and the
-  chamber must be dark; the still kinds must not move.
+  chamber must be dark; the still kinds must not move. `HIDDEN`: for an
+  obstacle or a bear view, the ground hides the subject from every eye
+  that the tour tried (8 directions, 4 heights; S-246).
+- **A place (S-245).** `--bf-look-at=seed,x,z,yaw,pitch[,height]` makes
+  one picture (`free.png`): yaw 0 looks to -Z, yaw 90 to -X, pitch up is
+  positive, the height is above the ground (default 1.5 m).
+  `--bf-look-mark=DIR,N` uses mark N of an unzipped playtest (the seed,
+  the camera and the bear; a mark keeps the camera direction since
+  S-245). `--bf-look-bear=x,z` puts the bear there.
+- **Parts off.** `--bf-look-hide=fog,dust,Water` turns parts off for the
+  run: `fog`, `sky`, `ambient`, `sun`, `dust`, or a node name.

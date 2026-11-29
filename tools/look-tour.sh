@@ -4,6 +4,12 @@
 # 1080p window, then makes one contact sheet for each kind.
 #
 #   tools/look-tour.sh [--seeds 1,7,42] [--kinds deep_chamber,wide] [--out DIR] [--gpu N]
+#   tools/look-tour.sh --at seed,x,z,yaw,pitch[,height] [--bear x,z]   (one free view, S-245)
+#   tools/look-tour.sh --mark PLAYTEST.zip,N                          (the view of mark N)
+#   any of them with --hide fog,dust,Water   (parts off, to find the part that makes a fault)
+#
+# Yaw 0 looks to -Z, yaw 90 to -X; pitch up is positive; height is above the
+# ground (default 1.5 m). A free view saves DIR/<seed>/free.png.
 #
 # Output (outside the repo): DIR/<seed>/<kind>.png (1080p), <kind>-burst/0..4.jpg,
 # <kind>.txt (the caption), DIR/report.md (brightness and change numbers) and
@@ -13,13 +19,17 @@
 # rust/target/release/libbf_game.so to rust/target/debug/), a screen and ImageMagick.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-seeds="1,7,42"; kinds=""; out=""; gpu=0
+seeds="1,7,42"; kinds=""; out=""; gpu=0; at=""; bear=""; mark=""; hide=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) seeds="$2"; shift 2 ;;
     --kinds) kinds="$2"; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --gpu) gpu="$2"; shift 2 ;;
+    --at) at="$2"; shift 2 ;;
+    --bear) bear="$2"; shift 2 ;;
+    --mark) mark="$2"; shift 2 ;;
+    --hide) hide="$2"; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -30,6 +40,17 @@ case "$out" in "$here"/*) echo "the output must be outside the repo" >&2; exit 2
 mkdir -p "$out"
 args=(--bf-test=look-tour "--bf-look-seeds=$seeds" "--bf-look-out=$out")
 [ -n "$kinds" ] && args+=("--bf-look-kinds=$kinds")
+[ -n "$at" ] && args+=("--bf-look-at=$at")
+[ -n "$bear" ] && args+=("--bf-look-bear=$bear")
+[ -n "$hide" ] && args+=("--bf-look-hide=$hide")
+if [ -n "$mark" ]; then
+  src="${mark%,*}"; n="${mark##*,}"
+  if [ -f "$src" ]; then
+    rm -rf "$out/playtest"; mkdir -p "$out/playtest"
+    unzip -q "$src" -d "$out/playtest"; src="$out/playtest"
+  fi
+  args+=("--bf-look-mark=$src,$n")
+fi
 echo "look tour -> $out"
 "$godot" --path "$here/game" --gpu-index "$gpu" --fullscreen -- "${args[@]}" > "$out/godot.log" 2>&1 || true
 [ -f "$out/report.md" ] || { echo "no report: see $out/godot.log" >&2; exit 1; }

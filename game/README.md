@@ -182,7 +182,8 @@ Mikey does not build on his laptop (decision R10).
   `godot --headless --path game -- --bf-test=water-view`.
 - Look tour (needs a window and a GPU; `tools/look-tour.sh` runs it on the Intel GPU
   and makes contact sheets): `-- --bf-test=look-tour --bf-look-out=DIR`. Options:
-  `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`.
+  `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`; one place:
+  `--bf-look-at=seed,x,z,yaw,pitch`, `--bf-look-mark=DIR,N`; parts off: `--bf-look-hide=fog,dust`.
 - Autoplay tour without a window (about 15 s for one seed):
   `godot --headless --path game --fixed-fps 60 -- --bf-autoplay=tour --bf-autoplay-seeds=7`.
   `tools/check.sh` runs it too.

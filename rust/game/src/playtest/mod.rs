@@ -196,6 +196,10 @@ pub struct FrameRecord {
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<[f32; 3]>,
+    /// The direction that the camera looks, length 1 (S-245). The look
+    /// tour makes the same picture from it (`--bf-look-mark`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cam_dir: Option<[f32; 3]>,
     #[serde(rename = "move")]
     pub move_stick: [f32; 2],
     pub look: [f32; 2],

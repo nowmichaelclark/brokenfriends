@@ -21,6 +21,7 @@ backticks exists. The same path check runs on CLAUDE.md for the paths in
 .claude/ and plan/sessions/.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -87,6 +88,23 @@ def frontmatter(path):
     return None
 
 
+def ignored(p):
+    """True if git ignores the path: a folder that a tool makes."""
+    r = subprocess.run(["git", "check-ignore", "-q", p], cwd=ROOT)
+    return r.returncode == 0
+
+
+def check_untracked_skills():
+    """Every file of a skill must be in git, or a clone has no such skill."""
+    r = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", ".claude/skills"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    for f in r.stdout.split():
+        if "__pycache__" not in f:
+            problems.append(f"{f} is ignored by git, so a clone does not have it (.gitignore)")
+
+
 def check_paths(path, only_new=False):
     text = path.read_text(encoding="utf-8")
     for m in PATH.finditer(text):
@@ -95,6 +113,8 @@ def check_paths(path, only_new=False):
             continue  # a pattern or a row number, not a file
         if only_new and not p.startswith((".claude/", "plan/sessions/")):
             continue
+        if not p.startswith(".claude/") and ignored(p):
+            continue  # made by a tool (tools/.cache/, rust/target/), not in a clone
         if not (ROOT / p).exists():
             problems.append(f"{path.relative_to(ROOT)} names `{p}`, which does not exist")
 
@@ -149,6 +169,7 @@ for folder in sorted(p for p in skills.iterdir() if p.is_dir()):
     for md in sorted(folder.rglob("*.md")):
         check_paths(md)
 check_paths(ROOT / "CLAUDE.md", only_new=True)
+check_untracked_skills()
 for name in ("plan/STATE.md", "plan/local-setup.md", "tools/README.md", "plan/rows.md"):
     check_paths(ROOT / name, only_new=True)
 

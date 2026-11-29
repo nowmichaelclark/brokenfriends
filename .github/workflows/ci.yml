@@ -6,6 +6,12 @@ on:
   pull_request:
 
 jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/check-plan.py
+      - run: python3 tools/check-docs.py
   rust:
     runs-on: ubuntu-latest
     defaults:

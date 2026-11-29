@@ -1,14 +1,15 @@
 ---
 name: cycle
-description: Use at the start of a lead session, or when Mikey asks which lead is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every lead follows, and the model and effort table.
+description: Use at the start of a lead session, or when Mikey asks which lead is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every lead follows, and the model and effort table. With start, starts up to three safe leads at once as fresh sessions.
+argument-hint: "[start [types]]"
 ---
 
 # The cycle and the rules of every lead
 
 A lead is one Claude Code session on Mikey's laptop (`~/dev/brokenfriends`).
 It runs on the laptop because only the laptop can start Godot, play the
-game and measure speed (CLAUDE.md, "Speed target"). Only one lead runs at
-a time (R27).
+game and measure speed (CLAUDE.md, "Speed target"). One lead runs at a
+time, or up to three when `/cycle start` starts them (R27).
 
 ## Pick the next type
 
@@ -20,6 +21,12 @@ a time (R27).
    model and effort. You cannot start it yourself.
 
 If Mikey names a type, use that type.
+
+## Start mode
+
+If Mikey types `/cycle start` (or `/cycle start <types>`), follow
+`.claude/skills/cycle/start.md`. It starts up to three leads at once as
+fresh sessions, under the rules of R27.
 
 ## The leads
 

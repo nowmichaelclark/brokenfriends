@@ -1,0 +1,64 @@
+---
+name: hygiene
+description: Use when Mikey starts a Hygiene session. Cleans after a wave. Turns weak spots into rows, keeps docs, tests, tools and the plan files true and small, and fixes what the checks report. Adds no features.
+disable-model-invocation: true
+model: claude-sonnet-5-5
+effort: medium
+---
+
+# Hygiene: tech debt and a clean repo
+
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
+Hygiene lead cleans after a wave. It does the rows of the "Hygiene" table
+in `STATE.md`. It does not add features and does not change how the game
+plays. It also does the work of the old `cleanup` agent: it keeps the
+files lean and never changes what a doc means.
+
+## Start
+
+Run `tools/check.sh --quick`. Fix what the plan check and the doc size
+check report. A doc over its limit needs its finished parts taken out. Do
+not raise the limit (`tools/check-docs.py`).
+
+## What to look at
+
+- **Weak spots.** Read the weak spots of the commits since the last Hygiene
+  lead. Each one gets a row, a line in `plan/inbox.md`, or a fix.
+- **Docs.** `game/README.md` tells what the build is now. The skills,
+  `plan/tech.md` and the specs agree with `plan/decisions.md`.
+- **`STATE.md` and `rows.md`.** `tools/check-plan.py` checks that they
+  agree. Read the rows too. Is each row still true, in the correct table,
+  with the correct "Play" column?
+- **Open lists.** Remove the questions and the inbox lines that a decision
+  or a doc now answers. Say in the commit where each answer lives. Put an
+  inbox idea that is not in a doc or a row on one line in the right place.
+- **Unverified claims.** Count the `[unverified]` marks
+  (`grep -rn "\[unverified" plan game/README.md`). If there are many, add a
+  row for `/verify`.
+- **Tests and CI.** Flaky tests, slow tests, things that only CI builds,
+  warnings in the headless load. A bug that the nightly autoplay shows
+  becomes a row in the Fix table.
+- **Code.** Dead code, copies of the same logic, values that are not
+  `#[export]`, `Default` values that differ from the exported ones.
+- **Tools.** `tools/README.md` is true: each tool runs, each limit is still
+  real, each wish has a row or a reason.
+- **Skills.** Each skill in `.claude/skills/` is still true. Run
+  `tools/check-docs.py`.
+- **Disk.** Old worktrees in `~/dev/bf-wt/`, old `target/` folders.
+
+## Rules
+
+- A change must keep the same world for the same seed. Run the tests.
+- If a fix is larger than about one hour, make it a row with a model and an
+  effort. Do not start it in the same session.
+- Never delete or move a file until Mikey says yes. List the files and ask.
+  Do not delete Mikey's files, the archive, or a playtest zip at all.
+- If something in a doc looks wrong in meaning, write it in **Weak spots**.
+  Do not edit it.
+- This lead can use workers (`.claude/skills/cycle/workers.md`). Rows that
+  change only docs can run together with rows that change code.
+
+## End
+
+Follow "End" in `/cycle`. Say in `plan/HANDOFF.md` how many weak spots
+became rows. The next step is usually Mikey's play, then `/tune`.

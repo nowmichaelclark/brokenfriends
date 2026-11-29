@@ -4,7 +4,7 @@
 # Godot 4.7.1 (into tools/.cache/) and the Terrain3D addon.
 #
 #   tools/check.sh          all checks
-#   tools/check.sh --quick  only the plan check, cargo fmt, clippy and test
+#   tools/check.sh --quick  only the plan and doc checks, cargo fmt, clippy and test
 #
 # It also runs a short autoplay tour on seed 7 (S-133). It exits with
 # an error if a check fails, if the bear falls through the ground or if
@@ -19,6 +19,9 @@ step() { echo; echo "== $* =="; }
 
 step "Plan files (STATE.md and rows.md)"
 python3 "${root}/tools/check-plan.py"
+
+step "Doc sizes and skills"
+python3 "${root}/tools/check-docs.py"
 
 step "cargo fmt, clippy and test"
 cd "${root}/rust"

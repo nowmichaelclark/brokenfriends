@@ -60,9 +60,13 @@ About 6 GB in total:
    git pull
    claude
    ```
-2. In Claude Code, select the model and the effort that the agenda row
-   gives (`plan/STATE.md`, column "Model, effort").
-3. Type the row, for example `Run S-136`.
+2. To start a lead, type its skill, for example `/build`. The skill sets
+   its own model and effort. Type `/cycle` if you do not know which lead
+   is next.
+3. To run one row in the model of the row (`plan/STATE.md`, column
+   "Model, effort"), select that model and type `Run S-136`. Claude Code
+   reads the skill of the table that has the row. `/build S-136` also
+   works, but it uses the model of the skill.
 4. When Claude Code asks for permission to run a command, read it and
    decide. If you do not understand a command, ask Claude Code what it
    does before you say yes.

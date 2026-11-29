@@ -1,9 +1,10 @@
 # Handoff to the next lead session
 
-Written: 2026-11-29, at the end of the S-248 Fix lead (Opus 5.5, medium).
-**The next lead is a Builder lead.** Mikey starts it with `/build`. A Fix
-lead for S-249 (the riverbed staircase) and S-212 can run at any time (the
-cycle allows it).
+Written: 2026-11-30, at the end of the Builder lead of the S-163 wave
+(Opus 5.5, medium). **The next lead is a Fix lead for S-249** (the riverbed
+staircase). The conductor of `/cycle start` starts it. Then the cycle goes
+on with a Speed lead (`/speed`). The play gate is closed: S-137 and S-167
+are ready, and Mikey can play both in one sitting.
 
 ## Start here
 
@@ -17,29 +18,31 @@ cycle allows it).
 Broken Friends is a 3D PC game in Godot 4.7.1 and Rust (godot-rust). The
 player is an old teddy bear, 0.40 m tall, in a procedural, hot, smoggy
 world. Demo 1 is built and waits for Mikey's feel notes (S-137). Demo 2
-(water and caves) is in work. Swimming (S-163) is the last row before
-Mikey's first look (S-167).
+(water and caves) is in work. Swimming is on `main`, so Mikey's first
+look (S-167) is ready. The recipe base is on `main` (S-218, S-219).
 
-## What this Fix lead did (2026-11-29, S-248: Mikey's falls)
+## What this Build lead did (2026-11-30)
 
-- **Fixed: holes in steep rivers** (marks 2 and 4 of seed 12). Each wet
-  river sample now has its own level (`Water::river_sample_level`). The
-  level goes down the river line between the cells. It is at most the
-  flat-bed depth over the ground of that line. The mesh draws each steep
-  quad as a foamy cascade. Only a fall curtain replaces it. `river_hole`
-  is 0 on seeds 1 to 50 (it was up to 1,186 on a seed).
-- **Fixed: water over low ground.** The level no longer stands 1 to 4 m
-  over the low end of a steep cell, and the water stays within its bed
-  width. `water_edge_over` went from 135 to 276 on each seed to 0 to 16.
-- **Fixed: the square curtain.** It tapers to 0.7 of its width at the
-  lip, starts with a ragged edge on the river, and goes 1.5 m into the
-  pool. The foam at the foot is as wide as the river, not 12 m.
-- **Tool fixed: `--hide Water` of the look tour.** `BfWater` showed itself
-  again each frame. With a true hide, the slab of mark 4 is water (the
-  steep face of the river), not the cave mesh. The last lead's finding 4
-  was wrong.
-- **Not fixed: the staircase bed** (S-249). On a steep bed the ground is a
-  stair of 2 m steps, so the water is a ladder of pools.
+Five rows, each by a Sonnet 5.5 worker in `~/dev/bf-wt/` (now removed):
+
+- **S-163, swimming and wet fur** (05dcbb0): wade, swim, float line,
+  viscosity, current, stamina, bank pull-up, climb from the water, wet
+  parts that dry. New tool `--bf-test=swim-check`, look tour kind
+  `swim_lake`. The bear keeps the in-air pose in water (S-170).
+- **S-218, the recipe core** (fe9f3c9): `recipe.rs`, `looks.rs`, empty
+  knob tables. The dial table numbers are guesses (`assumed.md`).
+- **S-187, cave lines in the dev menu** (ecd8d04): caves on and off, go to
+  the nearest mouth. New tool `--bf-test=mouth-check`. Teleports now end a
+  swim (F6 too).
+- **S-186, the cave rim** (1d129ec): the cave fog colours went to the
+  shader as sRGB, not linear, so each rim was a grey halo. Fixed. Look tour
+  kind `cave_rim`, audit rule `cave_rim_step`.
+- **S-219, one recipe** (2745d1f): every node reads one `ZoneRecipe`;
+  `--bf-recipe=plain|seeded` and a dev menu line. The fingerprint passes.
+- New rows from the weak spots: S-250 (noisy camera-clip count in the
+  autoplay), S-251 (mouth teleport out of view; caves off leaves holes;
+  the dev menu panel is 840 px high), S-252 (swim cost), S-253 (dark line
+  at the rim edge).
 
 ## Mikey's three bugs (S-212, now ready)
 
@@ -72,6 +75,8 @@ shore and deep chamber sheets. The S-248 before and after pictures are in
 - Workers that share `STATE.md` and `tools/README.md` give merge conflicts
   each time. Resolve them in the worktree, then fast-forward `main`.
 - The usage limit stopped two workers. A `SendMessage` resumed them.
+- A worker that adds a row must also raise "Next number" on the gate
+  line, or `check-plan.py` fails in CI (it happened on 1d129ec).
 - A new worktree has no Terrain3D and no `.godot` cache. Copy
   `game/addons/terrain_3d` from the main checkout and run Godot once with
   `--import`, or the look tour loads no game classes.
@@ -80,5 +85,7 @@ shore and deep chamber sheets. The S-248 before and after pictures are in
 
 - The three demo 2 questions in `demo-2.md`, S-191, S-202, and the four
   questions of `recipe.md`.
+- From S-163: can a fast river carry the bear over a fall? Is the
+  paddle (0.8 m/s) too slow? Dry head and wet body, or a full soak?
 - Which look tour pictures look right to him (they become the reference
   set, `looks.md`).

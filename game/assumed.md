@@ -150,10 +150,6 @@ Each line is a choice that a session made because the plans did not answer it. M
   water, so it is as wide as its valley allows. A river step has the
   slope of a cascade (45 to 60 degrees), not a vertical drop. Mikey: do
   you want true cliffs (a carved, near-vertical drop with an overhang)?
-- **A steep river step that is not a fall is a white cascade** (S-248).
-  The river mesh draws every steep part, with foam that grows with the
-  slope. Only a fall curtain replaces the river. Mikey: is a white
-  cascade the right look for steep water?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake
   is a fall of the river that leaves it. A lake that spills over a
   small step has no curtain.

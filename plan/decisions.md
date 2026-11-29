@@ -38,6 +38,7 @@ version" are still valid.
 | R27 | Lead sessions have seven types: Builder, Speed, Fix, Tune, Hygiene, Research and Bird's-eye (Tune was called Feel until 2026-11-29). One lead runs at a time, or up to three when `/cycle start` starts them: at most one code lead (Build, Fix, Tune), Research and Hygiene beside it, and Speed and Bird's-eye always alone (changed 2026-11-29). They run in a cycle: Builder, Speed, Fix, Hygiene, Mikey's play, Tune, Bird's-eye. The Research lead runs while the cycle waits. A Fix lead (bugs) can run at any time (skill `/cycle`). | Mikey, 2026-11-15; 2026-11-29 |
 | R28 | The play gate: when two play rows are ready for Mikey, the Builder lead starts no new feature row. It can finish the rows of a play row that is ready, and it can make tools. The other leads can run. The gate opens after Mikey plays. | Mikey, 2026-11-15 |
 | R29 | We make tools for Claude during the whole project: tools to test, to see, to measure and to make things. A session uses a tool and makes it better when the tool is weak. It is OK if Mikey finds a bug first; the session then also adds a check for that kind of bug (`tools/README.md`). | Mikey, 2026-11-15 |
+| R30 | A steep river step that is not a fall is a white cascade (S-248). Other cascade colours can come later. | Mikey, 2026-11-29 |
 
 ## Proposed, Mikey must decide
 

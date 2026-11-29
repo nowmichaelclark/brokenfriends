@@ -82,5 +82,3 @@ shore and deep chamber sheets. The S-248 before and after pictures are in
   questions of `recipe.md`.
 - Which look tour pictures look right to him (they become the reference
   set, `looks.md`).
-- Is a white cascade the right look for a steep river step (S-248,
-  `assumed.md`)?

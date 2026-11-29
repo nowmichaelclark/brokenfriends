@@ -12,7 +12,9 @@ a time (R27).
 
 ## Pick the next type
 
-1. Run `git pull`. Read "Cycle" in `plan/STATE.md`. It names the next lead.
+1. Run `git fetch origin`. If this branch is behind `origin/main`, run
+   `git pull --rebase origin main`. Read "Cycle" in `plan/STATE.md`. It
+   names the next lead.
 2. Tell Mikey in a few lines what is done and which lead is next.
 3. Tell Mikey to type `/<type>` (the table below). Each type sets its own
    model and effort. You cannot start it yourself.

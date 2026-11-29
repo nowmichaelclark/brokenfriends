@@ -1,0 +1,191 @@
+# Water
+
+This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
+
+- **`BfWater`** shows the water: lakes and ponds (S-160) and rivers
+  (S-162). The code is in `rust/game/src/water.rs`, `water_mesh.rs`,
+  `water.gdshader`, and `rust/worldgen/src/water.rs` and `rivers.rs`.
+  - **Basins.** The drainage step gives a record for each closed basin:
+    its cells, floor, spill height and spill cell (`drainage.rs`).
+  - **Lakes.** Each deep basin gets a seeded fill part. One lake in four
+    is full (part 1); the others get 0.2 to 1. The level is
+    `floor + part × (spill − floor)`. The floor is the dry lake bed.
+  - **Ponds.** 30% of the shallow basins that are 0.6 m deep or more,
+    60 m² or more and not on a river keep their hollow. The level is the
+    spill height minus 0.1 to 0.5 m (at most half of the depth).
+  - **The full grid.** The drainage runs on a grid of 2 m. The water
+    step fills a small window around each basin again on the 1 m grid,
+    so the water never leaks through a narrow gap. Then it marks the wet
+    samples below the level. A body under the water of a higher body is
+    left out. The bodies have numbers in the order of their spill cells.
+  - **Rivers** (S-162, `rivers.rs`). A riverbed has water if its wet
+    area is 50 000 m² or more (`wet_min_area_m2`). A river system is a
+    tree of wet cells (2 m) that ends at its mouth: a lake, the zone
+    border or the end of the bed.
+    - The surface of a cell is its bed plus a seeded part (0.4 to 0.8,
+      one for each system) of the bed depth. Near the mouth, the river
+      gets less deep (`mouth_slope`, 0.05 m for each metre), so it comes
+      down to the lake. A river that leaves a full lake starts at the
+      lake level.
+    - The water is never higher than the lowest bank to its left and
+      right (`bank_margin_m`). At the bed it is at least 0.25 m deep,
+      plus half of the drop of the bed to the next cell
+      (`steep_depth_part`), so the ground does not show through a
+      rapid. The surface never rises downstream.
+    - A drop of more than 0.5 m from one cell to the next is a rapid. A
+      drop of more than 2.5 m, or steeper than 45 degrees, is a
+      waterfall (`river_steps`; S-165 draws the falls). A river quad
+      that drops more than 1 m (`max_quad_drop_m`, 45 degrees) is left
+      out, so a fall has a gap in the water until S-165.
+    - Each cell has a flow vector: the direction down the river and a
+      speed of 0.3 to 3.5 m/s from the slope of the surface, averaged
+      with the cells before and after it. Each cell has foam from 0 to 1:
+      0.2 for a rapid of 0.5 m, 0.7 for one of 2.5 m, 1 at a fall, and up
+      to 0.3 for fast water.
+    - The rivers come after the lakes and ponds in the list of bodies,
+      in the order of their mouths. `Water::at` gives the level and the
+      flow of the river at a place; the float of the bear uses the
+      level.
+    - Numbers (2048 m zone): seed 1 has 15 rivers (1832 cells, about
+      43 000 m² of water), seed 7 has 13 (875 cells, 17 000 m²) and
+      seed 42 has 14 (1355 cells, 32 000 m²). Most of them are short,
+      steep streams that run down into a lake. About half of the cells
+      are rapids. Each seed has a rapid within 580 m of the centre. The
+      rivers add about 0.1 s to a zone.
+    - The preview tool writes `seed_N_water.png`: rivers are cyan,
+      rapids orange and falls red.
+  - **Looks.** Each body gets a seeded look: clear spring, silty brown,
+    milky alkaline, rust orange, green algae, grey mud or black tar. The
+    look gives the deep colour, the clarity (0.2 to 8 m), the viscosity
+    and the density. A lake larger than 20 000 m² is never mud or tar.
+    Rivers are mostly silty brown and are never tar.
+    The temperature (0 to 1) is in the data; nothing uses it yet.
+  - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
+    lakes) and 380 000 to 650 000 m² of water. The water step adds
+    about 0.22 s to a zone (2.52 s to 2.74 s, release build).
+  - **Meshes.** Each body is a flat grid of quads at its level: 2 m
+    quads, or 4 m quads for a lake larger than 20 000 m². A 4 m quad at
+    the shore (a corner less than 1.5 m deep) becomes four 2 m quads.
+    The quads at the shore reach a little over the dry ground: the
+    terrain hides that part. Each vertex has the depth (level minus
+    ground), the deep colour and the clarity. The meshes are made when a
+    zone shows, in about 30 to 60 ms.
+  - **Draw calls.** The quads go into tiles of 1024 m (`tile_m`). A tile
+    is one mesh and one draw call: 4 at most for the full zone. Its
+    opaque quads add a second draw call: 8 at most. The water casts no
+    shadows.
+  - **The shader.** It reads no screen texture and no depth texture.
+    The opacity comes from the depth and the clarity. Two layers of
+    ripples bend the normal (`ripple_layers`). A flat view adds opacity
+    (Fresnel) and a pale sky colour, because the water has no
+    reflections. The sun makes a glint. The water fades out at the
+    shore (`shore_fade_m`). The fog of the smog applies.
+  - **The river look** (S-162). The rivers are in the same tiles and use
+    the same two materials: they add no draw calls. Each river vertex
+    has its level, its flow vector (`UV2`) and its foam (`UV.y`). The
+    two ripple layers move with the flow (the flow-map method of Portal
+    2): each layer jumps back after `flow_cycle_s` (1.5 s), half a cycle
+    after the other, with no weight at the jump. Fast water gets
+    stronger ripples (`flow_ripple_gain`). Foam whitens the water and
+    makes it less clear (`foam_colour`, `foam_strength`). A little foam
+    shows only on the ripple crests. This needs no more texture reads
+    than the still water. Rivers use 1 m quads (`river_cell_m`): they
+    are shallow, and 2 m quads let the 1 m detail of the ground show
+    through. Each river vertex averages the level and the flow of the
+    wet samples in a square of 5 × 5 samples (`river_smooth_samples`),
+    so the surface has no steps between the 2 m river cells.
+  - **The cost of the rivers** (S-162, not measured on the Intel GPU;
+    the lead measures it in S-190). With the rivers, the water of a
+    full zone has 165 000 to 181 000 triangles in 4 tiles (seeds 1, 7,
+    42), and the meshes take 60 to 150 ms to make on the main thread
+    when a zone shows (a busy laptop). The draw calls do not change.
+  - **The cuts of the GPU budget** (`demo-2.md`): `ripple_layers` 1,
+    then `shore_fade_m` 0, then `receive_shadows` off, then `shaded`
+    off. All are on the `Water` node. Each is a command-line option for
+    one test process: `-- --bf-water-<name>=<value>` (`ripple_layers`,
+    `shore_fade_m`, `receive_shadows`, `shaded`, `opaque_clarities`,
+    `cell_m`, `large_cell_m`, `large_area_m2`, `tile_m`, and `fog_off`
+    for a test only).
+  - **The default look after S-180.** `shaded` is off: the shader makes
+    its own light (a Lambert term of the sun, the flat ambient light,
+    a reflection of the ambient light at a flat view and a sun glint).
+    It has no sun shadows on the water. A quad whose four corners are
+    deeper than 2 clarities (`opaque_clarities`) is opaque: it has no
+    blending and uses a second material in the same mesh. About 60% of
+    the triangles are opaque in the Water view. The other cuts stay at
+    their old values.
+  - **The simple float** (on `BfBear`). Where the water is 0.25 m deep
+    or more, the bear floats: a spring holds its feet 0.18 m below the
+    surface (less in dense water). It paddles at 0.8 m/s (1.3 m/s with
+    jog). Thick water is slower: at viscosity 1, the speed is 25%. A
+    bear that falls into deep water slows to 1.5 m/s at once, so the
+    water stops a tumble. Below 0.22 m, the bear walks again. A floating
+    bear cannot jump. It can grab a steep bank. Its fur gets wet. S-163
+    replaces this with the real swim.
+  - **The camera** stays 0.2 m above the water (`water_clearance_m`).
+  - **The start point** is never in the water.
+  - **Waterfalls** (S-165). `rust/worldgen/src/waterfalls.rs` joins the
+    fall steps of the rivers (drops of more than 2.5 m or steeper than
+    45 degrees that follow each other) into one fall: a path, a width, a
+    height, a direction. Each zone has 40 to 55 falls (seeds 1, 7, 42);
+    the tallest are 41 to 80 m, as steep cascades of 20 to 50 m of
+    run. `Water::falls_report` says in the generation line of the log
+    which zone has a tall fall (40 m or more) and a wide fall (30 m or
+    more), or why it has none.
+    `BfWaterfalls` (a child of `BfWater`, `waterfall.rs`,
+    `waterfall_mesh.rs`, `waterfall.gdshader`) draws them: each tile
+    of the zone has two surfaces, so a fall adds 2 draw calls for each
+    tile in view (8 at the most).
+    - **The curtain** is a sheet that follows the ground 0.35 m above it
+      along the path of the fall, with the water mask 0 where the
+      ground is higher than the water. It is opaque with an alpha
+      scissor: a scrolling noise makes streaks and a ragged edge. It
+      has no blending.
+    - **The effects** are blended: a foam square on the pool, 8 to 64
+      splash particles and 3 to 8 mist cards (none for a fall under 6
+      m). The splash and the mist are cards that face the camera and
+      move in the vertex shader: there are no particle nodes. Splash
+      shrinks away beyond 160 m, mist beyond 250 m, and a mist card
+      fades out near the camera, so it never fills the screen.
+    - **Thick water** (viscosity 0.5 or more: mud, tar) falls as a few
+      slow ropes with no mist.
+    - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,
+      `fall_push_max_speed` 6 m/s, `fall_thick_part`): in the curtain,
+      the bear gets an acceleration along the fall and down, in the
+      middle of the curtain and weaker at its edge. Events: `fall_in:#<fall>`
+      and `fall_out`.
+    - **The cuts of the GPU budget** (`demo-2.md`): `--bf-waterfalls-mist=off`,
+      then `--bf-waterfalls-splash=off`, then `--bf-waterfalls=off` (also
+      the `mist`, `splash`, `mist_far_m` and `splash_far_m` fields on the
+      node). The Water view has two new views: `tallest_fall` and
+      `widest_fall`, 15 m from the foot of the fall, 2.5 m above the
+      pool. The report writes "waterfalls on" or "waterfalls off".
+    - **Cost.** Not measured (S-165 ran on a busy laptop). Commands for
+      the lead are in the summary of the commit.
+  - **Debug.** The overlay line `water:` shows the bodies, the meshes
+    (and the meshes in view), the triangles and the build time. The dev
+    menu has "Water (lakes, ponds): on/off". `--bf-water=off` on the
+    command line hides the water.
+  - **Recorder.** Each sample has `bear.water` when the feet are in
+    water: the body number, the kind, the depth, the state (`shallow`
+    below 0.15 m, `wade`, or `swim`) and the viscosity. The events are
+    `swim_start:#<body>:<kind>` and `swim_end:shallow` or
+    `swim_end:shore`. `report.md` has a "Water" section.
+  - **Cost.** 59 000 to 142 000 triangles for the full zone, 4 tiles.
+    Intel GPU (`--gpu-index 0`), Water view, release build, 3 seeds, one
+    process for each setting (S-180). A run has a noise of about 0.5 ms.
+    - Before S-180: the water cost 3.3 ms (water on 17.7 ms, off 14.4
+      ms, average of 3 runs).
+    - The cuts alone, one by one (GPU ms, water off 14.5): all on 17.4;
+      `ripple_layers` 1: 16.1; `ripple_layers` 0: 17.3; `shore_fade_m`
+      0: 17.5; `receive_shadows` off: 16.8; `shaded` off (Godot light):
+      16.2; the four cuts together: 16.2; 4 m and 8 m quads: 17.3.
+    - Opaque quads alone: all opaque 16.3; all opaque and unshaded
+      15.5; the floor (opaque, unshaded, no ripples) 15.3.
+    - Last A/B (3 runs each): water off 15.7; the old defaults 19.1
+      (+3.4 ms); the new defaults 16.9 (+1.2 ms). Tiles of 1024 m
+      instead of 512 m saved about 0.7 ms of this.
+    - What is left: the fog of the smog (about 0.5 ms; without fog the
+      water costs 0.5 ms less), the blended shore quads and the fill
+      of the water pixels. The target of 1.0 ms is not reached
+      surely: the new defaults are at 1.2 ms (range 0.5 to 1.5 ms).

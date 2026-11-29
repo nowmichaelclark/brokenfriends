@@ -38,7 +38,7 @@ their code or their rules.
 - **Seeds.** The same seed must always make the same world. Do not use a
   random source without a seed in generation.
 - **Mikey decides.** If the plans do not answer a design question, build
-  the simplest version. Add it to the "Assumed" list in `game/README.md`
+  the simplest version. Add it to `game/assumed.md`
   and ask Mikey. Only Mikey makes decisions. When he agrees to one, write
   it in `plan/decisions.md` with his name and the date.
 - **One job per agenda row.** Write ideas for later in `plan/inbox.md`, one

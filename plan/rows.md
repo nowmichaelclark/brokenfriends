@@ -164,7 +164,7 @@ Where: Lead chat (cloud worker). Model: Sonnet 5.5, low.
 
 ## S-191
 
-**Build: longer rivers, if Mikey wants them** (S-162 "Assumed" in `game/README.md`). The rivers are short, steep streams because closed lakes catch most of the rain. Try more full lakes (`full_lake_chance`), a lower `wet_min_area_m2` or wider valley floors, and compare the river length and the rapids of seeds 1, 7 and 42 (`print_rivers_for_wet_areas`).
+**Build: longer rivers, if Mikey wants them** (S-162 in `game/assumed.md`). The rivers are short, steep streams because closed lakes catch most of the rain. Try more full lakes (`full_lake_chance`), a lower `wet_min_area_m2` or wider valley floors, and compare the river length and the rapids of seeds 1, 7 and 42 (`print_rivers_for_wet_areas`).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -188,7 +188,7 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-202
 
-**Build: true cliffs for the feature falls, if Mikey wants them** (S-165 "Assumed" in `game/README.md`). Carve a flat lip and a near-vertical drop with an overhang at the best candidate, and raise the river levels to match. Check that caves, obstacles and scatter still fit the carved ground.
+**Build: true cliffs for the feature falls, if Mikey wants them** (S-165 in `game/assumed.md`). Carve a flat lip and a near-vertical drop with an overhang at the best candidate, and raise the river levels to match. Check that caves, obstacles and scatter still fit the carved ground.
 
 Mikey's first list (2026-11-15, his words in short; he says there are more):
 

@@ -42,7 +42,7 @@ sections), and the commits since the last Birdseye lead.
    Do not edit the plan to hide a finding. Mikey decides what to do with it.
 4. Sort `plan/inbox.md`. List what is built, what becomes a row, and what
    stays. Ask Mikey before you delete a line.
-5. Give Mikey the open taste questions ("Assumed" in `game/README.md`,
+5. Give Mikey the open taste questions (`game/assumed.md`,
    "Proposed" in `plan/decisions.md`), with options and a recommendation.
    Write decisions only after he agrees, with his name and the date.
 6. Check the way of working: the cycle, the gate, the usage limits. Read the

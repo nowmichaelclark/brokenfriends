@@ -42,12 +42,14 @@ LIMITS = {
     "plan/recipe.md": 29,
     "plan/local-setup.md": 4,
     "tools/README.md": 6,
-    # TEMPORARY: today the file is 81.5 KB (1,380 lines), far above all
-    # others. The limit is a placeholder until Mikey says what he wants.
-    "game/README.md": 85,
+    # Every build worker reads the index in full. Keep it short: one line for
+    # each part, and the play, build and test steps (Mikey, 2026-11-29).
+    "game/README.md": 16,
+    "game/assumed.md": 24,
 }
 DEFAULT_PLAN = 20  # any other plan/*.md
 DEFAULT_RESEARCH = 12  # plan/research/*.md
+SYSTEM = 16  # each game/systems/*.md; split a part that grows past it
 SKILL_MD = 6  # each SKILL.md
 SKILL_MD_OWN = {"cycle": 8}  # a SKILL.md that has a reason to be larger
 SKILL_OTHER = 8  # each other file in a skill folder (not scripts)
@@ -104,6 +106,8 @@ for name, limit in LIMITS.items():
         problems.append(f"{name} is missing")
     else:
         check_size(path, limit)
+for path in sorted((ROOT / "game" / "systems").glob("*.md")):
+    check_size(path, SYSTEM)
 for path in sorted((ROOT / "plan").glob("*.md")):
     rel = str(path.relative_to(ROOT))
     if rel not in LIMITS and path.name != "MIKEY.md":

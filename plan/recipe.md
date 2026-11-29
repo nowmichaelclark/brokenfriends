@@ -4,8 +4,8 @@ Status: spec from S-210 (Fable 5.2, 2026-11-15). It is the foundation
 for "procedural almost everything" (`vision.md`). The structure is a
 technical choice and is fixed here. The four questions in "Questions
 for Mikey" are taste and scope. Until Mikey answers, the rows build
-the recommended option and write it in the "Assumed" list of
-`game/README.md`.
+the recommended option and write it in
+`game/assumed.md`.
 
 This spec comes from the code (`rust/`), not only from the plans. The
 line numbers are from commit da01f88.
@@ -526,5 +526,4 @@ each one changes the files of its own system only.
    of the system on seeds 1, 7 and 42.
 6. Make preview images of four seeded zones (hero at -1 and at +1,
    two seeds) and send them to Mikey with one line each.
-7. Write each assumed range in the "Assumed" list of
-   `game/README.md`.
+7. Write each assumed range in `game/assumed.md`.

@@ -1,0 +1,158 @@
+# Debug and test tools
+
+This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
+
+- **`BfDevMenu`** is the dev menu (R13, S-113). On the gamepad, hold
+  Back for 0.6 s. On the keyboard, push F10. The D-pad (or the arrow
+  keys) chooses and changes, A (Enter) does, B (Esc) goes back. While
+  the menu is open, the bear and the cameras ignore the input.
+  - **Main page:** fly camera on or off, overlay on or off, new zone,
+    seed (left and right change it, A makes that zone), view distance
+    (from the smog, 300, 800 or 3000 m), the "Limbs" page, "Save
+    playtest" and the "Tests" page.
+  - **Limbs page.** A takes a limb away or gives it back. These are
+    the keys 1 to 4 for the gamepad (`set_limb()` on the bear). "Give
+    back all limbs" is the key 0 (`restore_limbs()`).
+  - **Save playtest** calls `save_playtest()` on the `bf_recorder`
+    group. The recorder writes the report and the zip, and the
+    recording goes on.
+  - **A tap of Back is a mark.** A hold of 0.6 s is free for the menu.
+  - **The fly camera works on the gamepad.** The left stick moves, the
+    right stick looks, the triggers go down and up, and the right
+    shoulder button goes faster.
+- **`BfTestRunner`** runs the tests of the "Tests" page (S-113). Each
+  test flies a test camera along a fixed path: a closed polygon of 8
+  sides around the centre of the zone (radius 500 m, 60 m/s, 25 m above
+  the ground). The runner measures each frame and writes one row for
+  each part of the path (fps, 1% low, p95, worst frame, draw calls,
+  primitives, render time) into the `## Tests` section of `report.md`
+  and into `tests/*.json` in the zip.
+  - **Benchmark:** the path over seeds 1, 7 and 42.
+  - **Water view** (S-160): for seeds 1, 7 and 42, the camera stops at
+    the largest lake within 580 m of the centre. It is 4 m above the
+    water near the shore and looks across the longest stretch of water,
+    toward the centre of the zone. Then (S-162) it stops 3 m above a
+    river, about 14 m below a rapid within 580 m of the centre, and
+    looks up the river at the rapid. It uses the largest river that has
+    a rapid of 1.2 m or less there. Each view lasts 6 s; the numbers start after 2 s.
+    Then (S-165) it stops 15 m from the tallest and from the widest fall
+    within 580 m of the centre (2.5 m above the pool, looking at the
+    middle of the curtain). A zone without such a fall skips the view.
+  - **Cave tour** (S-164): for seeds 1, 7 and 42, the camera flies at
+    10 m/s from 50 m outside the widest hillside mouth to the mouth,
+    down the tunnels to the widest chamber within 400 m, once around it
+    and back. The parts are outside, tunnel, chamber and back. A second
+    table gives the cave chunks of each part: meshes shown, collision,
+    the largest queue, the CPU ms of the cave work and the hitches
+    (frames of 50 ms or more). The recorder saves a screenshot at the
+    mouth, in the chamber and on the way back.
+  - **Water draw calls.** Each test row has `water draws`: the water
+    meshes in the view of the camera.
+  - **Draw distance test:** the path over seed 7 at the view distances
+    300, 800 and 3000 m, and at the distance of the smog (the normal
+    game).
+  - **Stop.** B or Esc stops a test. The result so far is saved. After
+    a test, the camera, the seed and the view distance go back.
+  - **While a test runs,** the recorder takes no screenshots and marks
+    its hitches as "loading", so they do not disturb the numbers.
+  - **From the command line** (cloud, CI): `-- --bf-test=benchmark`,
+    `-- --bf-test=draw-distance`, `-- --bf-test=water-view` or
+    `-- --bf-test=cave-tour` starts the
+    test when the first zone shows and quits the game at the end. Add
+    `--bf-record` for a recording without a window. Add `--bf-water=off`
+    to measure the same views without water, or `--bf-waterfalls=off`
+    without the falls (run each setting in a new process). The report
+    writes the settings ("water on", "waterfalls on").
+- **`BfAutoplay`** is the autoplay bot (S-133, `plan/diagnostics.md`,
+  `rust/game/src/autoplay.rs`). It plays the bear through virtual
+  gamepad input: it sends joypad events to Godot (left stick, A, B and
+  the right shoulder button), as a real gamepad does. Thus it tests the
+  real controls. Only the teleport at the start of a task and the limb
+  changes use the dev tools (`go_to`, `set_limb`).
+  - **Tour.** On each seed, 16 tasks in about 3.5 minutes of game time:
+    a jog to a point 70 m away, a climb of the nearest steep face (more
+    than 58 degrees), a jump off the nearest ledge (a drop of 1.2 m or
+    more), one obstacle of each of the 11 types (`go_to_next`, as F6;
+    the bot crosses the stepping stones, jumps in the updraft, jogs
+    through the thorns and over the teeth, and waits under the rocks), the smoke
+    edge (in, out, in again, then stand until death), and the limb sets
+    one leg, no legs and one arm.
+  - **Wander.** Seeded random input: a new stick direction each 0.6 to
+    3 s, jog, jumps and let-go. Each 40 s, the bear goes to a new random
+    place, sometimes with one limb less.
+  - **What it counts.** A bear below the ground (`through_ground`, more
+    than 0.3 m below the heightmap, not on a wall), a bear that the
+    game put back on the ground from 0.5 m or more below it, small
+    put-backs (less than 0.5 m), stuck, climb loops, grabs, jumps,
+    deaths and the obstacle events. For 2 s after a teleport or a
+    restart, a bear below the ground counts only as "after teleport":
+    Terrain3D makes the collision near the camera only.
+  - **The report.** One row for each seed and one line for each task:
+    did it reach what it expected (for example a "grab" in the climb)?
+    A missed task does not fail the run. The text goes into
+    `report.md` ("Tests") and the data into `tests/*.json`.
+  - **Dev menu.** "Tests", then "Autoplay tour" plays seeds 1, 7 and 42
+    (about 9 minutes with a window). Esc or the Start button stops it.
+    B does not stop it, because B is a button of the bot.
+  - **The recorder** records the run like a normal playtest, with
+    screenshots and the events `autoplay:<task>`.
+  - **From the command line:** `-- --bf-autoplay=tour` (or `wander`),
+    `--bf-autoplay-seeds=1,7,42`, `--bf-autoplay-minutes=3` (wander,
+    for each seed) and `--bf-autoplay-out=<file.md>` (also writes a
+    `.json`). The game quits at the end. The exit code is 1 if the
+    bear fell through the ground or a zone did not load. Add
+    `--fixed-fps 60` to a headless run: the game then runs faster than
+    real time. In the cloud container, the tour of 3 seeds takes 43 s.
+  - **Cost.** Nothing when it does not run. The search for a face or a
+    ledge reads the Rust heightmap once for each task.
+- **`BfDebugOverlay`** shows fps, frame time, draw calls, primitives,
+  video memory, the seed and the state of the bear (walk or climb,
+  slope, grip, slide speed, stamina). Push F3 to show or hide it.
+- **`BfFlyCamera`** is a debug camera. Push F2 to use it, and F2 again
+  to go back. Hold the right mouse button to look. Move with W, A, S,
+  D, Q and E. Hold Shift to go faster. The bear does not move while
+  this camera is active.
+- **`BfRecorder`** is the playtest recorder (R22,
+  `plan/diagnostics.md`). It is always on when the game has a window.
+  - **Files.** It writes `session.json` (build, hardware, settings,
+    zones), `samples.jsonl` (one line each second), `events.jsonl`,
+    `frametimes.json` (all frame times in bins of 0.1 ms), `shots/`
+    (JPEG, 960 x 540) and `marks/`.
+  - **Each second:** fps, the average, P95 and max frame time, the CPU
+    and GPU render time, draw calls, primitives, objects, memory,
+    shader compiles, the bear (place, speed, state, slope, ground,
+    grip, stamina, limbs), the camera and the input.
+  - **Frame parts** (S-136). The recorder reads the clock at five
+    points of each frame. `parts` in a sample has the averages:
+    `draw_ms` (the draw and the present, which waits for the driver
+    and the desktop), `idle_ms` (window events, fps limit),
+    `physics_ms`, `script_ms` (all `_process` functions) and
+    `other_ms` (the recorder, screenshots). Each hitch event has the
+    parts of its frame. The report counts the hitches that were
+    outside the game code.
+  - **`process_ms` and `physics_ms`** in a sample are Godot's
+    monitors. They give the slowest step of the last second, and
+    `process_ms` includes the draw and the present. They are not
+    script times.
+  - **Events:** hitch, low fps, stuck, climb loop, through the ground,
+    the bear's state changes (jump, grab, slide, let go and why,
+    mantle, long landing, restart), new zone, marks, and the errors
+    and warnings of the Godot log.
+  - **Screenshots:** one each 30 s, one at each mark, and one at a
+    hitch or "stuck" (at most one each 10 s, 60 in total).
+  - **Marks.** Tap Back on the gamepad or push F9. The recorder saves a
+    screenshot and the frames of the last 10 s. "Mark 3 saved." shows
+    on the screen.
+  - **The end.** When the game quits, the recorder writes `report.md`
+    and packs all files and the Godot log into one zip. If the game
+    stopped without a normal quit, the next start packs that session.
+    The folder keeps 200 MB of zips at most; the oldest go first.
+  - **Where.** In `playtests/` next to the game. If that folder cannot
+    be written, or in the editor, the files go to the Godot user
+    folder (`~/.local/share/godot/app_userdata/Broken Friends/`).
+  - **Cost.** About 0.07 ms in each frame in the cloud (the report
+    shows the real value). A screenshot reads the image back from the
+    GPU; the next frame can be slow. The report marks those hitches
+    as "after a recorder screenshot."
+  - **Without a window,** the recorder is off. `-- --bf-record` on the
+    command line turns it on (no screenshots then).

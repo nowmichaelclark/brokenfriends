@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Use to check claims marked [unverified] in the plan, the specs and game/README.md against primary sources (official docs, the project's own repo or release notes). Records the version of each source. Never marks a claim true from memory.
+description: Use to check claims marked [unverified] in the plan, the specs and game/ against primary sources (official docs, the project's own repo or release notes). Records the version of each source. Never marks a claim true from memory.
 ---
 
 # Verify: check the facts
@@ -12,7 +12,7 @@ need web access (WebFetch or WebSearch), or docs that Mikey saved.
 
 ## Steps
 
-1. List the open claims: `grep -rn "\[unverified" plan game/README.md
+1. List the open claims: `grep -rn "\[unverified" plan game
    tools`. Take them in order of the work that waits on them. Stop after
    about 15, so the session stays small. If Mikey names a file or a claim,
    do that first.

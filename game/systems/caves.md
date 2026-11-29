@@ -1,0 +1,107 @@
+# Caves
+
+This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
+
+- **The cave layer** (S-161, `bf-worldgen`, `caves/`). `BfCaves` shows
+  it (S-164, see below). It makes two to five cave systems in each
+  zone, from the zone heights and the seed:
+  - Each system is a graph. A node is a chamber (a flattened ball with a
+    flat floor, 40 to 250 m wide) or a joint. An edge is a tunnel (a
+    chain of capsules, 3 to 25 m wide, bent by noise) or a sinkhole
+    shaft. Smooth union joins the shapes, and 3D noise makes bumps in
+    the walls.
+  - Each system starts at a hillside mouth. A tunnel goes from the
+    mouth to the first chamber (the hall, 100 m wide or more). A chain
+    of chambers goes down 250 to 400 m below the mouth. Some systems also have side tunnels, a loop or a
+    sinkhole.
+  - All caves stay 60 m inside the nearest place of the smoke front.
+    The rock above a cave is at least 8 m thick, except at mouths.
+  - The signed distance field (SDF) is not stored. A grid of 16 m
+    columns lists the shapes near each column. `cave_value`, `air_value`
+    and `fill_air` (one chunk of 34³ samples for Surface Nets) give the
+    SDF. `classify_block` is the bound check: it tells if a block has no
+    cave, only cave air, or a wall.
+  - Queries without a mesh: `in_cave`, `floor_below`, `ray_hit`,
+    `sky_visibility` and `chamber_at`. `hole_mask` gives the hole cells
+    of the mouths and a band around them, for the Terrain3D control map.
+  - Queries for the game (S-164, `walk.rs`): `wall_blocks` lists the
+    32 m blocks that can have a wall. `floor_under` gives the floor of
+    a point (the cave floor in a cave, the air above a point in rock,
+    the heightmap where no cave is near). `tour` gives the path of the
+    Cave tour test.
+  - Costs (release build, on a laptop that was busy with another
+    build): the graph and the grid take 30 to 70 ms for a full zone. In
+    the tests, one SDF sample takes about 0.2 to 0.3 µs, and one chunk
+    of 34³ samples takes 1.5 to 3.2 ms on one thread.
+- **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
+  `cave_mesh.rs`, `cave.gdshader`).
+  - **Zone.** `BfTerrain` makes the caves on its worker thread, after
+    `highlands::generate` and before the obstacles. Then it makes a
+    `CaveWorld`: the hole mask, a rim map, the list of wall chunks
+    (about 1 600 to 2 400) and the rim chunks of the mouths. This adds
+    about 0.3 to 0.6 s to a zone [unverified: a busy laptop].
+  - **Holes.** The control map of Terrain3D gets the hole bit in each
+    hole sample of a mouth and in a band of 2 samples
+    (`hole_band_cells`). Terrain3D draws no ground there and has no
+    collision there.
+  - **Chunks.** A chunk is 32 m with 1 m voxels (34³ samples). Rayon
+    worker threads run Surface Nets on the air value. A chunk takes
+    about 2 to 6 ms on one thread (up to 50 ms while another build ran).
+    The chunks fit together with no gaps (a test checks this).
+  - **The rim.** The air value holds the ground too. A chunk keeps the
+    ground part of its mesh only in the holes, the band and a ring of
+    2 samples more (`rim_ring_cells`). The ring sinks 8 cm
+    (`rim_sink_m`) under the terrain edge, so no crack shows. The rim
+    chunks always have a mesh. The ground colour of the colour map and
+    the grain texture of the terrain give the rim the look of the ground.
+    Deeper, the colour goes to `rock_colour` in 4 m.
+  - **Near the camera.** Wall chunks within 96 m of the camera get a
+    mesh (`mesh_radius_m`). The meshes cast no shadows. If the camera is
+    outside and more than 70 m from all mouths (`outside_view_m`), only
+    the rim chunks show.
+  - **Collision.** Chunks within 20 m of the bear get a `StaticBody3D`
+    with a `ConcavePolygonShape3D` (`collision_radius_m`). The jobs and
+    the uploads for the bear come first. Each frame makes at most 2
+    meshes and 1 collision shape (`meshes_per_frame`,
+    `collisions_per_frame`). The walls have the grip 0.85 (`wall_grip`).
+  - **The floor.** `BfTerrain::floor_at(x, y, z)` gives the cave floor
+    in a cave. The put-back of `BfBear`, the ragdoll, the recorder and
+    the autoplay bot use it for "through the ground". Far from caves it
+    is the heightmap, as before.
+  - **The camera.** Near a cave, `BfFollowCamera` casts a ray through
+    the cave field (`cave_ray`) and stays 0.2 m from the rock
+    (`cave_clearance_m`). In a cave, a lake above does not lift it.
+  - **No props at a mouth.** The obstacles and the scatter keep out of a
+    circle around each mouth.
+  - **Debug.** The overlay line `caves:` shows the chunks, the meshes,
+    the collision, the queue, the triangles and the CPU time of the cave
+    work. `--bf-caves=off` on the command line turns the caves (and the
+    holes) off for one process.
+  - **Cave light** (S-166). The cave is dark and has its own fog.
+    - Each vertex has the sky visibility (`Caves::sky_visibility`, read
+      0.5 m from the wall) in the alpha of its vertex colour. The cave
+      shader writes it to `AO` (floor `dark_level`) and sets
+      `AO_LIGHT_AFFECT = 1`, so the sun and the sky light fall in a cave.
+    - The shader has `fog_disabled` and its own fog: dense and dark
+      (`cave_fog_*`) where the sky is zero, the smog colour
+      (`smog_fog_*`) near a mouth.
+    - **Glowing minerals.** A seeded grid of cells (`mineral_cell_m`)
+      holds a mineral in `mineral_chance` of the cells, only where the
+      sky visibility is below `mineral_sky_max`. The glow and the hue
+      (cyan or amber) are in the first UV of the mesh. There is no real
+      light: the shader makes only the emission.
+    - **The bear.** `BfCaves` reads the sky visibility at the bear each
+      frame (smooth, only near a cave) and writes the global uniform
+      `bf_cave_sky`. The fur shader reads it for `AO`. The water gets
+      the same uniform later (a follow-up row).
+    - **The deep-cave cut.** If the camera is in a cave, the sky
+      visibility there is below `cut_sky` (0.02; 0.04 to stop) and no
+      mouth is in view (`cut_mouth_view_m`, with a frustum test and a
+      ray through the cave field), the terrain node hides and the sun
+      makes no shadows (`BfAtmosphere::set_shadows_cut`). Events
+      `cave_cut_on` and `cave_cut_off`. `--bf-cave-cut=off` turns the
+      cut off for one process. The Cave tour report names the setting.
+  - **Recorder.** Each sample has `cave` when the bear is in a cave: the
+    sky visibility, the chunks with a mesh and with collision, the queue
+    and the CPU ms. The events are `cave_enter`, `cave_leave` and
+    `cave_no_collision`. `report.md` has a "Caves" section.

@@ -43,7 +43,7 @@ and makes it better.
 | Nightly wander | Find stuck places and falls on more seeds | GitHub, each night; `autoplay-nightly.md` on the `game-latest` release | Headless: no picture, no GPU numbers. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad or the keys. |
 
-`game/README.md` has the details of each test and option.
+`game/README.md` ("Tests") and `game/systems/debug-tools.md` have the details of each test and option.
 
 ## Tools that are planned
 

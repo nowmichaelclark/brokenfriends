@@ -5,7 +5,7 @@ Items marked **proposed** need Mikey's yes. S-127 built the framework
 and four obstacles: ash crust, rolling stones, gusts and vents (push
 and launch). S-128 built stepping stones, updrafts and sinking sand.
 S-129 built the limb rippers: thorn snags, rock teeth and falling
-rocks. `game/README.md` tells how they work now.
+rocks. `game/systems/obstacles.md` tells how they work now.
 
 ## Mikey's idea
 

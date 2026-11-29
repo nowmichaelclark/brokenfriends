@@ -1,7 +1,7 @@
 # Diagnostics: the playtest recorder (R22)
 
 Status: the recorder is built (S-123, `rust/game/src/recorder.rs`,
-`game/README.md`). The dev menu with "Save playtest" and the "Tests"
+`game/systems/debug-tools.md`). The dev menu with "Save playtest" and the "Tests"
 page is built too (S-113, `dev_menu.rs`, `test_runner.rs`). Autoplay
 is built (S-133, `autoplay.rs`). Not built yet: replay (S-124). A hitch must also be 2 times
 longer than the average frame of the last second (see

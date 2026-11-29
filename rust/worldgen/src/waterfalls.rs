@@ -9,7 +9,7 @@
 //!
 //! Each zone tries to have one tall fall (40 m or more) and one wide
 //! fall (30 m or more). The zone does not carve a cliff (assumed, see
-//! `game/README.md`). The tall fall is the highest natural fall if it is
+//! `game/assumed.md`). The tall fall is the highest natural fall if it is
 //! high enough. The wide fall is the best natural fall (the one with
 //! most height and water) that is at least `wide_min_height_m` high. The
 //! game draws it wider than its river, and only where the ground is

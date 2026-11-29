@@ -24,7 +24,8 @@ not raise the limit (`tools/check-docs.py`).
 
 - **Weak spots.** Read the weak spots of the commits since the last Hygiene
   lead. Each one gets a row, a line in `plan/inbox.md`, or a fix.
-- **Docs.** `game/README.md` tells what the build is now. The skills,
+- **Docs.** `game/README.md` and `game/systems/` tell what the build is
+  now. Each part has one file, under its limit. The skills,
   `plan/tech.md` and the specs agree with `plan/decisions.md`.
 - **`STATE.md` and `rows.md`.** `tools/check-plan.py` checks that they
   agree. Read the rows too. Is each row still true, in the correct table,
@@ -33,7 +34,7 @@ not raise the limit (`tools/check-docs.py`).
   or a doc now answers. Say in the commit where each answer lives. Put an
   inbox idea that is not in a doc or a row on one line in the right place.
 - **Unverified claims.** Count the `[unverified]` marks
-  (`grep -rn "\[unverified" plan game/README.md`). If there are many, add a
+  (`grep -rn "\[unverified" plan game`). If there are many, add a
   row for `/verify`.
 - **Tests and CI.** Flaky tests, slow tests, things that only CI builds,
   warnings in the headless load. A bug that the nightly autoplay shows

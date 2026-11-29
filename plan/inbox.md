@@ -110,3 +110,4 @@ sorts them.
 - Recipe: a deck (not independent rolls) that gives the hero dials to the zones of one world, so that zones next to each other are different (`recipe.md`, research).
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
+- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). Read the release notes first; a Speed lead measures before and after (found 2026-11-29 by `gh release list`).

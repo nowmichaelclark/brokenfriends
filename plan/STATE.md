@@ -5,7 +5,7 @@ Updated: 2026-11-29 (Build: swimming and wet fur, S-163, are on `main`: wade, sw
 ## Cycle (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One lead at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix lead can run at any time.
 - **Next lead: Builder.** Wave: S-163, and beside it S-187 and S-186, one after the other; S-218 and S-219 can run beside them. A Fix lead for S-249, S-212 (bugs 1 and 2), S-247 and S-134 can run at any time.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-250. A worker numbers its new rows from the range in its brief.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-254. A worker numbers its new rows from the range in its brief.
 
 ## Mikey plays (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -29,6 +29,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
 | S-124 | Playtest replay (a tool) | – | Opus 5.5, high | **ready** |
+| S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | **ready** |
 | S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | **ready** |
 | S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
 | S-219 | Recipe: the game uses one recipe, one source for each value | – | Sonnet 5.5, high | **ready** |
@@ -47,6 +48,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-183 | Why a lake view without water costs 14.5 ms | Sonnet 5.5, medium | **ready** |
 | S-181 | Cut the water to 1.0 ms or less | Sonnet 5.5, medium | **ready** (after S-182) |
 | S-205 | A Cave tour without caves, for the base cost | Sonnet 5.5, medium | **ready** |
+| S-252 | The cost of the swim splash and the wet fur | Sonnet 5.5, low | **ready** |
 | S-228 | Recipe: cost numbers and the corner test | Sonnet 5.5, medium | waiting on S-220, S-227 |
 
 ## Fix (`/fix`)
@@ -58,6 +60,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
+| S-250 | The camera-clip count of the autoplay is noisy (11 to 17, the limit is 15) | Sonnet 5.5, medium | **ready** |
 
 ## Tune (`/tune`)
 | # | Row | Model, effort | Status |

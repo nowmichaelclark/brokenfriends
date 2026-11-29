@@ -327,3 +327,21 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 **Fix: a thin dark line along the terrain edge of a cave rim** (found by S-186). On seed 1 (mouth at (-128, 321, 56), look tour kind `cave_mouth_above`) and seed 42 (mouth at (368, 172, 152), kind `cave_rim`), a 1 px dark sawtooth line (period about 1 cell) runs along the edge where the Terrain3D hole meets the rim mesh. It stays when the first ring cell sinks 0.5 cm, 1 cm or 2 cm, so it is not a height step [unverified: it may be the sun shadow of the terrain edge on the mesh, or a normal at the hole edge]. Test by turning the sun shadows off (`--hide sun`), by giving the rim mesh `shadow_mode` off and by a different hole edge normal in `terrain_light.gdshader`. Done when the line is gone in the three seeds, or the cause is written in `game/systems/caves.md`.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
+
+## S-250
+
+**Fix: the camera-clip count of the autoplay is noisy** (found by S-163). The Game build of 05dcbb0 failed with 17 camera clips against the limit of 15. A rerun with no code change passed with 13. Runs showed 11, 13 and 17. The clip logs show climbs and obstacle shapes, not water. Find why the count changes from run to run (timing, the frame rate of the CI machine, a random source without a seed). Make the count the same on each run, or set a limit with a reason. Done when five runs of the autoplay on one commit give the same pass or fail.
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.
+
+## S-251
+
+**Build: a better landing for the mouth teleport** (found by S-187). `Caves::nearest_landing` has no line-of-sight check. On seed 1 the bear lands behind a ridge, 30 m from a sinkhole, and the mouth barely shows. On seed 42 a river is between the bear and the mouth. Prefer a spot from which the mouth is in view, on the same side of the water, and nearer. Also, "Caves: off" hides only the cave meshes: the terrain holes at the mouths stay. Close the holes too, or say in the menu line that they stay. Done when `--bf-test=mouth-check` checks the line of sight and passes on seeds 1, 7 and 42, with a picture of each landing.
+
+Where: Claude Code (local). Model: Sonnet 5.5, low.
+
+## S-252
+
+**Speed: the cost of the swim splash and the wet fur** (S-163). The splash has up to 20 particles. The wet fur reads 8 part transforms each step near water. A swim that pushes on a bank uses 1 to 2 ray casts. Run the Water view with the bear in a lake on the Intel GPU, once with `splash_amount` 20 and once with 0. Also compare the cave tour before and after 1d129ec (S-186, the cave fog colour). Done when the numbers are in `play-notes.md`.
+
+Where: Claude Code (local). Model: Sonnet 5.5, low.

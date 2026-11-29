@@ -16,8 +16,8 @@ use crate::bear::{BfBear, BEAR_GROUP};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::lost_limb::BEAR_PARTS_LAYER;
 use crate::playtest::camera::{
-    ground_clip, CameraDetector, CameraFound, CameraFrame, CameraParams, CameraView, ClipKind,
-    ClipSample,
+    bear_clip, ground_clip, CameraDetector, CameraFound, CameraFrame, CameraParams, CameraView,
+    ClipKind, ClipSample,
 };
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::{
@@ -134,8 +134,21 @@ impl CameraProbe {
             });
         }
 
+        // 2. The camera is in the bear: the shape test leaves the bear out.
+        if let Some(d) = bear_clip(
+            view.pos,
+            [feet.x, feet.y, feet.z],
+            self.detector.params.bear_near_m,
+        ) {
+            frame.clips.push(ClipSample {
+                kind: ClipKind::InBear,
+                depth: 0.0,
+                what: format!("{d:.2} m from the middle of the bear"),
+            });
+        }
+
         let exclude = exclude_list(&bear);
-        // 2. A shape touches the box from the camera to the near plane.
+        // 3. A shape touches the box from the camera to the near plane.
         let (half_w, half_h) = view.near_half_size();
         let depth = view.near + NEAR_BOX_MARGIN_M;
         self.near_box
@@ -162,7 +175,7 @@ impl CameraProbe {
             });
         }
 
-        // 3. A shape is between the bear and the camera.
+        // 4. A shape is between the bear and the camera.
         let look_height = camera.get("look_height").try_to::<f32>().unwrap_or(0.38);
         let target = feet + Vector3::new(0.0, look_height, 0.0);
         let to_camera = pos - target;

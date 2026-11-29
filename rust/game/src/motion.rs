@@ -80,18 +80,23 @@ pub fn angle_difference(from: f32, to: f32) -> f32 {
 /// `target` is the point that the camera looks at. `dir` is the unit
 /// direction from the target to the camera. `wanted` is the distance
 /// without ground. `clearance` is the least height above the ground.
-/// `height` gives the ground height at a position (x, z).
+/// `height` gives two ground heights at a position (x, z): the surface
+/// (where the bear stands) and the top (the highest point of the mesh
+/// cell, at or above the surface).
 ///
-/// The line may come nearer to the ground near the target (the bear
+/// The line may come nearer to the surface near the target (the bear
 /// stands on it), but the camera itself always keeps the full
-/// `clearance` (S-212, bug 3: a camera pushed in to 0.4 m kept only
-/// 0.03 m and went into the Terrain3D mesh).
+/// `clearance` above the top (S-212, bug 3: a camera pushed in to 0.4 m
+/// kept only 0.03 m and went into the Terrain3D mesh). The line is
+/// tested against the surface, not the top: on a steep slope the top of
+/// the bear's own cell is above its head, and the camera went into the
+/// bear (Mikey's marks 5 and 6, 2026-11-29).
 pub fn clear_distance(
     target: [f32; 3],
     dir: [f32; 3],
     wanted: f32,
     clearance: f32,
-    height: impl Fn(f32, f32) -> f32,
+    height: impl Fn(f32, f32) -> (f32, f32),
 ) -> f32 {
     const STEPS: usize = 24;
     let mut clear = 0.0;
@@ -105,15 +110,46 @@ pub fn clear_distance(
             target[1] + dir[1] * t,
             target[2] + dir[2] * t,
         ];
-        let ground = height(p[0], p[2]);
-        if p[1] < ground + need {
+        let (surface, top) = height(p[0], p[2]);
+        if p[1] < surface + need {
             break;
         }
-        if p[1] >= ground + clearance {
+        if p[1] >= top + clearance {
             clear = t;
         }
     }
     clear
+}
+
+/// Finds the pitch at which the camera has room (Mikey's mark 5,
+/// 2026-11-29: a steep slope behind the bear blocked the whole line, and
+/// the camera went into the bear). `distance_at(pitch)` gives the clear
+/// distance at a pitch. If the clear distance at `pitch` is less than
+/// `min_distance`, the camera goes up in `steps` steps to `max_pitch`
+/// and takes the first pitch with room. If no pitch has room, it takes
+/// the pitch with the longest distance. Gives (pitch, distance).
+pub fn lift_pitch(
+    pitch: f32,
+    max_pitch: f32,
+    steps: u32,
+    min_distance: f32,
+    distance_at: impl Fn(f32) -> f32,
+) -> (f32, f32) {
+    let mut best = (pitch, distance_at(pitch));
+    if best.1 >= min_distance || max_pitch <= pitch {
+        return best;
+    }
+    for i in 1..=steps.max(1) {
+        let p = pitch + (max_pitch - pitch) * i as f32 / steps.max(1) as f32;
+        let d = distance_at(p);
+        if d >= min_distance {
+            return (p, d);
+        }
+        if d > best.1 {
+            best = (p, d);
+        }
+    }
+    best
 }
 
 #[cfg(test)]
@@ -190,7 +226,10 @@ mod tests {
     #[test]
     fn the_camera_stops_before_a_hill() {
         // Flat ground, and a wall of 10 m that starts 2 m behind the bear.
-        let ground = |x: f32, _z: f32| if x > 2.0 { 10.0 } else { 0.0 };
+        let ground = |x: f32, _z: f32| {
+            let h = if x > 2.0 { 10.0 } else { 0.0 };
+            (h, h)
+        };
         let d = clear_distance([0.0, 0.4, 0.0], [1.0, 0.0, 0.0], 4.0, 0.2, ground);
         assert!(d <= 2.0 && d > 1.5, "distance {d}");
         // With no wall, the camera gets the full distance.
@@ -206,12 +245,60 @@ mod tests {
         let ground = |x: f32, _z: f32| (x - 0.5).max(0.0) * 0.45;
         let target = [0.0, 0.38, 0.0];
         let dir = [0.97, -0.24, 0.0];
-        let d = clear_distance(target, dir, 1.8, 0.15, ground);
+        let d = clear_distance(target, dir, 1.8, 0.15, |x, z| (ground(x, z), ground(x, z)));
         assert!(d > 0.0 && d < 1.8, "distance {d}");
         let p = [target[0] + dir[0] * d, target[1] + dir[1] * d];
         assert!(
             p[1] >= ground(p[0], 0.0) + 0.15 - 1e-5,
             "camera {p:?} at {d}"
         );
+    }
+
+    #[test]
+    fn the_camera_goes_up_when_a_slope_behind_the_bear_blocks_it() {
+        // Mikey's mark 5 (2026-11-29, seed 12): the bear goes up a slope
+        // of 50 degrees, the camera is behind it at a low pitch. The line
+        // goes into the slope at once: the camera had 0 m, in the bear.
+        let k = 50f32.to_radians().tan();
+        // The bear looks to -x; the camera is behind it at +x, uphill.
+        let surface = |x: f32| x.max(0.0) * k;
+        let target = [0.0, 0.38, 0.0];
+        let at = |pitch: f32| {
+            let dir = [pitch.cos(), pitch.sin(), 0.0];
+            clear_distance(target, dir, 1.8, 0.15, |x, _| (surface(x), surface(x)))
+        };
+        let low = 0.35;
+        assert!(
+            at(low) < 0.3,
+            "the slope blocks the low camera: {}",
+            at(low)
+        );
+        let (p, d) = lift_pitch(low, 75f32.to_radians(), 6, 0.7, at);
+        assert!(p > low && d >= 0.7, "pitch {p}, distance {d}");
+    }
+
+    #[test]
+    fn the_camera_keeps_its_pitch_when_it_has_room() {
+        let (p, d) = lift_pitch(0.35, 1.3, 6, 0.7, |_| 1.8);
+        assert_eq!((p, d), (0.35, 1.8));
+    }
+
+    #[test]
+    fn the_camera_does_not_go_into_the_bear_on_a_steep_slope() {
+        // Mikey's marks 5 and 6 (2026-11-29, seed 12): the bear stands on
+        // a slope of 45 degrees with cells of 1 m. The top of its own cell
+        // is 0.9 m above its feet, above the look point. The camera looks
+        // down from above and must keep its full distance. The old test
+        // against the top stopped at the first step (0 m: in the bear).
+        let surface = |x: f32| x;
+        let top = |x: f32| x.floor() + 1.0;
+        let feet = [0.1, surface(0.1), 0.0];
+        let target = [feet[0], feet[1] + 0.38, 0.0];
+        let pitch = 75f32.to_radians();
+        let dir = [-pitch.cos(), pitch.sin(), 0.0];
+        let d = clear_distance(target, dir, 1.8, 0.15, |x, _| (surface(x), top(x)));
+        assert!((d - 1.8).abs() < 1e-4, "distance {d}");
+        let x = target[0] + dir[0] * d;
+        assert!(target[1] + dir[1] * d >= top(x) + 0.15);
     }
 }

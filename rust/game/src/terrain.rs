@@ -533,14 +533,21 @@ impl BfTerrain {
             .map_or(0.0, |zone| zone.heights.sample_world(x, z))
     }
 
-    /// The highest of the four heightmap samples around (x, z): no
-    /// triangle of the terrain mesh is above it. The follow camera keeps
-    /// its clearance above this height (S-212, bug 3).
+    /// Two ground heights for the follow camera at (x, z): x is the
+    /// surface (the bilinear height, where the bear stands), y is the
+    /// highest of the four heightmap samples around the point (no
+    /// triangle of the terrain mesh is above it). The line to the camera
+    /// must stay above the surface; the camera itself keeps its clearance
+    /// above the highest sample (S-212, bug 3; Mikey's marks 5 and 6 of
+    /// 2026-11-29).
     #[func]
-    pub fn camera_height_at(&self, x: f32, z: f32) -> f32 {
-        self.zone
-            .as_ref()
-            .map_or(0.0, |zone| zone.heights.cell_max_world(x, z))
+    pub fn camera_heights_at(&self, x: f32, z: f32) -> Vector2 {
+        self.zone.as_ref().map_or(Vector2::ZERO, |zone| {
+            Vector2::new(
+                zone.heights.sample_world(x, z),
+                zone.heights.cell_max_world(x, z),
+            )
+        })
     }
 
     /// Gives the floor for a point, with the caves (S-164): the cave

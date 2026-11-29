@@ -1,7 +1,7 @@
 //! The third-person camera.
 
 use crate::bear::BEAR_GROUP;
-use crate::motion::clear_distance;
+use crate::motion::{clear_distance, lift_pitch};
 use crate::terrain::TERRAIN_GROUP;
 use godot::classes::input::MouseMode;
 use godot::classes::{
@@ -72,8 +72,29 @@ pub struct BfFollowCamera {
     #[init(val = 4.0)]
     zoom_out_speed: f32,
 
+    /// If the ground leaves less room than this between the camera and
+    /// the point that it looks at, the camera goes up over the bear, in
+    /// metres (Mikey's mark 5, 2026-11-29: the camera went into the bear).
+    #[export]
+    #[init(val = 0.7)]
+    min_distance_m: f32,
+
+    /// The number of higher pitches that the camera tries when it has no
+    /// room.
+    #[export]
+    #[init(val = 6)]
+    lift_steps: u32,
+
+    /// How fast the camera comes back down to the pitch of the player
+    /// after it went up, in degrees per second. It goes up without delay.
+    #[export]
+    #[init(val = 60.0)]
+    lift_return_degrees: f32,
+
     /// The angle around the bear in radians.
     yaw: f32,
+    /// The extra pitch that the ground needs now, in radians.
+    lift: f32,
     /// The angle above the bear in radians.
     #[init(val = 0.35)]
     pitch: f32,
@@ -138,14 +159,16 @@ impl ICamera3D for BfFollowCamera {
         }
 
         let target = bear.get_global_position() + Vector3::new(0.0, self.look_height, 0.0);
-        // The direction from the target to the camera.
-        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
-        let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
-        let dir = Vector3::new(sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch);
+        let yaw = self.yaw;
+        // The direction from the target to the camera at a pitch.
+        let direction = |pitch: f32| {
+            let (sin_yaw, cos_yaw) = yaw.sin_cos();
+            let (sin_pitch, cos_pitch) = pitch.sin_cos();
+            Vector3::new(sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch)
+        };
 
         // Come nearer if the ground is in the way. Near a cave, a ray
         // through the cave field finds the walls and the roof (S-164).
-        let mut wanted = self.distance;
         let mut in_cave = false;
         let near_cave = tree
             .get_first_node_in_group(TERRAIN_GROUP)
@@ -159,8 +182,14 @@ impl ICamera3D for BfFollowCamera {
                 t.call("near_cave", &at).booleanize()
             })
             .unwrap_or(false);
-        if near_cave {
-            if let Some(mut terrain) = tree.get_first_node_in_group(TERRAIN_GROUP) {
+        let terrain = std::cell::RefCell::new(tree.get_first_node_in_group(TERRAIN_GROUP));
+        let room = |pitch: f32| -> f32 {
+            let dir = direction(pitch);
+            let mut terrain = terrain.borrow_mut();
+            let Some(terrain) = terrain.as_mut() else {
+                return self.distance;
+            };
+            if near_cave {
                 let hit = terrain
                     .call(
                         "cave_ray",
@@ -171,28 +200,41 @@ impl ICamera3D for BfFollowCamera {
                         ],
                     )
                     .to::<f32>();
-                wanted = if hit < self.distance {
+                if hit < self.distance {
                     (hit - self.cave_clearance_m).max(0.05)
                 } else {
                     self.distance
-                };
+                }
+            } else {
+                // `clear_distance` wants `Fn`: keep the node in a cell.
+                let terrain = std::cell::RefCell::new(terrain);
+                clear_distance(
+                    [target.x, target.y, target.z],
+                    [dir.x, dir.y, dir.z],
+                    self.distance,
+                    self.ground_clearance,
+                    |x, z| {
+                        let h = terrain
+                            .borrow_mut()
+                            .call("camera_heights_at", &[x.to_variant(), z.to_variant()])
+                            .to::<Vector2>();
+                        (h.x, h.y)
+                    },
+                )
             }
-        } else if let Some(mut terrain) = tree.get_first_node_in_group(TERRAIN_GROUP) {
-            let height = |x: f32, z: f32| {
-                terrain
-                    .call("camera_height_at", &[x.to_variant(), z.to_variant()])
-                    .to::<f32>()
-            };
-            // `clear_distance` wants `Fn`: keep the node in a cell.
-            let height = std::cell::RefCell::new(height);
-            wanted = clear_distance(
-                [target.x, target.y, target.z],
-                [dir.x, dir.y, dir.z],
-                self.distance,
-                self.ground_clearance,
-                |x, z| (height.borrow_mut())(x, z),
-            );
-        }
+        };
+        // Go up over the bear if the ground leaves no room behind it.
+        let hi = self.max_pitch_degrees.to_radians().min(1.55);
+        let (needed, _) = lift_pitch(self.pitch, hi, self.lift_steps, self.min_distance_m, room);
+        let needed = (needed - self.pitch).max(0.0);
+        self.lift = if needed >= self.lift {
+            needed
+        } else {
+            (self.lift - self.lift_return_degrees.to_radians() * delta).max(needed)
+        };
+        let pitch = (self.pitch + self.lift).min(hi.max(self.pitch));
+        let dir = direction(pitch);
+        let wanted = room(pitch);
         self.current_distance = if wanted < self.current_distance {
             wanted
         } else {

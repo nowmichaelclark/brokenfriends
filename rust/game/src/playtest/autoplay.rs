@@ -1314,14 +1314,14 @@ impl AutoReport {
             }
         ));
         s.push_str(
-            "| Seed | Time | Tasks reached | Below ground | Put back | Small put-back | After teleport | Stuck | Climb loops | Grabs | Jumps | Deaths | Camera in ground | Camera in shape | Camera blocked |\n",
+            "| Seed | Time | Tasks reached | Below ground | Put back | Small put-back | After teleport | Stuck | Climb loops | Grabs | Jumps | Deaths | Camera in ground | Camera in shape | Camera blocked | Camera in bear |\n",
         );
-        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        s.push_str("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
         for r in &self.seeds {
             let reached = r.tasks.iter().filter(|t| t.reached).count();
             let c = &r.counts;
             s.push_str(&format!(
-                "| {} | {:.0} s | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {:.0} s | {}/{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 r.seed,
                 r.seconds,
                 reached,
@@ -1337,7 +1337,8 @@ impl AutoReport {
                 c.deaths,
                 c.camera.below_ground + c.camera.near_plane,
                 c.camera.in_shape,
-                c.camera.blocked
+                c.camera.blocked,
+                c.camera.in_bear
             ));
         }
         s.push('\n');

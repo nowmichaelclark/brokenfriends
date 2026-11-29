@@ -726,7 +726,7 @@ impl BfAutoplay {
         let done = std::mem::take(&mut a.seed);
         let c = &done.counts;
         godot_print!(
-            "BfAutoplay: seed {} done in {:.0} s: {} of {} tasks reached, below ground {}, put back {}, small put-back {}, after teleport {}, stuck {}, climb loops {}, camera clips {} (ground {}, near plane {}, shape {}, blocked {})",
+            "BfAutoplay: seed {} done in {:.0} s: {} of {} tasks reached, below ground {}, put back {}, small put-back {}, after teleport {}, stuck {}, climb loops {}, camera clips {} (ground {}, near plane {}, shape {}, blocked {}, in the bear {})",
             done.seed,
             done.seconds,
             done.tasks.iter().filter(|t| t.reached).count(),
@@ -741,7 +741,8 @@ impl BfAutoplay {
             c.camera.below_ground,
             c.camera.near_plane,
             c.camera.in_shape,
-            c.camera.blocked
+            c.camera.blocked,
+            c.camera.in_bear
         );
         a.results.push(done);
         a.seed_index += 1;

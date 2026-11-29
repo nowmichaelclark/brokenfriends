@@ -7,13 +7,16 @@
 //! time rules (the line of sight must be blocked for 0.5 s) and the
 //! episodes: one start event and one end event for each clip.
 //!
-//! Four kinds of clip:
+//! Five kinds of clip:
 //! - `below_ground`: the camera is below the terrain or the cave floor.
 //! - `near_plane`: the camera is above the ground, but a corner of its
 //!   near plane is below it. The picture shows a hole in the ground.
 //! - `in_shape`: a collision shape touches the box from the camera to the near plane.
 //! - `blocked`: a shape blocks the line from the camera to the bear for
 //!   longer than `blocked_seconds`.
+//! - `in_bear`: the camera is in or at the bear (nearer than
+//!   `bear_near_m` to its middle). The shape test leaves the bear out, so
+//!   it needs its own kind (Mikey's marks 5 and 6 of 2026-11-29).
 
 use serde::Serialize;
 
@@ -29,7 +32,13 @@ pub struct CameraParams {
     /// A clip that stops for less than this time does not end the
     /// episode, in seconds. A flicker is one clip.
     pub hold_seconds: f64,
+    /// The camera is in the bear when it is nearer than this to the
+    /// middle of the bear, in metres. The bear is 0.40 m tall.
+    pub bear_near_m: f32,
 }
+
+/// The height of the middle of the bear above its feet, in metres.
+pub const BEAR_MIDDLE_M: f32 = 0.2;
 
 impl Default for CameraParams {
     fn default() -> Self {
@@ -37,6 +46,7 @@ impl Default for CameraParams {
             tolerance_m: 0.02,
             blocked_seconds: 0.5,
             hold_seconds: 0.2,
+            bear_near_m: 0.3,
         }
     }
 }
@@ -48,14 +58,16 @@ pub enum ClipKind {
     NearPlane,
     InShape,
     Blocked,
+    InBear,
 }
 
 impl ClipKind {
-    pub const ALL: [ClipKind; 4] = [
+    pub const ALL: [ClipKind; 5] = [
         ClipKind::BelowGround,
         ClipKind::NearPlane,
         ClipKind::InShape,
         ClipKind::Blocked,
+        ClipKind::InBear,
     ];
 
     /// The name in the report and the event.
@@ -65,6 +77,7 @@ impl ClipKind {
             ClipKind::NearPlane => "near_plane",
             ClipKind::InShape => "in_shape",
             ClipKind::Blocked => "blocked",
+            ClipKind::InBear => "in_bear",
         }
     }
 
@@ -199,6 +212,18 @@ pub fn ground_clip(
     worst
 }
 
+/// Gives how far the camera is from the middle of the bear, if it is
+/// nearer than `bear_near_m`: the camera is in or at the bear.
+pub fn bear_clip(camera: [f32; 3], feet: [f32; 3], bear_near_m: f32) -> Option<f32> {
+    let d = [
+        camera[0] - feet[0],
+        camera[1] - feet[1] - BEAR_MIDDLE_M,
+        camera[2] - feet[2],
+    ];
+    let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    (distance < bear_near_m).then_some(distance)
+}
+
 /// One clip in one frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipSample {
@@ -277,7 +302,7 @@ struct Track {
 #[derive(Clone, Debug, Default)]
 pub struct CameraDetector {
     pub params: CameraParams,
-    tracks: [Track; 4],
+    tracks: [Track; 5],
 }
 
 impl CameraDetector {
@@ -369,6 +394,7 @@ pub struct CameraCounts {
     pub near_plane: u32,
     pub in_shape: u32,
     pub blocked: u32,
+    pub in_bear: u32,
     /// The worst places, `WORST_PER_KIND` for each kind, worst first.
     pub worst: Vec<Place>,
 }
@@ -389,6 +415,7 @@ impl CameraCounts {
             ClipKind::NearPlane => self.near_plane += 1,
             ClipKind::InShape => self.in_shape += 1,
             ClipKind::Blocked => self.blocked += 1,
+            ClipKind::InBear => self.in_bear += 1,
         }
     }
 
@@ -415,7 +442,7 @@ impl CameraCounts {
 
     /// The clips that show the inside of the ground or of a shape.
     pub fn through(&self) -> u32 {
-        self.below_ground + self.near_plane + self.in_shape
+        self.below_ground + self.near_plane + self.in_shape + self.in_bear
     }
 
     pub fn total(&self) -> u32 {
@@ -426,6 +453,16 @@ impl CameraCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_at_the_head_of_the_bear_is_in_the_bear() {
+        // Mikey's mark 5 (2026-11-29, seed 12): the camera was 0.35 m
+        // above the feet, at the head. The normal camera is 1.8 m away.
+        let feet = [177.7, 358.1, 79.1];
+        let near = bear_clip([177.75, 358.45, 79.1], feet, 0.3);
+        assert!(near.is_some_and(|d| d < 0.2), "{near:?}");
+        assert_eq!(bear_clip([179.2, 358.9, 80.0], feet, 0.3), None);
+    }
 
     fn view(pos: [f32; 3], forward: [f32; 3], up: [f32; 3]) -> CameraView {
         CameraView {

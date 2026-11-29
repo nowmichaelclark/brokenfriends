@@ -859,6 +859,7 @@ impl BfRecorder {
                 format!("the near plane is {depth:.2} m below the ground (the camera is above it)")
             }
             ClipKind::InShape => format!("the camera is in or at a shape: {what}"),
+            ClipKind::InBear => format!("the camera is in or at the bear: {what}"),
             ClipKind::Blocked => format!(
                 "{what} blocks the line from the camera to the bear for {:.1} s",
                 self.camera_blocked_seconds

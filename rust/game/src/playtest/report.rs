@@ -491,9 +491,15 @@ fn camera_section(out: &mut String, events: &[Event]) {
         return;
     }
     out.push_str(
-        "Kinds: `below_ground` (the camera is below the terrain or the cave floor), `near_plane` (the camera is above it, but the near plane cuts it), `in_shape` (a collision shape touches the near plane), `blocked` (a shape blocks the line to the bear for more than 0.5 s).\n\n",
+        "Kinds: `below_ground` (the camera is below the terrain or the cave floor), `near_plane` (the camera is above it, but the near plane cuts it), `in_shape` (a collision shape touches the near plane), `blocked` (a shape blocks the line to the bear for more than 0.5 s), `in_bear` (the camera is in or at the bear).\n\n",
     );
-    for kind in ["below_ground", "near_plane", "in_shape", "blocked"] {
+    for kind in [
+        "below_ground",
+        "near_plane",
+        "in_shape",
+        "blocked",
+        "in_bear",
+    ] {
         let mine = |e: &&&Event| e.info.starts_with(kind);
         let n = starts.iter().filter(mine).count();
         if n > 0 {

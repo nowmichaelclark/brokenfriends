@@ -33,9 +33,9 @@ pub const GAME_SIZE: usize = 2048;
 /// The spacing of the game (`BfTerrain::vertex_spacing`).
 pub const GAME_SPACING: f32 = 1.0;
 /// The cave hole band of the game, in cells (`BfTerrain::hole_band_cells`).
-const HOLE_BAND_CELLS: f32 = 2.0;
+pub const HOLE_BAND_CELLS: f32 = 2.0;
 /// The cave rim ring of the game, in cells (`BfTerrain::rim_ring_cells`).
-const RIM_RING_CELLS: f32 = 2.0;
+pub const RIM_RING_CELLS: f32 = 2.0;
 
 /// An FNV-1a hash of 64 bits.
 #[derive(Clone, Copy)]
@@ -370,37 +370,59 @@ fn hash_scatter(zone: &Zone, obstacles: &[Obstacle]) -> u64 {
     h.finish()
 }
 
-/// Makes the zone of a seed as the game makes it (`BfTerrain::regenerate`
-/// with all exports at their defaults) and gives its numbers.
-pub fn zone_fingerprint(seed: u32) -> Fingerprint {
-    let mut zone = generate(seed, GAME_SIZE, GAME_SPACING, &HighlandsParams::default());
-    let heights = zone.heights.checksum();
-    let riverbed = hash_u8s(&zone.riverbed);
-    let lakebed = hash_u8s(&zone.lakebed);
-    let water = hash_water(&zone.water);
-    let falls = hash_falls(&zone.water);
+/// A zone as the game makes it (`BfTerrain::regenerate` with all exports
+/// at their defaults): the ground, the caves and the obstacles. The
+/// fingerprint (S-217) and the world audit (S-214) both read it.
+pub struct GameZone {
+    /// The zone after the obstacles dug their pits.
+    pub zone: Zone,
+    pub caves: Caves,
+    pub obstacles: Vec<Obstacle>,
+    /// The checksum of the heights before the obstacles dug their pits.
+    pub heights_before_obstacles: u64,
+}
 
-    // The caves read the heights before the obstacles dig their pits.
-    let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
-    let mut obstacle_params = ObstacleParams::default();
+/// The obstacle settings of the game: the cave mouths keep the obstacles
+/// away.
+pub fn game_obstacle_params(caves: &Caves) -> ObstacleParams {
+    let mut params = ObstacleParams::default();
     let pad = (HOLE_BAND_CELLS + RIM_RING_CELLS) * GAME_SPACING + 3.0;
-    obstacle_params.keep_out = caves
+    params.keep_out = caves
         .mouths()
         .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m + pad])
         .collect();
-    let list = place_obstacles(&mut zone, &obstacle_params);
-    let obstacles = hash_obstacles(&list, zone.heights.checksum());
-    let scatter = hash_scatter(&zone, &list);
+    params
+}
+
+/// Makes the zone of a seed as the game makes it.
+pub fn game_zone(seed: u32) -> GameZone {
+    let mut zone = generate(seed, GAME_SIZE, GAME_SPACING, &HighlandsParams::default());
+    let heights_before_obstacles = zone.heights.checksum();
+    // The caves read the heights before the obstacles dig their pits.
+    let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+    let obstacles = place_obstacles(&mut zone, &game_obstacle_params(&caves));
+    GameZone {
+        zone,
+        caves,
+        obstacles,
+        heights_before_obstacles,
+    }
+}
+
+/// Makes the zone of a seed as the game makes it and gives its numbers.
+pub fn zone_fingerprint(seed: u32) -> Fingerprint {
+    let g = game_zone(seed);
+    let zone = &g.zone;
     Fingerprint {
         seed,
-        heights,
-        riverbed,
-        lakebed,
-        water,
-        falls,
-        caves: hash_caves(Some(&caves)),
-        obstacles,
-        scatter,
+        heights: g.heights_before_obstacles,
+        riverbed: hash_u8s(&zone.riverbed),
+        lakebed: hash_u8s(&zone.lakebed),
+        water: hash_water(&zone.water),
+        falls: hash_falls(&zone.water),
+        caves: hash_caves(Some(&g.caves)),
+        obstacles: hash_obstacles(&g.obstacles, zone.heights.checksum()),
+        scatter: hash_scatter(zone, &g.obstacles),
     }
 }
 

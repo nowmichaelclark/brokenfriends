@@ -8,6 +8,7 @@ description = "World generation for Broken Friends. Rust only, no Godot."
 
 [dependencies]
 rayon.workspace = true
+fast-surface-nets = "0.2"
 
 [dev-dependencies]
 image.workspace = true

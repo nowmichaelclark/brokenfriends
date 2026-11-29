@@ -255,11 +255,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
-## S-214
-
-**Fix tool: the world audit** (`diagnostics.md`, "Finding bugs"). A command in `bf-worldgen` (no Godot) that checks rules on the data of a zone and writes `audit.md`: the count and the worst place for each rule. First rules: the distance of the water mesh edge from the true shore line (where the ground is at the water level), water above a low bank, water quads that hang in the air, scatter and obstacles that float, lie under the ground or under water, cave chunk seams and holes, a gap at a mouth rim, a start point on bad ground. Each rule has a limit as data. Run it on seeds 1, 7 and 42 in `cargo test` and on 50 seeds in the nightly GitHub job. Done when the audit shows the square water edge of S-212 as a number.
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, high.
 
 ## S-215
 

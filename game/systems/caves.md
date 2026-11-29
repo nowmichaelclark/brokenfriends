@@ -34,7 +34,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the tests, one SDF sample takes about 0.2 to 0.3 µs, and one chunk
     of 34³ samples takes 1.5 to 3.2 ms on one thread.
 - **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
-  `cave_mesh.rs`, `cave.gdshader`).
+  `cave.gdshader`; the chunk mesh code `cave_mesh.rs` is in
+  `rust/worldgen/src` since S-214 and `rust/game/src/cave_mesh.rs`
+  re-exports it).
   - **Zone.** `BfTerrain` makes the caves on its worker thread, after
     `highlands::generate` and before the obstacles. Then it makes a
     `CaveWorld`: the hole mask, a rim map, the list of wall chunks

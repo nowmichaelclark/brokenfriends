@@ -1,0 +1,678 @@
+//! The world audit (S-214): rules on the data of a zone, with no Godot and
+//! no GPU. For each rule, the audit gives the count of faults and the worst
+//! place. `audit.md` is the report.
+//!
+//! The audit makes a zone as the game makes it (`fingerprint::game_zone`),
+//! builds the water meshes and the cave meshes with the same code as the
+//! game, and checks the result.
+//!
+//! **The limits are data.** [`RULES`] is the table. Each row has:
+//! - `limit`: a measured value over this limit is a fault of the rule.
+//!   The audit lists it in `audit.md` as "over".
+//! - `gate_count` and `gate_worst`: the most that a run lets pass on any
+//!   seed. They are 1.25 times the worst of the seeds 1 to 50 (the nightly
+//!   job) on 2026-11-29. `seed_count` and `seed_worst` are the same for
+//!   the seeds 1, 7 and 42 (`cargo test`), 1.25 times the numbers of these
+//!   three seeds. A zone over a gate fails the test.
+//!
+//!   How the gates were chosen: the gates are not the limits. A fault that
+//!   exists today (the square water edge, S-212, water over a low bank,
+//!   props under a lake) is over its limit, so it is listed in `audit.md`.
+//!   It is under its gate, so it does not fail the test. A fault that
+//!   grows by a quarter, or a new one, does. A gate of 0 is for a rule that
+//!   must have no fault. **When a fix makes a number smaller, lower the
+//!   gate in the same commit.**
+//!
+//! The other numbers that a rule needs (for example the depth at which the
+//! shader shows water) are in [`PARAMS`].
+//!
+//! The tool is in `tools/README.md` ("World audit").
+
+mod caves;
+mod props;
+mod start;
+mod water;
+
+use crate::fingerprint::{game_zone, GameZone};
+use std::fmt::Write as _;
+use std::time::Instant;
+
+/// One rule of the audit.
+#[derive(Clone, Copy, Debug)]
+pub struct RuleSpec {
+    /// The short name. It is the key in the code and in `audit.md`.
+    pub id: &'static str,
+    /// What the rule checks, and what the number is.
+    pub what: &'static str,
+    /// The unit of the number.
+    pub unit: &'static str,
+    /// A number over this is a fault.
+    pub limit: f32,
+    /// The test fails if more things than this are over the limit
+    /// (`u64::MAX`: no gate).
+    pub gate_count: u64,
+    /// The test fails if the worst number is over this (`INFINITY`: no gate).
+    pub gate_worst: f32,
+    /// The same two gates for the seeds 1, 7 and 42 ([`BASELINE_SEEDS`]),
+    /// which are checked in each `cargo test`. They are tighter: a little
+    /// over the numbers of these seeds today.
+    pub seed_count: u64,
+    pub seed_worst: f32,
+}
+
+/// The seeds of `cargo test`. Their gates are `seed_count` and `seed_worst`.
+pub const BASELINE_SEEDS: [u32; 3] = [1, 7, 42];
+
+const NO: f32 = f32::INFINITY;
+
+/// The rules, in the order of the report. About the gates: see the module
+/// doc.
+pub const RULES: &[RuleSpec] = &[
+    RuleSpec {
+        id: "water_edge_short",
+        what: "Lakes and ponds: a shore sample where the data says water (the level is \
+               more than `visible_depth_m` over the ground) but the shader shows none: \
+               the distance to the nearest sample where it shows water. This is the \
+               square water edge of S-212",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 397,
+        gate_worst: 63.8,
+        seed_count: 257,
+        seed_worst: 1.77,
+    },
+    RuleSpec {
+        id: "water_edge_short_river",
+        what: "The same for rivers (not near a waterfall)",
+        unit: "m",
+        limit: 1.0,
+        gate_count: 167,
+        gate_worst: 17.5,
+        seed_count: 157,
+        seed_worst: 12.4,
+    },
+    RuleSpec {
+        id: "water_edge_over",
+        what: "Water that the shader shows over ground that the data does not call \
+               wet: the distance to the nearest wet sample",
+        unit: "m",
+        limit: 1.0,
+        gate_count: 490,
+        gate_worst: 9.01,
+        seed_count: 345,
+        seed_worst: 5.0,
+    },
+    RuleSpec {
+        id: "water_over_bank",
+        what: "The same samples: the depth of the water over the dry ground (water \
+               above a low bank)",
+        unit: "m",
+        limit: 0.15,
+        gate_count: 3008,
+        gate_worst: 19.9,
+        seed_count: 2000,
+        seed_worst: 18.3,
+    },
+    RuleSpec {
+        id: "water_hangs",
+        what: "A mesh vertex on a wet sample whose water is deeper than the deepest \
+               place of its body (a quad that hangs in the air): the extra depth",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 407,
+        gate_worst: 7.6,
+        seed_count: 138,
+        seed_worst: 2.64,
+    },
+    RuleSpec {
+        id: "scatter_float",
+        what: "A prop whose base is above the lowest ground under its footprint",
+        unit: "m",
+        limit: 0.25,
+        gate_count: 47,
+        gate_worst: 0.83,
+        seed_count: 34,
+        seed_worst: 0.699,
+    },
+    RuleSpec {
+        id: "scatter_buried",
+        what: "A prop whose top (base plus its height) is below the ground at its \
+               centre (it lies under the ground)",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 5,
+        gate_worst: 1.27,
+        seed_count: 4,
+        seed_worst: 0.792,
+    },
+    RuleSpec {
+        id: "scatter_under_water",
+        what: "A prop whose top (base plus its height) is below the water surface",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 186414,
+        gate_worst: 240.0,
+        seed_count: 114333,
+        seed_worst: 108.0,
+    },
+    RuleSpec {
+        id: "obstacle_float",
+        what: "An obstacle above the ground at its place (a pit lid is allowed its \
+               pit depth)",
+        unit: "m",
+        limit: 0.3,
+        gate_count: 18,
+        gate_worst: 3.0,
+        seed_count: 18,
+        seed_worst: 2.99,
+    },
+    RuleSpec {
+        id: "obstacle_buried",
+        what: "An obstacle below the ground at its place",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "obstacle_in_water",
+        what: "The water depth at an obstacle (stepping stones are made for water \
+               and are not counted)",
+        unit: "m",
+        limit: 0.1,
+        gate_count: 235,
+        gate_worst: 241.0,
+        seed_count: 192,
+        seed_worst: 109.0,
+    },
+    RuleSpec {
+        id: "cave_open_edge",
+        what: "A triangle edge of the cave meshes that has no neighbour and is not \
+               at a mouth rim (a hole or a seam between chunks): the distance from \
+               the rim ring, cut at 64 m",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 825,
+        gate_worst: 80.0,
+        seed_count: 260,
+        seed_worst: 80.0,
+    },
+    RuleSpec {
+        id: "cave_double_face",
+        what: "A triangle edge of the cave meshes that more than 2 triangles share \
+               (a double face at a chunk seam): the extra triangles",
+        unit: "tris",
+        limit: 0.5,
+        gate_count: 97,
+        gate_worst: 10.0,
+        seed_count: 65,
+        seed_worst: 2.5,
+    },
+    RuleSpec {
+        id: "cave_rim_gap",
+        what: "A hole sample of a cave mouth (the terrain has a hole there) with no \
+               cave mesh vertex near it: the horizontal distance to the nearest vertex",
+        unit: "m",
+        limit: 1.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "start_slope",
+        what: "The slope of the ground at the start point (rise over run, 2 m around)",
+        unit: "",
+        limit: 0.35,
+        gate_count: 2,
+        gate_worst: 0.709,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "start_wet",
+        what: "The deepest water within 3 m of the start point",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "start_in_cave_hole",
+        what: "A cave hole or its band within 4 m of the start point (1 if yes)",
+        unit: "",
+        limit: 0.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "start_obstacle_gap",
+        what: "An obstacle nearer to the start point than `clear_start_m`: the \
+               missing distance",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+];
+
+/// The numbers that the rules need (not limits).
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    /// The shader shows water where the depth that it reads is more than
+    /// this, in metres. `water.gdshader` fades the water from 0 to
+    /// `shore_fade_m` (0.15): this is half of the fade.
+    pub visible_depth_m: f32,
+    /// Distances over this are cut to it, in metres.
+    pub max_distance_m: f32,
+    /// The half width of a scatter footprint: this part of half the scale.
+    pub footprint_part: f32,
+    /// Around a pit of an obstacle (ash crust, sinking sand) the water rules
+    /// look away: the pit is dug after the water is made. This is the
+    /// extra distance from the pit radius, in metres.
+    pub pit_margin_m: f32,
+}
+
+pub const PARAMS: Params = Params {
+    visible_depth_m: 0.075,
+    max_distance_m: 64.0,
+    footprint_part: 0.8,
+    pit_margin_m: 3.0,
+};
+
+/// A place in the zone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub x: f32,
+    pub z: f32,
+    /// What is there, in a few words.
+    pub note: String,
+}
+
+/// The result of one rule on one zone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Finding {
+    /// The number of things that the rule looked at.
+    pub checked: u64,
+    /// The number of them over the limit.
+    pub over: u64,
+    /// The mean of all measured numbers.
+    pub mean: f32,
+    /// The largest number.
+    pub worst: f32,
+    pub place: Option<Place>,
+}
+
+/// Collects the numbers of one rule.
+pub(crate) struct Acc {
+    id: &'static str,
+    limit: f32,
+    sum: f64,
+    f: Finding,
+}
+
+impl Acc {
+    pub(crate) fn new(id: &'static str) -> Self {
+        let spec = RULES
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap_or_else(|| panic!("no rule {id}"));
+        Self {
+            id,
+            limit: spec.limit,
+            sum: 0.0,
+            f: Finding {
+                worst: f32::MIN,
+                ..Finding::default()
+            },
+        }
+    }
+
+    /// Adds one number. `place` runs only if the number is the worst so far.
+    pub(crate) fn see(&mut self, value: f32, place: impl FnOnce() -> Place) {
+        self.f.checked += 1;
+        self.sum += f64::from(value);
+        if value > self.limit {
+            self.f.over += 1;
+        }
+        if value > self.f.worst {
+            self.f.worst = value;
+            self.f.place = Some(place());
+        } else if value == self.f.worst {
+            // The same number: the place with the smaller (x, z) wins, so
+            // the report is the same in each run.
+            let p = place();
+            if self
+                .f
+                .place
+                .as_ref()
+                .is_none_or(|q| (p.x, p.z) < (q.x, q.z))
+            {
+                self.f.place = Some(p);
+            }
+        }
+    }
+
+    /// Joins the result of another thread.
+    pub(crate) fn merge(&mut self, other: Acc) {
+        self.f.checked += other.f.checked;
+        self.f.over += other.f.over;
+        self.sum += other.sum;
+        let key = |p: &Option<Place>| p.as_ref().map(|p| (p.x, p.z));
+        let better = other.f.worst > self.f.worst
+            || (other.f.worst == self.f.worst
+                && other.f.place.is_some()
+                && (self.f.place.is_none() || key(&other.f.place) < key(&self.f.place)));
+        if better {
+            self.f.worst = other.f.worst;
+            self.f.place = other.f.place;
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> (&'static str, Finding) {
+        if self.f.checked == 0 {
+            self.f.worst = 0.0;
+        } else {
+            self.f.mean = (self.sum / self.f.checked as f64) as f32;
+        }
+        (self.id, self.f)
+    }
+}
+
+/// The audit of one seed.
+#[derive(Clone, Debug)]
+pub struct SeedAudit {
+    pub seed: u32,
+    /// One finding for each rule of [`RULES`], in the same order.
+    pub findings: Vec<Finding>,
+    /// The seconds to make the zone, and to run the rules.
+    pub zone_s: f32,
+    pub audit_s: f32,
+    /// A few numbers about the zone: (name, value).
+    pub facts: Vec<(&'static str, String)>,
+}
+
+impl SeedAudit {
+    /// The finding of a rule.
+    pub fn finding(&self, id: &str) -> &Finding {
+        let i = RULES.iter().position(|r| r.id == id).expect("rule");
+        &self.findings[i]
+    }
+
+    /// The rules that are over their gate, as lines of text.
+    pub fn gate_faults(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let baseline = BASELINE_SEEDS.contains(&self.seed);
+        for (r, f) in RULES.iter().zip(&self.findings) {
+            let (gate_count, gate_worst) = if baseline {
+                (r.seed_count, r.seed_worst)
+            } else {
+                (r.gate_count, r.gate_worst)
+            };
+            if f.over > gate_count || (f.over > 0 && f.worst > gate_worst) {
+                out.push(format!(
+                    "seed {}: {} has {} over the limit {} (gate {}), worst {:.3} {} (gate {}) at {}",
+                    self.seed,
+                    r.id,
+                    f.over,
+                    r.limit,
+                    gate_text(gate_count),
+                    f.worst,
+                    r.unit,
+                    gate_worst,
+                    f.place.as_ref().map_or(String::new(), place_text),
+                ));
+            }
+        }
+        out
+    }
+}
+
+fn place_text(p: &Place) -> String {
+    format!("({:.0}, {:.0}) {}", p.x, p.z, p.note)
+}
+
+fn gate_text(n: u64) -> String {
+    if n == u64::MAX {
+        "none".into()
+    } else {
+        n.to_string()
+    }
+}
+
+/// Runs all rules on a zone that was made as the game makes it.
+pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
+    let t = Instant::now();
+    let mut facts = Vec::new();
+    let mut found: Vec<(&'static str, Finding)> = Vec::new();
+    found.extend(water::run(g, &mut facts));
+    found.extend(props::run(g, &mut facts));
+    found.extend(caves::run(g, &mut facts));
+    found.extend(start::run(g, &mut facts));
+    let findings = RULES
+        .iter()
+        .map(|r| {
+            found
+                .iter()
+                .find(|(id, _)| *id == r.id)
+                .unwrap_or_else(|| panic!("rule {} was not run", r.id))
+                .1
+                .clone()
+        })
+        .collect();
+    SeedAudit {
+        seed,
+        findings,
+        zone_s,
+        audit_s: t.elapsed().as_secs_f32(),
+        facts,
+    }
+}
+
+/// Makes the zone of a seed as the game makes it and runs all rules.
+pub fn audit_seed(seed: u32) -> SeedAudit {
+    let t = Instant::now();
+    let g = game_zone(seed);
+    let zone_s = t.elapsed().as_secs_f32();
+    audit_zone(seed, &g, zone_s)
+}
+
+/// Writes `audit.md`: the gate, a summary table for all seeds, then one
+/// table for each seed.
+pub fn report(audits: &[SeedAudit]) -> String {
+    let mut out = String::from("# World audit\n\n");
+    let _ = writeln!(
+        out,
+        "Seeds: {}. Zones as the game makes them (size 2048, spacing 1.0, defaults, caves on). \
+         \"Over\" is the count of measured things over the limit of the rule. \
+         The rules and the limits are in `rust/worldgen/src/audit/mod.rs`.\n",
+        audits
+            .iter()
+            .map(|a| a.seed.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let faults: Vec<String> = audits.iter().flat_map(SeedAudit::gate_faults).collect();
+    if faults.is_empty() {
+        out.push_str("Gate: **pass** (no rule is over its gate).\n\n");
+    } else {
+        out.push_str("Gate: **FAIL**\n\n");
+        for f in &faults {
+            let _ = writeln!(out, "- {f}");
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Summary: the worst seed of each rule\n\n");
+    out.push_str(
+        "| Rule | Limit | Gate: count, worst (seeds 1, 7, 42) | Seeds with a fault | Most over | Worst | Worst seed and place |\n\
+         |---|---|---|---|---|---|---|\n",
+    );
+    for (i, r) in RULES.iter().enumerate() {
+        let with = audits.iter().filter(|a| a.findings[i].over > 0).count();
+        let most = audits.iter().map(|a| a.findings[i].over).max().unwrap_or(0);
+        let worst = audits.iter().max_by(|a, b| {
+            a.findings[i]
+                .worst
+                .partial_cmp(&b.findings[i].worst)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let (w, wp) = worst.map_or((0.0, String::new()), |a| {
+            let f = &a.findings[i];
+            (
+                f.worst,
+                format!(
+                    "seed {} {}",
+                    a.seed,
+                    f.place.as_ref().map_or(String::new(), place_text)
+                ),
+            )
+        });
+        let num = |v: f32| {
+            if v.is_finite() {
+                v.to_string()
+            } else {
+                "none".to_string()
+            }
+        };
+        let gate_w = format!("{} ({})", num(r.gate_worst), num(r.seed_worst));
+        let gate_c = format!("{} ({})", gate_text(r.gate_count), gate_text(r.seed_count));
+        let _ = writeln!(
+            out,
+            "| `{}` | {} {} | {gate_c} / {gate_w} | {with}/{} | {most} | {w:.3} | {wp} |",
+            r.id,
+            r.limit,
+            r.unit,
+            audits.len(),
+        );
+    }
+
+    for a in audits {
+        let _ = writeln!(
+            out,
+            "\n## Seed {}\n\nZone {:.1} s, audit {:.1} s. {}\n",
+            a.seed,
+            a.zone_s,
+            a.audit_s,
+            a.facts
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+        out.push_str(
+            "| Rule | Checked | Over | Mean | Worst | Place of the worst |\n|---|---|---|---|---|---|\n",
+        );
+        for (r, f) in RULES.iter().zip(&a.findings) {
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {} | {:.3} | {:.3} {} | {} |",
+                r.id,
+                f.checked,
+                f.over,
+                f.mean,
+                f.worst,
+                r.unit,
+                f.place.as_ref().map_or(String::new(), place_text)
+            );
+        }
+    }
+    out.push_str("\n## The rules\n\n");
+    for r in RULES {
+        let _ = writeln!(out, "- `{}` ({}): {}", r.id, r.unit, r.what);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_table_is_sound() {
+        let mut ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), RULES.len(), "two rules have the same id");
+        for r in RULES {
+            assert!(r.limit.is_finite(), "{} has no limit", r.id);
+            assert!(!r.what.is_empty() && !r.id.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_worst_place_is_the_same_in_each_run() {
+        let place = |x: f32| Place {
+            x,
+            z: 0.0,
+            note: String::new(),
+        };
+        let mut a = Acc::new("start_wet");
+        a.see(2.0, || place(5.0));
+        a.see(2.0, || place(3.0));
+        a.see(1.0, || place(1.0));
+        let mut b = Acc::new("start_wet");
+        b.see(2.0, || place(4.0));
+        a.merge(b);
+        let (_, f) = a.finish();
+        assert_eq!(f.worst, 2.0);
+        assert_eq!(f.place.map(|p| p.x), Some(3.0));
+        assert_eq!(f.checked, 4);
+        assert_eq!(f.over, 4, "the limit of start_wet is 0");
+    }
+
+    #[test]
+    fn a_gate_catches_a_new_fault() {
+        let mut a = SeedAudit {
+            seed: 0,
+            findings: vec![Finding::default(); RULES.len()],
+            zone_s: 0.0,
+            audit_s: 0.0,
+            facts: Vec::new(),
+        };
+        assert!(a.gate_faults().is_empty());
+        let i = RULES.iter().position(|r| r.id == "start_wet").unwrap();
+        a.findings[i].over = 1;
+        a.findings[i].worst = 0.4;
+        let faults = a.gate_faults();
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].contains("start_wet"));
+        assert!(report(&[a]).contains("Gate: **FAIL**"));
+    }
+
+    /// Audits seeds 1, 7 and 42 as the game makes the zones (about 6 s for
+    /// each seed in a release build) and fails if a rule is over its gate.
+    /// Set `BF_AUDIT_OUT` to a file name to keep `audit.md`.
+    #[test]
+    fn seeds_1_7_42_are_inside_the_gates() {
+        let audits: Vec<SeedAudit> = BASELINE_SEEDS.iter().map(|&s| audit_seed(s)).collect();
+        let text = report(&audits);
+        if let Ok(path) = std::env::var("BF_AUDIT_OUT") {
+            std::fs::write(path, &text).expect("write the audit");
+        }
+        let faults: Vec<String> = audits.iter().flat_map(SeedAudit::gate_faults).collect();
+        assert!(
+            faults.is_empty(),
+            "The world audit is over a gate (S-214). If a fix made a number \
+             smaller, lower the gate in RULES. If a number grew, find out why.\n{}",
+            faults.join("\n")
+        );
+        // The audit must see the known fault of S-212 as a number.
+        let short = audits
+            .iter()
+            .map(|a| a.finding("water_edge_short_river").checked)
+            .sum::<u64>();
+        assert!(
+            short > 1000,
+            "the water edge rule checked only {short} samples"
+        );
+    }
+}

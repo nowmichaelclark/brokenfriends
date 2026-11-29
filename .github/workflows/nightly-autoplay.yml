@@ -3,6 +3,9 @@
 # random input ("wander") on more seeds. The report goes on the
 # "game-latest" release as autoplay-nightly.md:
 # https://github.com/nowmichaelclark/brokenfriends/releases/tag/game-latest
+# The "audit" job (S-214) runs the world audit on 50 seeds (rules on the
+# data of a zone, no Godot, no GPU) and puts audit-nightly.md on the same
+# release.
 name: Nightly autoplay
 
 on:
@@ -71,3 +74,45 @@ jobs:
           errors="${{ steps.wander.outputs.errors }}"
           if [ "$code" != "0" ]; then echo "The wander run failed (exit code $code)." >&2; exit 1; fi
           if [ "$errors" != "0" ]; then echo "The game printed $errors error lines." >&2; exit 1; fi
+
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0" # same as rust/rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: World audit on 50 seeds
+        id: audit
+        run: |
+          set +e
+          cargo run --release -p bf-worldgen --example audit -- --count 50 --out "$PWD/audit.md" --gate
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Show the audit and put it on the release
+        if: always()
+        working-directory: .
+        run: |
+          if [ -f rust/audit.md ]; then
+            cp rust/audit.md audit-nightly.md
+            cat audit-nightly.md >> "$GITHUB_STEP_SUMMARY"
+            gh release upload game-latest audit-nightly.md --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            echo "The audit wrote no report." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Fail if a rule is over its gate
+        run: |
+          code="${{ steps.audit.outputs.code }}"
+          if [ "$code" != "0" ]; then echo "The world audit is over a gate (exit code $code)." >&2; exit 1; fi

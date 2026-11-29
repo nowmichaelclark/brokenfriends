@@ -31,6 +31,7 @@ dependencies = [
 name = "bf-worldgen"
 version = "0.1.0"
 dependencies = [
+ "fast-surface-nets",
  "image",
  "rayon",
 ]

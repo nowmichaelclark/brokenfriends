@@ -183,6 +183,16 @@ renderer and a real GPU, so a lead runs them on the laptop.
 **Layer 3: Mikey.** A mark, or one line of words. Mikey is the only
 judge of taste. He is also the test of layers 1 and 2: see the rule.
 
+**First numbers of the world audit** (S-214, 2026-11-29, seeds 1 to 50;
+`cargo run --release -p bf-worldgen --example audit -- --count 50`).
+Square water edge: on lakes and ponds the shader's water is at most
+1.4 m (seeds 1, 7, 42) and 51 m (seed 40, lake 8) from the data's shore;
+on rivers it is 9.9 m at worst (seed 1, river 48), where steep steps have
+no quad. Water drawn over a low bank: up to 16 m deep (seed 44), mostly
+at river steps. About 90,000 to 150,000 props and 150 to 190 obstacles
+stand under a lake. The start point has a slope over 0.35 on 5 of 50
+seeds (19, 23, 37, 45, 46). The full tables are in `audit.md`.
+
 **Each bug teaches a tool (R29).** It is OK if Mikey finds a bug
 first. The Fix lead then fixes the bug and also adds the rule, the
 probe or the view that finds this kind of bug the next time.

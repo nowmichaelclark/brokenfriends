@@ -3,8 +3,10 @@
 This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
 
 - **`BfWater`** shows the water: lakes and ponds (S-160) and rivers
-  (S-162). The code is in `rust/game/src/water.rs`, `water_mesh.rs`,
-  `water.gdshader`, and `rust/worldgen/src/water.rs` and `rivers.rs`.
+  (S-162). The code is in `rust/game/src/water.rs`, `water.gdshader`,
+  and `rust/worldgen/src/water.rs`, `rivers.rs` and `water_mesh.rs` (the
+  mesh code moved to `bf-worldgen` in S-214, so the world audit can build
+  it with no Godot; `rust/game/src/water_mesh.rs` re-exports it).
   - **Basins.** The drainage step gives a record for each closed basin:
     its cells, floor, spill height and spill cell (`drainage.rs`).
   - **Lakes.** Each deep basin gets a seeded fill part. One lake in four

@@ -39,7 +39,8 @@ their code or their rules.
   random source without a seed in generation.
 - **Mikey decides.** If the plans do not answer a design question, build
   the simplest version. Add it to the "Assumed" list in `game/README.md`
-  and ask Mikey. Only Mikey writes decisions in `plan/decisions.md`.
+  and ask Mikey. Only Mikey makes decisions. When he agrees to one, write
+  it in `plan/decisions.md` with his name and the date.
 - **One job per agenda row.** Write ideas for later in `plan/inbox.md`, one
   line for each idea.
 - **Mark guesses.** If you did not check a statement about an engine, a

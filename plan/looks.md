@@ -97,16 +97,16 @@ Faults to look for:
 `tools/look-review.sh NEW --ref release` compares a new tour with
 `look-reference.zip` on the `game-latest` release and lists the views that
 changed. The zip is not in the repo. Mikey has approved no picture yet
-(2026-11-29), so the zip does not exist. A lead makes it so:
+(2026-11-29), so the zip does not exist. To make it:
 
 1. Mikey looks at the contact sheets of a tour (a play row) and says which
    kinds look right.
-2. The lead puts only those pictures in the zip, with `approved.txt` (the
-   date, the commit of the build, the kinds):
+2. Put only those pictures in the zip, with `approved.txt` (the date,
+   the commit of the build, the kinds):
    `cd TOUR && zip -r look-reference.zip approved.txt */KIND.png ...`
 3. `gh release upload game-latest look-reference.zip --clobber`. The game
    build keeps other assets on the release.
 4. Write the date and the kinds in `decisions.md`, with Mikey's name.
 
-A changed view is not a fault by itself. The lead reads the difference
+A changed view is not a fault by itself. The session reads the difference
 picture, and asks Mikey if the change is to his taste.

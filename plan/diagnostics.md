@@ -170,7 +170,7 @@ run in `cargo test`, in each GitHub build and each night on many seeds.
   line from the camera to the bear for long.
 
 **Layer 2: pictures that a session reads.** They need the Mobile
-renderer and a real GPU, so a lead runs them on the laptop.
+renderer and a real GPU, so a session runs them on the laptop.
 - **Look tour** (S-215, S-245, S-246, built: `tools/look-tour.sh`, 28 kinds on 3 seeds, about 10 minutes; one place with `--at` or `--mark`): the game flies to one view of each kind of
   thing on each seed: a steep shore, a flat shore, a river mouth, a
   fall, a cave mouth, a tunnel, a deep chamber, each obstacle type,
@@ -207,7 +207,7 @@ stand under a lake. The start point has a slope over 0.35 on 5 of 50
 seeds (19, 23, 37, 45, 46). The full tables are in `audit.md`.
 
 **Each bug teaches a tool (R29).** It is OK if Mikey finds a bug
-first. The Fix lead then fixes the bug and also adds the rule, the
+first. The Fix session then fixes the bug and also adds the rule, the
 probe or the view that finds this kind of bug the next time.
 
 **What the tools cannot do.** A session can miss a small or rare

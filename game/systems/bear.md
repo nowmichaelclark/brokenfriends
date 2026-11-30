@@ -85,7 +85,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Cost.** One look-up of the water in each physics step, 8 transforms
     for the wet parts only while the bear is near the surface or wet, and 2
     ray casts in a swim that pushes at something. The splash is up to 20
-    particles. Not measured on the GPU (the Speed lead can measure it: the
+    particles. Not measured on the GPU (the Speed session can measure it: the
     Water view with the bear in a lake, `--gpu-index 0`, splash on and
     `splash_amount` 0).
 - **`BfBearModel`** is the visible bear (R17), a child of `BfBear`.

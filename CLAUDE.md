@@ -81,12 +81,12 @@ words. The rules and a scanner are in the `/plain-style` skill.
 
 Session types. Mikey starts each one. The model and effort are in the skill.
 
-- `/cycle`: pick the next lead from `plan/STATE.md`. `/cycle start` runs up
+- `/cycle`: pick the next session from `plan/STATE.md`. `/cycle start` runs up
   to three at once. It holds the cycle, the
-  play gate and the rules of every lead.
+  play gate and the rules of every session.
 - `/build`: build one wave of feature rows, or the rows that you name.
 - `/fix`: find, show and fix bugs, and add the check that finds the next one.
-- `/tune`: turn Mikey's play into new defaults (the old Feel lead).
+- `/tune`: turn Mikey's play into new defaults (the old Feel session).
 - `/hygiene`: clean the docs, tests, tools and plan files.
 - `/research`: write wiki articles and research for a spec.
 - `/birdseye`: look at the whole project, red-team the plan, write the agenda.

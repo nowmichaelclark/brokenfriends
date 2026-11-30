@@ -8,8 +8,8 @@ effort: high
 
 # Birdseye: look at the whole project
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Birdseye lead plans with Mikey. It reads the plan files, the commits and
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Birdseye session plans with Mikey. It reads the plan files, the commits and
 the wiki, not the code. It starts no worker. It runs every week, or after a
 play that changes the plan.
 
@@ -22,7 +22,7 @@ session in Claude Code applies the blocks.
 
 `plan/HANDOFF.md`, `plan/vision.md`, `plan/decisions.md`, `plan/STATE.md`,
 `plan/rows.md`, `plan/inbox.md`, `plan/play-notes.md` (the two newest
-sections), and the commits since the last Birdseye lead.
+sections), and the commits since the last Birdseye session.
 
 ## Steps
 
@@ -61,7 +61,7 @@ sections), and the commits since the last Birdseye lead.
    from them. Propose a change if a step does not work. Run
    `tools/workflow-cost.py`. If it says that a number climbs two weeks in a
    row, add a Hygiene row for it.
-7. Write `STATE.md` again: the phase, the cycle, one table for each lead,
+7. Write `STATE.md` again: the phase, the cycle, one table for each session,
    each row with a model and an effort. Give the full text of each new row
    in `rows.md`. Run `tools/check-plan.py`.
 

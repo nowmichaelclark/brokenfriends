@@ -9,8 +9,8 @@ effort: medium
 
 # Research: the wiki and the next spec
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Research lead writes what we know in the Workshop Wiki (R26) and researches
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Research session writes what we know in the Workshop Wiki (R26) and researches
 before a new spec. It does the rows of the "Research" table in `STATE.md`.
 It changes no game code.
 
@@ -28,9 +28,10 @@ A row or item whose name starts with "Lab:" or "Scout:" uses that mode.
 
 ## Steps
 
-1. Read the wiki's `CLAUDE.md` (`~/dev/wiki/CLAUDE.md`). Then read
-   `~/dev/wiki/.claude/skills/write-article/SKILL.md`, and use it for
-   step 3.
+1. If the wiki is not at `~/dev/wiki` (for example, in the cloud), clone
+   it: `gh repo clone nowmichaelclark/wiki ~/dev/wiki`. Read the wiki's
+   `CLAUDE.md`. Then read `~/dev/wiki/.claude/skills/write-article/SKILL.md`,
+   and use it for step 3.
 2. For a research row, use subagents to read external sources. Each one
    sends back a short summary: the method, the cost, the licence.
 3. Write the article in `~/dev/wiki/Broken Friends/`. Never invent a source.

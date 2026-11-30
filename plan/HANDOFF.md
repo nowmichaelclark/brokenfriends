@@ -1,9 +1,9 @@
-# Handoff to the next lead session
+# Handoff to the next session
 
-Written: 2026-11-30, at the end of the Builder lead of the S-163 wave
-(Opus 5.5, medium). **The next lead is a Fix lead for S-249** (the riverbed
+Written: 2026-11-30, at the end of the Builder session of the S-163 wave
+(Opus 5.5, medium). **The next session is a Fix session for S-249** (the riverbed
 staircase). The conductor of `/cycle start` starts it. Then the cycle goes
-on with a Speed lead (`/speed`). The play gate is closed: S-137 and S-167
+on with a Speed session (`/speed`). The play gate is closed: S-137 and S-167
 are ready, and Mikey can play both in one sitting.
 
 ## Start here
@@ -21,7 +21,7 @@ world. Demo 1 is built and waits for Mikey's feel notes (S-137). Demo 2
 (water and caves) is in work. Swimming is on `main`, so Mikey's first
 look (S-167) is ready. The recipe base is on `main` (S-218, S-219).
 
-## What this Build lead did (2026-11-30)
+## What this Build session did (2026-11-30)
 
 Five rows, each by a Sonnet 5.5 worker in `~/dev/bf-wt/` (now removed):
 
@@ -68,7 +68,7 @@ The contact sheets and the tour report of 2026-11-29 are in
 shore and deep chamber sheets. The S-248 before and after pictures are in
 `~/dev/bf-look/2026-11-29-s248/` (`send/`: the four pairs Mikey got).
 
-## Lessons for a lead
+## Lessons for a session
 
 - Run `tools/check-docs.py` before each push. A worker's merge pushed
   `tools/README.md` over its 6 KB limit once, and CI failed.

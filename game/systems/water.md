@@ -97,7 +97,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     wet samples in a square of 5 × 5 samples (`river_smooth_samples`),
     so the surface has no steps between the 2 m river cells.
   - **The cost of the rivers** (S-162, not measured on the Intel GPU;
-    the lead measures it in S-190). With the rivers, the water of a
+    the session measures it in S-190). With the rivers, the water of a
     full zone has 165 000 to 181 000 triangles in 4 tiles (seeds 1, 7,
     42), and the meshes take 60 to 150 ms to make on the main thread
     when a zone shows (a busy laptop). The draw calls do not change.
@@ -159,7 +159,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       `widest_fall`, 15 m from the foot of the fall, 2.5 m above the
       pool. The report writes "waterfalls on" or "waterfalls off".
     - **Cost.** Not measured (S-165 ran on a busy laptop). Commands for
-      the lead are in the summary of the commit.
+      the session are in the summary of the commit.
   - **Debug.** The overlay line `water:` shows the bodies, the meshes
     (and the meshes in view), the triangles and the build time. The dev
     menu has "Water (lakes, ponds): on/off". `--bf-water=off` on the

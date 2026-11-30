@@ -8,7 +8,7 @@
 //! Cost in each call: one `floor_at` (the heightmap, or the cave
 //! field), nine more only when the camera is within about 0.1 m of the
 //! ground, one ray cast from the bear to the camera, and one box
-//! overlap query at the camera. The Speed lead can measure it: the
+//! overlap query at the camera. The Speed session can measure it: the
 //! recorder shows its own time in `recorder_ms` of each sample, and
 //! `camera_probe = false` on the recorder turns it off.
 

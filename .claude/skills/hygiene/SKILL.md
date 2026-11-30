@@ -8,8 +8,8 @@ effort: medium
 
 # Hygiene: tech debt and a clean repo
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Hygiene lead cleans after a wave. It does the rows of the "Hygiene" table
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Hygiene session cleans after a wave. It does the rows of the "Hygiene" table
 in `STATE.md`. It does not add features and does not change how the game
 plays. It also does the work of the old `cleanup` agent: it keeps the
 files lean and never changes what a doc means.
@@ -23,7 +23,7 @@ not raise the limit (`tools/check-docs.py`).
 ## What to look at
 
 - **Weak spots.** Read the weak spots of the commits since the last Hygiene
-  lead. Each one gets a row, a line in `plan/inbox.md`, or a fix.
+  session. Each one gets a row, a line in `plan/inbox.md`, or a fix.
 - **Docs.** `game/README.md` and `game/systems/` tell what the build is
   now. Each part has one file, under its limit. The skills,
   `plan/tech.md` and the specs agree with `plan/decisions.md`.
@@ -60,7 +60,7 @@ not raise the limit (`tools/check-docs.py`).
   Do not delete Mikey's files, the archive, or a playtest zip at all.
 - If something in a doc looks wrong in meaning, write it in **Weak spots**.
   Do not edit it.
-- This lead can use workers (`.claude/skills/cycle/workers.md`). Rows that
+- This session can use workers (`.claude/skills/cycle/workers.md`). Rows that
   change only docs can run together with rows that change code.
 
 ## End

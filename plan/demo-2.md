@@ -305,7 +305,7 @@ within 600 m of the start point.
 - Caves behind waterfalls.
 - Caves that change while the game runs (digging, collapse), except
   the crumbling floor of R23.
-- Sound of water (Driftloom comes later).
+- Sound of water (Ballad Falls comes later).
 
 ## Done when
 

@@ -30,13 +30,13 @@ Where: Claude Code. Model: Sonnet 5.5, medium.
 
 ## S-137
 
-**Play: the feel test on the Intel GPU of the TUF.** Download the newest zip with `tools/get-build.sh`. Start it with `--gpu-index 0`. The lead Brain already ran the three tests (`play-notes.md`, 2026-11-15). Play for 10 minutes. Send the zip, and one line each on: the new, cheaper look of the ground (S-139); the rocks, pebbles and dead shrubs (S-108), and if they pop in; the walk; the climb; the smoke wall.
+**Play: the feel test on the Intel GPU of the TUF.** Download the newest zip with `tools/get-build.sh`. Start it with `--gpu-index 0`. Claude already ran the three tests (`play-notes.md`, 2026-11-15). Play for 10 minutes. Send the zip, and one line each on: the new, cheaper look of the ground (S-139); the rocks, pebbles and dead shrubs (S-108), and if they pop in; the walk; the climb; the smoke wall.
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
 ## S-109
 
-**Brain** with Mikey: play the full demo 1, decide what to fix. Demo 2 planning moved to S-142.
+**Tune** with Mikey: play the full demo 1, decide what to fix. Demo 2 planning moved to S-142.
 
 Where: Project chat. Model: Opus 5.5, medium.
 
@@ -62,7 +62,7 @@ Where: Mikey's Vivobook. Model: Mikey.
 
 **Build: check the S-135 tear and tumble values from the next playtest.** Count the lost legs and the time on the ground in `report.md`. If legs still come off more than about 3 times in 30 minutes, lower `seam_damage_per_speed` again. Add a recorder line for the speed of each limb hit, so the next tune has data.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 ## S-167
 
@@ -74,7 +74,7 @@ Where: Mikey's TUF laptop. Model: Mikey.
 
 **Build: pools in caves** (`demo-2.md`, "Pools in caves"). Water at the low points of chamber floors, with the cave light. Parallel: S-169 to S-172.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 ## S-169
 
@@ -86,7 +86,7 @@ Mikey's first list (2026-11-15, his words in short; he says there are more):
 2. **A thing like bright smog deep in the caves.** Mikey is not sure that it is the smog. First ideas [unverified]: the cave fog takes the smog colour too far from a mouth (S-166), or a thing from outside still draws in the deep cave (the smoke wall cards, the sky, dust, mist; the deep-cave cut hides only the terrain). Run the Cave tour, make pictures in the chambers of seeds 1, 7 and 42, and turn the parts off one at a time.
 3. **The camera sometimes goes through the ground.** First idea [unverified]: the follow camera reads the heightmap, and a ray only near a cave (S-164), so rocks, crust lids, cave rims and steep ground behind the bear can cut the view (`inbox.md` has two lines on this). Add a recorder probe that counts the frames with the camera below the ground or in a mesh, with the place, so the autoplay finds the places.
 
-**State (2026-11-29, Fix lead).** Bug 3 is fixed: the follow camera keeps its full clearance where it stops, above the highest corner of the 1 m cell (`motion.rs`, `HeightMap::cell_max_world`). The bot tour with camera turns (S-237) gave 13, 11 and 10 clips on seeds 1, 7 and 42 before (21 into Terrain3D, 5 near-plane cuts), and 6, 2 and 1 after (only obstacle bodies: S-247). Open:
+**State (2026-11-29, Fix session).** Bug 3 is fixed: the follow camera keeps its full clearance where it stops, above the highest corner of the 1 m cell (`motion.rs`, `HeightMap::cell_max_world`). The bot tour with camera turns (S-237) gave 13, 11 and 10 clips on seeds 1, 7 and 42 before (21 into Terrain3D, 5 near-plane cuts), and 6, 2 and 1 after (only obstacle bodies: S-247). Open:
 - **Bug 1.** The fade at the shore is not the cause: a per-pixel shore fade and a full opacity at the opaque quads changed less than 0.3% of the pixels (taken out). The stair step of `42/shore_steep_land` is at the mouth of river #49 (-430, 26): look at the line where lake samples meet river samples [unverified]. Also the river sheets with square holes at drops (`1/river_mouth`). Use `tools/look-tour.sh --kinds shore_steep_land,river_mouth`.
 - **Bug 2.** Seed 7, deep chamber, brightness 43.5: sun off 36.8; sun and ambient off 28.9; also grading off 23.6. Fog, dust, water, smoke wall, scatter and obstacles change nothing. The last 23.6 come from the cave material with no light: find what (`--hide sun,ambient,grade`). The sun reaches the deep walls because the deep-cave cut turns the shadows off.
 
@@ -98,19 +98,19 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 **Build: the ragdoll, lost limbs and swim gaits in water** (R11, R12, R18). Lift and drag for each ragdoll part, floating lost limbs, a dog paddle from the limbs that the bear still has. Parallel: the cave rows.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, high.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, high.
 
 ## S-171
 
 **Build: autoplay for water and caves** (`diagnostics.md`, "Autoplay"). Tour tasks: swim across a lake, get out at a bank, go into the nearest mouth, reach a chamber, stand in a fall. Caves in the nightly wander. Parallel: S-168 to S-170.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 ## S-172
 
 **Build: obstacles with water and caves** (R23). No obstacles in water or hole cells, a crumbling floor that drops the bear into a cave, stepping stones across rivers. Parallel: S-168 to S-171.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, high.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, high.
 
 ## S-173
 
@@ -120,7 +120,7 @@ Where: Mikey's TUF laptop. Model: Mikey.
 
 ## S-174
 
-**Brain: tune demo 2 from S-167.** Read the zip and Mikey's answers. Write his decisions with him, and add the tuning rows.
+**Tune: tune demo 2 from S-167.** Read the zip and Mikey's answers. Write his decisions with him, and add the tuning rows.
 
 Where: Claude Code (local). Model: Opus 5.5, medium.
 
@@ -128,7 +128,7 @@ Where: Claude Code (local). Model: Opus 5.5, medium.
 
 **Build: tune the obstacles again from the next playtest.** Read "Obstacles" in `report.md`. Check the rolling stones (hits per tell; the lane is now 1 to 2.5 m wide), the ash crust (falls against escapes; the shake is now 1.8 s) and the launch vents (the events end with `:dy=` and `:off=`: if a launch still misses, read them, and look at the marks for a bear that hits the face). Then change the defaults on `Obstacles` and `SimParams::default()`. Also check the new steer after a launch (`launch_steer_s`): the bear must not feel stuck on the wall or lose the grab at the ledge lip.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 ## S-181
 
@@ -190,13 +190,13 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 **Build: the bear in a fall** (R11, R12, R18). Tune `fall_push_accel` from the recorder events `fall_in` and `fall_out`. Add the tumble, the wet parts and the splash on the bear when it stands in a curtain, and a spray when it enters the pool.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, medium.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 ## S-204
 
 **Build: falls in the autoplay** (`diagnostics.md`, "Autoplay"). Add the tour task "stand in a fall" (go to the foot of the tallest fall within 580 m, then climb into the curtain). Count `fall_in` events in the report.
 
-Where: Lead chat (cloud worker). Model: Sonnet 5.5, low.
+Where: Session chat (cloud worker). Model: Sonnet 5.5, low.
 
 ## S-205
 
@@ -205,13 +205,13 @@ Where: Lead chat (cloud worker). Model: Sonnet 5.5, low.
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 ## S-207
 
-**Hygiene: make the docs agree with the plan.** `tech.md`, `demo-1.md`, `demo-2.md`, `diagnostics.md`, `local-setup.md` and `game/README.md` can have text from before demo 2 and from before the lead types (R27). Fix each doc; do not change a rule. The session briefs are already done (S-206).
+**Hygiene: make the docs agree with the plan.** `tech.md`, `demo-1.md`, `demo-2.md`, `diagnostics.md`, `local-setup.md` and `game/README.md` can have text from before demo 2 and from before the session types (R27). Fix each doc; do not change a rule. The session briefs are already done (S-206).
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 ## S-208
 
-**Hygiene: the weak spots of the first demo 2 wave.** Read the weak spots in the commits of S-160 to S-166 and S-180. For each one, name the row that has it, or add a row for the correct lead, or write one line in `inbox.md`. Examples with no row: the water mesh build of 60 to 150 ms on the main thread (S-162), the stepped walls at river mouths (seed 7, river #49), the examples that only CI builds (S-161), the release library through a symlink (S-180).
+**Hygiene: the weak spots of the first demo 2 wave.** Read the weak spots in the commits of S-160 to S-166 and S-180. For each one, name the row that has it, or add a row for the correct session, or write one line in `inbox.md`. Examples with no row: the water mesh build of 60 to 150 ms on the main thread (S-162), the stepped walls at river mouths (seed 7, river #49), the examples that only CI builds (S-161), the release library through a symlink (S-180).
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
@@ -219,7 +219,7 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Research: move `plan/research/` to the wiki** (R26). 15 notes. For each note, write one or more wiki articles in `Broken Friends/` (follow the wiki's `CLAUDE.md` and `Wiki/Writing guide.md`), keep in the repo only the result that a spec needs, change the links, and delete the note. Do 4 or 5 notes in a session, and keep this row until the folder is empty.
 
-**Done so far (2026-11-29):** climbing, freezes, gpu-speed, smog-and-budget and smoke-edge are now wiki pages (`Broken Friends/Climbing`, `Desktop freezes`, `Integrated GPU speed`, `Smog and the smoke edge`) and the files are deleted. 10 notes are left: autoplay, bear-animation, bear-model, caves-and-sdf, obstacles, playtest-recorder, ragdoll-and-limbs, scatter, simulations (and the README). **Links that a later lead must fix** (they were in other leads' files): `game/assumed.md` lines 255 (`freezes.md`) and 321 (`gpu-speed.md`); `plan/inbox.md` lines 18 (`climbing.md`) and 85 (`gpu-speed.md`); `tools/check-docs.py` line 53 (`DEFAULT_RESEARCH = 12` counts the notes; it is now 10 files, check what it expects). `game/systems/world.md` links `caves-and-sdf.md`, which is not moved yet.
+**Done so far (2026-11-29):** climbing, freezes, gpu-speed, smog-and-budget and smoke-edge are now wiki pages (`Broken Friends/Climbing`, `Desktop freezes`, `Integrated GPU speed`, `Smog and the smoke edge`) and the files are deleted. 10 notes are left: autoplay, bear-animation, bear-model, caves-and-sdf, obstacles, playtest-recorder, ragdoll-and-limbs, scatter, simulations (and the README). **Links that a later session must fix** (they were in other sessions' files): `game/assumed.md` lines 255 (`freezes.md`) and 321 (`gpu-speed.md`); `plan/inbox.md` lines 18 (`climbing.md`) and 85 (`gpu-speed.md`); `tools/check-docs.py` line 53 (`DEFAULT_RESEARCH = 12` counts the notes; it is now 10 files, check what it expects). `game/systems/world.md` links `caves-and-sdf.md`, which is not moved yet.
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
@@ -300,7 +300,7 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 ## S-229
 
-**Mikey plays: seeded zones.** Mikey turns on "Recipe: seeded" in the dev menu and goes through five seeds (F4), about two minutes each. He says which zones feel different, which feel wrong, and which hero he likes. He also looks at the contact sheet of 12 zones. Then he answers the four questions of `recipe.md`. A Brain session writes his answers in `decisions.md` and changes the tables.
+**Mikey plays: seeded zones.** Mikey turns on "Recipe: seeded" in the dev menu and goes through five seeds (F4), about two minutes each. He says which zones feel different, which feel wrong, and which hero he likes. He also looks at the contact sheet of 12 zones. Then he answers the four questions of `recipe.md`. A Tune session writes his answers in `decisions.md` and changes the tables.
 
 Where: Mikey's laptop.
 
@@ -312,7 +312,7 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-249
 
-**Fix: the riverbed is a staircase on a steep bed** (found by the S-248 lead, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
+**Fix: the riverbed is a staircase on a steep bed** (found by the S-248 session, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 

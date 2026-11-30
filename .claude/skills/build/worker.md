@@ -1,6 +1,6 @@
 # Build worker: make one agenda row playable
 
-Use Claude Code only. This session builds, runs and pushes. A lead or
+Use Claude Code only. This session builds, runs and pushes. A Build session or
 `/build S-NNN` points here.
 
 ## Read first
@@ -13,7 +13,7 @@ Read these files:
 - the spec that the row names (`plan/demo-1.md` or `plan/demo-2.md`)
 - `game/README.md`, then the files in `game/systems/` that your row touches
 
-Then read only the code that you will change. If a lead started you, do what it says
+Then read only the code that you will change. If a session started you, do what it says
 about row numbers and `STATE.md`.
 
 ## Steps
@@ -40,7 +40,7 @@ about row numbers and `STATE.md`.
    summary.
 7. If a change can cost frame time, write it down. Also write how to
    measure it on Mikey's laptop. Do not measure GPU time yourself while a
-   different build runs. The Speed lead measures.
+   different build runs. The Speed session measures.
 8. Keep the values that a seed could select as data (ranges and weights),
    not as constants in the code (`plan/vision.md`).
 
@@ -81,7 +81,7 @@ view to the look tour and its rules to the world audit (S-214).
 A combined run does more than one row in one session. Use it when a strong
 model is available for a short time.
 
-1. Do the rows in the order that the lead gives.
+1. Do the rows in the order that the session gives.
 2. Finish each row fully before you start the next row: the tests,
    `STATE.md`, the commit and the push. Each push is a save point.
 3. Keep the context small. Do not read `archive/`. To read external docs,

@@ -90,4 +90,4 @@ tests it. Background articles in the wiki use settled sources only
 ## End
 
 Follow "End" in `/cycle`. Name the articles that are new in
-`plan/HANDOFF.md`.
+the commit message.

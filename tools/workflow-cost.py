@@ -13,8 +13,8 @@ The columns:
   name ends in ".md", or if it is in plan/ or archive/. Merge commits
   are not counted.
 - Read before work: the words that a session reads before it starts:
-  CLAUDE.md, plan/HANDOFF.md, plan/QUEUE.md, plan/decisions.md,
-  plan/tech.md, the cycle skill and the longest session skill
+  CLAUDE.md, plan/HANDOFF.md (until 2026-11-30), plan/QUEUE.md,
+  plan/decisions.md, plan/tech.md, the cycle skill and the longest session skill
   (.claude/skills/*/SKILL.md). Before the skills (2026-11-29), it was the
   longest brief in plan/sessions/. Old commits still count that folder.
 - QUEUE.md lines (the cap is 90; STATE.md before 2026-11-30) and rows.md
@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 READ_FIRST = [
     "CLAUDE.md",
-    "plan/HANDOFF.md",
+    "plan/HANDOFF.md",  # gone since 2026-11-30 (R31); old commits count it
     "plan/QUEUE.md",
     "plan/decisions.md",
     "plan/tech.md",

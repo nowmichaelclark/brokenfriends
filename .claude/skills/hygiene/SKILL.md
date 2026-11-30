@@ -65,5 +65,5 @@ not raise the limit (`tools/check-docs.py`).
 
 ## End
 
-Follow "End" in `/cycle`. Say in `plan/HANDOFF.md` how many weak spots
-became rows. The next step is usually Mikey's play, then `/tune`.
+Follow "End" in `/cycle`. Say in the commit message how many weak
+spots became rows. The next step is usually Mikey's play, then `/tune`.

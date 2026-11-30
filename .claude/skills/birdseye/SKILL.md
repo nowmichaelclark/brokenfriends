@@ -20,7 +20,7 @@ session in Claude Code applies the blocks.
 
 ## Read first
 
-`plan/HANDOFF.md`, `plan/vision.md`, `plan/decisions.md`, `plan/QUEUE.md`,
+`plan/vision.md`, `plan/decisions.md`, `plan/QUEUE.md`,
 `plan/rows.md`, `plan/inbox.md`, `plan/play-notes.md` (the two newest
 sections), and the commits since the last Birdseye session.
 

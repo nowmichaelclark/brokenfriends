@@ -34,7 +34,6 @@ LIMITS = {
     "plan/QUEUE.md": 9,  # and 90 lines (tools/check-plan.py)
     "plan/rows.md": 36,
     "plan/decisions.md": 10,
-    "plan/HANDOFF.md": 7,
     "plan/inbox.md": 15,
     "plan/play-notes.md": 10,
     "plan/tech.md": 14,

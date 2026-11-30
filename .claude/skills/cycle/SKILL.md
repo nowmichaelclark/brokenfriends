@@ -85,10 +85,10 @@ the line is wrong.
 
 **Start.**
 
-1. Read `CLAUDE.md`, `plan/HANDOFF.md`, `plan/QUEUE.md`, `plan/decisions.md`
-   and the skill of your type.
-2. Read the newest commits (`git log -15`). A worker puts its summary and
-   its weak spots in the commit message.
+1. Read `CLAUDE.md`, `plan/QUEUE.md`, `plan/decisions.md` and the skill of
+   your type.
+2. Read the newest commits (`git log -15`). Each session and each worker
+   puts its summary and its weak spots in the commit message.
 3. If the hub (the wiki's repo) is not at `~/dev/hub`, clone it: `gh repo clone
    nowmichaelclark/hub ~/dev/hub` (R26).
 
@@ -142,9 +142,12 @@ before you start a worker. Read `.claude/skills/cycle/play-and-measure.md`
 before you run the game or send a picture.
 
 **End.** Before the context becomes full, or after one big step, write
-`plan/HANDOFF.md` again. Name the next session type in it and in `QUEUE.md`,
-"Next session". Then tell Mikey to type `/<type>`. In the commit message of the
-handoff, write one line "Model check". Give the model and the effort of the
-session and of each worker. Say if each was enough, too weak, or more than the
-work needed. The Birdseye session reads these lines and changes the table above.
-Then follow `/finish` for the commit.
+"Next session" in `QUEUE.md` again: the next session type, its rows, and
+what it must know, in a line or two. There is no handoff file (R31), as in
+Ballad Falls. Put the rest in the commit message: what the session did,
+**Weak spots**, and one line "Model check". Give the model and the effort of
+the session and of each worker. Say if each was enough, too weak, or more
+than the work needed. The Birdseye session reads these lines and changes the
+table above. A taste question for Mikey goes in the play row that he plays
+next. A lesson for later sessions goes in the skill that it belongs to (R29).
+Then follow `/finish` for the commit, and tell Mikey to type `/<type>`.

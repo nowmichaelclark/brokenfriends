@@ -81,8 +81,8 @@ write it in `tools/README.md`.
 
 ## End
 
-Follow "End" in `/cycle`. In `plan/HANDOFF.md`, write the bugs fixed, the
-bugs that you could not make happen, and the checks that you added. In the
-commit message, write one line "Bug check". Give the number of bugs that the
+Follow "End" in `/cycle`. In the commit message, write the bugs fixed, the
+bugs that you could not make happen, and the checks that you added. Also
+write one line "Bug check". Give the number of bugs that the
 tools found, the number that Mikey found first, and the checks that you
 added.

@@ -39,5 +39,5 @@ session and no feature worker.
 
 ## End
 
-Write the result table in `plan/play-notes.md` and `plan/HANDOFF.md`. Follow
+Write the result table in `plan/play-notes.md`. Follow
 "End" in `/cycle`. The next session is usually Hygiene, or Mikey's play.

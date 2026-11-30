@@ -1,7 +1,7 @@
 # The toolbox: tools that Claude sessions use
 
 A tool is a thing that a session runs to see, test, measure or make
-something without Mikey. We make tools during the whole project (R29).
+something without Mikey (R29).
 
 ## Rules
 
@@ -14,8 +14,7 @@ something without Mikey. We make tools during the whole project (R29).
 3. **Add the tool to this list** in the same commit: what it is for,
    how to run it, and its limits.
 4. **Write each fault of a tool in its "Limits" cell** when you find
-   it: a wrong answer, a thing it does not see, a slow run. Fix it
-   now if it is small. If not, add a row.
+   it. Fix it now if it is small. If not, add a row.
 5. **Write a wish** in "Wishes" when you needed a tool that does not
    exist. One line. The Hygiene session makes rows from the wishes.
 6. A tool for the game is in Rust ("Rust first"). A script in `tools/`
@@ -33,6 +32,7 @@ something without Mikey. We make tools during the whole project (R29).
 | Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
 | Workflow cost | See, for each week, the docs-only commits, the words a session reads before work, and the size of `QUEUE.md` and `rows.md` | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. The newest week is not complete. Needs the full history. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
+| Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Needs `gh`. Exit 1: red. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps only. |
 | Playtest recorder | Read what happened in a play | Always on; the zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |
 | Camera probes | Find where the follow camera goes into the ground or a shape, or a shape hides the bear | Always on in the recorder (`camera_clip`, "Camera" in `report.md`); autoplay table, `--bf-camera-limit=N` | `in_shape` on Terrain3D can be 1 cm that the eye does not see. |

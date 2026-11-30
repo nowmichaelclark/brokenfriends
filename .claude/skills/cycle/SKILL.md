@@ -1,7 +1,7 @@
 ---
 name: cycle
-description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, starts up to three safe sessions at once as fresh sessions.
-argument-hint: "[start [types]]"
+description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, or when Mikey says "continue the queue" or "keep going", keeps up to three safe sessions running as fresh sessions until a stop.
+argument-hint: "[start [types] [number of sessions]]"
 ---
 
 # The cycle and the rules of every session
@@ -24,9 +24,10 @@ If Mikey names a type, use that type.
 
 ## Start mode
 
-If Mikey types `/cycle start` (or `/cycle start <types>`), follow
-`.claude/skills/cycle/start.md`. It starts up to three sessions at once as
-fresh sessions, under the rules of R27.
+If Mikey types `/cycle start` (or `/cycle start <types>`), or says
+"continue the queue" or "keep going", follow
+`.claude/skills/cycle/start.md`. It keeps up to three sessions running as
+fresh sessions, under the rules of R27, until a stop.
 
 ## The types
 
@@ -120,6 +121,14 @@ doc is over its limit, take out the finished parts. Do not raise the limit.
 tool when you do a thing the second time. Write the faults of a tool in its
 "Limits" cell, and make it better. In the handoff, name the tools that are
 new or changed.
+
+**Skills (R29).** Write a skill when you follow the same procedure of
+several steps the second time. Do the same when Mikey corrects how a kind
+of job is done the second time. If a skill for that job exists, add the
+steps to it. A skill is `.claude/skills/<name>/SKILL.md`, with a `name` and
+a `description` that says when to use it. Run `tools/check-docs.py`. Name
+new or changed skills in the handoff. A skill that both projects need is a
+`/workflow` session in `~/dev`.
 
 **Ask Mikey** only about feel and taste (CLAUDE.md, "How Claude talks to
 Mikey"). Ask him before you delete or move a file.

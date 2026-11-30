@@ -1,7 +1,8 @@
-# Start mode: up to three sessions at once (R27)
+# Start mode: keep up to three sessions running (R27)
 
 Mikey starts it with `/cycle start`, or `/cycle start <types>` (for example
-`/cycle start fix research`). This session is the conductor. It starts the
+`/cycle start fix research`). He can also say "continue the queue" or
+"keep going". This session is the conductor. It starts the
 sessions as fresh sessions, watches them and reports. It does no work of a
 type itself. It works only in the Claude desktop app, which can start sessions.
 If you cannot start a session, say so, and give Mikey the commands to type.
@@ -21,6 +22,9 @@ If you cannot start a session, say so, and give Mikey the commands to type.
   and the files that each one will change. If they share one, start only
   the first.
 - The play gate (R28) still holds for `/build`.
+- **Keep going until a stop** (Mikey, 2026-11-30). When a session ends, start
+  the next safe one yourself. One run starts six sessions at most, or the
+  number that Mikey gives (`/cycle start 4`).
 
 ## Steps
 
@@ -44,8 +48,14 @@ If you cannot start a session, say so, and give Mikey the commands to type.
 5. Wait. When a session ends, check its result yourself: the commit on `main`
    and the GitHub build. A session's own summary is not proof. Tell Mikey in
    one or two lines. If a session waits for Mikey, tell him which one.
-6. Start nothing new on your own. If a finished session unblocks the next
-   one, tell Mikey, and start it only if he says yes.
+6. Keep going. When a session ends, check its result. If it is good, pick
+   the next safe session as in step 2. Tell Mikey in one line, and start it.
+   Do not wait for an answer. Stop starting sessions when one of these is true:
+   - The run has started its six sessions (or Mikey's number).
+   - A session waits for Mikey, or its result does not check out.
+   - No session type has ready rows that the rules allow.
+   - A `/birdseye` or `/speed` session is next. These run alone, so tell
+     Mikey to start it.
 7. When all the sessions end, give the summary: each session, its commit, what
    is left, and **Weak spots**. Remove the worktrees that are clean and on
    `main` (the `/hygiene` rule). Offer to archive the finished sessions.

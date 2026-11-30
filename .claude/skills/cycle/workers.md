@@ -1,6 +1,6 @@
 # Workers
 
-A lead can start workers with the Agent tool. Only `/build`, `/fix`,
+A session can start workers with the Agent tool. Only `/build`, `/fix`,
 `/tune` and `/hygiene` use them. Read this file before you start one.
 
 - Start one worker for each agenda row. Give it the row number, the model
@@ -14,11 +14,11 @@ A lead can start workers with the Agent tool. Only `/build`, `/fix`,
 - **No overlap.** Before you start two workers, write down the systems and
   the files that each row changes. If they share one, run the rows one
   after the other. Each worker changes only its own row in `STATE.md` and
-  `rows.md`. The lead merges the rest.
+  `rows.md`. The session merges the rest.
 - **Disk:** each worktree builds its own `rust/target/` (3 to 4 GB). When a
   worker ends, remove its worktree (`git worktree remove`). Ask Mikey
   before you remove a worktree that has changes that are not pushed.
-- A worker does not measure GPU time. The `/speed` lead does.
+- A worker does not measure GPU time. The `/speed` session does.
 - If Mikey's usage limit stops a worker, a `SendMessage` to the agent
   resumes it. Use Sonnet 5.5, high, for an Opus row when the limit is low.
   Fable 5.2 is not available after 2026-11-16.

@@ -1,7 +1,7 @@
 # Local setup: Claude Code sessions on Mikey's Fedora laptop
 
-Status: 2026-11-14. Mikey runs Hands and Brain sessions in Claude Code
-in a terminal. Claude Code does all the work; Mikey gives the
+Status: 2026-11-14. Mikey runs all sessions in Claude Code in a
+terminal. Claude Code does all the work; Mikey gives the
 instructions. Fedora 45 KDE Plasma.
 
 ## Disk space
@@ -60,8 +60,8 @@ About 6 GB in total:
    git pull
    claude
    ```
-2. To start a lead, type its skill, for example `/build`. The skill sets
-   its own model and effort. Type `/cycle` if you do not know which lead
+2. To start a session, type its skill, for example `/build`. The skill sets
+   its own model and effort. Type `/cycle` if you do not know which session
    is next.
 3. To run one row in the model of the row (`plan/STATE.md`, column
    "Model, effort"), select that model and type `Run S-136`. Claude Code

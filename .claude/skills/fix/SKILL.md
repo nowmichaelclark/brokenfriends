@@ -9,24 +9,24 @@ argument-hint: "[S-NNN or a bug in one line]"
 
 # Fix: find a bug, show it, fix it, keep it fixed
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Fix lead does the rows of the "Fix" table in `STATE.md`, or the bug that
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Fix session does the rows of the "Fix" table in `STATE.md`, or the bug that
 Mikey names in the arguments. A bug is a thing that is wrong, not a thing
 that feels wrong. Examples: the bear goes through a wall, a mesh has a hole,
 a seam shows, the game prints an error. Feel and taste go to `/tune`.
 
-The play gate does not stop a Fix lead. It can run at any time.
+The play gate does not stop a Fix session. It can run at any time.
 
 ## The tools (`plan/diagnostics.md`, "Finding bugs")
 
 - **Layer 1, numbers:** the world audit and the play probes. They run in
   `cargo test`, in each GitHub build and each night.
 - **Layer 2, pictures:** the look tour and the look review. Run them on the
-  laptop at the start of each Fix lead. The steps of the review are in
+  laptop at the start of each Fix session. The steps of the review are in
   `.claude/skills/fix/review.md`, and the rules of each view in `plan/looks.md`.
 - **Layer 3, Mikey:** his marks and his words.
 
-The Fix lead owns these tools. The rows that make or change a tool are in
+The Fix session owns these tools. The rows that make or change a tool are in
 the Fix table, and the play gate does not stop them.
 
 **Each bug teaches a tool (R29).** It is OK if Mikey finds a bug first. Fix

@@ -170,7 +170,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the probe off.
     Cost: one `floor_at` and two physics queries in each frame. Nine
     more `floor_at` calls come only within 0.1 m of the ground. The
-    Speed lead reads `recorder_ms` with the probe on and off.
+    Speed session reads `recorder_ms` with the probe on and off.
   - **Events:** hitch, low fps, stuck, climb loop, through the ground,
     camera clips, the bear's state changes (jump, grab, slide, let go and why,
     mantle, long landing, restart), new zone, marks, and the errors

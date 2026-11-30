@@ -1,6 +1,6 @@
 ---
 name: tune
-description: Use when Mikey starts a Tune session after he has played. Reads the playtest zip, writes his notes, changes the defaults, and gives him a new build the same day. This lead was called Feel before.
+description: Use when Mikey starts a Tune session after he has played. Reads the playtest zip, writes his notes, changes the defaults, and gives him a new build the same day. This session was called Feel before.
 disable-model-invocation: true
 model: claude-sonnet-5-5
 effort: medium
@@ -8,10 +8,10 @@ effort: medium
 
 # Tune: from Mikey's play to new defaults
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Tune lead runs after Mikey plays. It does the rows of the "Tune" table in
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Tune session runs after Mikey plays. It does the rows of the "Tune" table in
 `STATE.md`. Its aim: Mikey gets a build with his notes applied on the same
-day. (Decision R27 and old commits call this lead "Feel".)
+day. (Decision R27 and old commits call this session "Feel".)
 
 ## Steps
 
@@ -40,5 +40,5 @@ day. (Decision R27 and old commits call this lead "Feel".)
 
 ## End
 
-Follow "End" in `/cycle`. The next lead is Birdseye if the play changed the
-plan. If not, the next lead is Build.
+Follow "End" in `/cycle`. The next session is Birdseye if the play changed the
+plan. If not, the next session is Build.

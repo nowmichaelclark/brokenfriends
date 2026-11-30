@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report the cost of the workflow, one line for each week (S-231, R29).
 
-The Bird's-eye lead runs it (.claude/skills/birdseye/SKILL.md). It needs
+The Bird's-eye session runs it (.claude/skills/birdseye/SKILL.md). It needs
 no packages, only git. It reads the history of the current branch:
 
   tools/workflow-cost.py            the last 8 weeks
@@ -12,7 +12,7 @@ The columns:
 - Docs only: the commits that change only docs. A file is a doc if its
   name ends in ".md", or if it is in plan/ or archive/. Merge commits
   are not counted.
-- Read before work: the words that a lead reads before it starts:
+- Read before work: the words that a session reads before it starts:
   CLAUDE.md, plan/HANDOFF.md, plan/STATE.md, plan/decisions.md,
   plan/tech.md, the cycle skill and the longest session skill
   (.claude/skills/*/SKILL.md). Before the skills (2026-11-29), it was the
@@ -21,7 +21,7 @@ The columns:
 
 The sizes are those of the last commit of the week. A week is Monday
 to Sunday, by commit date. If a number climbs two weeks in a row, the
-report says so. Then the Bird's-eye lead adds a Hygiene row.
+report says so. Then the Bird's-eye session adds a Hygiene row.
 """
 import argparse
 import datetime as dt
@@ -73,7 +73,7 @@ def sizes(commit):
         p for p in files
         if p.startswith("plan/sessions/") or p.endswith("/SKILL.md")
     ]
-    # A skill lead reads the cycle skill and its own skill.
+    # A session reads the cycle skill and its own skill.
     cycle = ".claude/skills/cycle/SKILL.md"
     others = [p for p in briefs if p != cycle]
     longest = max(others, key=lambda p: len(show(commit, p).split()), default="")

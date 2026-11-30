@@ -8,10 +8,10 @@ effort: high
 
 # Speed: measure and cut, on a quiet laptop
 
-Read `.claude/skills/cycle/SKILL.md` first (the rules of every lead). The
-Speed lead keeps the game at 60 fps at 1080p on the Intel GPU (R5, R15). It
+Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
+Speed session keeps the game at 60 fps at 1080p on the Intel GPU (R5, R15). It
 does the rows of the "Speed" table in `STATE.md`. It runs alone: no other
-lead and no feature worker.
+session and no feature worker.
 
 ## Steps
 
@@ -40,4 +40,4 @@ lead and no feature worker.
 ## End
 
 Write the result table in `plan/play-notes.md` and `plan/HANDOFF.md`. Follow
-"End" in `/cycle`. The next lead is usually Hygiene, or Mikey's play.
+"End" in `/cycle`. The next session is usually Hygiene, or Mikey's play.

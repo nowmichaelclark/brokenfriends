@@ -1,22 +1,22 @@
 ---
 name: cycle
-description: Use at the start of a lead session, or when Mikey asks which lead is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every lead follows, and the model and effort table. With start, starts up to three safe leads at once as fresh sessions.
+description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, starts up to three safe sessions at once as fresh sessions.
 argument-hint: "[start [types]]"
 ---
 
-# The cycle and the rules of every lead
+# The cycle and the rules of every session
 
-A lead is one Claude Code session on Mikey's laptop (`~/dev/brokenfriends`).
+A session is one Claude Code session on Mikey's laptop (`~/dev/brokenfriends`).
 It runs on the laptop because only the laptop can start Godot, play the
-game and measure speed (CLAUDE.md, "Speed target"). One lead runs at a
+game and measure speed (CLAUDE.md, "Speed target"). One session runs at a
 time, or up to three when `/cycle start` starts them (R27).
 
 ## Pick the next type
 
 1. Run `git fetch origin`. If this branch is behind `origin/main`, run
    `git pull --rebase origin main`. Read "Cycle" in `plan/STATE.md`. It
-   names the next lead.
-2. Tell Mikey in a few lines what is done and which lead is next.
+   names the next session.
+2. Tell Mikey in a few lines what is done and which session is next.
 3. Tell Mikey to type `/<type>` (the table below). Each type sets its own
    model and effort. You cannot start it yourself.
 
@@ -25,10 +25,10 @@ If Mikey names a type, use that type.
 ## Start mode
 
 If Mikey types `/cycle start` (or `/cycle start <types>`), follow
-`.claude/skills/cycle/start.md`. It starts up to three leads at once as
+`.claude/skills/cycle/start.md`. It starts up to three sessions at once as
 fresh sessions, under the rules of R27.
 
-## The leads
+## The types
 
 | Type | Job | Model, effort | STATE.md table |
 |---|---|---|---|
@@ -58,11 +58,11 @@ no model. `/verify` checks `[unverified]` claims, and it needs web access.
    new build. His bugs become rows in the Fix table.
 7. **Birdseye:** every week, or after a play that changes the plan.
 
-The Research lead has no fixed place. Run it before a new spec, or while
-the cycle waits for Mikey. A Fix lead can run at any time, when Mikey
-names a bug that he does not want to wait for. Short Fix and Hygiene leads
-can be one session, one type after the other. A lead can stop early. Then
-it writes in `STATE.md`, "Cycle", which lead is next.
+The Research session has no fixed place. Run it before a new spec, or while
+the cycle waits for Mikey. A Fix session can run at any time, when Mikey
+names a bug that he does not want to wait for. Short Fix and Hygiene sessions
+can be one session, one type after the other. A session can stop early. Then
+it writes in `STATE.md`, "Cycle", which session is next.
 
 ## The play gate (R28)
 
@@ -71,16 +71,16 @@ the gate is closed. The gate opens when Mikey has played.
 
 Each Builder row has a "Play" column. It has the play row that shows the
 work to Mikey, or "–" for a tool that he does not see. While the gate is
-closed, the Build lead starts a row only in two cases. The "Play" column has
+closed, the Build session starts a row only in two cases. The "Play" column has
 "–", or it has a play row that is ready now. Thus it can finish the wave that
-Mikey is about to play, and it does not start the next one. All other leads
+Mikey is about to play, and it does not start the next one. All other sessions
 can run.
 
 Write the gate status in `STATE.md`, "Cycle", as `**Play gate: open**` or
 `**Play gate: closed**`. `tools/check-plan.py` counts the rows and fails if
 the line is wrong.
 
-## Rules of every lead
+## Rules of every session
 
 **Start.**
 
@@ -93,17 +93,17 @@ the line is wrong.
 
 **The agenda.**
 
-- `STATE.md` has one short line for each row, in one table for each lead.
+- `STATE.md` has one short line for each row, in one table for each session.
   `plan/rows.md` has the full text of each row.
-- A lead does the rows of its own table. If it finds work for a different
-  lead, it adds a row to that table. This is the handoff between the leads.
+- A session does the rows of its own table. If it finds work for a different
+  session, it adds a row to that table. This is the handoff between the sessions.
 - Keep `STATE.md` below 90 lines.
 - `tools/check-plan.py` fails in three cases. A row is in only one of the two
   files. A row waits on a row that is gone. The gate line is wrong. Run it
   after each change of the agenda.
 
-**Keep the workflow light.** Driftloom, Mikey's other project, became slow
-for three reasons. Do not let them start here.
+**Keep the workflow light.** Ballad Falls (once Driftloom), Mikey's other
+project, became slow for three reasons. Do not let them start here.
 
 - A status file with no cap. Keep `STATE.md` short, keep the full rows in
   `rows.md`, and delete a row when it is done.
@@ -133,9 +133,9 @@ before you start a worker. Read `.claude/skills/cycle/play-and-measure.md`
 before you run the game or send a picture.
 
 **End.** Before the context becomes full, or after one big step, write
-`plan/HANDOFF.md` again. Name the next lead type in it and in `STATE.md`,
+`plan/HANDOFF.md` again. Name the next session type in it and in `STATE.md`,
 "Cycle". Then tell Mikey to type `/<type>`. In the commit message of the
 handoff, write one line "Model check". Give the model and the effort of the
-lead and of each worker. Say if each was enough, too weak, or more than the
-work needed. The Birdseye lead reads these lines and changes the table above.
+session and of each worker. Say if each was enough, too weak, or more than the
+work needed. The Birdseye session reads these lines and changes the table above.
 Then follow `/finish` for the commit.

@@ -19,7 +19,7 @@ and makes it better.
    it: a wrong answer, a thing it does not see, a slow run. Fix it
    now if it is small. If not, add a row.
 5. **Write a wish** in "Wishes" when you needed a tool that does not
-   exist. One line. The Hygiene lead makes rows from the wishes.
+   exist. One line. The Hygiene session makes rows from the wishes.
 6. A tool for the game is in Rust ("Rust first"). A script in `tools/`
    only starts things and reads results.
 
@@ -31,7 +31,7 @@ and makes it better.
 | Plan check | Check `STATE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
 | Doc check | Check the size limit of each doc and the frontmatter and paths of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. Simple frontmatter only. |
 | Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
-| Workflow cost | See, for each week, the docs-only commits, the words a lead reads before work, and the size of `STATE.md` and `rows.md` | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. The newest week is not complete. Needs the full history. |
+| Workflow cost | See, for each week, the docs-only commits, the words a session reads before work, and the size of `STATE.md` and `rows.md` | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. The newest week is not complete. Needs the full history. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps only. |
 | Playtest recorder | Read what happened in a play | Always on; the zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |

@@ -93,7 +93,7 @@ is done when Mikey plays for ten minutes and wants to continue.
 - Friends and care
 - Buildings
 - Saving
-- Music and sound (Driftloom comes later)
+- Music and sound (Ballad Falls comes later)
 - Menus
 - Imported art (assumed: code makes all art, as in the 2D build)
 

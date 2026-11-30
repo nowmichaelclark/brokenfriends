@@ -1,9 +1,9 @@
 # Inbox
 
-Write ideas for later here, one line for each idea. A Brain session
-sorts them.
+Write ideas for later here, one line for each idea. A Bird's-eye
+session sorts them.
 
-- When the world works, bring back ideas from the 2D version: friends with bodies that tear, get wet and grow mould; sewing; play instead of training; Driftloom music; delivery runs (`../archive/2d/plan/00-vision/`).
+- When the world works, bring back ideas from the 2D version: friends with bodies that tear, get wet and grow mould; sewing; play instead of training; Ballad Falls music; delivery runs (`../archive/2d/plan/00-vision/`).
 - The zone border is open: the terrain stops and the bear can fall off. Idea: a ring of high cliffs, or a slope down into thick smog.
 - Scree: a talus pass (move material where the slope is more than about 40°) can make scree slopes below cliffs. The generator has no such pass yet.
 - Ground detail smaller than 1 m (cracks, small steps) needs a detail texture or a displacement shader. The heightmap cannot show it.
@@ -109,10 +109,10 @@ sorts them.
 - Recipe: a deck (not independent rolls) that gives the hero dials to the zones of one world, so that zones next to each other are different (`recipe.md`, research).
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
-- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). Read the release notes first; a Speed lead measures before and after (found 2026-11-29 by `gh release list`).
-- Radar 2026-11-29: Godot 4.8 beta 4 came out on 2026-11-18. The maintainers say it may be the last beta (https://godotengine.org/article/dev-snapshot-godot-4-8-beta-4/). Why it matters: the stable 4.8 may land soon, and the build pins 4.7.1, so a Speed lead could time 4.8 on the Intel laptop before we choose a pin. [unverified]
+- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). Read the release notes first; a Speed session measures before and after (found 2026-11-29 by `gh release list`).
+- Radar 2026-11-29: Godot 4.8 beta 4 came out on 2026-11-18. The maintainers say it may be the last beta (https://godotengine.org/article/dev-snapshot-godot-4-8-beta-4/). Why it matters: the stable 4.8 may land soon, and the build pins 4.7.1, so a Speed session could time 4.8 on the Intel laptop before we choose a pin. [unverified]
 - Radar 2026-11-29: godot-rust 0.5.6 (2026-11-22) lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call, and test changes for Godot 4.8 (https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md). Why it matters: it backs the upgrade line above with real reasons, and the marshalling gain could help per-frame calls into Godot. [unverified]
 - Upgrade: `glam` 0.34.3 is out (2026-11-08); `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (found 2026-11-29 on crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
-- `.claude/skills/fix/review.md`, "Limits": the look tour now has a second view for shores, the cave mouth and the tall fall, and the `HIDDEN` check (S-245, S-246). Change the line "One view of each kind, from one side" when no other lead edits the skills.
+- `.claude/skills/fix/review.md`, "Limits": the look tour now has a second view for shores, the cave mouth and the tall fall, and the `HIDDEN` check (S-245, S-246). Change the line "One view of each kind, from one side" when no other session edits the skills.
 - Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).

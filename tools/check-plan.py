@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that plan/STATE.md and plan/rows.md agree (R27, R28).
+"""Check that plan/STATE.md and plan/rows.md agree (R27, R28, R31).
 
 tools/check.sh runs it first. It needs no packages. It exits with an
 error and one line for each problem.
@@ -17,6 +17,12 @@ problems = []
 if len(state) > MAX_LINES:
     problems.append(f"STATE.md has {len(state)} lines (limit {MAX_LINES})")
 
+# The shape that Ballad Falls' docs/QUEUE.md shares (R31). ~/dev/tools/status.py
+# and /cycle read these headings.
+for heading in ("Phase", "Next session", "Waits on Mikey"):
+    if not any(line.startswith("## " + heading) for line in state):
+        problems.append(f'STATE.md has no "## {heading}" heading (R31)')
+
 # The rows of each table, with the heading of the table.
 ids, status, ready_play, section = [], {}, 0, ""
 for line in state:
@@ -28,7 +34,7 @@ for line in state:
     row, stat = m.group(1), m.group(2)
     ids.append(row)
     status[row] = stat
-    if section.startswith("Mikey plays") and "**ready**" in stat:
+    if section.startswith("Waits on Mikey") and "**ready**" in stat:
         ready_play += 1
     if section.startswith("Builder") and len(line.split("|")) != 7:
         problems.append(f"{row}: a Builder row needs the Play column")

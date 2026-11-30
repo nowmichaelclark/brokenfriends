@@ -41,7 +41,8 @@ sections), and the commits since the last Birdseye session.
    Write each one as a line in **Weak spots**, with the files and the lines.
    Do not edit the plan to hide a finding. Mikey decides what to do with it.
 4. Sort `plan/inbox.md`. List what is built, what becomes a row, and what
-   stays. Ask Mikey before you delete a line.
+   stays. Ask Mikey before you delete a line. If Mikey says no to a line,
+   move it to `decisions.md`, "Decided against", with his reason.
    - **Research ideas** are the lines that start with "Scout", "Radar" or
      "Lab". You judge them, not Mikey. Pick the best one to three. For each,
      ask Mikey one plain question: what it makes better in the game, what it

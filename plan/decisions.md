@@ -39,6 +39,18 @@ version" are still valid.
 | R28 | The play gate: when two play rows are ready for Mikey, the Builder session starts no new feature row. It can finish the rows of a play row that is ready, and it can make tools. The other sessions can run. The gate opens after Mikey plays. | Mikey, 2026-11-15 |
 | R29 | We make tools for Claude during the whole project: tools to test, to see, to measure and to make things. A session uses a tool and makes it better when the tool is weak. It is OK if Mikey finds a bug first; the session then also adds a check for that kind of bug (`tools/README.md`). Skills too: a session writes or updates a skill when it follows the same procedure the second time (2026-11-30). | Mikey, 2026-11-15; 2026-11-30 |
 | R30 | A steep river step that is not a fall is a white cascade (S-248). Other cascade colours can come later. | Mikey, 2026-11-29 |
+| R31 | The status pages of Broken Friends and Ballad Falls have the same shape: "Phase", "Next session", "Waits on Mikey", then the work tables. Both projects keep a "Decided against" list (here, below). Each project keeps its own file names and row numbers. | Mikey, 2026-11-30 |
+
+## Decided against
+
+Ideas that Mikey said no to, so that no session opens them again. Each
+line has the idea, the reason and Mikey's name with the date. A Bird's-eye
+or Tune session adds a line when Mikey says no to an inbox line, a row or a
+proposal. Ballad Falls keeps the same list in its `ROADMAP.md`.
+
+| Idea | Why not | Signed |
+|---|---|---|
+| (none yet) | | |
 
 ## Proposed, Mikey must decide
 

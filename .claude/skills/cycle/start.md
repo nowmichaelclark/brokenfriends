@@ -32,10 +32,10 @@ If you cannot start a session, say so, and give Mikey the commands to type.
 ## Steps
 
 1. Run `git fetch origin`. If this branch is behind `origin/main`, run
-   `git pull --rebase origin main`. Read "Cycle" and the tables in
+   `git pull --rebase origin main`. Read "Next session" and the tables in
    `plan/STATE.md`.
 2. Pick the sessions. If Mikey named types, use them, if the rules allow it.
-   If not, take the next session from "Cycle", then add one or two that can run
+   If not, take the next session from "Next session", then add one or two that can run
    beside it and have ready rows, within the limit of two or three. Name the rows of each one.
 3. Show Mikey a short table: each session, its rows, its model and effort (the
    table in `SKILL.md`), and why it is safe beside the others. Say that each

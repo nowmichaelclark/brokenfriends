@@ -14,7 +14,7 @@ time, or two or three when `/cycle start` starts them (R27).
 ## Pick the next type
 
 1. Run `git fetch origin`. If this branch is behind `origin/main`, run
-   `git pull --rebase origin main`. Read "Cycle" in `plan/STATE.md`. It
+   `git pull --rebase origin main`. Read "Next session" in `plan/STATE.md`. It
    names the next session.
 2. Tell Mikey in a few lines what is done and which session is next.
 3. Tell Mikey to type `/<type>` (the table below). Each type sets its own
@@ -63,7 +63,7 @@ The Research session has no fixed place. Run it before a new spec, or while
 the cycle waits for Mikey. A Fix session can run at any time, when Mikey
 names a bug that he does not want to wait for. Short Fix and Hygiene sessions
 can be one session, one type after the other. A session can stop early. Then
-it writes in `STATE.md`, "Cycle", which session is next.
+it writes in `STATE.md`, "Next session", which session is next.
 
 ## The play gate (R28)
 
@@ -77,7 +77,7 @@ closed, the Build session starts a row only in two cases. The "Play" column has
 Mikey is about to play, and it does not start the next one. All other sessions
 can run.
 
-Write the gate status in `STATE.md`, "Cycle", as `**Play gate: open**` or
+Write the gate status in `STATE.md`, "Next session", as `**Play gate: open**` or
 `**Play gate: closed**`. `tools/check-plan.py` counts the rows and fails if
 the line is wrong.
 
@@ -143,7 +143,7 @@ before you run the game or send a picture.
 
 **End.** Before the context becomes full, or after one big step, write
 `plan/HANDOFF.md` again. Name the next session type in it and in `STATE.md`,
-"Cycle". Then tell Mikey to type `/<type>`. In the commit message of the
+"Next session". Then tell Mikey to type `/<type>`. In the commit message of the
 handoff, write one line "Model check". Give the model and the effort of the
 session and of each worker. Say if each was enough, too weak, or more than the
 work needed. The Birdseye session reads these lines and changes the table above.

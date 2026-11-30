@@ -2,8 +2,6 @@
 
 A tool is a thing that a session runs to see, test, measure or make
 something without Mikey. We make tools during the whole project (R29).
-A session uses a tool, writes down where the tool was wrong or weak,
-and makes it better.
 
 ## Rules
 
@@ -22,6 +20,8 @@ and makes it better.
    exist. One line. The Hygiene session makes rows from the wishes.
 6. A tool for the game is in Rust ("Rust first"). A script in `tools/`
    only starts things and reads results.
+7. **Tools for Mikey too.** If Mikey can use a tool, add it to "Tools
+   you can run" in `plan/sessions/play.md`, with the exact command.
 
 ## Tools that exist
 

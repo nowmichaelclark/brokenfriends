@@ -45,8 +45,9 @@ their code or their rules.
   line for each idea.
 - **Mark guesses.** If you did not check a statement about an engine, a
   crate or speed, add `[unverified]` after it. `/verify` checks the marks.
-- **Make and use tools** (R29). `tools/README.md` lists the tools. Look
-  there first. Make a tool when you do a check the second time.
+- **Make and use tools and skills** (R29). `tools/README.md` lists the
+  tools. Look there first. Make a tool when you do a check the second
+  time, and a skill when you do a procedure the second time.
 - **Research goes in the wiki** (R26): `nowmichaelclark/wiki`, folder
   `Broken Friends/`. Follow the wiki's `CLAUDE.md`. Keep in the repo only
   the result that a spec needs, with a link.
@@ -81,8 +82,8 @@ words. The rules and a scanner are in the `/plain-style` skill.
 
 Session types. Mikey starts each one. The model and effort are in the skill.
 
-- `/cycle`: pick the next session from `plan/STATE.md`. `/cycle start` runs up
-  to three at once. It holds the cycle, the
+- `/cycle`: pick the next session from `plan/STATE.md`. `/cycle start` (or
+  "continue the queue") keeps two or three running. It holds the cycle, the
   play gate and the rules of every session.
 - `/build`: build one wave of feature rows, or the rows that you name.
 - `/fix`: find, show and fix bugs, and add the check that finds the next one.

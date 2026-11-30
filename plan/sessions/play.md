@@ -19,6 +19,24 @@ is necessary. The game records the technical data (R22,
 6. Optional: write notes about feel and taste, in your own words. You
    can name marks, for example "at mark 3 the bear looked strange."
 
+## Tools you can run
+
+These run on your laptop with no AI and no usage. Open a terminal in
+`~/dev/brokenfriends` and type the command.
+
+- **Get the newest build:** `tools/get-build.sh`. It puts the game in
+  `~/Games/broken-friends-linux` and prints the command that starts it.
+- **See a zone as maps, with no game:** `cd rust && cargo run --release
+  -p bf-worldgen --example preview -- --seed 7`. It writes pictures of
+  seed 7 (heights, relief, air view, bear's view, water) into
+  `rust/preview/`. Give more seeds with more `--seed N`.
+- **Check everything:** `tools/check.sh`. It takes about 5 minutes and
+  says what fails. `tools/check.sh --quick` skips Godot.
+
+Sessions add a tool here when you can use it too (`tools/README.md`).
+
+## After the play
+
 The Tune session (`/tune`) writes the notes in
 `plan/play-notes.md`, changes the values and gives the bugs to the Fix
 session.

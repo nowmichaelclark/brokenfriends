@@ -89,8 +89,8 @@ the line is wrong.
    and the skill of your type.
 2. Read the newest commits (`git log -15`). A worker puts its summary and
    its weak spots in the commit message.
-3. If the wiki is not at `~/dev/wiki`, clone it: `gh repo clone
-   nowmichaelclark/wiki ~/dev/wiki` (R26).
+3. If the hub (the wiki's repo) is not at `~/dev/hub`, clone it: `gh repo clone
+   nowmichaelclark/hub ~/dev/hub` (R26).
 
 **The agenda.**
 

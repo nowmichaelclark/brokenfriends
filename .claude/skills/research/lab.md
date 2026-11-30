@@ -32,10 +32,10 @@ propose `/research scout`.
 5. **Decide.** The idea wins, loses, or needs more. A loss is a good
    result too. Say why in one paragraph, with the numbers.
 6. **Record the result in the wiki**, win or lose, so nobody tries it twice.
-   Write a project article `Broken Friends/Experiments/<Title>.md` with
-   `~/dev/wiki/.claude/skills/write-article/SKILL.md`. Give the hypothesis,
+   Write a project article `wiki/Broken Friends/Experiments/<Title>.md` with
+   `~/dev/hub/.claude/skills/write-article/SKILL.md`. Give the hypothesis,
    the method, the commands, the numbers, the decision and the branch name.
-   List it on the page `Broken Friends/Experiments.md`. If that page does
+   List it on the page `wiki/Broken Friends/Experiments.md`. If that page does
    not exist, make it, and link it from `Broken Friends.md`.
 7. **If it wins**, add one line to `plan/inbox.md`:
    `- Lab YYYY-MM-DD: <idea> won (<numbers>). Branch lab/<name>, wiki

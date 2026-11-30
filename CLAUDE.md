@@ -48,8 +48,8 @@ their code or their rules.
 - **Make and use tools and skills** (R29). `tools/README.md` lists the
   tools. Look there first. Make a tool when you do a check the second
   time, and a skill when you do a procedure the second time.
-- **Research goes in the wiki** (R26): `nowmichaelclark/wiki`, folder
-  `Broken Friends/`. Follow the wiki's `CLAUDE.md`. Keep in the repo only
+- **Research goes in the wiki** (R26): `nowmichaelclark/hub`, folder
+  `wiki/Broken Friends/`. Follow the hub's `CLAUDE.md`. Keep in the repo only
   the result that a spec needs, with a link.
 - **Ask before you delete or move a file.**
 

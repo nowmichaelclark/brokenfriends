@@ -200,7 +200,7 @@ all of it. This is more work, but it removes the C++ dependency.
 - **Measure on the Intel GPU.** On Mikey's playtest laptop, start the
   game with `--gpu-index 0` (Intel UHD Graphics). Godot's
   `--gpu-profile` prints the GPU time of each render pass. See
-  the wiki article "Integrated GPU speed" (`Broken Friends/` in `nowmichaelclark/wiki`) for the method.
+  the wiki article "Integrated GPU speed" (`wiki/Broken Friends/` in `nowmichaelclark/hub`) for the method.
 - **Threads.** Run generation and meshing on Rust worker threads
   (`rayon`). The main thread only receives finished data.
 - **The haze is the draw distance.** The smog hides all objects more
@@ -255,7 +255,7 @@ Cloud containers usually have no GPU, and some have no Vulkan.
 - Erosion filter: https://blog.runevision.com/2026/03/fast-and-gorgeous-erosion-filter.html
 - Terrain3D: https://github.com/TokisanGames/Terrain3D
 - The research for demo 2 (water and caves) is in the Workshop Wiki,
-  folder `Broken Friends/`: https://github.com/nowmichaelclark/wiki
+  folder `wiki/Broken Friends/`: https://github.com/nowmichaelclark/hub
 - The godot-rust book: https://godot-rust.github.io/book/
 - Sebastian Lague, hydraulic erosion: https://www.youtube.com/watch?v=eaXk97ujbPQ
 - World generation in Veloren (Rust, GPL licence; read it, do not copy it): https://blog.jsbarretto.com/post/veloren

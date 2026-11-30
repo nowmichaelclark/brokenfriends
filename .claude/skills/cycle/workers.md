@@ -13,7 +13,7 @@ A session can start workers with the Agent tool. Only `/build`, `/fix`,
 - **Two workers at most** run at the same time (Mikey, 2026-11-15).
 - **No overlap.** Before you start two workers, write down the systems and
   the files that each row changes. If they share one, run the rows one
-  after the other. Each worker changes only its own row in `STATE.md` and
+  after the other. Each worker changes only its own row in `QUEUE.md` and
   `rows.md`. The session merges the rest.
 - **Disk:** each worktree builds its own `rust/target/` (3 to 4 GB). When a
   worker ends, remove its worktree (`git worktree remove`). Ask Mikey

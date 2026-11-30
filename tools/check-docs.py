@@ -31,7 +31,7 @@ KB = 1024
 # File -> limit in KB.
 LIMITS = {
     "CLAUDE.md": 5,
-    "plan/STATE.md": 9,  # and 90 lines (tools/check-plan.py)
+    "plan/QUEUE.md": 9,  # and 90 lines (tools/check-plan.py)
     "plan/rows.md": 36,
     "plan/decisions.md": 10,
     "plan/HANDOFF.md": 7,
@@ -174,7 +174,7 @@ for folder in sorted(p for p in skills.iterdir() if p.is_dir()):
         check_paths(md)
 check_paths(ROOT / "CLAUDE.md", only_new=True)
 check_untracked_skills()
-for name in ("plan/STATE.md", "plan/local-setup.md", "tools/README.md", "plan/rows.md"):
+for name in ("plan/QUEUE.md", "plan/local-setup.md", "tools/README.md", "plan/rows.md"):
     check_paths(ROOT / name, only_new=True)
 
 if "--list" in sys.argv:

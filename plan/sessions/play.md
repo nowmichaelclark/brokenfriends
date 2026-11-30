@@ -6,7 +6,7 @@ is necessary. The game records the technical data (R22,
 
 1. Download and start the newest build (see `game/README.md`, "Play
    the latest build").
-2. Play the parts that the ready play rows in `STATE.md` name. Do all
+2. Play the parts that the ready play rows in `QUEUE.md` name. Do all
    of them in one sitting (R28).
 3. When something looks or feels wrong, tap the Back/Select button
    (keyboard: F9). The game saves that moment as a mark. This is also

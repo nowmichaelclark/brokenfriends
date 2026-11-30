@@ -20,7 +20,7 @@ If there is more than one row, follow its "Combined runs".
 ## With no arguments: run a wave
 
 The Build session runs workers on the rows of the "Builder" table in
-`STATE.md`. It makes one wave: the rows that give Mikey the next thing to
+`QUEUE.md`. It makes one wave: the rows that give Mikey the next thing to
 see.
 
 1. Check the play gate (`/cycle`). If it is closed, start only rows with "–"

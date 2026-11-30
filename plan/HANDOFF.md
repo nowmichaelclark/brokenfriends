@@ -10,7 +10,7 @@ are ready, and Mikey can play both in one sitting.
 
 1. Read `CLAUDE.md`, then `.claude/skills/cycle/SKILL.md`, then the skill
    of your type.
-2. Read `STATE.md` (one line for each row) and `rows.md` (the full rows).
+2. Read `QUEUE.md` (one line for each row) and `rows.md` (the full rows).
 3. Read `decisions.md` (R1 to R29) and `demo-2.md`.
 
 ## The game in short
@@ -72,7 +72,7 @@ shore and deep chamber sheets. The S-248 before and after pictures are in
 
 - Run `tools/check-docs.py` before each push. A worker's merge pushed
   `tools/README.md` over its 6 KB limit once, and CI failed.
-- Workers that share `STATE.md` and `tools/README.md` give merge conflicts
+- Workers that share `QUEUE.md` and `tools/README.md` give merge conflicts
   each time. Resolve them in the worktree, then fast-forward `main`.
 - The usage limit stopped two workers. A `SendMessage` resumed them.
 - A worker that adds a row must also raise "Next number" on the gate

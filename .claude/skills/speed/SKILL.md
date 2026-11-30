@@ -10,7 +10,7 @@ effort: high
 
 Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
 Speed session keeps the game at 60 fps at 1080p on the Intel GPU (R5, R15). It
-does the rows of the "Speed" table in `STATE.md`. It runs alone: no other
+does the rows of the "Speed" table in `QUEUE.md`. It runs alone: no other
 session and no feature worker.
 
 ## Steps

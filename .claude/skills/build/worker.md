@@ -8,13 +8,13 @@ Use Claude Code only. This session builds, runs and pushes. A Build session or
 Read these files:
 
 - `CLAUDE.md`
-- your row in `plan/STATE.md`, and its full text in `plan/rows.md`
+- your row in `plan/QUEUE.md`, and its full text in `plan/rows.md`
 - `plan/tech.md`
 - the spec that the row names (`plan/demo-1.md` or `plan/demo-2.md`)
 - `game/README.md`, then the files in `game/systems/` that your row touches
 
 Then read only the code that you will change. If a session started you, do what it says
-about row numbers and `STATE.md`.
+about row numbers and `QUEUE.md`.
 
 ## Steps
 
@@ -68,7 +68,7 @@ view to the look tour and its rules to the world audit (S-214).
 - `game/README.md` and `game/systems/` tell what the build is now.
   `game/assumed.md` tells what it assumes. It does
   not tell the history of the steps.
-- The row is closed as `/finish` says (`STATE.md`, the commit, the push).
+- The row is closed as `/finish` says (`QUEUE.md`, the commit, the push).
 
 ## Do not
 
@@ -83,7 +83,7 @@ model is available for a short time.
 
 1. Do the rows in the order that the session gives.
 2. Finish each row fully before you start the next row: the tests,
-   `STATE.md`, the commit and the push. Each push is a save point.
+   `QUEUE.md`, the commit and the push. Each push is a save point.
 3. Keep the context small. Do not read `archive/`. To read external docs,
    use a subagent that sends back a short summary.
 4. If the context becomes full, finish the current row, push, and stop.

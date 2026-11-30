@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that plan/STATE.md and plan/rows.md agree (R27, R28, R31).
+"""Check that plan/QUEUE.md and plan/rows.md agree (R27, R28, R31).
 
 tools/check.sh runs it first. It needs no packages. It exits with an
 error and one line for each problem.
@@ -10,18 +10,18 @@ from pathlib import Path
 
 MAX_LINES = 90
 plan = Path(__file__).resolve().parent.parent / "plan"
-state = (plan / "STATE.md").read_text().splitlines()
+state = (plan / "QUEUE.md").read_text().splitlines()
 rows_text = (plan / "rows.md").read_text()
 problems = []
 
 if len(state) > MAX_LINES:
-    problems.append(f"STATE.md has {len(state)} lines (limit {MAX_LINES})")
+    problems.append(f"QUEUE.md has {len(state)} lines (limit {MAX_LINES})")
 
 # The shape that Ballad Falls' docs/QUEUE.md shares (R31). ~/dev/tools/status.py
 # and /cycle read these headings.
 for heading in ("Phase", "Next session", "Waits on Mikey"):
     if not any(line.startswith("## " + heading) for line in state):
-        problems.append(f'STATE.md has no "## {heading}" heading (R31)')
+        problems.append(f'QUEUE.md has no "## {heading}" heading (R31)')
 
 # The rows of each table, with the heading of the table.
 ids, status, ready_play, section = [], {}, 0, ""
@@ -41,15 +41,15 @@ for line in state:
 
 for row in sorted(set(ids)):
     if ids.count(row) > 1:
-        problems.append(f"{row} is in STATE.md {ids.count(row)} times")
+        problems.append(f"{row} is in QUEUE.md {ids.count(row)} times")
 
 detail = re.findall(r"^## (S-\d+)$", rows_text, re.M)
 for row in ids:
     if row not in detail:
-        problems.append(f"{row} is in STATE.md but not in rows.md")
+        problems.append(f"{row} is in QUEUE.md but not in rows.md")
 for row in detail:
     if row not in ids:
-        problems.append(f"{row} is in rows.md but not in STATE.md")
+        problems.append(f"{row} is in rows.md but not in QUEUE.md")
     if detail.count(row) > 1:
         problems.append(f"{row} is in rows.md {detail.count(row)} times")
 
@@ -64,7 +64,7 @@ text = "\n".join(state)
 m = re.search(r"Next number: S-(\d+)", text)
 highest = max((int(r[2:]) for r in ids), default=0)
 if not m:
-    problems.append('STATE.md has no "Next number: S-NNN" line')
+    problems.append('QUEUE.md has no "Next number: S-NNN" line')
 elif int(m.group(1)) <= highest:
     problems.append(f"Next number S-{m.group(1)} is not above S-{highest}")
 
@@ -72,7 +72,7 @@ elif int(m.group(1)) <= highest:
 m = re.search(r"\*\*Play gate: (open|closed)\*\*", text)
 want = "closed" if ready_play >= 2 else "open"
 if not m:
-    problems.append('STATE.md has no "**Play gate: open**" or "closed" line')
+    problems.append('QUEUE.md has no "**Play gate: open**" or "closed" line')
 elif m.group(1) != want:
     problems.append(
         f"Play gate says {m.group(1)}, but {ready_play} play rows are ready ({want})"

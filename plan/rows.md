@@ -1,8 +1,8 @@
 # Agenda rows: the full text
 
-`STATE.md` has one short line for each row. This file has the full text
+`QUEUE.md` has one short line for each row. This file has the full text
 of each row. A session reads its row here. At the end, it deletes the
-row here and in `STATE.md`.
+row here and in `QUEUE.md`.
 
 ## S-124
 
@@ -225,7 +225,7 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 ## S-211
 
-**Bird's-eye: the first look from above.** Sort `inbox.md` (delete what is built, group the rest by system, mark what fits `vision.md`). Give Mikey the list "Proposed, Mikey must decide" of `decisions.md` and the "Assumed" list of `game/README.md` as short taste questions; technical points that are in use for weeks become decisions if he agrees. Check the order of all agendas against demo 2 and the proc-gen direction. Write `STATE.md` again.
+**Bird's-eye: the first look from above.** Sort `inbox.md` (delete what is built, group the rest by system, mark what fits `vision.md`). Give Mikey the list "Proposed, Mikey must decide" of `decisions.md` and the "Assumed" list of `game/README.md` as short taste questions; technical points that are in use for weeks become decisions if he agrees. Check the order of all agendas against demo 2 and the proc-gen direction. Write `QUEUE.md` again.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 

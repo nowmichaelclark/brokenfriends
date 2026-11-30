@@ -1,6 +1,6 @@
 ---
 name: cycle
-description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, or when Mikey says "continue the queue" or "keep going", keeps two or three safe sessions running as fresh sessions until Mikey stops it.
+description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/QUEUE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, or when Mikey says "continue the queue" or "keep going", keeps two or three safe sessions running as fresh sessions until Mikey stops it.
 argument-hint: "[start [types]]"
 ---
 
@@ -14,7 +14,7 @@ time, or two or three when `/cycle start` starts them (R27).
 ## Pick the next type
 
 1. Run `git fetch origin`. If this branch is behind `origin/main`, run
-   `git pull --rebase origin main`. Read "Next session" in `plan/STATE.md`. It
+   `git pull --rebase origin main`. Read "Next session" in `plan/QUEUE.md`. It
    names the next session.
 2. Tell Mikey in a few lines what is done and which session is next.
 3. Tell Mikey to type `/<type>` (the table below). Each type sets its own
@@ -31,7 +31,7 @@ fresh sessions, under the rules of R27, until Mikey stops it.
 
 ## The types
 
-| Type | Job | Model, effort | STATE.md table |
+| Type | Job | Model, effort | QUEUE.md table |
 |---|---|---|---|
 | `/build` | Runs workers on feature rows | Opus 5.5, medium | Builder |
 | `/speed` | Measures and cuts frame time, alone | Sonnet 5.5, high | Speed |
@@ -63,7 +63,7 @@ The Research session has no fixed place. Run it before a new spec, or while
 the cycle waits for Mikey. A Fix session can run at any time, when Mikey
 names a bug that he does not want to wait for. Short Fix and Hygiene sessions
 can be one session, one type after the other. A session can stop early. Then
-it writes in `STATE.md`, "Next session", which session is next.
+it writes in `QUEUE.md`, "Next session", which session is next.
 
 ## The play gate (R28)
 
@@ -77,7 +77,7 @@ closed, the Build session starts a row only in two cases. The "Play" column has
 Mikey is about to play, and it does not start the next one. All other sessions
 can run.
 
-Write the gate status in `STATE.md`, "Next session", as `**Play gate: open**` or
+Write the gate status in `QUEUE.md`, "Next session", as `**Play gate: open**` or
 `**Play gate: closed**`. `tools/check-plan.py` counts the rows and fails if
 the line is wrong.
 
@@ -85,7 +85,7 @@ the line is wrong.
 
 **Start.**
 
-1. Read `CLAUDE.md`, `plan/HANDOFF.md`, `plan/STATE.md`, `plan/decisions.md`
+1. Read `CLAUDE.md`, `plan/HANDOFF.md`, `plan/QUEUE.md`, `plan/decisions.md`
    and the skill of your type.
 2. Read the newest commits (`git log -15`). A worker puts its summary and
    its weak spots in the commit message.
@@ -94,11 +94,11 @@ the line is wrong.
 
 **The agenda.**
 
-- `STATE.md` has one short line for each row, in one table for each session.
+- `QUEUE.md` has one short line for each row, in one table for each session.
   `plan/rows.md` has the full text of each row.
 - A session does the rows of its own table. If it finds work for a different
   session, it adds a row to that table. This is the handoff between the sessions.
-- Keep `STATE.md` below 90 lines.
+- Keep `QUEUE.md` below 90 lines.
 - `tools/check-plan.py` fails in three cases. A row is in only one of the two
   files. A row waits on a row that is gone. The gate line is wrong. Run it
   after each change of the agenda.
@@ -106,7 +106,7 @@ the line is wrong.
 **Keep the workflow light.** Ballad Falls (once Driftloom), Mikey's other
 project, became slow for three reasons. Do not let them start here.
 
-- A status file with no cap. Keep `STATE.md` short, keep the full rows in
+- A status file with no cap. Keep `QUEUE.md` short, keep the full rows in
   `rows.md`, and delete a row when it is done.
 - One value that every change edits in a shared file. The build name is the
   commit id (`game-build.yml` writes `BUILD.txt`). Keep it so.
@@ -142,7 +142,7 @@ before you start a worker. Read `.claude/skills/cycle/play-and-measure.md`
 before you run the game or send a picture.
 
 **End.** Before the context becomes full, or after one big step, write
-`plan/HANDOFF.md` again. Name the next session type in it and in `STATE.md`,
+`plan/HANDOFF.md` again. Name the next session type in it and in `QUEUE.md`,
 "Next session". Then tell Mikey to type `/<type>`. In the commit message of the
 handoff, write one line "Model check". Give the model and the effort of the
 session and of each worker. Say if each was enough, too weak, or more than the

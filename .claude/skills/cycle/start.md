@@ -33,7 +33,7 @@ If you cannot start a session, say so, and give Mikey the commands to type.
 
 1. Run `git fetch origin`. If this branch is behind `origin/main`, run
    `git pull --rebase origin main`. Read "Next session" and the tables in
-   `plan/STATE.md`.
+   `plan/QUEUE.md`.
 2. Pick the sessions. If Mikey named types, use them, if the rules allow it.
    If not, take the next session from "Next session", then add one or two that can run
    beside it and have ready rows, within the limit of two or three. Name the rows of each one.
@@ -46,7 +46,7 @@ If you cannot start a session, say so, and give Mikey the commands to type.
    "You are the <type> session for <rows>. Read
    `.claude/skills/<type>/SKILL.md` and follow it. Other sessions run at the
    same time: <types and their files>. Do not change their files. Change
-   only your own rows in `plan/STATE.md` and `plan/rows.md`. If you need
+   only your own rows in `plan/QUEUE.md` and `plan/rows.md`. If you need
    Mikey, ask him in your own session."
 5. Wait. When a session ends, check its result yourself: the commit on `main`
    and the GitHub build. A session's own summary is not proof. Tell Mikey in

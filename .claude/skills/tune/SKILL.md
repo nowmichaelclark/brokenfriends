@@ -10,7 +10,7 @@ effort: medium
 
 Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
 Tune session runs after Mikey plays. It does the rows of the "Tune" table in
-`STATE.md`. Its aim: Mikey gets a build with his notes applied on the same
+`QUEUE.md`. Its aim: Mikey gets a build with his notes applied on the same
 day. (Decision R27 and old commits call this session "Feel".)
 
 ## Steps

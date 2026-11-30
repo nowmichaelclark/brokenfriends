@@ -11,7 +11,7 @@ their code or their rules.
 
 ## Start of every session
 
-1. Read `plan/STATE.md`. "Run S-NNN" means that row of the agenda. The full
+1. Read `plan/QUEUE.md`. "Run S-NNN" means that row of the agenda. The full
    text of the row is in `plan/rows.md`.
 2. Use the skill of the session type (the list below). Mikey starts it
    with `/<type>`. For "Run S-NNN", read the skill of the table that has
@@ -82,7 +82,7 @@ words. The rules and a scanner are in the `/plain-style` skill.
 
 Session types. Mikey starts each one. The model and effort are in the skill.
 
-- `/cycle`: pick the next session from `plan/STATE.md`. `/cycle start` (or
+- `/cycle`: pick the next session from `plan/QUEUE.md`. `/cycle start` (or
   "continue the queue") keeps two or three running. It holds the cycle, the
   play gate and the rules of every session.
 - `/build`: build one wave of feature rows, or the rows that you name.
@@ -95,7 +95,7 @@ Session types. Mikey starts each one. The model and effort are in the skill.
 
 Helpers. A session can use these on its own.
 
-- `/finish`: the end of every agenda row (checks, `STATE.md`, commit, push).
+- `/finish`: the end of every agenda row (checks, `QUEUE.md`, commit, push).
 - `/plain-style`: the writing style, and a scanner for `.md` files.
 - `/verify`: check `[unverified]` claims against primary sources.
 

@@ -13,11 +13,12 @@ The columns:
   name ends in ".md", or if it is in plan/ or archive/. Merge commits
   are not counted.
 - Read before work: the words that a session reads before it starts:
-  CLAUDE.md, plan/HANDOFF.md, plan/STATE.md, plan/decisions.md,
+  CLAUDE.md, plan/HANDOFF.md, plan/QUEUE.md, plan/decisions.md,
   plan/tech.md, the cycle skill and the longest session skill
   (.claude/skills/*/SKILL.md). Before the skills (2026-11-29), it was the
   longest brief in plan/sessions/. Old commits still count that folder.
-- STATE.md lines (the cap is 90) and rows.md words.
+- QUEUE.md lines (the cap is 90; STATE.md before 2026-11-30) and rows.md
+  words.
 
 The sizes are those of the last commit of the week. A week is Monday
 to Sunday, by commit date. If a number climbs two weeks in a row, the
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 READ_FIRST = [
     "CLAUDE.md",
     "plan/HANDOFF.md",
-    "plan/STATE.md",
+    "plan/QUEUE.md",
     "plan/decisions.md",
     "plan/tech.md",
 ]
@@ -49,10 +50,15 @@ def git(*args):
 
 
 def show(commit, path):
-    """The text of a file at a commit, or "" if the file is not there."""
+    """The text of a file at a commit, or "" if the file is not there.
+
+    plan/QUEUE.md was plan/STATE.md before 2026-11-30 (R31).
+    """
     try:
         return git("show", f"{commit}:{path}")
     except subprocess.CalledProcessError:
+        if path == "plan/QUEUE.md":
+            return show(commit, "plan/STATE.md")
         return ""
 
 
@@ -66,7 +72,7 @@ def week_of(day):
 
 
 def sizes(commit):
-    """Words before work, the longest brief, STATE.md lines, rows.md words."""
+    """Words before work, the longest brief, QUEUE.md lines, rows.md words."""
     words = sum(len(show(commit, p).split()) for p in READ_FIRST)
     files = git("ls-tree", "-r", "--name-only", commit, "--", *BRIEFS).split("\n")
     briefs = [
@@ -80,7 +86,7 @@ def sizes(commit):
     words += len(show(commit, longest).split()) if longest else 0
     if cycle in briefs:
         words += len(show(commit, cycle).split())
-    state = len(show(commit, "plan/STATE.md").splitlines())
+    state = len(show(commit, "plan/QUEUE.md").splitlines())
     rows = len(show(commit, "plan/rows.md").split())
     return words, longest, state, rows
 
@@ -132,7 +138,7 @@ def main():
         share = round(100 * d / n) if n else None  # no commits: no share
         table.append((week, n, d, share, words, longest, state, rows))
 
-    print("| Week (Monday) | Commits | Docs only | Read before work | STATE.md lines | rows.md words |")
+    print("| Week (Monday) | Commits | Docs only | Read before work | QUEUE.md lines | rows.md words |")
     print("|---|---|---|---|---|---|")
     for week, n, d, share, words, _, state, rows in table:
         mark = " (so far)" if week == today else ""
@@ -145,7 +151,7 @@ def main():
         print(f"\nThe longest brief now: {table[-1][5] or '(none)'}.")
 
     # A number that climbs two weeks in a row needs a Hygiene row.
-    names = {3: "Docs-only share", 4: "Read before work", 6: "STATE.md lines", 7: "rows.md words"}
+    names = {3: "Docs-only share", 4: "Read before work", 6: "QUEUE.md lines", 7: "rows.md words"}
     climbs = [
         name
         for i, name in names.items()

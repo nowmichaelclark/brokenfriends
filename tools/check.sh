@@ -17,7 +17,7 @@ cache="${root}/tools/.cache"
 
 step() { echo; echo "== $* =="; }
 
-step "Plan files (STATE.md and rows.md)"
+step "Plan files (QUEUE.md and rows.md)"
 python3 "${root}/tools/check-plan.py"
 
 step "Doc sizes and skills"

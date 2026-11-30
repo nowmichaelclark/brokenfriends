@@ -11,7 +11,7 @@ effort: medium
 
 Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
 Research session writes what we know in the Workshop Wiki (R26) and researches
-before a new spec. It does the rows of the "Research" table in `STATE.md`.
+before a new spec. It does the rows of the "Research" table in `QUEUE.md`.
 It changes no game code.
 
 ## Scout mode

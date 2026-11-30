@@ -47,5 +47,6 @@ Prompt (fill GROUP, KINDS and TOUR):
 - A still picture does not show a fault that the follow camera makes
   while it moves (for example a camera in the ground). The camera probes
   (S-213) and the autoplay (S-237) find those.
-- One view of each kind, from one side (S-245 adds more).
+- Most kinds have one view, from one side. Shores, the cave mouth and the
+  tall fall have a second view (S-245, S-246).
 - A reader can miss a small fault, or name a normal thing as a fault.

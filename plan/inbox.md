@@ -4,13 +4,13 @@ Write ideas for later here, one line for each idea. A Bird's-eye
 session sorts them.
 
 - When the world works, bring back ideas from the 2D version: friends with bodies that tear, get wet and grow mould; sewing; play instead of training; Ballad Falls music; delivery runs (`../archive/2d/plan/00-vision/`).
-- The zone border is open: the terrain stops and the bear can fall off. Idea: a ring of high cliffs, or a slope down into thick smog.
+- The zone border is open: the terrain stops and the bear can fall off, or see the border behind the smoke wall. Idea: a ring of high cliffs, or a slope down into thick smog.
 - Scree: a talus pass (move material where the slope is more than about 40°) can make scree slopes below cliffs. The generator has no such pass yet.
 - Ground detail smaller than 1 m (cracks, small steps) needs a detail texture or a displacement shader. The heightmap cannot show it.
 - Dry lake beds are large flat areas. Idea: cracked-mud texture, salt crust, old boats.
 - A Windows run of `cargo test` and one checksum compare with Linux will confirm "same seed, same world" on both laptops.
 - A catapult that throws the bear to another zone (R14).
-- The zone edge as a mix of smoke, goo and lava, in sectors that a seed selects (R14).
+- The zone edge as a mix of smoke, goo and lava, in sectors that a seed selects (R14). The `SmokeEdge` shape and `SmokeDose` rule can stay; only the look and the cause change.
 - A "strangeness" value for each zone (`vision.md`).
 - Our own erosion simulation for avalanches, sand and runtime erosion (`decisions.md`, proposed).
 - Look at TanTan's Rust projects (github.com/TanTanDev, Mikey's reference): `shrubbery` (deterministic procedural voxel trees with space colonization, MIT/Apache) for dead shrubs in S-108; `3d_celluar_automata` for cheap grid simulations (sand, goo, smoke edge).
@@ -41,8 +41,6 @@ session sorts them.
 - Limbs: a lower collision capsule for a bear that lies (no legs), so it can crawl under low things.
 - Limbs: a "pull, rest" rhythm in the speed of the one-arm drag, not only in the look.
 - Smoke edge: the bear sees nothing in the smoke, so it cannot find the way out. Idea: a lighter patch (the sun) or a wind sound on the side of the zone centre.
-- Smoke edge: the terrain stops at the border behind the wall. A bear that survives or flies over the wall can see the border. Idea: a ring of cliffs, or a slope into the smog.
-- Smoke edge: sectors of goo and lava instead of smoke, that the seed selects (R14). The `SmokeEdge` shape and `SmokeDose` rule can stay; only the look and the cause change.
 - Smoke edge: let the wall move faster in a storm (a time of day or a zone value), so the player must watch it.
 - Dev menu: let the left stick choose items too, for a pad that has no D-pad.
 - Dev menu: a "Climb test" with a fixed wall and a fixed input path, for the climb and the animation numbers.
@@ -99,20 +97,16 @@ session sorts them.
 - Water: the colour of the smog for `sky_colour` from `BfAtmosphere`, so the water follows a change of the smog.
 - Seed 42: the Water view (largest lake near (-331, 451)) shows tall vertical panels with the ground grain beyond the lake. They are not water. Check what they are (terrain rings, the zone edge, an obstacle) with the fly camera.
 - Scatter: no rocks and pebbles under the water of ponds and lakes, or a darker, wet look for them.
-- Caves: a dev menu line "Caves: on/off" (`BfCaves::set_caves_enabled` exists; the menu has no line yet).
 - Caves: merge the cave chunks into fewer meshes (2 × 2 × 2 chunks) if the Cave tour shows more than 80 cave draw calls in a chamber.
 - Caves: build the collision faces of a chunk from a coarser mesh or split them, if `ConcavePolygonShape3D::set_faces` makes upload frames over 1 ms on the TUF.
-- Caves: the deep cave rock has the smog fog of the outside; S-166 gives it its own fog. Until then, the chambers look flat and pale.
 - Rivers: "rust orange" more often below ash rock (`demo-2.md`, "Look kinds"); now the look of a river does not read the ground.
 - Rivers: a test that counts the dry samples next to a river that are lower than its level (water that hangs over a low bank).
 - Recipe: a seeded zone size needs the distances in metres of a 2 km zone (`erosion_length_m`, `hard_at_m`, `min_front_m`) as parts of the zone size (`recipe.md`, risk 9).
 - Recipe: a deck (not independent rolls) that gives the hero dials to the zones of one world, so that zones next to each other are different (`recipe.md`, research).
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
-- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). Read the release notes first; a Speed session measures before and after (found 2026-11-29 by `gh release list`).
-- Radar 2026-11-29: godot-rust 0.5.6 (2026-11-22) lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call, and test changes for Godot 4.8 (https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md). Why it matters: it backs the upgrade line above with real reasons, and the marshalling gain could help per-frame calls into Godot. [unverified]
+- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>) [unverified]; the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures before and after (found 2026-11-29, Radar).
 - Upgrade: `glam` 0.34.3 is out (2026-11-08); `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (found 2026-11-29 on crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
-- `.claude/skills/fix/review.md`, "Limits": the look tour now has a second view for shores, the cave mouth and the tall fall, and the `HIDDEN` check (S-245, S-246). Change the line "One view of each kind, from one side" when no other session edits the skills.
 - Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).
 - Radar 2026-11-30: Godot 4.8 RC 1 came out on 2026-11-27, after beta 5 on 2026-11-24. Features are locked and no stable date is given (https://godotengine.org/article/release-candidate-godot-4-8-rc-1/). Why it matters: the stable 4.8 may come soon, so a Speed session could time RC 1 on the Intel laptop before we choose a pin. [unverified]

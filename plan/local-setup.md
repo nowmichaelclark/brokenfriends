@@ -1,7 +1,7 @@
 # Local setup: Claude Code sessions on Mikey's Fedora laptop
 
-Status: 2026-11-14. Mikey runs all sessions in Claude Code in a
-terminal. Claude Code does all the work; Mikey gives the
+Status: 2026-11-30. Mikey runs all sessions in Claude Code, in the
+desktop app or a terminal (`/cycle start` needs the app). Claude Code does all the work; Mikey gives the
 instructions. Fedora 45 KDE Plasma.
 
 ## Disk space

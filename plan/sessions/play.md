@@ -15,7 +15,7 @@ is necessary. The game records the technical data (R22,
 4. If the row names a test, open the dev menu (hold Back), go to
    "Tests," and start it. Wait until it ends.
 5. Quit the game. Attach the newest zip from the `playtests/` folder
-   next to the game to the chat or to the next Build session.
+   next to the game to the chat or to the next Tune session.
 6. Optional: write notes about feel and taste, in your own words. You
    can name marks, for example "at mark 3 the bear looked strange."
 

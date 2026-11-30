@@ -46,9 +46,20 @@ If you cannot start a session, say so, and give Mikey the commands to type.
    "You are the <type> session for <rows>. Read
    `.claude/skills/<type>/SKILL.md` and follow it. Other sessions run at the
    same time: <types and their files>. Do not change their files. Change
-   only your own rows in `plan/QUEUE.md` and `plan/rows.md`. If you need
-   Mikey, ask him in your own session."
-5. Wait. When a session ends, check its result yourself: the commit on `main`
+   only your own rows in `plan/QUEUE.md` and `plan/rows.md`. Do not end
+   your turn while CI runs. If you need Mikey, ask him in your own session."
+5. Wait, and make sure that you wake again. A note from a session means
+   only that its turn ended, not that the session is done.
+   - On every note, read the session's push and its runs yourself
+     (`gh run list --branch main -L 5`). If its runs are green and the
+     session has stopped before the end of `/finish`, tell it to go on.
+   - When a session pushes to `main`, start `tools/wait-ci.sh <commit>` as
+     a background command. You then wake when its CI ends, even if the app
+     holds the session's notes.
+   - While a session runs and has not pushed yet, keep `sleep 1200`
+     running as a background command. Then you wake at least every 20
+     minutes. On each wake, look at each session.
+   When a session ends, check its result yourself: the commit on `main`
    and the GitHub build. A session's own summary is not proof. Tell Mikey in
    one or two lines. If a session waits for Mikey, tell him which one.
 6. Keep going. When a session ends, check its result. If it is good, pick

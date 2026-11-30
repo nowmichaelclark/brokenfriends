@@ -23,8 +23,13 @@ description: Use at the end of every agenda row, before the final summary. Runs 
    HEAD:main`. If a different session changed the same rows, keep the rows
    of both sessions. Then give your new rows new numbers.
 6. If the push changes `rust/`, `game/` or `tools/`, GitHub builds the game
-   (`.github/workflows/game-build.yml`). If you can, check that this build
-   passes. If it fails, fix it before you stop.
+   (`.github/workflows/game-build.yml`). CI runs on every push. Check that
+   both pass. If one fails, fix it before you stop.
+   **Wait for CI in the background.** Start `tools/wait-ci.sh` as a
+   background command (Bash with `run_in_background`) right after the push.
+   It waits for the runs of your commit, and the session wakes when they
+   end. Do not end your turn while a run still goes. A session that ends
+   its turn with nothing running in the background does not wake again.
 7. At the end of your summary, write **Weak spots**: the real problems that
    you found, or "none". Do not write a fixed number. A count makes a
    session find problems that are not there.

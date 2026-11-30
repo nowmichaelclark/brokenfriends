@@ -20,7 +20,7 @@ session in Claude Code applies the blocks.
 
 ## Read first
 
-`plan/HANDOFF.md`, `plan/vision.md`, `plan/decisions.md`, `plan/STATE.md`,
+`plan/vision.md`, `plan/decisions.md`, `plan/QUEUE.md`,
 `plan/rows.md`, `plan/inbox.md`, `plan/play-notes.md` (the two newest
 sections), and the commits since the last Birdseye session.
 
@@ -41,14 +41,15 @@ sections), and the commits since the last Birdseye session.
    Write each one as a line in **Weak spots**, with the files and the lines.
    Do not edit the plan to hide a finding. Mikey decides what to do with it.
 4. Sort `plan/inbox.md`. List what is built, what becomes a row, and what
-   stays. Ask Mikey before you delete a line.
+   stays. Ask Mikey before you delete a line. If Mikey says no to a line,
+   move it to `decisions.md`, "Decided against", with his reason.
    - **Research ideas** are the lines that start with "Scout", "Radar" or
      "Lab". You judge them, not Mikey. Pick the best one to three. For each,
      ask Mikey one plain question: what it makes better in the game, what it
      costs, and your recommendation, for example "Try a cheaper cave light?
      It could save about 2 ms a frame. I recommend yes." Mikey never designs
      the test. On yes, add a Research row "Lab: <idea>" with the test from
-     the line (`STATE.md` and `rows.md`). A lab that won becomes a Build row
+     the line (`QUEUE.md` and `rows.md`). A lab that won becomes a Build row
      the same way. On no, delete the line.
    - If there are no research ideas and the last scout is more than four
      weeks old, add a Research row "Scout: <the hardest area>".
@@ -61,7 +62,7 @@ sections), and the commits since the last Birdseye session.
    from them. Propose a change if a step does not work. Run
    `tools/workflow-cost.py`. If it says that a number climbs two weeks in a
    row, add a Hygiene row for it.
-7. Write `STATE.md` again: the phase, the cycle, one table for each session,
+7. Write `QUEUE.md` again: the phase, the cycle, one table for each session,
    each row with a model and an effort. Give the full text of each new row
    in `rows.md`. Run `tools/check-plan.py`.
 

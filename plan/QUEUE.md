@@ -1,13 +1,13 @@
-# State
+# The queue
 Updated: 2026-11-30 (Build: the game uses one recipe, S-219: the caves, the obstacles, the scatter and the smoke edge read the same values; `--bf-recipe=plain|seeded`. S-221 to S-225 are ready. Before: swimming and wet fur, S-163.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are done: the fingerprint test (S-217), the core `recipe.rs` (S-218) and the one recipe for the game (S-219, `--bf-recipe=plain|seeded`). The knob tables are empty, so `seeded` still makes the plain zone.
-## Cycle (`/cycle`, R27, R28)
+## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next session: Fix for S-249** (the conductor starts it), then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-124 and S-251. A Fix session for S-212, S-247, S-250, S-253 and S-134 can run at any time.
 - **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-254. A worker numbers its new rows from the range in its brief.
 
-## Mikey plays (`sessions/play.md`). Do all ready rows in one sitting.
+## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
 |---|---|---|
 | S-137 | Demo 1 feel on the Intel GPU: 10 minutes, one line on the ground, scatter, walk, climb, smoke | **ready** |

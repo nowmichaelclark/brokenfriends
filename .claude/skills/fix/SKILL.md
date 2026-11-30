@@ -10,7 +10,7 @@ argument-hint: "[S-NNN or a bug in one line]"
 # Fix: find a bug, show it, fix it, keep it fixed
 
 Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
-Fix session does the rows of the "Fix" table in `STATE.md`, or the bug that
+Fix session does the rows of the "Fix" table in `QUEUE.md`, or the bug that
 Mikey names in the arguments. A bug is a thing that is wrong, not a thing
 that feels wrong. Examples: the bear goes through a wall, a mesh has a hole,
 a seam shows, the game prints an error. Feel and taste go to `/tune`.
@@ -81,8 +81,8 @@ write it in `tools/README.md`.
 
 ## End
 
-Follow "End" in `/cycle`. In `plan/HANDOFF.md`, write the bugs fixed, the
-bugs that you could not make happen, and the checks that you added. In the
-commit message, write one line "Bug check". Give the number of bugs that the
+Follow "End" in `/cycle`. In the commit message, write the bugs fixed, the
+bugs that you could not make happen, and the checks that you added. Also
+write one line "Bug check". Give the number of bugs that the
 tools found, the number that Mikey found first, and the checks that you
 added.

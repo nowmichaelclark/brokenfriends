@@ -1,6 +1,6 @@
 ---
 name: finish
-description: Use at the end of every agenda row, before the final summary. Runs the checks, updates STATE.md and rows.md, makes the commit, pushes to main and checks the GitHub build. Ends with Weak spots.
+description: Use at the end of every agenda row, before the final summary. Runs the checks, updates QUEUE.md and rows.md, makes the commit, pushes to main and checks the GitHub build. Ends with Weak spots.
 ---
 
 # Finish: the end of every agenda row
@@ -14,7 +14,7 @@ description: Use at the end of every agenda row, before the final summary. Runs 
 2. If the session cannot run Godot (for example, a permission prompt), do
    not look for another way. Say so in the summary. Then wait for the GitHub
    game build (step 6), which loads the game headless too.
-3. Update `plan/STATE.md` and `plan/rows.md`. Delete your row in both.
+3. Update `plan/QUEUE.md` and `plan/rows.md`. Delete your row in both.
    Change the rows that your row unblocks to **ready**. Add new rows for
    follow-up work at the bottom. Give each new row a model and an effort
    level.

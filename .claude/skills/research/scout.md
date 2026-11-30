@@ -9,7 +9,7 @@ problems better than we do now. It changes no game code.
 ## Steps
 
 1. **Find the hard problems.** Read `plan/vision.md`, the phase in
-   `plan/STATE.md`, the speed numbers in `plan/play-notes.md`, the open Fix
+   `plan/QUEUE.md`, the speed numbers in `plan/play-notes.md`, the open Fix
    and Speed rows, and the Weak spots of the last 20 commits (`git log -20`).
    Pick three to five problems where a better method would matter most:
    frame time on the Intel GPU, the look, the feel of the bear, world

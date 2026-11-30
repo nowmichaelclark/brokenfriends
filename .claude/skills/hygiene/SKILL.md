@@ -10,7 +10,7 @@ effort: medium
 
 Read `.claude/skills/cycle/SKILL.md` first (the rules of every session). The
 Hygiene session cleans after a wave. It does the rows of the "Hygiene" table
-in `STATE.md`. It does not add features and does not change how the game
+in `QUEUE.md`. It does not add features and does not change how the game
 plays. It also does the work of the old `cleanup` agent: it keeps the
 files lean and never changes what a doc means.
 
@@ -27,7 +27,7 @@ not raise the limit (`tools/check-docs.py`).
 - **Docs.** `game/README.md` and `game/systems/` tell what the build is
   now. Each part has one file, under its limit. The skills,
   `plan/tech.md` and the specs agree with `plan/decisions.md`.
-- **`STATE.md` and `rows.md`.** `tools/check-plan.py` checks that they
+- **`QUEUE.md` and `rows.md`.** `tools/check-plan.py` checks that they
   agree. Read the rows too. Is each row still true, in the correct table,
   with the correct "Play" column?
 - **Open lists.** Remove the questions and the inbox lines that a decision
@@ -65,5 +65,5 @@ not raise the limit (`tools/check-docs.py`).
 
 ## End
 
-Follow "End" in `/cycle`. Say in `plan/HANDOFF.md` how many weak spots
-became rows. The next step is usually Mikey's play, then `/tune`.
+Follow "End" in `/cycle`. Say in the commit message how many weak
+spots became rows. The next step is usually Mikey's play, then `/tune`.

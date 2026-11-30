@@ -63,7 +63,7 @@ About 6 GB in total:
 2. To start a session, type its skill, for example `/build`. The skill sets
    its own model and effort. Type `/cycle` if you do not know which session
    is next.
-3. To run one row in the model of the row (`plan/STATE.md`, column
+3. To run one row in the model of the row (`plan/QUEUE.md`, column
    "Model, effort"), select that model and type `Run S-136`. Claude Code
    reads the skill of the table that has the row. `/build S-136` also
    works, but it uses the model of the skill.

@@ -83,7 +83,7 @@ words. The rules and a scanner are in the `/plain-style` skill.
 Session types. Mikey starts each one. The model and effort are in the skill.
 
 - `/cycle`: pick the next session from `plan/STATE.md`. `/cycle start` (or
-  "continue the queue") keeps up to three running. It holds the cycle, the
+  "continue the queue") keeps two or three running. It holds the cycle, the
   play gate and the rules of every session.
 - `/build`: build one wave of feature rows, or the rows that you name.
 - `/fix`: find, show and fix bugs, and add the check that finds the next one.

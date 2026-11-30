@@ -1,7 +1,7 @@
 ---
 name: cycle
-description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, or when Mikey says "continue the queue" or "keep going", keeps up to three safe sessions running as fresh sessions until a stop.
-argument-hint: "[start [types] [number of sessions]]"
+description: Use at the start of a session, or when Mikey asks which session type is next. Picks the next session type from plan/STATE.md and holds the cycle, the play gate, the rules every session follows, and the model and effort table. With start, or when Mikey says "continue the queue" or "keep going", keeps two or three safe sessions running as fresh sessions until Mikey stops it.
+argument-hint: "[start [types]]"
 ---
 
 # The cycle and the rules of every session
@@ -9,7 +9,7 @@ argument-hint: "[start [types] [number of sessions]]"
 A session is one Claude Code session on Mikey's laptop (`~/dev/brokenfriends`).
 It runs on the laptop because only the laptop can start Godot, play the
 game and measure speed (CLAUDE.md, "Speed target"). One session runs at a
-time, or up to three when `/cycle start` starts them (R27).
+time, or two or three when `/cycle start` starts them (R27).
 
 ## Pick the next type
 
@@ -26,8 +26,8 @@ If Mikey names a type, use that type.
 
 If Mikey types `/cycle start` (or `/cycle start <types>`), or says
 "continue the queue" or "keep going", follow
-`.claude/skills/cycle/start.md`. It keeps up to three sessions running as
-fresh sessions, under the rules of R27, until a stop.
+`.claude/skills/cycle/start.md`. It keeps two or three sessions running as
+fresh sessions, under the rules of R27, until Mikey stops it.
 
 ## The types
 

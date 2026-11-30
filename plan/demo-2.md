@@ -332,9 +332,9 @@ within 600 m of the start point.
 
 ## The research (Workshop Wiki)
 
-The pages are in `nowmichaelclark/wiki`, folder `Broken Friends/`:
+The pages are in `nowmichaelclark/hub`, folder `wiki/Broken Friends/`:
 Water bodies, Water rendering, Waterfalls, Swimming, Caves, Cave
 mouths and Cave light. The background pages are
 `Background/Depression filling`, `Background/Flow accumulation` and
 `Background/Surface nets`. The start page is `Broken Friends.md`:
-https://github.com/nowmichaelclark/wiki/blob/main/Broken%20Friends.md
+https://github.com/nowmichaelclark/hub/blob/main/wiki/Broken%20Friends.md

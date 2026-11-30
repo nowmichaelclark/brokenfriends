@@ -28,18 +28,18 @@ A row or item whose name starts with "Lab:" or "Scout:" uses that mode.
 
 ## Steps
 
-1. If the wiki is not at `~/dev/wiki` (for example, in the cloud), clone
-   it: `gh repo clone nowmichaelclark/wiki ~/dev/wiki`. Read the wiki's
-   `CLAUDE.md`. Then read `~/dev/wiki/.claude/skills/write-article/SKILL.md`,
+1. If the hub (the wiki's repo) is not at `~/dev/hub` (for example, in the cloud), clone
+   it: `gh repo clone nowmichaelclark/hub ~/dev/hub`. Read the hub's
+   `CLAUDE.md`. Then read `~/dev/hub/.claude/skills/write-article/SKILL.md`,
    and use it for step 3.
 2. For a research row, use subagents to read external sources. Each one
    sends back a short summary: the method, the cost, the licence.
-3. Write the article in `~/dev/wiki/Broken Friends/`. Never invent a source.
+3. Write the article in `~/dev/hub/wiki/Broken Friends/`. Never invent a source.
    Link to background articles. Do not repeat them.
 4. In this repo, keep only the result that a spec needs, with a link to the
    article.
 5. Follow the wiki's `finish` skill
-   (`~/dev/wiki/.claude/skills/finish/SKILL.md`). Then commit and push this
+   (`~/dev/hub/.claude/skills/finish/SKILL.md`). Then commit and push this
    repo.
 
 ## Find what is new

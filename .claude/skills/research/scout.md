@@ -41,7 +41,7 @@ problems better than we do now. It changes no game code.
    `plan/inbox.md`: `- Scout YYYY-MM-DD: <technique, or own idea> for <problem>
    (<source URL>, <date>). Test: <cheap test>. [unverified]`. If a
    technique needs explaining, write a wiki article with
-   `~/dev/wiki/.claude/skills/write-article/SKILL.md`.
+   `~/dev/hub/.claude/skills/write-article/SKILL.md`.
 7. Follow "End" in `/cycle`. In the summary, give the ranked table: the
    problem, the candidate, the gain, the cost and the test.
 

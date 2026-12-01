@@ -25,6 +25,14 @@ description: Use at the end of every agenda row, before the final summary. Runs 
 6. If the push changes `rust/`, `game/` or `tools/`, GitHub builds the game
    (`.github/workflows/game-build.yml`). CI runs on every push. Check that
    both pass. If one fails, fix it before you stop.
+   **Do not wait for a check that does not apply** (Mikey, 2026-11-30 and
+   2026-12-01). A push that changes only docs (`*.md`, `plan/`) waits only
+   for the `docs` job. Sometimes CI was green on an earlier commit of the
+   row, and each commit since then changes only docs. Or the commits change
+   only files that no pending run covers. Then stop waiting. A run covers a file when its workflow's
+   `paths` list matches it, or the workflow has no `paths` list. Do not ask
+   Mikey. Say why in the summary. A change to `rust/`, `game/`, `tools/` or
+   the workflows still waits for its runs.
    **Wait for CI in the background.** Start `tools/wait-ci.sh` as a
    background command (Bash with `run_in_background`) right after the push.
    It waits for the runs of your commit, and the session wakes when they

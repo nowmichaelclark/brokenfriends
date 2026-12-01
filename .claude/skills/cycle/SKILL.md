@@ -137,6 +137,14 @@ Mikey"). Ask him before you delete or move a file.
 change the permission settings. If many prompts slow the work, tell Mikey
 which commands repeat, and let him decide.
 
+**Wait in a safe way.** For CI, use `tools/wait-ci.sh` (`/finish`). For a
+long local run, start the run itself as a background command. You wake when
+it ends. If a loop must wait for a process, keep its PID (`$!`) and test it
+with `kill -0 "$pid"`. Never wait in a loop on `pgrep -f <pattern>`. The
+loop's own command line holds the pattern, so pgrep finds the loop and the
+wait never ends. This cost a Ballad Falls session almost two hours. Give
+every wait loop a time limit.
+
 **Workers, pictures and speed tests.** Read `.claude/skills/cycle/workers.md`
 before you start a worker. Read `.claude/skills/cycle/play-and-measure.md`
 before you run the game or send a picture.

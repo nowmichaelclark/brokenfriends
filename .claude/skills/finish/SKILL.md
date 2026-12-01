@@ -30,6 +30,8 @@ description: Use at the end of every agenda row, before the final summary. Runs 
    It waits for the runs of your commit, and the session wakes when they
    end. Do not end your turn while a run still goes. A session that ends
    its turn with nothing running in the background does not wake again.
+   Do not write your own wait loop on `pgrep -f` (`/cycle`, "Rules of
+   every session").
 7. At the end of your summary, write **Weak spots**: the real problems that
    you found, or "none". Do not write a fixed number. A count makes a
    session find problems that are not there.

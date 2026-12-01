@@ -27,7 +27,17 @@
       "Bash(gh run view:*)",
       "Bash(tools/wait-ci.sh:*)",
       "Bash(python3 .claude/skills/plain-style/scan.py:*)",
-      "Bash(cargo test:*)"
+      "Bash(cargo test:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git pull --rebase:*)",
+      "Bash(git push:*)",
+      "Bash(gh pr create:*)"
+    ],
+    "ask": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)"
     ]
   }
 }

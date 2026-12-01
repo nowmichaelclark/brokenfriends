@@ -133,9 +133,9 @@ new or changed skills in the handoff. A skill that both projects need is a
 **Ask Mikey** only about feel and taste (CLAUDE.md, "How Claude talks to
 Mikey"). Ask him before you delete or move a file.
 
-**Permissions.** Claude Code asks Mikey before it runs a command. Do not
-change the permission settings. If many prompts slow the work, tell Mikey
-which commands repeat, and let him decide.
+**Permissions.** Do not change the permission settings. If many prompts
+slow the work, tell Mikey which commands repeat. Only `/hygiene` adds a
+safe command that stopped a session.
 
 **Wait in a safe way.** For CI, use `tools/wait-ci.sh` (`/finish`). For a
 long local run, start the run itself as a background command. You wake when

@@ -45,6 +45,11 @@ not raise the limit (`tools/check-docs.py`).
   real, each wish has a row or a reason.
 - **Skills.** Each skill in `.claude/skills/` is still true. Run
   `tools/check-docs.py`.
+- **Permission prompts.** A prompt stopped a session, and Mikey or the
+  conductor names its command (`/cycle start`, step 5)? If the command is
+  safe and local, add it to the allow list in `.claude/settings.json`.
+  Safe means that it reads, or runs the repo's own checks and tests.
+  Never add a force push or a delete. Mikey's report is his yes.
 - **Disk.** Old `target/` folders, and old worktrees (`git worktree list`,
   also the app's worktree folder, .claude/worktrees). Remove a worktree
   only if `git status` in it is clean and its commits are on `main`

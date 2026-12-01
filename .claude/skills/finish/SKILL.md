@@ -33,6 +33,10 @@ description: Use at the end of every agenda row, before the final summary. Runs 
    `paths` list matches it, or the workflow has no `paths` list. Do not ask
    Mikey. Say why in the summary. A change to `rust/`, `game/`, `tools/` or
    the workflows still waits for its runs.
+   **Re-run a red run once at most.** First read its log and name the
+   cause: a network or runner fault (for example, a download failed). Say
+   the cause in the summary. Never re-run the same failure twice. A
+   failure with no named cause is a bug: find it and fix it.
    **Wait for CI in the background.** Start `tools/wait-ci.sh` as a
    background command (Bash with `run_in_background`) right after the push.
    It waits for the runs of your commit, and the session wakes when they

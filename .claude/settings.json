@@ -1,0 +1,33 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(tools/check.sh:*)",
+      "Bash(tools/check-docs.py:*)",
+      "Bash(python3 tools/check-docs.py:*)",
+      "Bash(tools/check-plan.py:*)",
+      "Bash(python3 tools/check-plan.py:*)",
+      "Bash(tools/workflow-cost.py:*)",
+      "Bash(python3 tools/workflow-cost.py:*)",
+      "Bash(tools/get-build.sh:*)",
+      "Bash(tools/look-tour.sh:*)",
+      "Bash(tools/look-review.sh:*)",
+      "Bash(cargo fmt:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo build:*)",
+      "Bash(git fetch:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(git show:*)",
+      "Bash(git worktree list:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Bash(tools/wait-ci.sh:*)",
+      "Bash(python3 .claude/skills/plain-style/scan.py:*)",
+      "Bash(cargo test:*)"
+    ]
+  }
+}

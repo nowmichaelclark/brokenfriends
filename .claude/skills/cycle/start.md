@@ -53,6 +53,8 @@ If you cannot start a session, say so, and give Mikey the commands to type.
    - On every note, read the session's push and its runs yourself
      (`gh run list --branch main -L 5`). If its runs are green and the
      session has stopped before the end of `/finish`, tell it to go on.
+     This also holds when the runs were green on an earlier commit and the
+     commits since then change only docs. Do not ask Mikey first.
    - When a session pushes to `main`, start `tools/wait-ci.sh <commit>` as
      a background command. You then wake when its CI ends, even if the app
      holds the session's notes.

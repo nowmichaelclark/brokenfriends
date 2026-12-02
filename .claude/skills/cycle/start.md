@@ -2,8 +2,12 @@
 
 Mikey starts it with `/cycle start`, or `/cycle start <types>` (for example
 `/cycle start fix research`). He can also say "continue the queue" or
-"keep going". This session is the conductor. It starts the
-sessions as fresh sessions, watches them and reports. It does no work of a
+"keep going".
+
+**This session is the conductor.** That is the name of the session that
+runs `/cycle start`. It starts the other sessions as fresh sessions,
+sends each one "go" when its turn comes, watches them, sees that their
+PRs merge, and reports. It does no work of a
 type itself. It works only in the Claude desktop app, which can start sessions.
 If you cannot start a session, say so, and give Mikey the commands to type.
 

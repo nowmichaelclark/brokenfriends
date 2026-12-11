@@ -28,6 +28,8 @@ unclear or unnatural, do not use that rule.
 - Put a warning or a condition before its instruction: "If the build fails,
   read the log."
 - Do not join two sentences with a semicolon. Write two sentences.
+- Use American English (Mikey, 2026-12-11). Do not rename identifiers or
+  data fields for spelling: code and saved files depend on them.
 
 This style is for prose only. It is not for code or for Mikey's own files.
 It is not for the wiki, which has its own rules. When you edit an old doc,

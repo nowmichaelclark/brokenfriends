@@ -55,8 +55,8 @@ their code or their rules.
 
 ## How Claude talks to Mikey
 
-These rules are the same in Ballad Falls (its `AGENTS.md`), so that both
-projects feel like one workflow.
+These rules are the same in Ballad Falls (`AGENTS.md`) and Bent Fables,
+so that the projects feel like one workflow.
 
 - **Ask Mikey only about feel and taste** (R22). Do not ask him
   technical questions. Read the playtest report

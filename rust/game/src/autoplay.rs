@@ -27,12 +27,13 @@ use crate::playtest::autoplay::{
 use crate::playtest::camera::{CameraFound, CameraParams};
 use crate::playtest::detect::{Detectors, Found, FrameInput};
 use crate::playtest::menu::LIMB_NAMES;
+use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, PhysicsParams};
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::{
     Camera3D, CanvasLayer, DisplayServer, INode, Input, InputEvent, InputEventJoypadButton,
-    InputEventJoypadMotion, InputEventKey, Label, Os, Time,
+    InputEventJoypadMotion, InputEventKey, Label, Os, RigidBody3D, SceneTree, Time,
 };
 use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
@@ -69,6 +70,10 @@ struct Active {
     seed: SeedResult,
     results: Vec<SeedResult>,
     detectors: Detectors,
+    /// NaN, speed spikes, bodies below the floor, no progress.
+    physics: PhysicsChecks,
+    /// The time to the next check of the rigid bodies, in seconds.
+    body_check_left: f32,
     /// The camera probes (S-213).
     camera: CameraProbe,
     /// The game time of this seed, in seconds.
@@ -117,6 +122,40 @@ pub struct BfAutoplay {
     #[export]
     #[init(val = 0.5)]
     camera_blocked_seconds: f64,
+
+    /// The stick must be held this long, with the bear in a small
+    /// circle, for a "no progress" spot, in seconds.
+    #[export]
+    #[init(val = 10.0)]
+    no_progress_seconds: f64,
+
+    /// The radius of the circle of "no progress", in metres.
+    #[export]
+    #[init(val = 1.0)]
+    no_progress_radius_m: f32,
+
+    /// The bear is "too fast" above this speed, in m/s. A fall from
+    /// 50 m gives about 31 m/s.
+    #[export]
+    #[init(val = 50.0)]
+    bear_max_speed: f32,
+
+    /// A rigid body (a ragdoll part or a lost limb) is "too fast"
+    /// above this speed, in m/s.
+    #[export]
+    #[init(val = 60.0)]
+    body_max_speed: f32,
+
+    /// A rigid body is "below the floor" this far below the terrain or
+    /// the cave floor, in metres.
+    #[export]
+    #[init(val = 0.5)]
+    body_floor_tolerance_m: f32,
+
+    /// The time between two checks of the rigid bodies, in seconds.
+    #[export]
+    #[init(val = 0.25)]
+    body_check_seconds: f32,
 
     /// The minutes of a wander run on each seed (the command line
     /// `--bf-autoplay-minutes=` changes it).
@@ -345,6 +384,8 @@ impl BfAutoplay {
             seed: SeedResult::default(),
             results: Vec::new(),
             detectors: Detectors::default(),
+            physics: PhysicsChecks::default(),
+            body_check_left: 0.0,
             camera: CameraProbe::new(CameraParams {
                 tolerance_m: self.camera_tolerance_m,
                 blocked_seconds: self.camera_blocked_seconds,
@@ -365,6 +406,13 @@ impl BfAutoplay {
 
     /// Starts the work on the seed at `seed_index`.
     fn begin_seed(&mut self) {
+        let physics = PhysicsParams {
+            bear_max_speed: self.bear_max_speed,
+            body_max_speed: self.body_max_speed,
+            body_floor_tolerance: self.body_floor_tolerance_m,
+            no_progress_seconds: self.no_progress_seconds,
+            no_progress_radius: self.no_progress_radius_m,
+        };
         let Some(a) = &mut self.active else {
             return;
         };
@@ -380,6 +428,8 @@ impl BfAutoplay {
         a.task_index = 0;
         a.run = None;
         a.detectors = Detectors::default();
+        a.physics = PhysicsChecks::new(physics);
+        a.body_check_left = 0.0;
         a.seed_t = 0.0;
         a.phase = Phase::Zone {
             requested: false,
@@ -498,8 +548,24 @@ impl BfAutoplay {
             .unwrap_or(false);
         // The cave floor in a cave (S-164).
         let ground = terrain.bind().floor_at(pos.x, pos.y, pos.z);
+        let velocity = state_dict
+            .get("velocity")
+            .and_then(|v| v.try_to::<Vector3>().ok())
+            .unwrap_or(Vector3::ZERO);
         let tree = self.base().get_tree();
         let camera_tolerance = self.camera_tolerance_m;
+        // The rigid bodies, each `body_check_seconds` (a search of the
+        // whole tree is slow).
+        let bodies_due = self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.body_check_left - dt <= 0.0);
+        let bodies = if bodies_due {
+            body_samples(&tree, &terrain)
+        } else {
+            Vec::new()
+        };
+        let body_check = self.body_check_seconds.max(0.05);
 
         let Some(a) = &mut self.active else {
             return;
@@ -541,6 +607,35 @@ impl BfAutoplay {
             stick_held,
             ground: (!on_wall).then_some(ground),
         });
+        let task_name = a.run.as_ref().map_or("?", |r| r.name()).to_string();
+        let mut spots = a.physics.bear(&BearSample {
+            t: a.seed_t,
+            pos: [pos.x, pos.y, pos.z],
+            velocity: [velocity.x, velocity.y, velocity.z],
+            stick_held,
+            state: state_name.clone(),
+            teleported: a.grace_left > 0.0,
+        });
+        a.body_check_left -= dt;
+        if bodies_due {
+            a.body_check_left = body_check;
+            spots.extend(a.physics.bodies(a.seed_t, &bodies));
+        }
+        for mut spot in spots {
+            spot.task.clone_from(&task_name);
+            godot_print!(
+                "BfAutoplay: seed {} {} {:.2} at ({:.1}, {:.1}, {:.1}), {}, task {}",
+                a.seed.seed,
+                spot.kind.name(),
+                spot.value,
+                spot.pos[0],
+                spot.pos[1],
+                spot.pos[2],
+                spot.what,
+                spot.task
+            );
+            a.seed.counts.spot(spot);
+        }
         for f in found {
             match f {
                 Found::Stuck => a.seed.counts.stuck += 1,
@@ -877,4 +972,31 @@ impl BfAutoplay {
             }
         }
     }
+}
+
+/// The rigid bodies in the tree now (ragdoll parts and lost limbs),
+/// with the floor below each.
+fn body_samples(tree: &Gd<SceneTree>, terrain: &Gd<BfTerrain>) -> Vec<BodySample> {
+    let root = tree.get_root();
+    let t = terrain.bind();
+    root.find_children_ex("*")
+        .type_("RigidBody3D")
+        .recursive(true)
+        .owned(false)
+        .done()
+        .iter_shared()
+        .filter_map(|n| n.try_cast::<RigidBody3D>().ok())
+        .map(|b| {
+            let p = b.get_global_position();
+            let v = b.get_linear_velocity();
+            let finite = p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+            BodySample {
+                id: b.instance_id().to_i64(),
+                name: b.get_name().to_string(),
+                pos: [p.x, p.y, p.z],
+                velocity: [v.x, v.y, v.z],
+                floor: finite.then(|| t.floor_at(p.x, p.y, p.z)),
+            }
+        })
+        .collect()
 }

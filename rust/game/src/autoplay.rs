@@ -702,9 +702,13 @@ impl BfAutoplay {
         let (pad, request) = run.step(&view);
         match request {
             Some(Request::Teleport { x, z }) => {
-                let h = terrain.bind().height_at(x, z);
+                let (ground, water) = {
+                    let t = terrain.bind();
+                    (t.height_at(x, z), t.water_level_at(x, z))
+                };
                 a.grace_left = grace;
-                bear.bind_mut().go_to(Vector3::new(x, h + 0.3, z));
+                let y = crate::playtest::autoplay::start_height(ground, water);
+                bear.bind_mut().go_to(Vector3::new(x, y, z));
             }
             Some(Request::Limbs(set)) => {
                 for (name, present) in LIMB_NAMES.iter().zip(set) {

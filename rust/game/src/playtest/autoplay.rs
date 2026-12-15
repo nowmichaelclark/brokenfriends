@@ -9,6 +9,7 @@
 //! `crate::autoplay::BfAutoplay`.
 
 use super::camera::CameraCounts;
+use super::physics_check::{Spot, SpotKind};
 use bf_worldgen::HeightMap;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -1156,6 +1157,9 @@ impl TaskRun {
 /// the ground, in metres. `BfBear::stay_above_ground` acts at 0.25 m.
 pub const DEEP_PUT_BACK_M: f32 = 0.5;
 
+/// The most places of the physics checks in the report of one seed.
+pub const MAX_SPOTS: usize = 20;
+
 /// The counts of one seed. The node fills them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
@@ -1182,6 +1186,11 @@ pub struct Counts {
     pub deepest_m: f32,
     /// The camera clips (S-213).
     pub camera: CameraCounts,
+    /// The physics checks (`physics_check.rs`): the number of finds of
+    /// each kind, by `SpotKind::name`.
+    pub physics: BTreeMap<String, u32>,
+    /// The first finds of the seed, with the place and the task.
+    pub spots: Vec<Spot>,
 }
 
 impl Counts {
@@ -1215,6 +1224,23 @@ impl Counts {
                 *self.obstacles.entry(format!("{what}:{kind}")).or_default() += 1;
             }
         }
+    }
+
+    /// Keeps one find of the physics checks. Counts all, keeps the
+    /// first `MAX_SPOTS` places.
+    pub fn spot(&mut self, spot: Spot) {
+        *self
+            .physics
+            .entry(spot.kind.name().to_string())
+            .or_default() += 1;
+        if self.spots.len() < MAX_SPOTS {
+            self.spots.push(spot);
+        }
+    }
+
+    /// The number of finds of a kind.
+    pub fn physics_count(&self, kind: SpotKind) -> u32 {
+        self.physics.get(kind.name()).copied().unwrap_or(0)
     }
 
     /// The bear fell through the ground: this fails the build.
@@ -1265,6 +1291,12 @@ impl AutoReport {
         for s in &self.seeds {
             if !s.ran {
                 out.push(format!("seed {}: the zone did not load in time", s.seed));
+            }
+            if s.counts.physics_count(SpotKind::BearNotFinite) > 0 {
+                out.push(format!(
+                    "seed {}: the position or the velocity of the bear became NaN or infinite",
+                    s.seed
+                ));
             }
             if s.counts.fell_through() {
                 out.push(format!(
@@ -1342,6 +1374,7 @@ impl AutoReport {
             ));
         }
         s.push('\n');
+        s.push_str(&self.physics_markdown());
         s.push_str(&self.camera_markdown());
         for r in &self.seeds {
             if r.tasks.is_empty() {
@@ -1374,6 +1407,69 @@ impl AutoReport {
 }
 
 impl AutoReport {
+    /// The "Stuck spots and broken physics" part of the text: the
+    /// counts of the physics checks and the places of each seed.
+    fn physics_markdown(&self) -> String {
+        let kinds = [
+            SpotKind::NoProgress,
+            SpotKind::BearTooFast,
+            SpotKind::BearNotFinite,
+            SpotKind::BodyBelowFloor,
+            SpotKind::BodyTooFast,
+            SpotKind::BodyNotFinite,
+        ];
+        let mut s = String::from("#### Stuck spots and broken physics\n\n");
+        let total: u32 = self
+            .seeds
+            .iter()
+            .flat_map(|r| r.counts.physics.values())
+            .sum();
+        if total == 0 {
+            s.push_str("No finds: no NaN, no speed spike, no body below the floor, no place without progress.\n\n");
+            return s;
+        }
+        s.push_str("| Seed |");
+        for k in kinds {
+            s.push_str(&format!(" {} |", k.name()));
+        }
+        s.push_str("\n|---|");
+        s.push_str(&"---|".repeat(kinds.len()));
+        s.push('\n');
+        for r in &self.seeds {
+            s.push_str(&format!("| {} |", r.seed));
+            for k in kinds {
+                s.push_str(&format!(" {} |", r.counts.physics_count(k)));
+            }
+            s.push('\n');
+        }
+        s.push('\n');
+        for r in &self.seeds {
+            for p in &r.counts.spots {
+                let value = match p.kind {
+                    SpotKind::NoProgress => format!("{:.0} s without progress", p.value),
+                    SpotKind::BearTooFast | SpotKind::BodyTooFast => {
+                        format!("{:.0} m/s", p.value)
+                    }
+                    SpotKind::BodyBelowFloor => format!("{:.2} m below", p.value),
+                    SpotKind::BearNotFinite | SpotKind::BodyNotFinite => "NaN".to_string(),
+                };
+                s.push_str(&format!(
+                    "- seed {}, {}, {value}, at ({:.1}, {:.1}, {:.1}), {:.0} s, {}, task {}\n",
+                    r.seed,
+                    p.kind.name(),
+                    p.pos[0],
+                    p.pos[1],
+                    p.pos[2],
+                    p.t,
+                    p.what,
+                    p.task
+                ));
+            }
+        }
+        s.push('\n');
+        s
+    }
+
     /// The "Camera" part of the text: the limit and the worst places
     /// of each seed (S-213).
     fn camera_markdown(&self) -> String {
@@ -1756,6 +1852,48 @@ mod tests {
         assert_eq!(smoke_path(&h, &steep), Some((0.0, 14.0, false)));
         assert_eq!(smoke_path(&h, &[]), None);
         assert_eq!(smoke_angles(7).len(), SMOKE_ANGLES);
+    }
+
+    #[test]
+    fn physics_spots_are_counted_and_reported() {
+        let spot = |kind| Spot {
+            kind,
+            t: 3.0,
+            pos: [1.0, 2.0, 3.0],
+            value: 12.0,
+            what: "walk".into(),
+            task: "wander_1".into(),
+        };
+        let mut counts = Counts::default();
+        for _ in 0..(MAX_SPOTS + 5) {
+            counts.spot(spot(SpotKind::NoProgress));
+        }
+        assert_eq!(
+            counts.physics_count(SpotKind::NoProgress),
+            MAX_SPOTS as u32 + 5
+        );
+        assert_eq!(counts.spots.len(), MAX_SPOTS);
+        let mut report = AutoReport {
+            mode: Mode::Wander,
+            seeds: vec![SeedResult {
+                seed: 7,
+                ran: true,
+                counts,
+                ..Default::default()
+            }],
+            cancelled: false,
+            headless: true,
+            wall_seconds: 1.0,
+            camera_limit: None,
+        };
+        // "No progress" is a find, not a failure.
+        assert!(report.passed());
+        let md = report.markdown();
+        assert!(md.contains("Stuck spots and broken physics"), "{md}");
+        assert!(md.contains("no_progress, 12 s without progress, at (1.0, 2.0, 3.0)"));
+        // A NaN bear fails the run.
+        report.seeds[0].counts.spot(spot(SpotKind::BearNotFinite));
+        assert!(!report.passed());
     }
 
     #[test]

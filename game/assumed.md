@@ -139,6 +139,9 @@ Each line is a choice that a session made because the plans did not answer it. M
   in thick water). Mikey: is the paddle too slow, is thick water too hard?
 - **A bear cannot sink or drown.** With no stamina it floats and paddles at
   0.3 m/s. Only a waterfall or a fall into a deep pool can hurt it.
+- **A bear deep under water rises at 1.5 m/s at most** (S-254,
+  `float_max_rise_speed`). Before, the float spring grew with the depth. It
+  threw a bear from the bed of a 190 m lake at 95 m/s and tore off limbs.
 - **Stamina in water.** A jog uses it (20 s) in any water. A paddle in water
   thicker than 0.5 uses it too (40 s at viscosity 1). It comes back in 12 s
   while the bear floats without spending it (also while it paddles in thin

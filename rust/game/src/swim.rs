@@ -60,6 +60,10 @@ pub struct SwimParams {
     pub float_damping: f32,
     /// In the thickest water, the float damping is this many times more.
     pub float_thick_damping: f32,
+    /// The float spring lifts a bear deep under the surface at this
+    /// speed at most, in m/s. Without it, the spring grows with the
+    /// depth: at 190 m it gave 95 m/s (S-254).
+    pub float_max_rise_speed: f32,
     /// The paddle speed in clear water, in m/s.
     pub paddle_speed: f32,
     /// The paddle speed with the jog button, in m/s.
@@ -112,6 +116,7 @@ impl Default for SwimParams {
             float_spring: 30.0,
             float_damping: 7.0,
             float_thick_damping: 1.5,
+            float_max_rise_speed: 1.5,
             paddle_speed: 0.8,
             paddle_jog_speed: 1.3,
             tired_paddle_speed: 0.3,
@@ -293,8 +298,9 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
     // The float: a soft spring holds the feet at the float line.
     let line = float_line(i.wet, i.density, p);
     let damping = p.float_damping * (1.0 + p.float_thick_damping * visc);
-    let vy = i.velocity[1]
-        + (p.float_spring * (i.level - line - i.feet_y) - damping * i.velocity[1]) * i.dt;
+    let vy = (i.velocity[1]
+        + (p.float_spring * (i.level - line - i.feet_y) - damping * i.velocity[1]) * i.dt)
+        .min(p.float_max_rise_speed.max(0.1));
 
     SwimOutput {
         velocity: [rel.0 + i.flow[0], vy, rel.1 + i.flow[1]],
@@ -395,6 +401,7 @@ mod tests {
         float_spring: 30.0,
         float_damping: 7.0,
         float_thick_damping: 1.5,
+        float_max_rise_speed: 1.5,
         paddle_speed: 0.8,
         paddle_jog_speed: 1.3,
         tired_paddle_speed: 0.3,
@@ -446,6 +453,26 @@ mod tests {
             i.exhausted = out.exhausted;
         }
         (i, out)
+    }
+
+    #[test]
+    fn a_bear_deep_under_the_surface_rises_slowly() {
+        // S-254: on the bed of a 190 m deep lake the spring gave 95 m/s.
+        let mut i = input();
+        i.feet_y = i.level - 190.0;
+        let mut top = 0.0f32;
+        for _ in 0..600 {
+            let out = swim_step(&i, &P);
+            top = top.max(out.velocity[1]);
+            i.velocity = out.velocity;
+            i.feet_y += out.velocity[1] * i.dt;
+        }
+        assert!(top <= P.float_max_rise_speed + 1e-4, "{top}");
+        assert!(top > P.float_max_rise_speed * 0.9, "{top}");
+        // Near the float line the spring works as before.
+        let (i, _) = run(input(), 600);
+        let line = float_line(0.0, 1.0, &P);
+        assert!((i.level - line - i.feet_y).abs() < 0.01, "{}", i.feet_y);
     }
 
     #[test]

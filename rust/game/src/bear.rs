@@ -583,6 +583,12 @@ pub struct BfBear {
     #[init(val = SwimParams::default().float_thick_damping)]
     float_thick_damping: f32,
 
+    /// The float lifts a bear deep under the surface at this speed at
+    /// most, in m/s (S-254).
+    #[export]
+    #[init(val = SwimParams::default().float_max_rise_speed)]
+    float_max_rise_speed: f32,
+
     /// The speed of a floating bear in clear water, in m/s.
     #[export]
     #[init(val = SwimParams::default().paddle_speed)]

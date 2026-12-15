@@ -25,6 +25,7 @@ impl BfBear {
             float_spring: self.float_spring,
             float_damping: self.float_damping,
             float_thick_damping: self.float_thick_damping,
+            float_max_rise_speed: self.float_max_rise_speed,
             paddle_speed: self.paddle_speed,
             paddle_jog_speed: self.paddle_jog_speed,
             tired_paddle_speed: self.tired_paddle_speed,

@@ -9,10 +9,12 @@
 //!   fall from 50 m gives about 31 m/s, so the limits are above that.
 //! - **Body below the floor:** a rigid body (a ragdoll part or a lost
 //!   limb) is below the terrain or the cave floor: it fell through.
-//! - **No progress:** the stick is held for a long time, but the bear
-//!   stays in a small circle. "Stuck" in `detect.rs` finds a bear that
-//!   does not move at all. This finds a bear that shakes, slides back
-//!   or walks into a wall again and again.
+//! - **No progress:** the stick is held for a long time, and the bear
+//!   moves a long path, but it stays in a small circle. "Stuck" in
+//!   `detect.rs` finds a bear that does not move at all. This finds a
+//!   bear that shakes, slides back or walks into a wall again and again.
+//!   A slow wander (a paddle at 0.3 m/s that turns every second) also
+//!   stays in a small circle, so the path must be long too (S-254).
 //!
 //! The checks give `Spot`s: what, where and when. The node
 //! (`autoplay.rs`) adds the task and keeps the first spots of each
@@ -35,6 +37,9 @@ pub struct PhysicsParams {
     pub no_progress_seconds: f64,
     /// The bear must stay this near to one place for "no progress", in metres.
     pub no_progress_radius: f32,
+    /// The bear must move a path this long in the circle for "no
+    /// progress", in metres.
+    pub no_progress_path: f32,
 }
 
 impl Default for PhysicsParams {
@@ -45,6 +50,7 @@ impl Default for PhysicsParams {
             body_floor_tolerance: 0.5,
             no_progress_seconds: 10.0,
             no_progress_radius: 1.0,
+            no_progress_path: 5.0,
         }
     }
 }
@@ -134,6 +140,9 @@ pub struct PhysicsChecks {
     pub params: PhysicsParams,
     /// The place and time where the bear came into the circle of "no progress".
     anchor: Option<(f64, [f32; 3])>,
+    /// The length of the path since the anchor, and the last place.
+    path: f32,
+    last: Option<[f32; 3]>,
     no_progress_reported: bool,
     bear_bad_reported: HashSet<SpotKind>,
     /// The bodies that already gave a find of a kind (one spot each).
@@ -180,14 +189,26 @@ impl PhysicsChecks {
 
         if !b.stick_held || b.teleported {
             self.anchor = None;
+            self.last = None;
             self.no_progress_reported = false;
             return out;
         }
-        let (since, at) = *self.anchor.get_or_insert((b.t, b.pos));
+        if let Some(last) = self.last {
+            self.path += distance(last, b.pos);
+        }
+        self.last = Some(b.pos);
+        let (since, at) = *self.anchor.get_or_insert_with(|| {
+            self.path = 0.0;
+            (b.t, b.pos)
+        });
         if distance(at, b.pos) > self.params.no_progress_radius {
             self.anchor = Some((b.t, b.pos));
+            self.path = 0.0;
             self.no_progress_reported = false;
-        } else if !self.no_progress_reported && b.t - since >= self.params.no_progress_seconds {
+        } else if !self.no_progress_reported
+            && b.t - since >= self.params.no_progress_seconds
+            && self.path >= self.params.no_progress_path
+        {
             self.no_progress_reported = true;
             out.push(Spot {
                 pos: at,
@@ -292,6 +313,22 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].kind, SpotKind::NoProgress);
         assert!(found[0].value >= 10.0);
+    }
+
+    #[test]
+    fn a_slow_wander_is_not_no_progress() {
+        // The trace of seed 2 (S-254): a paddle at 0.3 m/s, and the bot
+        // turns the stick every second. The bear stays in a 1 m circle.
+        let mut c = PhysicsChecks::default();
+        let dirs = [[1.0, 0.0], [-0.6, 0.8], [-0.6, -0.8], [0.8, 0.6]];
+        let mut p = [0.0f32, 0.0, 0.0];
+        for i in 0..(20 * 60u32) {
+            let t = f64::from(i) / 60.0;
+            let d = dirs[(i as usize / 60) % dirs.len()];
+            p[0] += d[0] * 0.3 / 60.0;
+            p[2] += d[1] * 0.3 / 60.0;
+            assert!(c.bear(&bear(t, p, true)).is_empty());
+        }
     }
 
     #[test]

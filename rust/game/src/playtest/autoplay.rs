@@ -175,6 +175,19 @@ pub struct View<'a> {
     pub events: &'a [String],
 }
 
+/// The height where a teleport puts the feet of the bear: 0.3 m above the
+/// ground, or above the water surface when the place is under water
+/// (`water` is NaN on dry land). Without the water check, the bot started
+/// tasks on the bed of a 190 m lake on seed 2 (S-254).
+pub fn start_height(ground: f32, water: f32) -> f32 {
+    let top = if water.is_finite() {
+        ground.max(water)
+    } else {
+        ground
+    };
+    top + 0.3
+}
+
 /// Something that the node must do for the bot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Request {
@@ -1518,6 +1531,14 @@ impl AutoReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_teleport_into_a_lake_starts_on_the_water() {
+        assert_eq!(start_height(10.0, f32::NAN), 10.3);
+        assert!((start_height(134.0, 325.6) - 325.9).abs() < 1e-3);
+        // A water level below the ground (a bank) changes nothing.
+        assert_eq!(start_height(10.0, 9.0), 10.3);
+    }
 
     /// A flat zone with a wall: the ground is at 0 m for x < 10 and
     /// rises at 70 degrees after that, up to 20 m.

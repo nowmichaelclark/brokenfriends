@@ -134,6 +134,12 @@ pub struct BfAutoplay {
     #[init(val = 1.0)]
     no_progress_radius_m: f32,
 
+    /// The bear must move a path this long in the circle for a "no
+    /// progress" spot, in metres. A slow wander is not "no progress".
+    #[export]
+    #[init(val = 5.0)]
+    no_progress_path_m: f32,
+
     /// The bear is "too fast" above this speed, in m/s. A fall from
     /// 50 m gives about 31 m/s.
     #[export]
@@ -412,6 +418,7 @@ impl BfAutoplay {
             body_floor_tolerance: self.body_floor_tolerance_m,
             no_progress_seconds: self.no_progress_seconds,
             no_progress_radius: self.no_progress_radius_m,
+            no_progress_path: self.no_progress_path_m,
         };
         let Some(a) = &mut self.active else {
             return;

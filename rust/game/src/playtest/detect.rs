@@ -230,9 +230,25 @@ impl Detectors {
     }
 }
 
+/// Tells if a "stuck" comes from a current: the bear swims, and the
+/// water moves at `min` m/s or more. A bear that paddles against a
+/// current as fast as its paddle holds its place, and that is the swim
+/// as `swim.rs` makes it, not a stuck bear. On seed 4 the bot held the
+/// stick at 64% against a river of 0.46 m/s, and the paddle gave 0.47 m/s.
+pub fn held_by_current(flow: [f32; 2], min: f32) -> bool {
+    flow[0].hypot(flow[1]) >= min
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stuck_in_a_current_is_not_counted() {
+        assert!(held_by_current([0.0, 0.46], 0.1));
+        assert!(!held_by_current([0.0, 0.0], 0.1));
+        assert!(!held_by_current([0.03, 0.04], 0.1));
+    }
 
     /// Runs frames of a fixed time for some seconds. Gives all finds.
     fn run(

@@ -25,7 +25,7 @@ use crate::playtest::autoplay::{
     ObstacleInfo, Pad, Request, SeedResult, TaskKind, TaskRun, View, TOUR_SEEDS,
 };
 use crate::playtest::camera::{CameraFound, CameraParams};
-use crate::playtest::detect::{Detectors, Found, FrameInput};
+use crate::playtest::detect::{held_by_current, Detectors, Found, FrameInput};
 use crate::playtest::menu::LIMB_NAMES;
 use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, PhysicsParams};
 use crate::recorder::RECORDER_GROUP;
@@ -139,6 +139,13 @@ pub struct BfAutoplay {
     #[export]
     #[init(val = 5.0)]
     no_progress_path_m: f32,
+
+    /// A "stuck" while the bear swims in a current of this speed or
+    /// more is not counted: the bear paddles against the current and
+    /// holds its place, as `swim.rs` intends (seed 4, S-254 follow-up).
+    #[export]
+    #[init(val = 0.1)]
+    stuck_current_min_mps: f32,
 
     /// The bear is "too fast" above this speed, in m/s. A fall from
     /// 50 m gives about 31 m/s.
@@ -573,6 +580,7 @@ impl BfAutoplay {
             Vec::new()
         };
         let body_check = self.body_check_seconds.max(0.05);
+        let stuck_current = self.stuck_current_min_mps;
 
         let Some(a) = &mut self.active else {
             return;
@@ -602,6 +610,14 @@ impl BfAutoplay {
                     a.detectors.grab(a.seed_t, [pos.x, pos.y, pos.z])
                 {
                     a.seed.counts.climb_loops += 1;
+                    godot_print!(
+                        "BfAutoplay: seed {} climb loop at ({:.1}, {:.1}, {:.1}), task {}",
+                        a.seed.seed,
+                        pos.x,
+                        pos.y,
+                        pos.z,
+                        a.run.as_ref().map_or("?", |r| r.name())
+                    );
                 }
             }
         }
@@ -645,7 +661,39 @@ impl BfAutoplay {
         }
         for f in found {
             match f {
-                Found::Stuck => a.seed.counts.stuck += 1,
+                Found::Stuck => {
+                    let flow = if state_name == "swim" {
+                        terrain
+                            .bind()
+                            .water_at(pos.x, pos.z)
+                            .map_or([0.0, 0.0], |w| w.flow)
+                    } else {
+                        [0.0, 0.0]
+                    };
+                    if held_by_current(flow, stuck_current) {
+                        godot_print!(
+                            "BfAutoplay: seed {} held by a current of {:.2} m/s at ({:.1}, {:.1}, {:.1}) (not counted as stuck), task {}",
+                            a.seed.seed,
+                            flow[0].hypot(flow[1]),
+                            pos.x,
+                            pos.y,
+                            pos.z,
+                            a.run.as_ref().map_or("?", |r| r.name())
+                        );
+                        continue;
+                    }
+                    a.seed.counts.stuck += 1;
+                    godot_print!(
+                        "BfAutoplay: seed {} stuck at ({:.1}, {:.1}, {:.1}), {}, task {} ({})",
+                        a.seed.seed,
+                        pos.x,
+                        pos.y,
+                        pos.z,
+                        state_name,
+                        a.run.as_ref().map_or("?", |r| r.name()),
+                        a.run.as_ref().map_or("", |r| r.leg_name())
+                    );
+                }
                 Found::ThroughGround { depth } => {
                     if a.grace_left > 0.0 {
                         a.seed.counts.after_teleport += 1;

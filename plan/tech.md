@@ -232,9 +232,20 @@ classes.
 
 Cloud containers usually have no GPU, and some have no Vulkan.
 - To check that the game loads, use `--headless`.
-- To make screenshots, use `xvfb-run` with
-  `--rendering-method gl_compatibility`. This renderer looks different
-  from Mobile. Write that in the summary.
+- To make screenshots with the Mobile renderer, use the Mesa software
+  Vulkan driver (lavapipe, `mesa-vulkan-drivers`) and a virtual screen:
+  `GODOT=PATH xvfb-run -a -s "-screen 0 1920x1080x24" tools/look-tour.sh`.
+  Build the library first (`tools/look-tour.sh` says how) and run
+  `godot --headless --path game --import` one time. A 30-view tour of
+  two seeds takes about 6 min on 4 cores. The pictures use the Mobile
+  renderer, but speed numbers mean nothing.
+- Lavapipe does not protect memory. A shader that reads outside an array
+  crashes it (signal 11 in an `llvmpipe` thread), while a GPU gives a
+  safe value [unverified]. So clamp each array index in a shader, also
+  where the value is masked later (`region_map_index` in
+  `terrain_light.gdshader`).
+- The old way, `--rendering-method gl_compatibility`, looks different
+  from Mobile. If you use it, write that in the summary.
 - Measure speed only on Mikey's laptops.
 
 ## Crates

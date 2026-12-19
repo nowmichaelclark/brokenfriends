@@ -45,12 +45,22 @@ group_uniforms;
 
 varying vec3 v_vertex;
 
+// The place of `pos` in `_region_map`. A place outside the map reads
+// item 0: `bounds` then makes the value count for nothing. Without the
+// clamp, a place outside (or a NaN from a hole vertex) reads memory
+// outside the array. A real GPU gives a safe value there, but the Mesa
+// software renderer (lavapipe) of the cloud screenshots crashes.
+int region_map_index(ivec2 pos) {
+	ivec2 p = clamp(pos, ivec2(0), ivec2(_region_map_size - 1));
+	return p.y * _region_map_size + p.x;
+}
+
 // World XZ to (x, y) in the region and the region layer (-1: no region).
 ivec3 get_index_coord(const vec2 uv) {
 	vec2 r_uv = round(uv);
 	ivec2 pos = ivec2(floor(r_uv * _region_texel_size)) + (_region_map_size / 2);
 	int bounds = int(uint(pos.x | pos.y) < uint(_region_map_size));
-	int map_val = _region_map[pos.y * _region_map_size + pos.x];
+	int map_val = _region_map[region_map_index(pos)];
 	int raw_index = map_val - 1;
 	int is_region = bounds * int(raw_index >= 0) * int(raw_index < MAX_REGIONS);
 	int is_dummy = bounds * int(map_val < 0);
@@ -62,7 +72,7 @@ ivec3 get_index_coord(const vec2 uv) {
 vec3 get_index_uv(const vec2 uv2) {
 	ivec2 pos = ivec2(floor(uv2)) + (_region_map_size / 2);
 	int bounds = int(uint(pos.x | pos.y) < uint(_region_map_size));
-	int map_val = _region_map[pos.y * _region_map_size + pos.x];
+	int map_val = _region_map[region_map_index(pos)];
 	int raw_index = map_val - 1;
 	int is_region = bounds * int(raw_index >= 0) * int(raw_index < MAX_REGIONS);
 	int is_dummy = bounds * int(map_val < 0);

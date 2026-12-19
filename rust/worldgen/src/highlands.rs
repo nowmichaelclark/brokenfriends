@@ -405,9 +405,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             }
         });
 
-    // Cut the riverbeds. Each river cell stamps a disc into the ground.
-    // For each sample, the stamp with the most effect wins. If two stamps
-    // have the same effect, the lower bed wins. Thus the order of the
+    // Cut the riverbeds (S-249). Each river cell stamps a capsule along
+    // the line to its receiver: the bed and the width go linearly from
+    // one cell to the next. A disc with the flat bed of its cell made a
+    // staircase of 2 m treads on a steep bed, and a comb on a diagonal.
+    // A cell whose receiver has no riverbed (a mouth) stamps a disc.
+    // For each sample, the stamp with the most effect wins, then the
+    // nearest river line, then the lower bed. Thus the order of the
     // stamps does not change the result.
     let river_width = |i: usize| {
         let area = rain.area[i] * cell_area;
@@ -434,7 +438,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     }
     let mut best_f = vec![0.0f32; size * size];
     let mut best_bed = vec![0.0f32; size * size];
-    // The river cell whose stamp wins at each sample (S-162).
+    let mut best_d = vec![f32::MAX; size * size];
+    // The river cell whose stamp wins at each sample (S-162): the nearer
+    // end of the capsule.
     let mut best_cell = vec![u32::MAX; size * size];
     let mut riverbed = vec![0u8; size * size];
     for (i, &bed) in bed_level.iter().enumerate() {
@@ -442,30 +448,58 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if width <= 0.0 {
             continue;
         }
-        let inner = width * 0.5;
-        let outer = inner + width * 0.9 + spacing;
-        let (cx, cz) = (((i % csize) * step) as isize, ((i / csize) * step) as isize);
-        let reach = (outer / spacing).ceil() as isize;
-        for dz in -reach..=reach {
-            let z = cz + dz;
-            if z < 0 || z >= size as isize {
-                continue;
-            }
-            for dx in -reach..=reach {
-                let x = cx + dx;
-                if x < 0 || x >= size as isize {
-                    continue;
-                }
-                let dist = ((dx * dx + dz * dz) as f32).sqrt() * spacing;
+        let r = rain.receiver[i] as usize;
+        let r_width = if r != i { river_width(r) } else { 0.0 };
+        // The capsule goes from cell i to cell r, or is a disc at i.
+        let (r, r_width, r_bed) = if r_width > 0.0 {
+            (r, r_width, bed_level[r])
+        } else {
+            (i, width, bed)
+        };
+        let (ax, az) = (((i % csize) * step) as f32, ((i / csize) * step) as f32);
+        let (bx, bz) = (((r % csize) * step) as f32, ((r / csize) * step) as f32);
+        let (sx, sz) = (bx - ax, bz - az);
+        let len2 = sx * sx + sz * sz;
+        let widest = width.max(r_width);
+        let reach = ((widest * 0.5 + widest * 0.9 + spacing) / spacing).ceil();
+        let (x0, x1) = (ax.min(bx) - reach, ax.max(bx) + reach);
+        let (z0, z1) = (az.min(bz) - reach, az.max(bz) + reach);
+        let (x0, x1) = (x0.max(0.0) as usize, (x1 as isize).min(size as isize - 1));
+        let (z0, z1) = (z0.max(0.0) as usize, (z1 as isize).min(size as isize - 1));
+        if x1 < 0 || z1 < 0 {
+            continue;
+        }
+        for z in z0..=z1 as usize {
+            for x in x0..=x1 as usize {
+                let (px, pz) = (x as f32, z as f32);
+                let t = if len2 > 0.0 {
+                    (((px - ax) * sx + (pz - az) * sz) / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (qx, qz) = (ax + sx * t, az + sz * t);
+                let dist = ((px - qx).powi(2) + (pz - qz).powi(2)).sqrt() * spacing;
+                let w = width + (r_width - width) * t;
+                let inner = w * 0.5;
+                let outer = inner + w * 0.9 + spacing;
                 if dist >= outer {
                     continue;
                 }
+                let here = bed + (r_bed - bed) * t;
                 let f = 1.0 - smoothstep(inner, outer, dist);
-                let idx = z as usize * size + x as usize;
-                if f > best_f[idx] || (f == best_f[idx] && bed < best_bed[idx]) {
+                let idx = z * size + x;
+                // The most effect wins, then the nearest river line, then
+                // the lower bed. In the middle of a bed every stamp has
+                // the full effect: the nearest line gives the bed, so a
+                // lower cell does not flatten the cell beside it.
+                let wins = f > best_f[idx]
+                    || (f == best_f[idx]
+                        && (dist < best_d[idx] || (dist == best_d[idx] && here < best_bed[idx])));
+                if wins {
                     best_f[idx] = f;
-                    best_bed[idx] = bed;
-                    best_cell[idx] = i as u32;
+                    best_d[idx] = dist;
+                    best_bed[idx] = here;
+                    best_cell[idx] = if t < 0.5 { i as u32 } else { r as u32 };
                 }
                 let mask = 1.0 - smoothstep(inner * 0.8, inner * 1.6 + spacing, dist);
                 let mask = (mask * 255.0) as u8;
@@ -478,7 +512,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let max_raise = params.river_min_width_m * params.river_depth_ratio;
     for ((h, &f), &bed) in heights.data.iter_mut().zip(&best_f).zip(&best_bed) {
         if f > 0.0 {
-            // The bed is flat. It cuts high ground, and it fills small holes.
+            // The bed follows the river line. It cuts high ground, and it
+            // fills small holes.
             let target = bed.min(*h + max_raise);
             *h += (target - *h) * f;
         }

@@ -24,6 +24,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     area is 50 000 m² or more (`wet_min_area_m2`). A river system is a
     tree of wet cells (2 m) that ends at its mouth: a lake, the zone
     border or the end of the bed.
+    - The bed (`highlands.rs`, S-249, 2026-12-19): each river cell cuts
+      a capsule along the line to the next cell, and the bed height goes
+      linearly between the two cells. The nearest river line wins. The
+      flat disc of each cell made a staircase of 2 m steps on a steep bed.
     - The surface of a cell is its bed plus a seeded part (0.4 to 0.8,
       one for each system) of the bed depth. Near the mouth, the river
       gets less deep (`mouth_slope`, 0.05 m for each metre), so it comes
@@ -57,10 +61,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     - The preview tool writes `seed_N_water.png`: rivers are cyan,
       rapids orange and falls red.
   - **Looks.** Each body gets a seeded look: clear spring, silty brown,
-    milky alkaline, rust orange, green algae, grey mud or black tar. The
-    look gives the deep colour, the clarity (0.2 to 8 m), the viscosity
-    and the density. A lake larger than 20 000 m² is never mud or tar.
-    Rivers are mostly silty brown and are never tar.
+    milky alkaline, rust orange, green algae, grey mud, black tar or
+    glow (bioluminescent, 2026-12-19, Mikey: "some that look more
+    bioluminescent"). The look gives the deep colour, the clarity (0.2 to
+    8 m), the viscosity and the density. A lake larger than 20 000 m² is
+    never mud or tar. Rivers are mostly silty brown and are never tar;
+    about one river in eleven glows. Glowing water adds its colour as
+    light in `water.gdshader` and `waterfall.gdshader` (a flag in the
+    vertex data, `GLOW_FLAG`).
     The temperature (0 to 1) is in the data; nothing uses it yet.
   - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
     lakes) and 380 000 to 650 000 m² of water. The water step adds
@@ -125,7 +133,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Waterfalls** (S-165). `rust/worldgen/src/waterfalls.rs` joins the
     fall steps of the rivers (drops of more than 2.5 m or steeper than
     45 degrees that follow each other) into one fall: a path, a width, a
-    height, a direction. Each zone has 40 to 55 falls (seeds 1, 7, 42);
+    height, a direction. Since 2026-12-19 a chain also goes on through
+    steep rapids (`fall_join_slope`, 0.45), and a chain of steep rapids
+    alone is a fall when it drops 2.5 m in all: a steep reach was a
+    patchwork of short curtains and cascade quads. A fall is as wide as
+    its water (the bed plus 1 m on each side); the wide fall is no
+    longer drawn 30 m wide over the banks. Each zone has 40 to 55 falls (seeds 1, 7, 42);
     the tallest are 41 to 80 m, as steep cascades of 20 to 50 m of
     run. `Water::falls_report` says in the generation line of the log
     which zone has a tall fall (40 m or more) and a wide fall (30 m or
@@ -135,10 +148,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     of the zone has two surfaces, so a fall adds 2 draw calls for each
     tile in view (8 at the most).
     - **The curtain** is a sheet that follows the ground 0.35 m above it
-      along the path of the fall, with the water mask 0 where the
-      ground is higher than the water. It is opaque with an alpha
-      scissor: a scrolling noise makes streaks and a ragged edge. It
-      has no blending.
+      along the path of the fall, never above the water level. Each row
+      is as wide as the channel: it stops where the ground is 0.5 m
+      above the water (`bank_rise_m`), and its edge goes 0.4 m into the
+      bank, so the terrain gives it a clean edge. Only an edge in the
+      open air fades. It is opaque with an alpha scissor and has no
+      holes: the streaks are bands of foam, whiter at the lip and the
+      foot. It has no blending. The river mesh leaves out every quad
+      under the curtain (from 1.5 m above the lip to 1.5 m past the
+      foot), so no flat slab lies on it.
     - **The effects** are blended: a foam square on the pool, 8 to 64
       splash particles and 3 to 8 mist cards (none for a fall under 6
       m). The splash and the mist are cards that face the camera and

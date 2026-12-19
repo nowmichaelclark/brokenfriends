@@ -75,6 +75,11 @@ pub struct WaterParams {
     /// A drop steeper than this (rise divided by run, 1 is 45 degrees) is
     /// a waterfall.
     pub fall_slope: f32,
+    /// Two falls of one river join into one fall when every step between
+    /// them is a rapid at least this steep (rise divided by run). A steep
+    /// reach of short falls and cascades was a patchwork of small
+    /// curtains and white quads; now it is one curtain.
+    pub fall_join_slope: f32,
     /// The tall fall of a zone is at least this high, in metres (S-165).
     pub tall_fall_m: f32,
     /// The wide fall of a zone is drawn at least this wide, in metres.
@@ -116,6 +121,7 @@ impl Default for WaterParams {
             rapid_drop_m: 0.5,
             fall_drop_m: 2.5,
             fall_slope: 1.0,
+            fall_join_slope: 0.45,
             tall_fall_m: 40.0,
             wide_fall_m: 30.0,
             wide_min_height_m: 8.0,
@@ -158,10 +164,13 @@ pub enum Look {
     GreenAlgae,
     GreyMud,
     BlackTar,
+    /// Water that glows by itself, as if it is full of bioluminescent
+    /// life (Mikey, 2026-12-19: "some that look more bioluminescent").
+    Glow,
 }
 
 /// All looks, in the order of the weight tables.
-pub const LOOKS: [Look; 7] = [
+pub const LOOKS: [Look; 8] = [
     Look::ClearSpring,
     Look::SiltyBrown,
     Look::MilkyAlkaline,
@@ -169,6 +178,7 @@ pub const LOOKS: [Look; 7] = [
     Look::GreenAlgae,
     Look::GreyMud,
     Look::BlackTar,
+    Look::Glow,
 ];
 
 impl Look {
@@ -181,7 +191,14 @@ impl Look {
             Look::GreenAlgae => "green_algae",
             Look::GreyMud => "grey_mud",
             Look::BlackTar => "black_tar",
+            Look::Glow => "glow",
         }
+    }
+
+    /// True for a look that glows by itself (the shaders add its colour
+    /// as light).
+    pub fn glows(self) -> bool {
+        self == Look::Glow
     }
 
     /// The viscosity of the look, from 0 (water) to 1.
@@ -194,6 +211,7 @@ impl Look {
             Look::GreenAlgae => 0.3,
             Look::GreyMud => 0.6,
             Look::BlackTar => 0.85,
+            Look::Glow => 0.05,
         }
     }
 
@@ -207,6 +225,7 @@ impl Look {
             Look::GreenAlgae => [0.26, 0.38, 0.12],
             Look::GreyMud => [0.40, 0.37, 0.33],
             Look::BlackTar => [0.06, 0.05, 0.045],
+            Look::Glow => [0.12, 0.78, 0.66],
         }
     }
 
@@ -221,6 +240,7 @@ impl Look {
             Look::GreenAlgae => (0.6, 1.5),
             Look::GreyMud => (0.2, 0.3),
             Look::BlackTar => (0.2, 0.2),
+            Look::Glow => (1.0, 2.5),
         }
     }
 
@@ -664,24 +684,24 @@ pub(crate) fn look_values(look: Look, key: u32, seed: u32) -> LookValues {
 fn pick_look(f: &Found, spacing: f32, key: u32, seed: u32) -> Look {
     let area = f.wet.len() as f32 * spacing * spacing;
     // The order is the order of `LOOKS`: clear, silty, milky, rust,
-    // algae, mud, tar. Most water looks natural; a few bodies are
+    // algae, mud, tar, glow. Most water looks natural; a few bodies are
     // strange (assumed, question 1 in `demo-2.md`).
-    let weights: [f32; 7] = match f.kind {
+    let weights: [f32; 8] = match f.kind {
         // A very large lake is never mud or tar: it is the main water
         // of its part of the zone.
-        WaterKind::Lake if area >= 20_000.0 => [2.0, 3.0, 2.5, 1.5, 0.6, 0.0, 0.0],
-        WaterKind::Lake if f.fill_part < 1.0 => [1.0, 2.0, 3.0, 1.5, 1.0, 0.5, 0.4],
-        WaterKind::Lake => [2.0, 3.0, 1.0, 1.5, 1.0, 0.3, 0.1],
-        WaterKind::Pond if f.max_depth < 1.0 => [0.8, 1.0, 0.5, 0.5, 2.0, 3.0, 0.3],
-        WaterKind::Pond if area < 400.0 => [3.0, 1.0, 0.5, 0.5, 2.5, 1.5, 0.2],
-        WaterKind::Pond => [2.0, 1.5, 1.0, 0.8, 3.0, 1.0, 0.2],
+        WaterKind::Lake if area >= 20_000.0 => [2.0, 3.0, 2.5, 1.5, 0.6, 0.0, 0.0, 0.3],
+        WaterKind::Lake if f.fill_part < 1.0 => [1.0, 2.0, 3.0, 1.5, 1.0, 0.5, 0.4, 0.4],
+        WaterKind::Lake => [2.0, 3.0, 1.0, 1.5, 1.0, 0.3, 0.1, 0.4],
+        WaterKind::Pond if f.max_depth < 1.0 => [0.8, 1.0, 0.5, 0.5, 2.0, 3.0, 0.3, 0.4],
+        WaterKind::Pond if area < 400.0 => [3.0, 1.0, 0.5, 0.5, 2.5, 1.5, 0.2, 0.6],
+        WaterKind::Pond => [2.0, 1.5, 1.0, 0.8, 3.0, 1.0, 0.2, 0.6],
         WaterKind::River => crate::rivers::RIVER_LOOK_WEIGHTS,
     };
     look_from_weights(&weights, key, seed)
 }
 
 /// Selects a seeded look from weights in the order of `LOOKS`.
-pub(crate) fn look_from_weights(weights: &[f32; 7], key: u32, seed: u32) -> Look {
+pub(crate) fn look_from_weights(weights: &[f32; 8], key: u32, seed: u32) -> Look {
     let total: f32 = weights.iter().sum();
     let mut r = rand(key, seed, 9) * total;
     for (look, &w) in LOOKS.iter().zip(weights) {

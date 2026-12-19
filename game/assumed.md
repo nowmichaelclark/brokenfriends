@@ -171,8 +171,9 @@ Each line is a choice that a session made because the plans did not answer it. M
   already make steep cascades of 40 to 80 m on seeds 1, 7 and 42, so the
   tall fall is the highest natural fall if it is 40 m or more. The wide
   fall is the best natural fall (height times width) that is 8 m high or
-  more: it is drawn 30 m wide, but only where the ground is below its
-  water, so it is as wide as its valley allows. A river step has the
+  more. Since 2026-12-19 it is drawn as wide as its river: a sheet of
+  30 m on a river of 5 m lay over the banks like a slab. A truly wide
+  fall needs a wide channel (S-202). A river step has the
   slope of a cascade (45 to 60 degrees), not a vertical drop. Mikey: do
   you want true cliffs (a carved, near-vertical drop with an overhang)?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake

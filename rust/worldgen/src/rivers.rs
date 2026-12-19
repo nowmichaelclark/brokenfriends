@@ -28,9 +28,10 @@ use crate::water::{
 };
 
 /// The weights of the looks of a river, in the order of
-/// `crate::water::LOOKS`: clear, silty, milky, rust, algae, mud, tar.
-/// Most rivers are silty brown (assumed, `demo-2.md`, "Look kinds").
-pub(crate) const RIVER_LOOK_WEIGHTS: [f32; 7] = [1.5, 3.0, 0.8, 1.5, 0.5, 0.3, 0.0];
+/// `crate::water::LOOKS`: clear, silty, milky, rust, algae, mud, tar,
+/// glow. Most rivers are silty brown (assumed, `demo-2.md`, "Look kinds").
+/// About one river in eleven glows, so most zones have a glowing fall.
+pub(crate) const RIVER_LOOK_WEIGHTS: [f32; 8] = [1.5, 3.0, 0.8, 1.5, 0.5, 0.3, 0.0, 0.8];
 
 /// One coarse cell of a river with water.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -5,8 +5,12 @@
 // materials:
 //
 //   CURTAIN  The sheet of falling water. Opaque with an alpha scissor
-//            (no blending): a scrolling noise gives streaks and a ragged
-//            edge. A thick fall is a few slow ropes.
+//            (no blending). The sheet itself has no holes: the streaks
+//            are light and dark bands of foam that scroll down. Only an
+//            edge in the open air (cover 0) and the start on the river
+//            get an uneven edge; the terrain cuts the sheet at the banks.
+//            A thick fall is a few slow ropes. A glowing fall lights
+//            itself.
 //   EFFECTS  The foam on the pool, the splash and the mist. Blended.
 //            Splash and mist are cards that face the camera and move in
 //            the vertex shader, so there are no particle nodes. Far
@@ -38,6 +42,10 @@ uniform float mist_on = 1.0;
 uniform float splash_on = 1.0;
 // How wide a streak is, in metres, and how long.
 uniform vec2 streak_m = vec2(1.6, 7.0);
+// The white water at the foot of a fall: the last metres of the sheet.
+uniform float foot_foam_m = 4.0;
+// A glowing fall: how much brighter than the light it is.
+uniform float glow_gain = 1.6;
 
 #ifdef CURTAIN
 varying vec3 tint;
@@ -45,15 +53,17 @@ varying float mask;
 varying vec2 st;
 varying float speed;
 varying float thick;
-varying float half_w;
+varying float glow;
+varying float fall_len;
 
 void vertex() {
 	tint = COLOR.rgb;
 	mask = COLOR.a;
 	st = UV;
-	speed = UV2.x;
+	glow = UV2.x >= 50.0 ? 1.0 : 0.0;
+	speed = UV2.x - glow * 100.0;
 	thick = UV2.y >= 500.0 ? 1.0 : 0.0;
-	half_w = UV2.y - thick * 1000.0;
+	fall_len = UV2.y - thick * 1000.0;
 }
 
 void fragment() {
@@ -61,21 +71,34 @@ void fragment() {
 	float n1 = texture(noise, vec2(st.x / streak_m.x, (st.y - scroll) / streak_m.y)).r;
 	float n2 = texture(noise, vec2(st.x / (streak_m.x * 0.55) + 0.37, (st.y - scroll * 1.35) / (streak_m.y * 0.6))).r;
 	float n = n1 * 0.6 + n2 * 0.4;
-	// Less cover at the edge: a ragged edge.
-	float edge = 1.0 - abs(st.x) / max(half_w, 0.1);
-	float density = mask * smoothstep(0.0, 0.3, edge);
-	float cover = density * 0.8 + (n - 0.5) * 0.9;
+	// A slow, coarse noise for the uneven edge: no thin spikes.
+	float e = texture(noise, vec2(st.x * 0.11 + 0.71, st.y * 0.09 - TIME * 0.05)).r;
+	// The cover is 1 on the sheet and 0 at an open edge. On the sheet
+	// the noise never takes it below the scissor, so it has no holes.
+	float cover = mask * 1.2 + (e - 0.5) * 0.6 - 0.1;
 	if (thick > 0.5) {
 		// A few ropes: columns that stay in place and fall slowly.
 		float rope = texture(noise, vec2(st.x * 0.22 + 0.13, 0.5)).r;
-		cover = density * smoothstep(0.5, 0.58, rope) + (n - 0.5) * 0.4 - 0.2;
+		cover = mask * smoothstep(0.5, 0.58, rope) + (n - 0.5) * 0.4 - 0.2;
 	}
 	ALPHA = cover;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
-	float froth = smoothstep(0.5, 0.78, n);
+	// Bands of foam that scroll down, and white water at the lip and the
+	// foot, where the water breaks.
+	float froth = smoothstep(0.45, 0.8, n);
+	float lip = 1.0 - smoothstep(0.0, 2.0, st.y);
+	float foot = smoothstep(fall_len - foot_foam_m, fall_len + 1.0, st.y);
+	float white = clamp(froth * 0.65 + 0.15 + lip * 0.3 + foot * 0.5, 0.0, 1.0);
 	vec3 water = tint * 1.5 + vec3(0.08);
-	vec3 col = mix(water, foam_colour, froth * 0.7 + 0.12);
-	ALBEDO = col * light;
+	vec3 col = mix(water, foam_colour, white);
+	if (glow > 0.5) {
+		// Bioluminescent water: the colour of the water lights the
+		// foam, and the sheet is brighter than the light around it.
+		col = mix(tint * 2.2 + vec3(0.05), mix(foam_colour, tint * 2.5, 0.5), white);
+		ALBEDO = col * max(light, vec3(1.0)) * glow_gain;
+	} else {
+		ALBEDO = col * light;
+	}
 }
 #else
 varying vec2 corner;
@@ -83,11 +106,13 @@ varying float kind;
 varying float seed;
 varying vec3 tint;
 varying float fade;
+varying float glow_fx;
 
 void vertex() {
 	vec3 centre = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	corner = UV;
-	kind = UV2.x;
+	glow_fx = UV2.x >= 5.0 ? 1.0 : 0.0;
+	kind = UV2.x - glow_fx * 10.0;
 	seed = UV2.y;
 	tint = COLOR.rgb;
 	float size = COLOR.a;
@@ -140,6 +165,10 @@ void fragment() {
 		col = mix(foam_colour, tint, 0.4) * light;
 	} else {
 		alpha = (1.0 - smoothstep(0.0, 1.0, r)) * 0.8 * fade;
+	}
+	if (glow_fx > 0.5) {
+		// A glowing fall: its foam, splash and mist glow too.
+		col = mix(foam_colour, tint, 0.6) * max(light, vec3(1.0)) * glow_gain;
 	}
 	if (alpha < 0.01) {
 		discard;

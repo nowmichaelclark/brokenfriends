@@ -22,6 +22,10 @@ use crate::water::{Water, WaterBody, WaterKind};
 use crate::HeightMap;
 use std::collections::HashMap;
 
+/// `UV.y` (the foam) of a vertex has this added when its body glows
+/// (`Look::Glow`): the shader takes it off and adds the glow.
+pub const GLOW_FLAG: f32 = 10.0;
+
 /// The settings of the water meshes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshParams {
@@ -171,6 +175,7 @@ fn add_body(
         (body.max.0 as usize + 1).min(size - 1),
         (body.max.1 as usize + 1).min(size - 1),
     );
+    let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
     let colour = [
         linear(body.deep_colour[0]),
         linear(body.deep_colour[1]),
@@ -198,7 +203,7 @@ fn add_body(
                 let ground = heights.get(cx as isize, cz as isize);
                 mesh.positions.push([world(cx), body.level, world(cz)]);
                 mesh.colours.push(colour);
-                mesh.uvs.push([body.level - ground, 0.0]);
+                mesh.uvs.push([body.level - ground, glow]);
                 mesh.flows.push([0.0, 0.0]);
                 mesh.positions.len() as i32 - 1
             })
@@ -270,7 +275,9 @@ struct RiverVertex {
 /// Gives true if the curtain of a fall of this body covers the point
 /// (x, z) in world space: it is within the half width of the fall plus
 /// `margin_m` of the path, or of the part of the path that reaches
-/// `upstream_m` above the lip.
+/// `upstream_m` above the lip. Past the foot, the curtain covers only
+/// `upstream_m` more (it goes that far into the pool): a round end of
+/// half the width left a hole in the river below a fall (2026-12-19).
 fn under_curtain(
     water: &Water,
     body: usize,
@@ -291,19 +298,39 @@ fn under_curtain(
                 top[1],
                 top[2] - f.dir[1] * upstream_m,
             ];
-            std::iter::once([up, top])
-                .chain(f.path.windows(2).map(|w| [w[0], w[1]]))
-                .any(|[a, b]| {
-                    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-                    let len2 = dx * dx + dz * dz;
-                    let t = if len2 > 1e-6 {
-                        (((x - a[0]) * dx + (z - a[2]) * dz) / len2).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
-                    (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
-                })
+            let n = f.path.len();
+            let last = f.path[n - 1];
+            let before = f.path[n - 2];
+            let (lx, lz) = (last[0] - before[0], last[2] - before[2]);
+            let ll = (lx * lx + lz * lz).sqrt().max(1e-4);
+            let down = [
+                last[0] + lx / ll * upstream_m,
+                last[1],
+                last[2] + lz / ll * upstream_m,
+            ];
+            // The segments from the start above the lip to the end in the
+            // pool, with a flat end at both.
+            let points: Vec<[f32; 3]> = std::iter::once(up)
+                .chain(f.path.iter().copied())
+                .chain(std::iter::once(down))
+                .collect();
+            let segments = points.len() - 1;
+            points.windows(2).enumerate().any(|(k, w)| {
+                let (a, b) = (w[0], w[1]);
+                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+                let len2 = dx * dx + dz * dz;
+                let raw = if len2 > 1e-6 {
+                    ((x - a[0]) * dx + (z - a[2]) * dz) / len2
+                } else {
+                    0.0
+                };
+                if (k == 0 && raw < 0.0) || (k == segments - 1 && raw > 1.0) {
+                    return false;
+                }
+                let t = raw.clamp(0.0, 1.0);
+                let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
+                (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
+            })
         })
 }
 
@@ -334,6 +361,7 @@ fn add_river(
     let body = &water.bodies[index];
     let k = ((p.river_cell_m / spacing).round() as usize).max(1);
     let r = p.river_smooth_samples;
+    let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
     let colour = [
         linear(body.deep_colour[0]),
         linear(body.deep_colour[1]),
@@ -462,12 +490,14 @@ fn add_river(
         if values.len() < 4 {
             continue;
         }
-        // A steep quad under the curtain of a fall: the fall draws it.
+        // A quad under the curtain of a fall: the fall draws the water
+        // there. (A flat quad over the sheet showed as a dark or white
+        // slab on it, 2026-12-19.)
         let lo = values.iter().map(|v| v.level).fold(f32::MAX, f32::min);
         let hi = values.iter().map(|v| v.level).fold(f32::MIN, f32::max);
         let steep = hi - lo > p.max_quad_drop_m;
         let (mx, mz) = ((world(x) + world(xe)) * 0.5, (world(z) + world(ze)) * 0.5);
-        if steep && under_curtain(water, index, mx, mz, p.curtain_upstream_m, 0.0) {
+        if under_curtain(water, index, mx, mz, p.curtain_upstream_m, 0.5) {
             continue;
         }
         let tile = tile_of(water, p, world((x + xe) / 2), world((z + ze) / 2));
@@ -481,7 +511,7 @@ fn add_river(
                 let ground = heights.get(cx as isize, cz as isize);
                 mesh.positions.push([world(cx), v.level, world(cz)]);
                 mesh.colours.push(colour);
-                mesh.uvs.push([v.level - ground, v.foam]);
+                mesh.uvs.push([v.level - ground, v.foam + glow]);
                 mesh.flows.push(v.flow);
                 mesh.positions.len() as i32 - 1
             });
@@ -676,7 +706,15 @@ mod tests {
                 }
             }
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
-            assert!(m.uvs.iter().all(|uv| (0.0..=1.0).contains(&uv[1])));
+            // The foam, with the flag of a glowing river taken off.
+            assert!(m.uvs.iter().all(|uv| {
+                let foam = if uv[1] >= 5.0 {
+                    uv[1] - GLOW_FLAG
+                } else {
+                    uv[1]
+                };
+                (0.0..=1.0).contains(&foam)
+            }));
         }
     }
 
@@ -792,19 +830,20 @@ mod tests {
             dir: [1.0, 0.0],
             flow_mps: 2.0,
             thick: false,
+            glow: false,
             colour: [0.3, 0.3, 0.3],
             feature: FallFeature::Plain,
         });
         let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
         assert!(all.len() < 23 * 7 + 40);
-        // The quads under the curtain (1.5 m above the lip to the foot,
-        // 2 m to each side) are gone, the others are drawn.
+        // The quads under the curtain (1.5 m above the lip to 1.5 m past
+        // the foot, 2.5 m to each side) are gone, the others are drawn.
         for x in -12..=10 {
             for z in -4..=2 {
                 let (cx, cz) = (x as f32 + 0.5, z as f32 + 0.5);
-                // The distance to the line from 1.5 m above the lip to the
-                // foot (round ends).
-                let covered = (cx - cx.clamp(-1.5, 4.0)).hypot(cz) <= 2.0;
+                // A box from 1.5 m above the lip to 1.5 m past the foot
+                // (flat ends), the half width plus 0.5 m to each side.
+                let covered = (-1.5..=5.5).contains(&cx) && cz.abs() <= 2.5;
                 assert_eq!(
                     all.binary_search(&(x, z)).is_ok(),
                     !covered,

@@ -23,6 +23,8 @@ mod look_tour;
 mod lost_limb;
 mod motion;
 mod mouth_check;
+mod music;
+mod music_feed;
 mod obstacle_sim;
 mod obstacles;
 mod overlay;

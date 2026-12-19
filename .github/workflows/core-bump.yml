@@ -1,0 +1,86 @@
+name: Core bump
+
+# Keeps the game on the newest Ballad Falls core (dlcore) and Bent Fables
+# scene player. Each day, and when started by hand, it moves the pinned
+# commits in rust/Cargo.toml to the newest commits, runs the Rust checks,
+# and opens (or updates) one pull request with the change.
+#
+# A pull request that a workflow opens does not start the CI workflow.
+# So this job runs the same Rust checks first, and the pull request says
+# if they passed.
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # 09:17 in Bangkok
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: core-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0" # same as rust/rust-toolchain.toml
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Move the pins
+        id: bump
+        run: |
+          tools/core-bump.sh | tee moved.txt
+          if [[ -s moved.txt ]]; then echo "moved=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Rust checks
+        id: checks
+        if: steps.bump.outputs.moved == 'yes'
+        working-directory: rust
+        continue-on-error: true
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Open or update the pull request
+        if: steps.bump.outputs.moved == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ steps.checks.outcome }}
+        run: |
+          branch="core-bump"
+          {
+            echo "Before: the game played the Ballad Falls core and the Bent Fables scene player from older commits."
+            echo
+            echo "After: it uses the newest commits:"
+            echo
+            while read -r name old new repo; do
+              echo "- **${name}** from \`${old:0:7}\` to \`${new:0:7}\` ([changes](https://github.com/${repo}/compare/${old}...${new}))"
+            done < moved.txt
+            echo
+            if [[ "${CHECKS}" == "success" ]]; then
+              echo "The Rust checks (clippy and cargo test) passed in the bump job."
+            else
+              echo "**The Rust checks failed in the bump job.** See the run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            fi
+            echo
+            echo "Made by .github/workflows/core-bump.yml."
+          } > body.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${branch}"
+          git add rust/Cargo.toml rust/Cargo.lock
+          git commit -m "Move the core pins to the newest commits" -m "$(cat moved.txt)"
+          git push --force origin "${branch}"
+          if gh pr view "${branch}" --json state -q .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "${branch}" --body-file body.md
+          else
+            gh pr create --head "${branch}" --base main \
+              --title "Core bump: newest Ballad Falls core and Bent Fables player" \
+              --body-file body.md
+          fi

@@ -375,3 +375,6 @@ Each line is a choice that a session made because the plans did not answer it. M
   an export shows after the next zone, not at once. With `seeded`, the
   scatter factors still apply. `recipe_seeded` is an export, and the
   dev menu line makes the zone again at once.
+- **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
+  seed 1 with no request, at -8 dB, from the start. The seed, the request
+  and the volume are exports. Mikey picks the loop or the mood by ear.

@@ -57,7 +57,8 @@ impl ICanvasLayer for BfCutscene {
 
     fn ready(&mut self) {
         self.base_mut().add_to_group(CUTSCENE_GROUP);
-        self.base_mut().set_layer(50);
+        // Above the debug overlay (100), below the dev menu (105).
+        self.base_mut().set_layer(102);
         let mut back = ColorRect::new_alloc();
         back.set_color(Color::BLACK);
         back.set_anchors_preset(LayoutPreset::FULL_RECT);

@@ -239,9 +239,25 @@ pub fn held_by_current(flow: [f32; 2], min: f32) -> bool {
     flow[0].hypot(flow[1]) >= min
 }
 
+/// Tells if a climb loop is on ground that does not hold the bear: its
+/// grip is at or below `loose_grip` (`climb.rs`). There the bear always
+/// slides off, and a bear that pushes on grabs again after the regrab
+/// time. That is the climb as `game/assumed.md` intends ("riverbed sand
+/// does not hold"). On seed 99 the bear did it on a sand bank (grip 0.1).
+pub fn ground_does_not_hold(grip: f32, loose_grip: f32) -> bool {
+    grip <= loose_grip
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_climb_loop_on_sand_is_not_counted() {
+        assert!(ground_does_not_hold(0.1, 0.25));
+        assert!(!ground_does_not_hold(0.45, 0.25));
+        assert!(!ground_does_not_hold(1.0, 0.25));
+    }
 
     #[test]
     fn a_stuck_in_a_current_is_not_counted() {

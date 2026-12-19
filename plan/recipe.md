@@ -67,7 +67,7 @@ Three facts follow.
 ## The research in short
 
 One subagent made a summary on 2026-11-15. It read search summaries,
-not the primary sources. The wiki article comes with S-209.
+not the primary sources. No wiki article has it yet; check the primary sources before one is written.
 
 - **Choose from the top down.** No Man's Sky selects a biome from a
   weight table that depends on the star type. The parent sets the

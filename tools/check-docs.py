@@ -49,7 +49,6 @@ LIMITS = {
     "game/assumed.md": 24,
 }
 DEFAULT_PLAN = 20  # any other plan/*.md
-DEFAULT_RESEARCH = 12  # plan/research/*.md
 SYSTEM = 16  # each game/systems/*.md; split a part that grows past it
 SKILL_MD = 6  # each SKILL.md
 SKILL_MD_OWN = {"cycle": 8}  # a SKILL.md that has a reason to be larger
@@ -135,8 +134,6 @@ for path in sorted((ROOT / "plan").glob("*.md")):
     rel = str(path.relative_to(ROOT))
     if rel not in LIMITS and path.name != "MIKEY.md":
         check_size(path, DEFAULT_PLAN)
-for path in sorted((ROOT / "plan" / "research").glob("*.md")):
-    check_size(path, DEFAULT_RESEARCH)
 
 # 2. The skills.
 skills = ROOT / ".claude" / "skills"

@@ -131,7 +131,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     3000 m, as before S-118.
 - **`BfScatter`** puts rocks, pebbles and dead shrubs on the ground
   (S-108, `rust/game/src/scatter.rs`, `rust/worldgen/src/scatter.rs`
-  and `props.rs`). `plan/research/scatter.md` has the method.
+  and `props.rs`). The wiki page `Broken Friends/Ground scatter` has the method.
   - **Placement** (Rust, no Godot). Each class has a grid of cells with
     one prop at most. A hash of the cell and the seed gives the size,
     place and chance, so the same seed makes the same props. The ground

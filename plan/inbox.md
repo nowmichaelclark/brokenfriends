@@ -15,7 +15,7 @@ session sorts them.
 - Our own erosion simulation for avalanches, sand and runtime erosion (`decisions.md`, proposed).
 - Look at TanTan's Rust projects (github.com/TanTanDev, Mikey's reference): `shrubbery` (deterministic procedural voxel trees with space colonization, MIT/Apache) for dead shrubs in S-108; `3d_celluar_automata` for cheap grid simulations (sand, goo, smoke edge).
 - Climbing: a jump up the wall that uses stamina, as in Breath of the Wild (S-107 has only the jump off).
-- Climbing: a "let go" button, and hands and feet that touch the wall with IK (`research/climbing.md`).
+- Climbing: a "let go" button, and hands and feet that touch the wall with IK (wiki: `Broken Friends/Climbing`).
 - Climbing: the follow camera can move back and look more from the side while the bear is on a wall.
 - Climbing: places to rest on long slopes (small ledges in the generator), or stamina food, because one stamina ring is too little for a 400 m slope.
 - Grip: a wet or oily ground type, and dust that falls where the bear slides.
@@ -32,7 +32,7 @@ session sorts them.
 - Animation: footstep events (dust puffs, sounds later) from the moment a foot is planted (`anim.rs`, build order step 11).
 - Animation: sand that slows the bear a little, if Mikey wants the ground to change the movement and not only the look.
 - Animation: the head looks at things (the camera target, a wall before a grab, a friend), not only into the turn.
-- Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (`research/bear-animation.md`).
+- Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (wiki: `Broken Friends/The bear`).
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
 - Crumbling ground that drops the bear into a cave (R23), when the caves exist (demo 2).
@@ -80,13 +80,13 @@ session sorts them.
 - Scatter: let the wind move the dead shrubs (a vertex shader with a sway), and let the bear push them aside.
 - Scatter: use `visibility_range_fade_mode` for the pebbles if Mikey sees them pop at 50 m.
 - Scatter: a rock that the bear can use: ledges on a big slab, and rocks near a wall as steps for a climb. Needs a look at the climb notes first.
-- Tests page: a "GPU parts" test that writes the GPU time with each part off (terrain, shadows, fog, smoke, sky light). A change while the game runs gives order effects (`research/gpu-speed.md`), so the test may need one restart for each part.
+- Tests page: a "GPU parts" test that writes the GPU time with each part off (terrain, shadows, fog, smoke, sky light). A change while the game runs gives order effects (wiki: `Broken Friends/Integrated GPU speed`), so the test may need one restart for each part.
 - Terrain: bake the shadows of far cliffs into the colour map (the sun does not move). Then the terrain can stop casting real-time shadows (about 2 ms on Intel UHD) and far slopes still get shade.
 - Recorder: also record the GPU time per render pass (`--gpu-profile` data) in the Benchmark, if Godot gives it to code.
 - Waterfalls: a cave behind a waterfall, which the bear finds when it climbs through the curtain (after S-164 and S-165).
 - Caves: underground rivers, and surface rivers that fall into a sinkhole (after S-168).
 - Bear: muddy or coloured water leaves a stain on the fur that stays after the fur dries and fades slowly.
-- Caves: use the run-length columns of `research/caves-and-sdf.md` if caves must change while the game runs (digging, collapse).
+- Caves: use the run-length columns in the wiki page `Broken Friends/Caves` if caves must change while the game runs (digging, collapse).
 - Swimming: diving under water, with the view and the light under the surface (demo 2 has floating only).
 - Caves: bake the sky visibility with a few ray casts for each chunk (S-166) if the value from the tunnel distance looks wrong, mainly under sinkholes.
 - Caves: chambers with more shape (two or three joined balls, pillars, fallen blocks) after Mikey sees the first chamber.
@@ -111,4 +111,4 @@ session sorts them.
 - Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).
 - `plan/decisions.md` is at its 10 KB limit, so Mikey's 2026-12-11 choice of American English is only in `/plain-style`. A `/hygiene` session can move finished decisions out, then add it as R33.
 - Radar 2026-12-14: Godot 4.8 stable came out on 2026-12-10 (RC 3 on 2026-12-08), so RC 1 and RC 2 lines are gone (https://godotengine.org/releases/4.8/). It adds texture mip streaming for the Mobile renderer and screen-space contact shadows. The newest gdext tag is still v0.5.6 (2026-11-22), and I saw no 4.8 API level (https://github.com/godot-rust/gdext/releases). Terrain3D v1.1.0 (our pin) supports 4.8. Why it matters: the pin can move to 4.8 only when gdext supports it, so a Speed session can time 4.8 and its streaming first. [unverified]
-- Bot 2026-12-16 (`tools/bot-run.sh`, wander, 16 seeds x 8 min, main f8d3c48): no physics finds left. Still open: 1 climb loop on seed 99, 1 small put-back on seed 42. The seed 4 stuck was the bear holding its place against a river (2026-12-18). The camera finds (in_shape, blocked, in_bear) belong to S-247.
+- Bot 2026-12-16 (`tools/bot-run.sh`, wander, 16 seeds x 8 min, main f8d3c48): no physics finds left. The seed 42 put-back was a real bug on a twisted cell, fixed in #38 (2026-12-19). The seed 4 stuck was the bear holding its place against a river (2026-12-18). The seed 99 climb loop was the bear on a sand bank that does not hold (2026-12-19). The camera finds (in_shape, blocked, in_bear) belong to S-247.

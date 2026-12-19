@@ -37,6 +37,12 @@ current = true
 [node name="StaminaRing" type="BfStaminaRing" parent="."]
 mouse_filter = 2
 
+[node name="Music" type="BfMusic" parent="."]
+
+[node name="Orb" type="BfOrb" parent="."]
+
+[node name="Cutscene" type="BfCutscene" parent="."]
+
 [node name="TestRunner" type="BfTestRunner" parent="."]
 
 [node name="LookTour" type="BfLookTour" parent="."]

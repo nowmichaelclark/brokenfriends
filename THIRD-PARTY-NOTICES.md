@@ -35,3 +35,17 @@ Contributors.
 
 `bf-game` uses the `godot` crate (https://github.com/godot-rust/gdext)
 without changes.
+
+## Bent Fables test scene (pictures)
+
+`game/cutscenes/` holds a test scene from Bent Fables (MIT, same author)
+with two pictures:
+
+- A waterfall in fall woods near Cleveland, Georgia, photo 14067412 by
+  Cole Kitchen (https://www.pexels.com/photo/14067412/), Pexels licence.
+  Cropped to 4:3 and made grey. `game/cutscenes/assets/bg-georgia-woods/`.
+- Kurdish Man smoking a pipe by Max Karl Tilke (1920; National Museum of
+  Georgia), https://commons.wikimedia.org/wiki/File:Kurd_Man.png, public
+  domain. Cut into parts and made black and white.
+  `game/cutscenes/assets/kurd-man/`.
+

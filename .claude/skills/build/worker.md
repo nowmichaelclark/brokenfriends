@@ -21,8 +21,8 @@ about row numbers and `QUEUE.md`.
 1. Write the "done when" of your row again in your own words. If the row
    has no "done when," add one to the row first.
 2. Look for references before you code. Read the wiki articles in
-   `~/dev/hub/wiki/Broken Friends/` and the old notes in `plan/research/` that
-   are about your topic. If they do not answer the question, use a
+   `~/dev/hub/wiki/Broken Friends/` that are about
+   your topic. If they do not answer the question, use a
    subagent. It finds 2 or 3 open-source repos or articles that solve the
    same problem. Tell it to send back a short summary: the method, the
    cost, and the licence. Write the useful points as a wiki article (R26),

@@ -278,7 +278,7 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **A hitch is "outside the game code"** if the draw, the present and
   the idle part together are longer than the physics, the scripts and
   the rest. Then the cause is the driver, the desktop or the operating
-  system (`plan/research/freezes.md`).
+  system (wiki: `Broken Friends/Desktop freezes`).
 - **Hitches during a zone load do not count.** From the start until
   1.5 s after a new zone shows, hitches are "loading." The report
   counts them but does not list them as the worst hitches.
@@ -344,7 +344,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   needs about 12 to 13.4 ms of GPU time for each frame in the
   Benchmark, with the scatter (63 to 71 fps on a 144 Hz screen). The sun shadows cost about 4.6 ms, the fog
   about 0.9 ms, and the dust, the bear and the obstacles about 0.5 to
-  1.3 ms each. See `plan/research/gpu-speed.md`.
+  1.3 ms each. See the wiki page `Broken Friends/Integrated GPU speed`.
 - **The terrain normals are per vertex.** The light terrain shader
   makes the normal in the vertex shader, on the 1 m grid near the
   camera. Thus the ground near the camera shows the grid a little more
@@ -376,3 +376,6 @@ Each line is a choice that a session made because the plans did not answer it. M
   an export shows after the next zone, not at once. With `seeded`, the
   scatter factors still apply. `recipe_seeded` is an export, and the
   dev menu line makes the zone again at once.
+- **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
+  seed 1 with no request, at -8 dB, from the start. The seed, the request
+  and the volume are exports. Mikey picks the loop or the mood by ear.

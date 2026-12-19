@@ -112,6 +112,9 @@ jobs:
           ~/godot/godot --headless --path game --import || true
           ~/godot/godot --headless --path game --export-release "Linux" ../build/linux/BrokenFriends.x86_64
           ~/godot/godot --headless --path game --export-release "Windows" ../build/windows/BrokenFriends.exe
+          # The Bent Fables scenes are read from files next to the game (R33).
+          cp -r game/cutscenes build/linux/
+          cp -r game/cutscenes build/windows/
           ls -la build/linux build/windows
           test -f build/linux/libbf_game.so
           test -f build/windows/bf_game.dll

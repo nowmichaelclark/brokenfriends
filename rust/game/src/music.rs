@@ -97,6 +97,13 @@ impl BfMusic {
         self.playback = None;
     }
 
+    /// Plays the node's own loop (its `seed` and `request`) again.
+    #[func]
+    pub fn play_default(&mut self) {
+        let (seed, request) = (self.seed, self.request.to_string());
+        self.start(seed, &request);
+    }
+
     /// True while a loop plays.
     #[func]
     pub fn is_playing(&self) -> bool {

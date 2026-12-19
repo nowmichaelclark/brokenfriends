@@ -1,0 +1,73 @@
+{
+  "format": "bentfables-rig 1",
+  "name": "kurd-man",
+  "parts": [
+    {
+      "name": "body",
+      "file": "parts/body.png",
+      "pin": [
+        163,
+        410
+      ],
+      "at": [
+        267,
+        429
+      ],
+      "z": 0
+    },
+    {
+      "name": "larm",
+      "file": "parts/larm.png",
+      "parent": "body",
+      "pin": [
+        160,
+        21
+      ],
+      "at": [
+        232,
+        325
+      ],
+      "z": 1,
+      "limit": [
+        -32,
+        56
+      ]
+    },
+    {
+      "name": "rfoot",
+      "file": "parts/rfoot.png",
+      "parent": "body",
+      "pin": [
+        100,
+        33
+      ],
+      "at": [
+        100,
+        743
+      ],
+      "z": 2,
+      "limit": [
+        -33,
+        25
+      ]
+    },
+    {
+      "name": "leyebrow",
+      "file": "parts/leyebrow.png",
+      "parent": "body",
+      "pin": [
+        1,
+        10
+      ],
+      "at": [
+        107,
+        98
+      ],
+      "z": 3,
+      "limit": [
+        -20,
+        17
+      ]
+    }
+  ]
+}

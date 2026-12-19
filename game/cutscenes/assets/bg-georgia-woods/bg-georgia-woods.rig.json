@@ -1,0 +1,14 @@
+{
+  "format": "bentfables-rig 1",
+  "name": "bg-georgia-woods",
+  "parts": [
+    {
+      "name": "bg",
+      "file": "parts/bg.png",
+      "pin": [
+        0,
+        0
+      ]
+    }
+  ]
+}

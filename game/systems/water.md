@@ -157,9 +157,19 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       foot. It has no blending. The river mesh leaves out every quad
       under the curtain (from 1.5 m above the lip to 1.5 m past the
       foot), so no flat slab lies on it.
-    - **The effects** are blended: a foam square on the pool, 8 to 64
-      splash particles and 3 to 8 mist cards (none for a fall under 6
-      m). The splash and the mist are cards that face the camera and
+    - **Volume** (2026-12-19, Mikey: "they need more volume"). The lip
+      is rounded: the sheet leaves the lip forward at `lip_speed_mps`
+      (2.5) and falls in an arc until it meets the rock. A back layer
+      0.35 m under the sheet (`back_gap_m`) is darker, slower and solid;
+      it shows in narrow gaps between the front streaks. Light and dark
+      bands across the sheet (`column_m`, 1.3 m) read as rounded columns
+      of water. The rows follow the path direction smoothed over 3 m,
+      so a twisting fall bends with no sawtooth. The curtain has twice
+      the triangles it had.
+    - **The effects** are blended: a foam patch and a wider ring of
+      foam on the pool, 16 to 64 splash particles (none under 2 m), 3 to
+      8 mist cards (none under 4 m) and, on a fall of 12 m or more, a
+      spray card every 12 m along it. The splash and the mist are cards that face the camera and
       move in the vertex shader: there are no particle nodes. Splash
       shrinks away beyond 160 m, mist beyond 250 m, and a mist card
       fades out near the camera, so it never fills the screen.

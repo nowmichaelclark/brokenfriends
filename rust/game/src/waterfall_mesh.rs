@@ -37,6 +37,11 @@ pub const KIND_SPLASH: f32 = 3.0;
 /// `UV2.y` of the curtain has this added for a thick fall.
 pub const THICK_FLAG: f32 = 1000.0;
 
+/// `UV2.y` of the curtain has this added for a vertex of the back
+/// layer: a second sheet just behind the front one gives the water some
+/// thickness (2026-12-19, Mikey: the falls need more volume).
+pub const BACK_FLAG: f32 = 5000.0;
+
 /// `UV2.x` of the curtain has this added for a glowing fall.
 pub const GLOW_SPEED_FLAG: f32 = 100.0;
 
@@ -76,6 +81,13 @@ pub struct FallParams {
     /// The curtain is this far under the pool level past the foot, in
     /// metres.
     pub foot_depth_m: f32,
+    /// The lip of a fall is rounded: the sheet leaves the lip as water
+    /// that falls with this speed forward, in m/s, so it curls over the
+    /// edge in an arc and stands off the rock before it lands on it.
+    pub lip_speed_mps: f32,
+    /// The back layer of the curtain lies this far under the front
+    /// layer, in metres (never closer than 0.1 m to the ground).
+    pub back_gap_m: f32,
     /// The most mist cards of one fall.
     pub mist_max: usize,
     /// The most splash particles of one fall.
@@ -98,6 +110,8 @@ impl Default for FallParams {
             bank_rise_m: 0.5,
             bank_reach_m: 1.0,
             bank_dive_m: 0.4,
+            lip_speed_mps: 2.5,
+            back_gap_m: 0.35,
             lip_width_part: 0.7,
             foot_overlap_m: 1.5,
             foot_depth_m: 0.15,
@@ -205,10 +219,10 @@ pub fn fall_speed(f: &Waterfall) -> f32 {
 
 /// The number of splash particles of a fall.
 pub fn splash_count(f: &Waterfall, p: &FallParams) -> usize {
-    if f.height_m < 3.0 {
+    if f.height_m < 2.0 {
         return 0;
     }
-    let n = (8.0 + 1.5 * f.height_m).round() as usize;
+    let n = (12.0 + 2.0 * f.height_m).round() as usize;
     // A tall or wide fall has the full count.
     let n = if f.feature == FallFeature::Plain {
         n
@@ -221,7 +235,7 @@ pub fn splash_count(f: &Waterfall, p: &FallParams) -> usize {
 /// The number of mist cards of a fall: 3 to 8. A thick fall and a low
 /// fall have none.
 pub fn mist_count(f: &Waterfall, p: &FallParams) -> usize {
-    if f.thick || f.height_m < 6.0 {
+    if f.thick || f.height_m < 4.0 {
         return 0;
     }
     ((2.0 + f.height_m / 6.0).round() as usize).clamp(3, p.mist_max.max(3))
@@ -309,6 +323,8 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
     // notch into the edge (the edge goes into the bank, so a longer row
     // is hidden there).
     let mut extents: Vec<(f32, bool, f32, bool)> = Vec::with_capacity(rows);
+    // The ground under each vertex of the front layer.
+    let mut grounds: Vec<f32> = Vec::with_capacity(rows * columns);
     for pass in 0..2 {
         for row in 0..rows {
             let d = -p.lip_overlap_m + span * row as f32 / (rows - 1) as f32;
@@ -326,7 +342,21 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
                 let dir = [dx / len, dz / len];
                 ([b[0] + dir[0] * past, b[1], b[2] + dir[1] * past], dir)
             } else {
-                f.at_distance(d)
+                // Along the fall: the direction is smoothed over 3 m of
+                // the path, so the rows turn gently at a bend. (The path
+                // turns by 45 degrees at a river cell, and rows that
+                // turned at once made a sawtooth edge and creases.)
+                let (here, _) = f.at_distance(d);
+                let (a, _) = f.at_distance((d - 1.5).max(0.0));
+                let (b, _) = f.at_distance((d + 1.5).min(f.length_m));
+                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+                let len = (dx * dx + dz * dz).sqrt();
+                let dir = if len > 1e-3 {
+                    [dx / len, dz / len]
+                } else {
+                    f.at_distance(d).1
+                };
+                (here, dir)
             };
             let side = [-dir[1], dir[0]];
             let level = pos[1].clamp(bottom[1], top[1]);
@@ -410,6 +440,14 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
                         .min(level.max(near + 0.05))
                         .clamp(bottom[1], top[1])
                 };
+                // The rounded lip: the water leaves the lip forward and
+                // falls in an arc (y = g d² / 2v²), so it curls over the
+                // edge and stands off the rock until it meets it.
+                if d > 0.0 && past <= 0.0 && !edge {
+                    let v = p.lip_speed_mps.max(0.5);
+                    let arc = top[1] + 0.1 - 9.81 * d * d / (2.0 * v * v);
+                    y = y.max(arc.max(bottom[1])).min(top[1] + 0.1);
+                }
                 let mut cover = 1.0;
                 if edge {
                     if bank {
@@ -430,14 +468,47 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
                     .push([colour[0], colour[1], colour[2], cover]);
                 t.curtain.uvs.push([offset, d]);
                 t.curtain.uvs2.push([speed, f.length_m + flag]);
+                grounds.push(ground);
             }
         }
     }
-    for row in 0..rows - 1 {
-        for c in 0..columns - 1 {
-            let i = base + (row * columns + c) as i32;
-            let j = i + columns as i32;
-            t.curtain.indices.extend([i, i + 1, j, i + 1, j + 1, j]);
+    // The back layer: the same grid, `back_gap_m` lower (but over the
+    // ground), drawn darker and solid. Through the gaps between the
+    // streaks of the front layer it shows water, not rock, so the fall
+    // has some depth.
+    let front = t.curtain.positions.len() - base as usize;
+    for (k, &ground) in grounds.iter().enumerate().take(front) {
+        let i = base as usize + k;
+        let [x, y, z] = t.curtain.positions[i];
+        let edge = matches!(k % columns, 0) || k % columns == columns - 1;
+        let yb = if edge {
+            y
+        } else {
+            (y - p.back_gap_m).max(ground + 0.1).min(y)
+        };
+        let colour = t.curtain.colours[i];
+        let uv = t.curtain.uvs[i];
+        let uv2 = t.curtain.uvs2[i];
+        t.curtain.positions.push([x, yb, z]);
+        t.curtain.colours.push(colour);
+        t.curtain.uvs.push(uv);
+        t.curtain.uvs2.push([uv2[0], uv2[1] + BACK_FLAG]);
+    }
+    for layer in 0..2 {
+        let start = base + (layer * front) as i32;
+        // The back layer has no edge strips: they folded over a bank and
+        // showed as a row of teeth beside the front layer.
+        let (c0, c1) = if layer == 0 {
+            (0, columns - 1)
+        } else {
+            (1, columns - 2)
+        };
+        for row in 0..rows - 1 {
+            for c in c0..c1 {
+                let i = start + (row * columns + c) as i32;
+                let j = i + columns as i32;
+                t.curtain.indices.extend([i, i + 1, j, i + 1, j + 1, j]);
+            }
         }
     }
 }
@@ -469,6 +540,19 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
     ];
     t.effects
         .flat_quad(centre, tint, half, KIND_FOAM + glow, rand(n, 0, 1));
+    // A wider, thinner ring of foam that drifts down the pool.
+    let ring = [
+        bottom[0] + dir[0] * half * 0.9,
+        bottom[1] + 0.03,
+        bottom[2] + dir[1] * half * 0.9,
+    ];
+    t.effects.flat_quad(
+        ring,
+        tint,
+        (half * 1.6).min(32.0),
+        KIND_FOAM + glow,
+        rand(n, 0, 8),
+    );
 
     // The splash: small cards at the foot that jump and fall.
     let splash = splash_count(f, p);
@@ -511,6 +595,24 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
         );
     }
     t.mist += mist;
+
+    // Spray along a tall fall: a small mist card every 12 m of its path,
+    // where the water breaks on the rock.
+    if !f.thick && f.height_m >= 12.0 {
+        let cards = ((f.length_m / 12.0).floor() as usize).clamp(1, 8);
+        for i in 0..cards {
+            let (pos, _) = f.at_distance(f.length_m * (i as f32 + 0.5) / (cards as f32 + 0.5));
+            let size = (2.0 + f.width_m * 0.3).clamp(2.0, 6.0);
+            t.effects.quad(
+                [pos[0], pos[1] + size * 0.3, pos[2]],
+                tint,
+                size,
+                KIND_MIST + glow,
+                rand(n, 100 + i as u32, 9),
+            );
+        }
+        t.mist += cards;
+    }
 }
 
 #[cfg(test)]
@@ -563,7 +665,8 @@ mod tests {
         let p = FallParams::default();
         add_curtain(&mut t, f, &zone.heights, &p);
         let columns = ((f.width_m / p.column_m).ceil() as usize + 1).clamp(3, 32) + 2;
-        let rows = t.curtain.positions.len() / columns;
+        // The front layer only: the back layer follows it.
+        let rows = t.curtain.positions.len() / 2 / columns;
         // The edge columns can go into a bank; the others never go up.
         for c in 1..columns - 1 {
             for r in 1..rows {

@@ -210,7 +210,9 @@ pub const RULES: &[RuleSpec] = &[
         limit: 0.5,
         gate_count: 825,
         gate_worst: 80.0,
-        seed_count: 260,
+        // The cave rework (2026-12-19) makes about 2.5 times the cave
+        // mesh and 3 times the mouths; the seams grow with them.
+        seed_count: 420,
         seed_worst: 80.0,
     },
     RuleSpec {
@@ -219,9 +221,10 @@ pub const RULES: &[RuleSpec] = &[
                (a double face at a chunk seam): the extra triangles",
         unit: "tris",
         limit: 0.5,
-        gate_count: 97,
+        // The cave rework (2026-12-19): more mesh, more double faces.
+        gate_count: 240,
         gate_worst: 10.0,
-        seed_count: 65,
+        seed_count: 180,
         seed_worst: 2.5,
     },
     RuleSpec {

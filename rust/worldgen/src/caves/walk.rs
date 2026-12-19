@@ -205,21 +205,28 @@ impl Caves {
     /// tunnels, once around the chamber, and the same way back. Gives
     /// `None` if the zone has no cave.
     pub fn tour(&self, ground: &HeightMap, max_path_m: f32) -> Option<Tour> {
-        // The widest hillside mouth. The first one wins a tie.
-        let mut best: Option<(usize, usize)> = None;
+        // The widest hillside mouth whose tunnels reach a chamber (an
+        // extra mouth can be a short dead end). The first one wins a tie.
+        let mut order: Vec<(usize, usize)> = Vec::new();
         for (si, sys) in self.systems.iter().enumerate() {
             for (mi, m) in sys.mouths.iter().enumerate() {
-                if m.kind != MouthKind::Hillside {
-                    continue;
-                }
-                let wider =
-                    best.is_none_or(|(bs, bm)| m.radius_m > self.systems[bs].mouths[bm].radius_m);
-                if wider {
-                    best = Some((si, mi));
+                if m.kind == MouthKind::Hillside {
+                    order.push((si, mi));
                 }
             }
         }
-        let (si, mi) = best?;
+        order.sort_by(|&(sa, ma), &(sb, mb)| {
+            let (a, b) = (&self.systems[sa].mouths[ma], &self.systems[sb].mouths[mb]);
+            b.radius_m.total_cmp(&a.radius_m)
+        });
+        order
+            .into_iter()
+            .find_map(|(si, mi)| self.tour_from(ground, max_path_m, si, mi))
+    }
+
+    /// The Cave tour from one mouth, or `None` if its tunnels reach no
+    /// chamber.
+    fn tour_from(&self, ground: &HeightMap, max_path_m: f32, si: usize, mi: usize) -> Option<Tour> {
         let sys = &self.systems[si];
         let mouth = &sys.mouths[mi];
 

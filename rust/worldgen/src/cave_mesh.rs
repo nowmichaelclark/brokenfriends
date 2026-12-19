@@ -228,6 +228,11 @@ pub struct RawMesh {
 /// fastest). `origin` is the world position of the first sample. Rock
 /// (negative) is inside, so the normals point into the air.
 pub fn surface(field: &[f32], origin: [f32; 3]) -> RawMesh {
+    surface_step(field, origin, VOXEL_M)
+}
+
+/// The same as [`surface`], with samples `step` m apart.
+pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     let mut out = RawMesh::default();
     let (lo, hi) = field
         .iter()
@@ -240,6 +245,28 @@ pub fn surface(field: &[f32], origin: [f32; 3]) -> RawMesh {
     }
     let shape = RuntimeShape::<u32, 3>::new([SAMPLES; 3]);
     debug_assert_eq!(shape.usize(), field.len());
+    // A sample that is on the surface, or a hair from it, makes Surface
+    // Nets put more than two faces on one edge. Move it 1 cm off; the two
+    // chunks at a seam do the same, so they still agree.
+    const NUDGE: f32 = 0.01;
+    let nudged: Vec<f32>;
+    let field = if field.iter().any(|v| v.abs() < NUDGE) {
+        nudged = field
+            .iter()
+            .map(|&v| {
+                if v.abs() >= NUDGE {
+                    v
+                } else if v < 0.0 {
+                    -NUDGE
+                } else {
+                    NUDGE
+                }
+            })
+            .collect();
+        &nudged[..]
+    } else {
+        field
+    };
     let mut buffer = SurfaceNetsBuffer::default();
     surface_nets(field, &shape, [0; 3], [SAMPLES - 1; 3], &mut buffer);
     out.positions = buffer
@@ -247,9 +274,9 @@ pub fn surface(field: &[f32], origin: [f32; 3]) -> RawMesh {
         .iter()
         .map(|p| {
             [
-                origin[0] + p[0] * VOXEL_M,
-                origin[1] + p[1] * VOXEL_M,
-                origin[2] + p[2] * VOXEL_M,
+                origin[0] + p[0] * step,
+                origin[1] + p[1] * step,
+                origin[2] + p[2] * step,
             ]
         })
         .collect();
@@ -308,6 +335,102 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
         .fill_air(input.ground, origin, VOXEL_M, [n, n, n], &mut field);
     let raw = surface(&field, origin);
     apply_ground_rules(input, key, &raw)
+}
+
+/// The side of a far chunk (the far walls of a big chamber), in metres.
+pub const FAR_CHUNK_M: f32 = 128.0;
+/// The distance between two samples of a far chunk, in metres.
+pub const FAR_VOXEL_M: f32 = FAR_CHUNK_M / (SAMPLES - 2) as f32;
+
+/// Gives the far chunks that hold the walls of the chambers that are at
+/// least `min_width_m` wide. The game shows them past the reach of the
+/// normal chunks, so a big chamber looks big. The list is sorted.
+pub fn far_chunks(caves: &Caves, min_width_m: f32) -> Vec<ChunkKey> {
+    let mut keys = std::collections::BTreeSet::new();
+    let to_key = |v: f32| (v / FAR_CHUNK_M).floor() as i32;
+    for sys in &caves.systems {
+        for i in sys.chambers() {
+            let n = &sys.nodes[i];
+            if n.radius_m * 2.0 < min_width_m {
+                continue;
+            }
+            let r = n.radius_m + 12.0;
+            let lo = [n.pos[0] - r, n.floor_y - 12.0, n.pos[2] - r];
+            let hi = [
+                n.pos[0] + r,
+                n.pos[1] + n.half_height_m + 12.0,
+                n.pos[2] + r,
+            ];
+            for z in to_key(lo[2])..=to_key(hi[2]) {
+                for y in to_key(lo[1])..=to_key(hi[1]) {
+                    for x in to_key(lo[0])..=to_key(hi[0]) {
+                        keys.insert([x, y, z]);
+                    }
+                }
+            }
+        }
+    }
+    keys.into_iter().collect()
+}
+
+/// Gives the centre of a far chunk.
+pub fn far_chunk_centre(key: ChunkKey) -> [f32; 3] {
+    key.map(|k| (k as f32 + 0.5) * FAR_CHUNK_M)
+}
+
+/// Makes the coarse mesh of a far chunk. The walls move `push_m` back
+/// into the rock, so a near chunk (1 m voxels) always hides them where
+/// both exist. Only the cave walls stay: no ground surface.
+pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkMesh {
+    let origin = key.map(|k| k as f32 * FAR_CHUNK_M - FAR_VOXEL_M);
+    let mut field = Vec::new();
+    let n = SAMPLES as usize;
+    input
+        .caves
+        .fill_air(input.ground, origin, FAR_VOXEL_M, [n, n, n], &mut field);
+    let raw = surface_step(&field, origin, FAR_VOXEL_M);
+    let p = input.params;
+    let g = input.ground;
+    let mut out = ChunkMesh {
+        key,
+        ..ChunkMesh::default()
+    };
+    let mut remap = vec![u32::MAX; raw.positions.len()];
+    for (i, (&pos, &nrm)) in raw.positions.iter().zip(&raw.normals).enumerate() {
+        let h = g.sample_world(pos[0], pos[2]);
+        if pos[1] > h - 2.0 * FAR_VOXEL_M {
+            continue;
+        }
+        let q = [
+            pos[0] + nrm[0] * p.sky_probe_m,
+            pos[1] + nrm[1] * p.sky_probe_m,
+            pos[2] + nrm[2] * p.sky_probe_m,
+        ];
+        let sky = input.caves.sky_visibility(g, q);
+        let back = [
+            pos[0] - nrm[0] * push_m,
+            pos[1] - nrm[1] * push_m,
+            pos[2] - nrm[2] * push_m,
+        ];
+        let c = p.rock_colour;
+        remap[i] = out.positions.len() as u32;
+        out.positions.push(back);
+        out.normals.push(nrm);
+        out.colours.push([c[0], c[1], c[2], sky]);
+        // No minerals: at 4 m a glow would be a large flat patch.
+        out.uvs.push([0.0, 0.0]);
+    }
+    for tri in raw.indices.chunks_exact(3) {
+        let t = [
+            remap[tri[0] as usize],
+            remap[tri[1] as usize],
+            remap[tri[2] as usize],
+        ];
+        if t.iter().all(|&i| i != u32::MAX) {
+            out.indices.extend(t);
+        }
+    }
+    out
 }
 
 /// Gives a number from 0 to 1 for a cell of the mineral grid. `salt`
@@ -391,9 +514,14 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
     let mut remap = vec![u32::MAX; raw.positions.len()];
     for (i, (&pos, &nrm)) in raw.positions.iter().zip(&raw.normals).enumerate() {
         let h = g.sample_world(pos[0], pos[2]);
-        let on_ground = pos[1] > h - p.ground_eps_m && nrm[1] > 0.2;
+        let near_ground = pos[1] > h - p.ground_eps_m;
+        let on_ground = near_ground && nrm[1] > 0.2;
         let d = input.rim.at(pos[0], pos[2]);
-        if on_ground && d > ring {
+        // Away from the rims, all of the ground surface goes, also where
+        // the ground is steep: the terrain draws it. (Before the cave
+        // rework, the steep parts stayed and made open edges in the
+        // chunks around a shaft.)
+        if near_ground && d > ring {
             continue;
         }
         let mut pos = pos;
@@ -409,6 +537,15 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             } else if d >= 2 {
                 pos[1] = (pos[1] - p.rim_sink_m).min(h - p.rim_sink_m);
             }
+        } else if near_ground && (1..=ring).contains(&d) {
+            // A steep vertex of the ring (the lip of a wide pit or of a
+            // shaft on a slope) also stays under the terrain edge.
+            let sink = if d == 1 {
+                p.rim_sink_m * 0.125
+            } else {
+                p.rim_sink_m
+            };
+            pos[1] = pos[1].min(h - sink);
         }
         let t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
         let top = colour_at(pos[0], pos[2]);

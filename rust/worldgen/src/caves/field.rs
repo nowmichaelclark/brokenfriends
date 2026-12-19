@@ -23,6 +23,10 @@ const RAY_LIPSCHITZ: f32 = 2.5;
 const FLOOR_BUMPS: f32 = 0.3;
 /// The depth below the ground where the hole test looks for cave air.
 const HOLE_PROBE_M: f32 = 0.25;
+/// The cave value is never smaller than minus this, in metres. Deep air
+/// far from all walls does not matter for meshes or queries, and the
+/// limit lets a rock form stop at its reach with no step in the field.
+pub(crate) const DEEP_M: f32 = 12.0;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Form {
@@ -50,6 +54,9 @@ pub(crate) enum Form {
 pub(crate) enum Owner {
     Node(u32),
     Edge,
+    /// A rock form in the cave air (a column, an arch ...). It takes
+    /// air away.
+    Rock,
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +93,12 @@ fn len(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
 }
 
+/// Polynomial smooth maximum: the mirror of [`smin`].
+#[inline]
+pub(crate) fn smax(a: f32, b: f32, k: f32) -> f32 {
+    -smin(-a, -b, k)
+}
+
 /// Polynomial smooth minimum. It is never more than `k` below the
 /// smaller value, also after many joins in a row.
 #[inline]
@@ -119,6 +132,18 @@ impl Shape {
         let (wall, floor) = self.parts(p);
         let a = self.noise_m * n;
         (wall - a).max(floor - a * FLOOR_BUMPS)
+    }
+
+    /// A rock form: the cave value that it gives (positive in the rock,
+    /// negative in the air around it), with the wall bumps of `n`.
+    #[inline]
+    pub fn rock_value(&self, p: [f32; 3], n: f32) -> f32 {
+        -self.base(p) - self.noise_m * n
+    }
+
+    #[inline]
+    pub fn is_rock(&self) -> bool {
+        matches!(self.owner, Owner::Rock)
     }
 
     /// The distance to the wall (or the tube) and to the floor plane.
@@ -295,6 +320,46 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 along += seg;
             }
         }
+        for rock in &sys.rocks {
+            for j in 0..rock.path.len().saturating_sub(1) {
+                let (a, b) = (rock.path[j], rock.path[j + 1]);
+                let (ra, rb) = (rock.radii[j], rock.radii[j + 1]);
+                let ab = sub(b, a);
+                let l2 = dot(ab, ab).max(1e-6);
+                let seg = l2.sqrt();
+                let noise = (params.rock_noise_part * ra.max(rb)).min(params.noise_max_m);
+                // Past this distance the rock never changes the value
+                // (the value is never below -DEEP_M).
+                let reach = DEEP_M + params.rock_smooth_m + noise;
+                let grow = ra.max(rb) + reach;
+                shapes.push(Shape {
+                    form: Form::Tube {
+                        a,
+                        ab,
+                        inv_len2: 1.0 / l2,
+                        ra,
+                        rb,
+                    },
+                    noise_m: noise,
+                    reach_m: reach,
+                    lip: 1.0 + (rb - ra).abs() / seg,
+                    lo: [
+                        a[0].min(b[0]) - grow,
+                        a[1].min(b[1]) - grow,
+                        a[2].min(b[2]) - grow,
+                    ],
+                    hi: [
+                        a[0].max(b[0]) + grow,
+                        a[1].max(b[1]) + grow,
+                        a[2].max(b[2]) + grow,
+                    ],
+                    system: sys.index as u16,
+                    owner: Owner::Rock,
+                    path_a: f32::INFINITY,
+                    path_b: f32::INFINITY,
+                });
+            }
+        }
     }
     shapes
 }
@@ -399,6 +464,7 @@ impl Caves {
     fn cave_from(&self, p: [f32; 3], ids: &[u32]) -> f32 {
         let k = self.params.smooth_m;
         let mut acc: Option<f32> = None;
+        let mut rock: Option<f32> = None;
         let mut noise: Option<f32> = None;
         for &i in ids {
             let s = &self.shapes[i as usize];
@@ -410,13 +476,25 @@ impl Caves {
                 continue;
             }
             let n = *noise.get_or_insert_with(|| self.wall_noise(p));
+            if s.is_rock() {
+                // The rock forms join each other with a hard maximum.
+                let d = s.rock_value(p, n);
+                rock = Some(rock.map_or(d, |r| r.max(d)));
+                continue;
+            }
             let d = s.value(p, n);
             acc = Some(match acc {
                 None => d,
                 Some(a) => smin(a, d, k),
             });
         }
-        acc.map_or(FAR_M, |a| a.min(FAR_M))
+        let air = acc.map_or(FAR_M, |a| a.clamp(-DEEP_M, FAR_M));
+        match rock {
+            // A rock form grows out of the floor and the roof with a
+            // smooth join, as a stalagmite does.
+            Some(r) => smax(air, r, self.params.rock_smooth_m).min(FAR_M),
+            None => air,
+        }
     }
 
     /// Gives the cave value at a point: negative in cave air, positive in
@@ -510,6 +588,8 @@ impl Caves {
             .grid
             .in_rect(min[0], min[2], min[0] + size, min[2] + size);
         let mut lower = FAR_M;
+        let mut all_air = false;
+        let mut rock_near = false;
         for i in ids {
             let s = &self.shapes[i as usize];
             let apart = (0..3).any(|a| min[a] > s.hi[a] || min[a] + size < s.lo[a]);
@@ -520,12 +600,20 @@ impl Caves {
             if lo >= s.reach_m {
                 continue;
             }
+            if s.is_rock() {
+                // A rock form only adds rock: it cannot make a block of
+                // rock into air, but it can put a wall into a block of air.
+                rock_near = true;
+                continue;
+            }
             if hi + s.noise_m < 0.0 {
-                return Block::CaveAir;
+                all_air = true;
             }
             lower = lower.min(lo - s.noise_m);
         }
-        if lower - self.params.smooth_m > 0.0 {
+        if all_air && !rock_near {
+            Block::CaveAir
+        } else if !all_air && lower - self.params.smooth_m > 0.0 {
             Block::NoCave
         } else {
             Block::Mixed
@@ -595,7 +683,9 @@ impl Caves {
         let mut noise: Option<f32> = None;
         for &i in self.grid.at(p[0], p[2]) {
             let s = &self.shapes[i as usize];
-            let Owner::Node(node) = s.owner else { continue };
+            let Owner::Node(node) = s.owner else {
+                continue;
+            };
             if s.outside_box(p) {
                 continue;
             }
@@ -632,7 +722,7 @@ impl Caves {
         let mut path = f32::INFINITY;
         for &i in ids {
             let s = &self.shapes[i as usize];
-            if s.outside_box(p) {
+            if s.is_rock() || s.outside_box(p) {
                 continue;
             }
             let b = s.base(p);

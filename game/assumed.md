@@ -290,8 +290,15 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - Each system has one hillside mouth and sometimes one sinkhole. The
-    generator makes no crumbling floors yet (S-172 does).
+  - Each system has one to four mouths (cave rework, 2026-12-19):
+    hillside mouths 3 to 24 m wide, sinkholes 3 to 36 m wide, and often
+    a drop hole 3 to 6 m wide over a big room. No crumbling floors yet
+    (S-172). Mikey: the fall through a drop hole is 130 to 240 m and
+    tears the legs. Is that fun, or must a pool catch the bear?
+  - A system can have a cavern (200 to 340 m wide), lobes with shelves
+    and pits (cliffs of 6 to 28 m), and rock forms (columns,
+    stalagmites, stalactites, arches, boulders). The weights are in
+    `CaveParams`.
   - Chamber floors are flat, with small bumps (30% of the wall bumps),
     so that the bear can walk on them. Chamber walls and roofs are
     round with bumps of up to 8 m.

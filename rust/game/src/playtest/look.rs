@@ -159,6 +159,41 @@ pub fn kinds() -> Vec<KindSpec> {
             true,
             Some(90.0),
         ),
+        spec(
+            "drop_hole",
+            "Drop hole from outside",
+            "A small dark hole in the ground over a cavern. The rim looks like the ground, with no gap and no ring.",
+            true,
+            None,
+        ),
+        spec(
+            "drop_landing",
+            "Cavern after the fall",
+            "Where the bear lands after the fall through the drop hole: a vast cave with far walls, rock forms and more than one way on. No sky in the rock, no seams.",
+            true,
+            None,
+        ),
+        spec(
+            "drop_up",
+            "Drop hole from below",
+            "The shaft of the drop hole seen from the cavern floor: a small patch of daylight high above, the shaft walls closed.",
+            true,
+            None,
+        ),
+        spec(
+            "cavern",
+            "Cavern overview",
+            "A view across the widest cavern from high up: shelves, pits, columns and arches, the far wall faint in the fog.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_ledge",
+            "Cliff in a chamber",
+            "The highest cliff between a shelf and a lower floor (a place for an inner waterfall), seen from the low side.",
+            true,
+            None,
+        ),
     ];
     for name in KIND_NAMES {
         out.push(spec(
@@ -280,6 +315,11 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
                 "chamber_tour" => tour_chamber_view(world),
+                "drop_hole" => drop_view(world, DropView::Hole),
+                "drop_landing" => drop_view(world, DropView::Landing),
+                "drop_up" => drop_view(world, DropView::Up),
+                "cavern" => cavern_view(world),
+                "cave_ledge" => ledge_view(world),
                 "smoke_wall" => smoke_view(world, front_at),
                 "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
@@ -744,6 +784,209 @@ fn deep_chamber_view(world: &LookWorld) -> Result<Raw, String> {
         return Err("the zone has no chamber".to_string());
     };
     chamber_view(world, caves, si, ci)
+}
+
+/// The three views of a drop hole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropView {
+    Hole,
+    Landing,
+    Up,
+}
+
+/// The drop hole with the longest fall: (system, mouth, the floor height
+/// where the fall ends).
+fn longest_drop(world: &LookWorld, caves: &Caves) -> Option<(usize, usize, f32)> {
+    let g = &world.zone.heights;
+    let mut best: Option<(usize, usize, f32, f32)> = None;
+    for (si, sys) in caves.systems.iter().enumerate() {
+        let Some(mi) = sys.drop else { continue };
+        let m = &sys.mouths[mi];
+        let Some(floor) = caves.floor_below(g, [m.pos[0], m.pos[1] - 0.5, m.pos[2]], 800.0) else {
+            continue;
+        };
+        let fall = m.pos[1] - floor;
+        if best.is_none_or(|b| fall > b.3) {
+            best = Some((si, mi, floor, fall));
+        }
+    }
+    best.map(|b| (b.0, b.1, b.2))
+}
+
+/// The direction (x, z) from `eye` with the most air at eye height.
+fn open_direction(world: &LookWorld, caves: &Caves, eye: [f32; 3]) -> ([f32; 2], f32) {
+    let g = &world.zone.heights;
+    let mut best = ([1.0, 0.0], 0.0);
+    for d in DIRS8 {
+        let far = caves
+            .ray_hit(g, eye, [d[0], 0.0, d[1]], 400.0)
+            .unwrap_or(400.0);
+        if far > best.1 {
+            best = (d, far);
+        }
+    }
+    best
+}
+
+fn drop_view(world: &LookWorld, which: DropView) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let Some((si, mi, floor)) = longest_drop(world, caves) else {
+        return Err("the zone has no drop hole".to_string());
+    };
+    let m = &caves.systems[si].mouths[mi];
+    let g = &world.zone.heights;
+    let fall = m.pos[1] - floor;
+    match which {
+        DropView::Hole => {
+            let d = DIRS8[mi % 8];
+            let (ex, ez) = (m.pos[0] + d[0] * 9.0, m.pos[2] + d[1] * 9.0);
+            raw(
+                format!(
+                    "drop hole of cave system {si}, {:.1} m wide, a fall of {fall:.0} m, seen from 9 m",
+                    m.radius_m * 2.0
+                ),
+                [ex, ground(world.zone, ex, ez) + 3.5, ez],
+                [m.pos[0], m.pos[1] - 1.0, m.pos[2]],
+            )
+        }
+        DropView::Landing => {
+            let eye = [m.pos[0], floor + 1.6, m.pos[2]];
+            let (d, far) = open_direction(world, caves, eye);
+            raw(
+                format!(
+                    "the floor under the drop hole of cave system {si} after a fall of {fall:.0} m, looking {far:.0} m across the cavern, sky {:.2}",
+                    caves.sky_visibility(g, eye)
+                ),
+                eye,
+                [eye[0] + d[0] * 60.0, eye[1] + 8.0, eye[2] + d[1] * 60.0],
+            )
+        }
+        DropView::Up => {
+            let base = [m.pos[0], floor + 1.6, m.pos[2]];
+            let (d, far) = open_direction(world, caves, base);
+            let back = (far * 0.5).min(30.0);
+            let eye = [base[0] + d[0] * back, floor + 2.0, base[2] + d[1] * back];
+            raw(
+                format!(
+                    "up at the drop hole of cave system {si} from {back:.0} m beside the landing, a fall of {fall:.0} m"
+                ),
+                eye,
+                [m.pos[0], m.pos[1] - fall * 0.25, m.pos[2]],
+            )
+        }
+    }
+}
+
+/// A view across the widest cavern (or the widest chamber) from high up.
+fn cavern_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let g = &world.zone.heights;
+    let mut best: Option<(usize, usize)> = None;
+    for (si, sys) in caves.systems.iter().enumerate() {
+        for ci in sys.chambers() {
+            let r = sys.nodes[ci].radius_m;
+            if best.is_none_or(|(bs, bn)| r > caves.systems[bs].nodes[bn].radius_m) {
+                best = Some((si, ci));
+            }
+        }
+    }
+    let Some((si, ci)) = best else {
+        return Err("the zone has no chamber".to_string());
+    };
+    let c = caves.systems[si].nodes[ci];
+    let room = c.pos[1] + c.half_height_m - c.floor_y;
+    for d in DIRS8 {
+        for (part, up) in [(0.7, 0.55), (0.55, 0.5), (0.4, 0.45), (0.25, 0.4)] {
+            let eye = [
+                c.pos[0] + d[0] * c.radius_m * part,
+                c.floor_y + room * up,
+                c.pos[2] + d[1] * c.radius_m * part,
+            ];
+            if caves.air_value(g, eye) <= 3.0 {
+                continue;
+            }
+            let target = [
+                c.pos[0] - d[0] * c.radius_m * 0.6,
+                c.floor_y + room * 0.15,
+                c.pos[2] - d[1] * c.radius_m * 0.6,
+            ];
+            return raw(
+                format!(
+                    "chamber {ci} of cave system {si}, {:.0} m wide and {:.0} m high, from {:.0} m above its floor, sky {:.2}",
+                    c.radius_m * 2.0,
+                    c.half_height_m * 2.0,
+                    eye[1] - c.floor_y,
+                    caves.sky_visibility(g, eye)
+                ),
+                eye,
+                target,
+            );
+        }
+    }
+    Err("no eye with air in the widest chamber".to_string())
+}
+
+/// A view of the highest ledge hook from the low side.
+fn ledge_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let g = &world.zone.heights;
+    let Some(h) = caves
+        .hooks
+        .iter()
+        .filter(|h| h.kind == bf_worldgen::caves::HookKind::Ledge)
+        .max_by(|a, b| a.drop_m().total_cmp(&b.drop_m()))
+    else {
+        return Err("the zone has no ledge".to_string());
+    };
+    // The face of the cliff, between the lip and the foot.
+    let target = [
+        (h.top[0] + h.bottom[0]) * 0.5,
+        (h.top[1] + h.bottom[1]) * 0.5,
+        (h.top[2] + h.bottom[2]) * 0.5,
+    ];
+    for (back, up) in [
+        (25.0, 4.0),
+        (18.0, 3.0),
+        (12.0, 2.5),
+        (8.0, 1.8),
+        (5.0, 1.5),
+    ] {
+        let eye = [
+            h.bottom[0] + h.dir[0] * back,
+            h.bottom[1] + up,
+            h.bottom[2] + h.dir[1] * back,
+        ];
+        if caves.air_value(g, eye) <= 1.0 {
+            continue;
+        }
+        // The cliff must be in sight.
+        let v = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+        let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let dir = [v[0] / dist, v[1] / dist, v[2] / dist];
+        if caves
+            .ray_hit(g, eye, dir, dist)
+            .is_some_and(|t| t < dist - 3.0)
+        {
+            continue;
+        }
+        return raw(
+            format!(
+                "a cliff of {:.0} m in cave system {} (shelf floor at {:.0}), seen from {back:.0} m out",
+                h.drop_m(),
+                h.system,
+                h.top[1]
+            ),
+            eye,
+            target,
+        );
+    }
+    Err("no eye with air below the ledge".to_string())
 }
 
 /// The chamber that the Cave tour goes around: the widest one that the
@@ -1449,9 +1692,10 @@ mod tests {
         for (pick, spec) in p.iter().zip(&k) {
             assert_eq!(pick.kind, spec.id);
         }
-        // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 11
-        // obstacles, the wall, 1 swimming bear, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 1 + 11 + 1 + 1 + 2 + 1);
+        // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
+        // kinds of the cave rework, 11 obstacles, the wall, 1 swimming bear, 2 bears, 1 wide
+        // view.
+        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 11 + 1 + 1 + 2 + 1);
     }
 
     #[test]
@@ -1477,7 +1721,13 @@ mod tests {
                     // A view outside a cave is above the ground.
                     let outside = !matches!(
                         pick.kind.as_str(),
-                        "tunnel" | "deep_chamber" | "chamber_tour"
+                        "tunnel"
+                            | "deep_chamber"
+                            | "chamber_tour"
+                            | "drop_landing"
+                            | "drop_up"
+                            | "cavern"
+                            | "cave_ledge"
                     );
                     if outside {
                         let g = ground(&b.zone, v.eye[0], v.eye[2]);

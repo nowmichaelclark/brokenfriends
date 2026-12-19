@@ -18,6 +18,7 @@ mod climb;
 mod cutscene;
 mod cutscene_frame;
 mod dev_menu;
+mod drop_check;
 mod fly_camera;
 mod follow_camera;
 mod limbs;

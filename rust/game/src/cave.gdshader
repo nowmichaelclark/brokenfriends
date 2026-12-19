@@ -19,6 +19,8 @@ uniform float dark_level : hint_range(0.0, 1.0) = 0.35;
 // The fog of a cave with no sky: the colour and the density (1 / metre).
 uniform vec3 cave_fog_colour : source_color = vec3(0.025, 0.028, 0.035);
 uniform float cave_fog_density = 0.012;
+// BfCaves makes the cave fog thinner in a big chamber (the cave rework).
+uniform float cave_fog_scale = 1.0;
 // The fog near the sky (the same as the smog fog outside).
 uniform vec3 smog_fog_colour : source_color = vec3(0.74, 0.60, 0.42);
 uniform float smog_fog_density = 0.006;
@@ -47,7 +49,7 @@ void fragment() {
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
 	vec3 emission = mineral * (glow * mineral_strength + UV.x * 0.4);
 	// The fog: the density and the colour follow the sky visibility.
-	float fog = 1.0 - exp(-length(VERTEX) * mix(cave_fog_density, smog_fog_density, sky));
+	float fog = 1.0 - exp(-length(VERTEX) * mix(cave_fog_density * cave_fog_scale, smog_fog_density, sky));
 	vec3 fog_colour = mix(cave_fog_colour, smog_fog_colour, sky);
 	ALBEDO = albedo * (1.0 - fog);
 	EMISSION = emission * (1.0 - fog) + fog_colour * fog;

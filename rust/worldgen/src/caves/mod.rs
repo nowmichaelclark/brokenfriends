@@ -37,6 +37,7 @@ pub use field::Block;
 pub use landing::{mouths_by_distance, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
+use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::recipe::{Dials, Draw, Knob};
 use crate::smoke::SmokeParams;
@@ -143,6 +144,99 @@ pub struct CaveParams {
     /// The light goes this much farther down a vertical shaft than
     /// along a tunnel (a part: 0.35 counts each metre of shaft as 0.35 m).
     pub shaft_light_scale: f32,
+
+    // The shapes of the cave rework (caves rework, 2026-12-19). A
+    // "weights" list gives how often each choice comes; the values do
+    // not need to add up to 1.
+    /// The chance (0 to 1) that one chamber of the chain is a cavern:
+    /// a very large chamber, often with a drop hole in its roof.
+    pub cavern_chance: f32,
+    /// The smallest width of a cavern.
+    pub cavern_width_min_m: f32,
+    /// The largest width of a cavern.
+    pub cavern_width_max_m: f32,
+    /// The smallest height of a cavern.
+    pub cavern_height_min_m: f32,
+    /// The largest height of a cavern.
+    pub cavern_height_max_m: f32,
+    /// The most lobes of a chamber. A lobe is a smaller chamber that
+    /// bulges out of the side of a chamber, with its floor higher (a
+    /// shelf), at the same height or lower (a pit). The steps between
+    /// the floors make the cliffs and the edges.
+    pub lobes_max: u32,
+    /// The weights of the floor of a lobe: a pit, the same level, a shelf.
+    pub lobe_weights: [f32; 3],
+    /// The smallest step between the floor of a chamber and a shelf or a pit.
+    pub tier_min_m: f32,
+    /// The largest step between the floor of a chamber and a shelf or a pit.
+    pub tier_max_m: f32,
+    /// The rock forms in each 10 000 m² of chamber floor.
+    pub rock_density: f32,
+    /// The most rock forms in one chamber.
+    pub rocks_max: u32,
+    /// The weights of the rock forms: a column (floor to roof), a
+    /// stalagmite, a stalactite, an arch (a rock bridge over the
+    /// floor), a boulder.
+    pub rock_weights: [f32; 5],
+    /// The smallest radius at the foot of a rock form.
+    pub rock_radius_min_m: f32,
+    /// The largest radius at the foot of a rock form.
+    pub rock_radius_max_m: f32,
+    /// The longest arch.
+    pub arch_span_max_m: f32,
+    /// The height of the bumps of a rock form, as a part of its radius.
+    pub rock_noise_part: f32,
+    /// The size of the smooth join between a rock form and the cave wall.
+    pub rock_smooth_m: f32,
+    /// The chance (0 to 1) that a system gets a drop hole: a small
+    /// hole in the ground with a shaft into the roof of the cavern, or
+    /// of another room at least `drop_room_min_m` wide.
+    pub drop_chance: f32,
+    /// A drop hole leads into a room at least this wide.
+    pub drop_room_min_m: f32,
+    /// The smallest width of a drop hole.
+    pub drop_width_min_m: f32,
+    /// The largest width of a drop hole.
+    pub drop_width_max_m: f32,
+    /// The fall from the ground at a drop hole to the cavern floor is at
+    /// least this long.
+    pub drop_fall_min_m: f32,
+    /// The fall from the ground at a drop hole to the cavern floor is at
+    /// most this long.
+    pub drop_fall_max_m: f32,
+    /// The longest shaft of a drop hole, from the ground to the cavern roof.
+    pub drop_shaft_max_m: f32,
+    /// The most sinkholes of a system (a drop hole does not count).
+    pub sinkholes_max: u32,
+    /// The weights of the size of a sinkhole: small, medium, a wide pit.
+    pub sinkhole_weights: [f32; 3],
+    /// The smallest width of a wide pit.
+    pub pit_width_min_m: f32,
+    /// The largest width of a wide pit.
+    pub pit_width_max_m: f32,
+    /// The weights of the size of a hillside mouth: a small crack, a
+    /// normal mouth (`mouth_width_min_m` to `mouth_width_max_m`), a
+    /// huge arch.
+    pub mouth_weights: [f32; 3],
+    /// The smallest width of a small hillside mouth.
+    pub crack_width_min_m: f32,
+    /// The smallest width of a huge hillside mouth.
+    pub huge_mouth_width_min_m: f32,
+    /// The largest width of a huge hillside mouth.
+    pub huge_mouth_width_max_m: f32,
+    /// The most extra hillside mouths of a system (after the first one).
+    pub extra_mouths_max: u32,
+    /// An extra hillside mouth is at most this far from a chamber of its
+    /// system, on the ground plane.
+    pub extra_mouth_reach_m: f32,
+    /// The most extra tunnels between two chambers (loops, so more than
+    /// one way goes through a system). Each has `loop_chance`.
+    pub links_max: u32,
+    /// The chance (0 to 1) that a side tunnel leaves a chamber high on
+    /// its wall (an opening above a drop).
+    pub ledge_exit_chance: f32,
+    /// A water hook is made only where the water falls at least this far.
+    pub hook_fall_min_m: f32,
 }
 
 impl Default for CaveParams {
@@ -154,8 +248,8 @@ impl Default for CaveParams {
             system_spacing_m: 220.0,
             start_clear_m: 80.0,
             near_mouth_m: 450.0,
-            depth_min_m: 250.0,
-            depth_max_m: 400.0,
+            depth_min_m: 160.0,
+            depth_max_m: 460.0,
             link_drop_m: 110.0,
             hall_width_min_m: 100.0,
             chamber_width_min_m: 40.0,
@@ -194,6 +288,43 @@ impl Default for CaveParams {
             grid_cell_m: 16.0,
             sky_falloff_m: 24.0,
             shaft_light_scale: 0.35,
+            cavern_chance: 0.85,
+            cavern_width_min_m: 200.0,
+            cavern_width_max_m: 340.0,
+            cavern_height_min_m: 60.0,
+            cavern_height_max_m: 120.0,
+            lobes_max: 3,
+            lobe_weights: [0.3, 0.25, 0.45],
+            tier_min_m: 6.0,
+            tier_max_m: 28.0,
+            rock_density: 2.5,
+            rocks_max: 16,
+            rock_weights: [0.25, 0.3, 0.2, 0.1, 0.15],
+            rock_radius_min_m: 1.5,
+            rock_radius_max_m: 7.0,
+            arch_span_max_m: 90.0,
+            rock_noise_part: 0.25,
+            rock_smooth_m: 3.0,
+            drop_chance: 0.9,
+            drop_room_min_m: 120.0,
+            drop_width_min_m: 3.0,
+            drop_width_max_m: 6.0,
+            drop_fall_min_m: 60.0,
+            drop_fall_max_m: 240.0,
+            drop_shaft_max_m: 180.0,
+            sinkholes_max: 2,
+            sinkhole_weights: [0.4, 0.4, 0.2],
+            pit_width_min_m: 18.0,
+            pit_width_max_m: 36.0,
+            mouth_weights: [0.25, 0.6, 0.15],
+            crack_width_min_m: 3.0,
+            huge_mouth_width_min_m: 12.0,
+            huge_mouth_width_max_m: 18.0,
+            extra_mouths_max: 2,
+            extra_mouth_reach_m: 320.0,
+            links_max: 2,
+            ledge_exit_chance: 0.4,
+            hook_fall_min_m: 4.0,
         }
     }
 }
@@ -290,6 +421,82 @@ pub struct Mouth {
     pub exempt_radius_m: f32,
 }
 
+/// The kind of a rock form in the cave air.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RockKind {
+    /// A column from the floor to the roof, thin in the middle.
+    Column,
+    /// A cone that grows up from the floor.
+    Stalagmite,
+    /// A cone that hangs from the roof.
+    Stalactite,
+    /// A rock bridge over the floor, from wall to wall.
+    Arch,
+    /// A large round rock on the floor.
+    Boulder,
+}
+
+/// A rock form in a chamber: a chain of capsules with a changing
+/// radius. It takes air away from the chamber.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaveRock {
+    /// The kind of the form.
+    pub kind: RockKind,
+    /// The chamber node that holds it.
+    pub node: usize,
+    /// The points of the chain.
+    pub path: Vec<[f32; 3]>,
+    /// The radius at each point.
+    pub radii: Vec<f32>,
+}
+
+/// The kind of a place where water can come into a cave, fall in it or
+/// leave it. The cave makes the place; the water code can put a fall
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookKind {
+    /// A sinkhole or a drop hole: water on the ground can fall down the
+    /// shaft to the floor below. `top` is the middle of the hole on the
+    /// ground.
+    Sink,
+    /// A hillside mouth: water from the cave can flow out over the lip
+    /// and down the slope. `top` is the floor at the lip.
+    Spring,
+    /// The edge of a shelf over a lower floor in a chamber.
+    Ledge,
+    /// A side tunnel that opens high on a chamber wall.
+    WallOutlet,
+}
+
+/// A place for a waterfall at a cave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaterHook {
+    /// The kind of the place.
+    pub kind: HookKind,
+    /// The index of the system in [`Caves::systems`].
+    pub system: usize,
+    /// Where the water starts to fall (on the floor, the ground or the lip).
+    pub top: [f32; 3],
+    /// Where the water lands: the floor straight below `top`, or, for a
+    /// spring, the ground below the lip.
+    pub bottom: [f32; 3],
+    /// The width of the opening or the edge.
+    pub width_m: f32,
+    /// The direction in which the water goes over the edge (x, z), a
+    /// unit vector. A sink has (0, 0).
+    pub dir: [f32; 2],
+    /// A sink or a spring: the index of its mouth in
+    /// [`CaveSystem::mouths`].
+    pub mouth: Option<usize>,
+}
+
+impl WaterHook {
+    /// The height of the fall.
+    pub fn drop_m(&self) -> f32 {
+        self.top[1] - self.bottom[1]
+    }
+}
+
 /// One cave system: a graph of chambers and tunnels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveSystem {
@@ -301,6 +508,15 @@ pub struct CaveSystem {
     pub edges: Vec<CaveEdge>,
     /// The mouths. The first mouth is a hillside mouth.
     pub mouths: Vec<Mouth>,
+    /// The rock forms in the chambers.
+    pub rocks: Vec<CaveRock>,
+    /// The chamber nodes that are lobes of another chamber (also in
+    /// `nodes`).
+    pub lobes: Vec<usize>,
+    /// The cavern of the system, if it has one.
+    pub cavern: Option<usize>,
+    /// The drop hole of the system: its index in `mouths`.
+    pub drop: Option<usize>,
     /// The lowest point of cave air (without the wall bumps).
     pub lowest_y: f32,
     /// The highest point of cave air (without the wall bumps). A mouth
@@ -350,6 +566,8 @@ pub struct Caves {
     /// The number of tunnel parts that could not get a roof of
     /// `roof_min_m`. It is 0 in a good zone.
     pub roof_faults: usize,
+    /// The places for waterfalls at the caves.
+    pub hooks: Vec<WaterHook>,
     shapes: Vec<field::Shape>,
     grid: field::Grid,
     noise_seed: u32,
@@ -373,20 +591,135 @@ impl Caves {
     pub fn generate(zone: &Zone, smoke: &SmokeParams, params: &CaveParams) -> Self {
         let half = zone.heights.world_size() * 0.5;
         let safe = safe_radius(half, smoke, params.edge_margin_m);
-        let (systems, roof_faults) = build::build(zone, safe, params);
+        let (systems, roof_faults, drafts) = build::build(zone, safe, params);
         let noise_seed = zone.seed ^ 0xCA7E_5EED;
         let shapes = field::make_shapes(&systems, params);
         let grid = field::Grid::new(&shapes, half, params.grid_cell_m);
-        Self {
+        let mut caves = Self {
             seed: zone.seed,
             params: params.clone(),
             safe_radius_m: safe,
             systems,
             roof_faults,
+            hooks: Vec::new(),
             shapes,
             grid,
             noise_seed,
+        };
+        caves.hooks = drafts
+            .iter()
+            .filter_map(|h| caves.check_hook(&zone.heights, h))
+            .collect();
+        caves
+    }
+
+    /// Checks a water hook against the cave field and finds where the
+    /// water starts and lands. Gives `None` if the place does not hold a
+    /// fall (or, for a spring, an open lip).
+    fn check_hook(&self, ground: &HeightMap, h: &build::HookDraft) -> Option<WaterHook> {
+        let min = self.params.hook_fall_min_m;
+        let make = |top: [f32; 3], bottom: [f32; 3], dir: [f32; 2]| WaterHook {
+            kind: h.kind,
+            system: h.system,
+            top,
+            bottom,
+            width_m: h.width_m,
+            dir,
+            mouth: h.mouth,
+        };
+        match h.kind {
+            HookKind::Sink => {
+                let floor = self.floor_below(ground, h.from, 600.0)?;
+                let top = [
+                    h.from[0],
+                    ground.sample_world(h.from[0], h.from[2]),
+                    h.from[2],
+                ];
+                (top[1] - floor >= min)
+                    .then(|| make(top, [h.from[0], floor, h.from[2]], [0.0, 0.0]))
+            }
+            HookKind::Spring => {
+                let lip = self.floor_below(ground, h.from, 60.0)?;
+                let low = ground.sample_world(h.to[0], h.to[1]);
+                let v = [h.to[0] - h.from[0], h.to[1] - h.from[2]];
+                let l = v[0].hypot(v[1]).max(1e-3);
+                Some(make(
+                    [h.from[0], lip, h.from[2]],
+                    [h.to[0], low.min(lip), h.to[1]],
+                    [v[0] / l, v[1] / l],
+                ))
+            }
+            HookKind::Ledge | HookKind::WallOutlet => {
+                let (top, bottom, dir) = self.find_edge(ground, h.from, h.to, min)?;
+                Some(make(top, bottom, dir))
+            }
         }
+    }
+
+    /// Walks on the ground plane from `from` toward `to`, at the height
+    /// of `from`, and finds the first edge where the floor falls at
+    /// least `min` m with a slope steeper than 1. Gives the top of the
+    /// edge, the foot of the fall and the direction of the walk.
+    fn find_edge(
+        &self,
+        ground: &HeightMap,
+        from: [f32; 3],
+        to: [f32; 2],
+        min: f32,
+    ) -> Option<([f32; 3], [f32; 3], [f32; 2])> {
+        const STEP: f32 = 0.5;
+        let v = [to[0] - from[0], to[1] - from[2]];
+        let len = v[0].hypot(v[1]);
+        if len < 1.0 {
+            return None;
+        }
+        let dir = [v[0] / len, v[1] / len];
+        let at = |s: f32| [from[0] + dir[0] * s, from[1], from[2] + dir[1] * s];
+        let floor = |s: f32| {
+            let q = at(s);
+            if self.cave_value(q) >= 0.0 {
+                None
+            } else {
+                self.floor_below(ground, q, 600.0)
+            }
+        };
+        let steps = (len / STEP) as usize;
+        let mut high: Option<f32> = None;
+        let mut top: Option<(f32, f32)> = None;
+        for i in 0..=steps {
+            let s = i as f32 * STEP;
+            let Some(f) = floor(s) else {
+                continue;
+            };
+            let base = *high.get_or_insert(f);
+            if f >= base - 1.0 {
+                top = Some((s, f));
+                continue;
+            }
+            let (ts, tf) = top?;
+            if tf - f < min {
+                continue;
+            }
+            // The foot: walk on while the floor still goes down.
+            let mut foot = (s, f);
+            let mut j = i + 1;
+            while j <= steps {
+                let sj = j as f32 * STEP;
+                match floor(sj) {
+                    Some(fj) if fj < foot.1 - 0.05 => foot = (sj, fj),
+                    _ => break,
+                }
+                j += 1;
+            }
+            if foot.0 - ts > (tf - foot.1) + 2.0 {
+                // A ramp, not a fall.
+                return None;
+            }
+            let t = at(ts);
+            let b = at(foot.0);
+            return Some(([t[0], tf, t[2]], [b[0], foot.1, b[2]], dir));
+        }
+        None
     }
 
     /// Gives all mouths of all systems.

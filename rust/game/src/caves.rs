@@ -27,6 +27,7 @@ use crate::cave_mesh::{
     build_chunk, chunk_distance, CaveMeshParams, CaveWorld, ChunkInput, ChunkKey, ChunkMesh,
 };
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use bf_worldgen::cave_mesh::{build_far_chunk, far_chunk_centre, far_chunks, FAR_CHUNK_M};
 use bf_worldgen::caves::{Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -79,6 +80,8 @@ struct Built {
     generation: u64,
     mesh: ChunkMesh,
     build_ms: f32,
+    /// A far chunk (the coarse far walls of a big chamber).
+    far: bool,
 }
 
 /// What the node has for one chunk.
@@ -302,6 +305,40 @@ pub struct BfCaves {
     #[init(val = 90.0)]
     cut_mouth_view_m: f32,
 
+    /// The far view (the cave rework): a chamber at least
+    /// `far_min_width_m` wide gets coarse walls (4 m voxels) that show
+    /// past `mesh_radius_m`, so a big cavern looks big. They sit
+    /// `far_push_m` behind the near walls, which hide them up close.
+    #[export]
+    #[init(val = true)]
+    far_view: bool,
+
+    /// The chambers with far walls are at least this wide, in metres.
+    #[export]
+    #[init(val = 120.0)]
+    far_min_width_m: f32,
+
+    /// The far walls show within this distance of a camera in a cave,
+    /// in metres.
+    #[export]
+    #[init(val = 380.0)]
+    far_radius_m: f32,
+
+    /// The far walls are this far behind the near walls, in metres.
+    #[export]
+    #[init(val = 1.5)]
+    far_push_m: f32,
+
+    /// In a big chamber the cave fog is thinner, so the far walls show:
+    /// the fog density is multiplied by this value in a cavern.
+    #[export]
+    #[init(val = 0.35)]
+    cavern_fog_part: f32,
+
+    /// How much of a cavern the camera is in now (0 to 1, smooth).
+    space: f32,
+    /// The far chunks of the zone.
+    far: HashMap<ChunkKey, Chunk>,
     /// The sky visibility at the bear that the fur shader gets (smooth).
     sky_at_bear: f32,
     /// The deep-cave cut is on now.
@@ -402,6 +439,7 @@ impl BfCaves {
     fn on_zone_changed(&mut self) {
         self.free_nodes();
         self.chunks.clear();
+        self.far.clear();
         self.generation += 1;
         self.stats = CaveStats::default();
         self.inside_shown = true;
@@ -420,6 +458,10 @@ impl BfCaves {
         }
         for &key in &world.rim_chunks {
             self.chunks.entry(key).or_default().rim = true;
+        }
+        self.far.clear();
+        for key in far_chunks(&world.caves, self.far_min_width_m) {
+            self.far.insert(key, Chunk::default());
         }
         let mouths: Vec<String> = world
             .caves
@@ -639,6 +681,13 @@ impl BfCaves {
             if built.generation != self.generation {
                 continue;
             }
+            if built.far {
+                if let Some(chunk) = self.far.get_mut(&built.mesh.key) {
+                    chunk.job = false;
+                    chunk.data = Some(Arc::new(built.mesh));
+                }
+                continue;
+            }
             self.stats.max_build_ms = self.stats.max_build_ms.max(built.build_ms);
             if let Some(chunk) = self.chunks.get_mut(&built.mesh.key) {
                 chunk.job = false;
@@ -683,9 +732,24 @@ impl BfCaves {
             max_build_ms: self.stats.max_build_ms,
             ..CaveStats::default()
         };
+        // A bear that falls in a cave (a drop hole, a shaft, a cliff)
+        // gets the collision of the floor below it early, so the floor
+        // is ready when it lands.
+        let land = if world.caves.in_cave(&world.ground, bear_a) {
+            world
+                .caves
+                .floor_below(&world.ground, bear_a, 600.0)
+                .filter(|f| bear_a[1] - f > body_r * 0.5)
+                .map(|f| [bear_a[0], f, bear_a[2]])
+        } else {
+            None
+        };
         for (&key, chunk) in &self.chunks {
             let d_cam = chunk_distance(key, cam_a);
-            let d_bear = chunk_distance(key, bear_a);
+            let d_bear = match land {
+                Some(l) => chunk_distance(key, bear_a).min(chunk_distance(key, l)),
+                None => chunk_distance(key, bear_a),
+            };
             let want_mesh = chunk.rim || d_cam <= mesh_r;
             let want_body = d_bear <= body_r;
             let keep_mesh = chunk.rim || d_cam <= mesh_r + KEEP_EXTRA_M;
@@ -779,8 +843,113 @@ impl BfCaves {
                 stats.meshes += 1;
             }
         }
+        let near_jobs = want_jobs.len();
+        self.update_far(&world, cam, near_jobs, &mut stats);
         stats.jobs = self.jobs;
         self.stats = stats;
+    }
+
+    /// The far walls of the big chambers: jobs (only when no near chunk
+    /// waits), meshes and visibility.
+    fn update_far(
+        &mut self,
+        world: &Arc<CaveWorld>,
+        cam: Vector3,
+        near_jobs: usize,
+        stats: &mut CaveStats,
+    ) {
+        if self.far.is_empty() {
+            return;
+        }
+        let c = [cam.x, cam.y, cam.z];
+        let in_cave = self.far_view && world.caves.in_cave(&world.ground, c);
+        let reach = self.far_radius_m.max(0.0) + FAR_CHUNK_M * 0.87;
+        let mut want_jobs: Vec<(f32, ChunkKey)> = Vec::new();
+        let mut want_meshes: Vec<(f32, ChunkKey)> = Vec::new();
+        for (&key, chunk) in self.far.iter_mut() {
+            let m = far_chunk_centre(key);
+            let d = ((m[0] - c[0]).powi(2) + (m[1] - c[1]).powi(2) + (m[2] - c[2]).powi(2)).sqrt();
+            let want = in_cave && d <= reach;
+            if let Some(mesh) = &mut chunk.mesh {
+                if mesh.is_visible() != want {
+                    mesh.set_visible(want);
+                }
+                if want {
+                    stats.triangles += chunk.data.as_ref().map_or(0, |dd| dd.triangles());
+                }
+                if !want && d > reach + FAR_CHUNK_M {
+                    if let Some(mut m) = chunk.mesh.take() {
+                        m.queue_free();
+                    }
+                }
+            } else if want {
+                let empty = chunk.data.as_ref().is_some_and(|dd| dd.indices.is_empty());
+                if !empty {
+                    // The tours wait for the far walls too.
+                    stats.queue += 1;
+                    if chunk.data.is_some() {
+                        want_meshes.push((d, key));
+                    } else if !chunk.job {
+                        want_jobs.push((d, key));
+                    }
+                }
+            }
+        }
+        let sort = |list: &mut Vec<(f32, ChunkKey)>| {
+            list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        };
+        if near_jobs == 0 {
+            sort(&mut want_jobs);
+            let free_slots = (self.max_jobs.max(1) as usize).saturating_sub(self.jobs);
+            for &(_, key) in want_jobs.iter().take(free_slots) {
+                self.spawn_far_job(world, key);
+            }
+        }
+        sort(&mut want_meshes);
+        if let Some(&(_, key)) = want_meshes.first() {
+            let data = self.far.get(&key).and_then(|c| c.data.clone());
+            if let Some(data) = data {
+                if !data.indices.is_empty() {
+                    let node = self.mesh_node(&data, "CaveFar", true);
+                    if let Some(chunk) = self.far.get_mut(&key) {
+                        chunk.mesh = Some(node);
+                    }
+                }
+            }
+        }
+    }
+
+    fn spawn_far_job(&mut self, world: &Arc<CaveWorld>, key: ChunkKey) {
+        let Some(sender) = self.sender.clone() else {
+            return;
+        };
+        let Some(chunk) = self.far.get_mut(&key) else {
+            return;
+        };
+        chunk.job = true;
+        self.jobs += 1;
+        let world = world.clone();
+        let params = self.params.clone();
+        let generation = self.generation;
+        let push = self.far_push_m.max(0.0);
+        rayon::spawn(move || {
+            let start = Instant::now();
+            let input = ChunkInput {
+                caves: &world.caves,
+                ground: &world.ground,
+                colours: &world.colours,
+                rim: &world.rim,
+                params: &params,
+            };
+            let mesh = build_far_chunk(&input, key, push);
+            let build_ms = start.elapsed().as_secs_f32() * 1000.0;
+            let _ = sender.send(Built {
+                generation,
+                mesh,
+                build_ms,
+                far: true,
+            });
+        });
     }
 
     fn spawn_job(&mut self, world: &Arc<CaveWorld>, key: ChunkKey) {
@@ -811,6 +980,7 @@ impl BfCaves {
                 generation,
                 mesh,
                 build_ms,
+                far: false,
             });
         });
     }
@@ -876,6 +1046,17 @@ impl BfCaves {
         if data.indices.is_empty() {
             return false;
         }
+        let name = format!("Cave_{}_{}_{}", key[0], key[1], key[2]);
+        let visible = rim || self.inside_shown;
+        let node = self.mesh_node(&data, &name, visible);
+        if let Some(chunk) = self.chunks.get_mut(&key) {
+            chunk.mesh = Some(node);
+        }
+        true
+    }
+
+    /// Makes a mesh node for chunk geometry and adds it as a child.
+    fn mesh_node(&mut self, data: &ChunkMesh, name: &str, visible: bool) -> Gd<MeshInstance3D> {
         let material = self.material();
         let positions: PackedVector3Array = data
             .positions
@@ -905,15 +1086,12 @@ impl BfCaves {
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
         mesh.surface_set_material(0, &material);
         let mut node = MeshInstance3D::new_alloc();
-        node.set_name(&format!("Cave_{}_{}_{}", key[0], key[1], key[2]));
+        node.set_name(name);
         node.set_mesh(&mesh);
         node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-        node.set_visible(rim || self.inside_shown);
+        node.set_visible(visible);
         self.base_mut().add_child(&node);
-        if let Some(chunk) = self.chunks.get_mut(&key) {
-            chunk.mesh = Some(node);
-        }
-        true
+        node
     }
 
     /// Makes the collision body of a chunk. Gives true if it made one.
@@ -946,6 +1124,11 @@ impl BfCaves {
     }
 
     fn free_nodes(&mut self) {
+        for chunk in self.far.values_mut() {
+            if let Some(mut m) = chunk.mesh.take() {
+                m.queue_free();
+            }
+        }
         for chunk in self.chunks.values_mut() {
             if let Some(mut m) = chunk.mesh.take() {
                 m.queue_free();
@@ -1010,8 +1193,29 @@ impl BfCaves {
             &StringName::from(CAVE_SKY_GLOBAL),
             &self.sky_at_bear.to_variant(),
         );
-        // The cut. Stop at once if a mouth is in view; start only in the dark.
+        // A big chamber has thinner fog, so its far walls show.
         let c = [cam.x, cam.y, cam.z];
+        let width = if world.caves.in_cave(&world.ground, c) {
+            world.caves.chamber_at(c).map_or(0.0, |r| {
+                world.caves.systems[r.system].nodes[r.node].radius_m * 2.0
+            })
+        } else {
+            0.0
+        };
+        let target = ((width - 60.0) / 140.0).clamp(0.0, 1.0);
+        let k = 1.0 - (-delta * 2.0).exp();
+        let space = self.space + (target - self.space) * k;
+        if (space - self.space).abs() > 1e-4 || (target == 0.0 && self.space != 0.0) {
+            self.space = if (space - target).abs() < 1e-3 {
+                target
+            } else {
+                space
+            };
+            let scale = 1.0 + (self.cavern_fog_part.clamp(0.0, 1.0) - 1.0) * self.space;
+            let mut material = self.material();
+            material.set_shader_parameter("cave_fog_scale", &scale.to_variant());
+        }
+        // The cut. Stop at once if a mouth is in view; start only in the dark.
         let dark = self.deep_cut
             && world.caves.in_cave(&world.ground, c)
             && world.caves.sky_visibility(&world.ground, c)

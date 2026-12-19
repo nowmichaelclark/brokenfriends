@@ -12,8 +12,34 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the walls.
   - Each system starts at a hillside mouth. A tunnel goes from the
     mouth to the first chamber (the hall, 100 m wide or more). A chain
-    of chambers goes down 250 to 400 m below the mouth. Some systems also have side tunnels, a loop or a
+    of chambers goes down 160 to 460 m below the highest mouth. Some systems also have side tunnels, a loop or a
     sinkhole.
+  - **The cave rework** (2026-12-19, Mikey's ask for more varied
+    caves). Each choice has a weight or a limit in `CaveParams`.
+    - One chamber of the chain can be a **cavern**, 200 to 340 m wide
+      and 60 to 120 m high (`cavern_chance` 0.85).
+    - Each chamber can have up to 3 **lobes**: smaller rooms that bulge
+      out of its side. A shelf has a higher floor, a pit a lower floor
+      (6 to 28 m). Their edges are steep, so they make cliffs.
+    - **Rock forms** stand in the chambers: columns, stalagmites,
+      stalactites, arches and boulders (`rock_weights`). The SDF takes
+      their air away with a smooth maximum. They keep clear of the
+      tunnel doors and of the floor under a shaft.
+    - **More ways in.** A hillside mouth is a small crack, a normal
+      mouth or a huge arch (`mouth_weights`). A system can get up to 2
+      more hillside mouths and up to 2 sinkholes (small, medium or a
+      wide pit). Side tunnels can leave a wall high above the floor,
+      and up to 2 extra tunnels make loops.
+    - A **drop hole** (3 to 6 m) opens on the lowest ground over the
+      cavern, or over another room 120 m wide or more. The fall to the
+      floor is 60 to 240 m.
+    - **Water hooks** (`Caves::hooks`): the places where water can fall
+      into a cave (a sink), leave it (a spring at a hillside mouth), or
+      fall inside it (a ledge or a wall outlet). The cave field checks
+      each one: `top` is where the water starts, `bottom` where it
+      lands. The water code does not use them yet.
+    - The cave value is never below -12 m (`DEEP_M`), so a rock form
+      can stop at its reach with no step in the field.
   - All caves stay 60 m inside the nearest place of the smoke front.
     The rock above a cave is at least 8 m thick, except at mouths.
   - The signed distance field (SDF) is not stored. A grid of 16 m
@@ -67,6 +93,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     looked pale grey. The cave fog has no height smog [unverified: a
     mouth below `smog_height` (90 m) may still show a small colour
     step].
+  - **Far walls** (cave rework). A chamber 120 m wide or more
+    (`far_min_width_m`) has far chunks: 128 m, with 4 m voxels and no
+    minerals. They show within 380 m of a camera in a cave
+    (`far_radius_m`), 1.5 m behind the near walls (`far_push_m`), so a
+    near chunk hides them. In a big chamber the cave fog is thinner
+    (`cavern_fog_part`, the shader's `cave_fog_scale`).
   - **Near the camera.** Wall chunks within 96 m of the camera get a
     mesh (`mesh_radius_m`). The meshes cast no shadows. If the camera is
     outside and more than 70 m from all mouths (`outside_view_m`), only

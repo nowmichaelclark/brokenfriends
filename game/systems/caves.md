@@ -98,7 +98,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     minerals. They show within 380 m of a camera in a cave
     (`far_radius_m`), 1.5 m behind the near walls (`far_push_m`), so a
     near chunk hides them. In a big chamber the cave fog is thinner
-    (`cavern_fog_part`, the shader's `cave_fog_scale`).
+    (`cavern_fog_part`, the shader's `cave_fog_scale`). The far walls
+    leave out the rock forms and show only past 80 m (`FAR_WALLS` in
+    the shader). `--bf-cave-far=off` turns them off for one process.
   - **Near the camera.** Wall chunks within 96 m of the camera get a
     mesh (`mesh_radius_m`). The meshes cast no shadows. If the camera is
     outside and more than 70 m from all mouths (`outside_view_m`), only

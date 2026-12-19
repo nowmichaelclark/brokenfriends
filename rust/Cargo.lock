@@ -29,7 +29,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "bentfables"
 version = "0.1.0"
-source = "git+https://github.com/nowmichaelclark/bentfables?rev=399189505b7ed6cb09770a3294b8f10b26308c34#399189505b7ed6cb09770a3294b8f10b26308c34"
+source = "git+https://github.com/nowmichaelclark/bentfables?rev=20dd5d79545f5b086a751cf214d4897ad2c1ea39#20dd5d79545f5b086a751cf214d4897ad2c1ea39"
 dependencies = [
  "dlcore",
  "serde",

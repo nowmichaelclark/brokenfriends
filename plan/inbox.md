@@ -15,7 +15,7 @@ session sorts them.
 - Our own erosion simulation for avalanches, sand and runtime erosion (`decisions.md`, proposed).
 - Look at TanTan's Rust projects (github.com/TanTanDev, Mikey's reference): `shrubbery` (deterministic procedural voxel trees with space colonization, MIT/Apache) for dead shrubs in S-108; `3d_celluar_automata` for cheap grid simulations (sand, goo, smoke edge).
 - Climbing: a jump up the wall that uses stamina, as in Breath of the Wild (S-107 has only the jump off).
-- Climbing: a "let go" button, and hands and feet that touch the wall with IK (`research/climbing.md`).
+- Climbing: a "let go" button, and hands and feet that touch the wall with IK (wiki: `Broken Friends/Climbing`).
 - Climbing: the follow camera can move back and look more from the side while the bear is on a wall.
 - Climbing: places to rest on long slopes (small ledges in the generator), or stamina food, because one stamina ring is too little for a 400 m slope.
 - Grip: a wet or oily ground type, and dust that falls where the bear slides.
@@ -32,7 +32,7 @@ session sorts them.
 - Animation: footstep events (dust puffs, sounds later) from the moment a foot is planted (`anim.rs`, build order step 11).
 - Animation: sand that slows the bear a little, if Mikey wants the ground to change the movement and not only the look.
 - Animation: the head looks at things (the camera target, a wall before a grab, a friend), not only into the turn.
-- Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (`research/bear-animation.md`).
+- Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (wiki: `Broken Friends/The bear`).
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
 - Crumbling ground that drops the bear into a cave (R23), when the caves exist (demo 2).
@@ -80,13 +80,13 @@ session sorts them.
 - Scatter: let the wind move the dead shrubs (a vertex shader with a sway), and let the bear push them aside.
 - Scatter: use `visibility_range_fade_mode` for the pebbles if Mikey sees them pop at 50 m.
 - Scatter: a rock that the bear can use: ledges on a big slab, and rocks near a wall as steps for a climb. Needs a look at the climb notes first.
-- Tests page: a "GPU parts" test that writes the GPU time with each part off (terrain, shadows, fog, smoke, sky light). A change while the game runs gives order effects (`research/gpu-speed.md`), so the test may need one restart for each part.
+- Tests page: a "GPU parts" test that writes the GPU time with each part off (terrain, shadows, fog, smoke, sky light). A change while the game runs gives order effects (wiki: `Broken Friends/Integrated GPU speed`), so the test may need one restart for each part.
 - Terrain: bake the shadows of far cliffs into the colour map (the sun does not move). Then the terrain can stop casting real-time shadows (about 2 ms on Intel UHD) and far slopes still get shade.
 - Recorder: also record the GPU time per render pass (`--gpu-profile` data) in the Benchmark, if Godot gives it to code.
 - Waterfalls: a cave behind a waterfall, which the bear finds when it climbs through the curtain (after S-164 and S-165).
 - Caves: underground rivers, and surface rivers that fall into a sinkhole (after S-168).
 - Bear: muddy or coloured water leaves a stain on the fur that stays after the fur dries and fades slowly.
-- Caves: use the run-length columns of `research/caves-and-sdf.md` if caves must change while the game runs (digging, collapse).
+- Caves: use the run-length columns in the wiki page `Broken Friends/Caves` if caves must change while the game runs (digging, collapse).
 - Swimming: diving under water, with the view and the light under the surface (demo 2 has floating only).
 - Caves: bake the sky visibility with a few ray casts for each chunk (S-166) if the value from the tunnel distance looks wrong, mainly under sinkholes.
 - Caves: chambers with more shape (two or three joined balls, pillars, fallen blocks) after Mikey sees the first chamber.

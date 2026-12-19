@@ -48,7 +48,7 @@ Where: Claude Code. Model: Sonnet 5.5, medium.
 
 ## S-141
 
-**Build: tune the scatter from the playtest** (`research/scatter.md`). Read Mikey's notes, the overlay line `scatter:` in the marks, and the frame time with the scatter on and off (dev menu). Change the defaults on `BfScatter` (density, size scale, ranges, collision) and `ScatterParams::default()` with them. If the draw calls or the chunk build time are too high on the Intel GPU, use the ideas in `inbox.md`. Also find the hitches of the Benchmark on seed 1 (one 400 ms frame on build ae685ec), the slow first 10 to 20 s of the first run (GPU 18 to 22 ms, not 12 ms), and the shader compiles in the first minute of play (`play-notes.md`, 2026-11-15).
+**Build: tune the scatter from the playtest** (wiki: `Broken Friends/Ground scatter`). Read Mikey's notes, the overlay line `scatter:` in the marks, and the frame time with the scatter on and off (dev menu). Change the defaults on `BfScatter` (density, size scale, ranges, collision) and `ScatterParams::default()` with them. If the draw calls or the chunk build time are too high on the Intel GPU, use the ideas in `inbox.md`. Also find the hitches of the Benchmark on seed 1 (one 400 ms frame on build ae685ec), the slow first 10 to 20 s of the first run (GPU 18 to 22 ms, not 12 ms), and the shader compiles in the first minute of play (`play-notes.md`, 2026-11-15).
 
 Where: Claude Code. Model: Sonnet 5.5, medium.
 
@@ -212,14 +212,6 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 ## S-208
 
 **Hygiene: the weak spots of the first demo 2 wave.** Read the weak spots in the commits of S-160 to S-166 and S-180. For each one, name the row that has it, or add a row for the correct session, or write one line in `inbox.md`. Examples with no row: the water mesh build of 60 to 150 ms on the main thread (S-162), the stepped walls at river mouths (seed 7, river #49), the examples that only CI builds (S-161), the release library through a symlink (S-180).
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
-
-## S-209
-
-**Research: move `plan/research/` to the wiki** (R26). 15 notes. For each note, write one or more wiki articles in `wiki/Broken Friends/` of the hub (follow the hub's `CLAUDE.md` and `wiki/Wiki/Writing guide.md`), keep in the repo only the result that a spec needs, change the links, and delete the note. Do 4 or 5 notes in a session, and keep this row until the folder is empty.
-
-**Done so far (2026-11-29):** climbing, freezes, gpu-speed, smog-and-budget and smoke-edge are now wiki pages (`Broken Friends/Climbing`, `Desktop freezes`, `Integrated GPU speed`, `Smog and the smoke edge`) and the files are deleted. 10 notes are left: autoplay, bear-animation, bear-model, caves-and-sdf, obstacles, playtest-recorder, ragdoll-and-limbs, scatter, simulations (and the README). **Links that a later session must fix** (they were in other sessions' files): `game/assumed.md` lines 255 (`freezes.md`) and 321 (`gpu-speed.md`); `plan/inbox.md` lines 18 (`climbing.md`) and 85 (`gpu-speed.md`); `tools/check-docs.py` line 53 (`DEFAULT_RESEARCH = 12` counts the notes; it is now 10 files, check what it expects). `game/systems/world.md` links `caves-and-sdf.md`, which is not moved yet.
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 

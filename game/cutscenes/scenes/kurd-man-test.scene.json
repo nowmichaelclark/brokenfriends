@@ -1,0 +1,262 @@
+{
+ "format": "bentfables-scene 1",
+ "length": 10.0,
+ "drawn_fps": 30,
+ "seed": 1,
+ "paper": {
+  "grey": 0.92,
+  "grain": 0.05
+ },
+ "cast": [
+  {
+   "name": "background",
+   "rig": "../assets/bg-georgia-woods/bg-georgia-woods.rig.json",
+   "at": [
+    0,
+    0
+   ],
+   "z": -1
+  },
+  {
+   "name": "kurd-man",
+   "rig": "../assets/kurd-man/kurd-man.rig.json",
+   "at": [
+    2260,
+    883
+   ],
+   "z": 0,
+   "scale": 0.9295
+  }
+ ],
+ "keys": [
+  {
+   "t": 0.0,
+   "who": "kurd-man",
+   "part": "body",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "body-pose"
+  },
+  {
+   "t": 5.2,
+   "who": "kurd-man",
+   "part": "rfoot",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "rfoot-pose"
+  },
+  {
+   "t": 2.333,
+   "who": "kurd-man",
+   "part": "rfoot",
+   "turn": 8.7,
+   "ease": "inout",
+   "take": "rfoot-pose"
+  },
+  {
+   "t": 3.5,
+   "who": "kurd-man",
+   "part": "rfoot",
+   "turn": -3.18,
+   "ease": "inout",
+   "take": "rfoot-pose"
+  },
+  {
+   "t": 7.0,
+   "who": "kurd-man",
+   "part": "rfoot",
+   "turn": 6.57,
+   "ease": "inout",
+   "take": "rfoot-pose"
+  },
+  {
+   "t": 9.0,
+   "who": "kurd-man",
+   "part": "rfoot",
+   "turn": -0.3,
+   "ease": "inout",
+   "take": "rfoot-pose"
+  },
+  {
+   "t": 2.433,
+   "who": "kurd-man",
+   "part": "leyebrow",
+   "move": [
+    0.0,
+    0.0
+   ],
+   "ease": "inout",
+   "take": "leyebrow-pose"
+  },
+  {
+   "t": 6.433,
+   "who": "kurd-man",
+   "part": "leyebrow",
+   "turn": -7.6,
+   "ease": "inout",
+   "take": "leyebrow-pose"
+  },
+  {
+   "t": 3.467,
+   "who": "kurd-man",
+   "part": "leyebrow",
+   "move": [
+    -1.6,
+    -0.65
+   ],
+   "ease": "inout",
+   "take": "leyebrow-pose"
+  },
+  {
+   "t": 6.433,
+   "who": "kurd-man",
+   "part": "leyebrow",
+   "move": [
+    -0.65,
+    0.96
+   ],
+   "ease": "inout",
+   "take": "leyebrow-pose"
+  },
+  {
+   "t": 0.05,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 0.65,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 1.25,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 1.85,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 2.45,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 3.05,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 3.65,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 4.25,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 4.85,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 5.45,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 6.05,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 6.65,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 7.25,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 7.85,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 8.45,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 9.05,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": 0.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  },
+  {
+   "t": 9.65,
+   "who": "kurd-man",
+   "part": "larm",
+   "turn": -32.0,
+   "ease": "inout",
+   "take": "larm-beat"
+  }
+ ],
+ "music": {
+  "seed": 1,
+  "request": "bpm=100"
+ }
+}

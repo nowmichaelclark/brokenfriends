@@ -14,6 +14,9 @@ rayon = "1.10"
 glam = "0.32"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Ballad Falls' audio core (BfMusic), from its repo at one commit. The
+# workflow core-bump.yml opens a pull request when Ballad Falls changes.
+dlcore = { git = "https://github.com/nowmichaelclark/balladfalls", rev = "42e52cd9ba38ab556f13f2c475376016be095908", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.clippy]

@@ -660,6 +660,22 @@ impl BfTerrain {
         }
     }
 
+    /// Gives how far the collision can be below `floor_at` at a point, in
+    /// metres. The collision of the terrain cuts each cell into two
+    /// triangles, and on a cell that twists, the triangles are below the
+    /// bilinear height. Zero where the floor is a cave floor.
+    #[func]
+    pub fn floor_slack_at(&self, x: f32, y: f32, z: f32) -> f32 {
+        let Some(zone) = &self.zone else {
+            return 0.0;
+        };
+        let bilinear = zone.heights.sample_world(x, z);
+        if (self.floor_at(x, y, z) - bilinear).abs() > 0.01 {
+            return 0.0;
+        }
+        (bilinear - zone.heights.cell_low_world(x, z)).max(0.0)
+    }
+
     /// Tells if a point is in the air of a cave, under the ground (S-164).
     #[func]
     pub fn in_cave(&self, x: f32, y: f32, z: f32) -> bool {

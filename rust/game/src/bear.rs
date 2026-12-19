@@ -1838,6 +1838,26 @@ impl BfBear {
             .filter(|h| h.is_finite())
     }
 
+    /// Gives `BfTerrain::floor_slack_at` for a point, or 0 without a terrain.
+    fn floor_slack(&self, at: Vector3) -> f32 {
+        let Some(mut terrain) = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+        else {
+            return 0.0;
+        };
+        terrain
+            .call(
+                "floor_slack_at",
+                &[at.x.to_variant(), at.y.to_variant(), at.z.to_variant()],
+            )
+            .try_to::<f32>()
+            .ok()
+            .filter(|s| s.is_finite())
+            .unwrap_or(0.0)
+    }
+
     /// Sets the health of a seam (a dev key, the dev menu, a restart).
     fn set_seam(&mut self, limb: usize, health: f32) {
         if let Some(change) = self.seams.set(limb, health) {
@@ -2305,7 +2325,10 @@ impl BfBear {
         let Some(ground) = self.ground_height(position) else {
             return;
         };
-        if position.y < ground - 0.25 {
+        // On a cell that twists, the collision can be below the bilinear
+        // floor. A bear that stands on it is not below the ground.
+        let slack = self.floor_slack(position);
+        if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));
             position.y = ground + 0.05;
             self.base_mut().set_global_position(position);

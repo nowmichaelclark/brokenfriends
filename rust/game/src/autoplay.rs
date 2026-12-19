@@ -562,8 +562,12 @@ impl BfAutoplay {
             .get("stick_held")
             .and_then(|v| v.try_to::<bool>().ok())
             .unwrap_or(false);
-        // The cave floor in a cave (S-164).
-        let ground = terrain.bind().floor_at(pos.x, pos.y, pos.z);
+        // The cave floor in a cave (S-164). On a cell that twists, the
+        // collision can be below the bilinear floor (seed 42).
+        let ground = {
+            let t = terrain.bind();
+            t.floor_at(pos.x, pos.y, pos.z) - t.floor_slack_at(pos.x, pos.y, pos.z)
+        };
         let velocity = state_dict
             .get("velocity")
             .and_then(|v| v.try_to::<Vector3>().ok())

@@ -74,6 +74,40 @@ impl HeightMap {
         top + (bottom - top) * tz
     }
 
+    /// Gives the lowest height that the two triangles of the cell can have
+    /// at a world point, for either way to cut the cell. The Terrain3D
+    /// collision cuts each cell into two triangles, so its surface is at
+    /// this height or above. On a cell that twists (a steep bank that
+    /// curves), the bilinear height (`sample_world`) can be well above
+    /// the collision: on seed 42 by 0.27 m (S-254 follow-up).
+    pub fn cell_low_world(&self, wx: f32, wz: f32) -> f32 {
+        let half = self.size as f32 * 0.5;
+        let fx = wx / self.spacing + half;
+        let fz = wz / self.spacing + half;
+        let x0 = fx.floor();
+        let z0 = fz.floor();
+        let tx = fx - x0;
+        let tz = fz - z0;
+        let (x0, z0) = (x0 as isize, z0 as isize);
+        let a = self.get(x0, z0);
+        let b = self.get(x0 + 1, z0);
+        let c = self.get(x0, z0 + 1);
+        let d = self.get(x0 + 1, z0 + 1);
+        // The cut from a to d.
+        let ad = if tx >= tz {
+            a + (b - a) * tx + (d - b) * tz
+        } else {
+            a + (c - a) * tz + (d - c) * tx
+        };
+        // The cut from b to c.
+        let bc = if tx + tz <= 1.0 {
+            a + (b - a) * tx + (c - a) * tz
+        } else {
+            d + (c - d) * (1.0 - tx) + (b - d) * (1.0 - tz)
+        };
+        ad.min(bc)
+    }
+
     /// Gives the highest of the four samples around a world point. No
     /// way to cut the cell into two triangles (the Terrain3D mesh, the
     /// collision) is above it, so the follow camera uses it (S-212).
@@ -139,6 +173,19 @@ mod tests {
         assert_eq!(m.sample_world(-1.5, -1.5), 0.5);
         assert_eq!(m.cell_max_world(-1.5, -1.5), 1.0);
         assert_eq!(m.cell_max_world(-2.0, -2.0), 1.0);
+    }
+
+    #[test]
+    fn cell_low_is_below_every_triangle_of_the_cell() {
+        // The same saddle: one way to cut the cell has a triangle at 0.0
+        // in the middle, the other at 1.0.
+        let m = HeightMap::from_fn(4, 1.0, |x, z| if (x + z) % 2 == 0 { 1.0 } else { 0.0 });
+        assert_eq!(m.cell_low_world(-1.5, -1.5), 0.0);
+        // At a sample, all cuts give the sample.
+        assert_eq!(m.cell_low_world(-2.0, -2.0), 1.0);
+        // A plane: every cut is the plane.
+        let p = HeightMap::from_fn(4, 1.0, |x, z| x as f32 + 2.0 * z as f32);
+        assert!((p.cell_low_world(-1.3, -1.6) - p.sample_world(-1.3, -1.6)).abs() < 1e-5);
     }
 
     #[test]

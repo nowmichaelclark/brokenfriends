@@ -1604,22 +1604,22 @@ fn add_rocks(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
                 let mid = [c.pos[0] + perp[0] * side, c.pos[2] + perp[1] * side];
                 let span = 2.0 * along;
                 let r = rng.range(2.5, 5.0);
-                (
-                    vec![
-                        [
-                            mid[0] - dir[0] * along,
-                            y + span * 0.05,
-                            mid[1] - dir[1] * along,
-                        ],
-                        [mid[0], y - span * 0.04, mid[1]],
-                        [
-                            mid[0] + dir[0] * along,
-                            y + span * 0.05,
-                            mid[1] + dir[1] * along,
-                        ],
-                    ],
-                    vec![r * 1.7, r, r * 1.7],
-                )
+                // Seven points on a sagging curve; the arch is thick where
+                // it meets the walls and thin in the middle, with a small
+                // wobble, so it reads as rock and not as a pipe.
+                let mut path = Vec::with_capacity(7);
+                let mut radii = Vec::with_capacity(7);
+                for i in 0..7 {
+                    let s = i as f32 / 6.0 * 2.0 - 1.0;
+                    let wob = rng.range(-0.15, 0.15) * r;
+                    path.push([
+                        mid[0] + dir[0] * along * s + perp[0] * wob,
+                        y + span * 0.05 * s * s - span * 0.04 * (1.0 - s * s) + wob,
+                        mid[1] + dir[1] * along * s + perp[1] * wob,
+                    ]);
+                    radii.push(r * (1.0 + 0.8 * s * s) * rng.range(0.85, 1.15));
+                }
+                (path, radii)
             }
             RockKind::Boulder => {
                 let r = rng.range(2.0, 8.0).min(0.15 * c.radius_m).max(1.5);

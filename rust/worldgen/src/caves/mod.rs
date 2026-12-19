@@ -303,7 +303,7 @@ impl Default for CaveParams {
             rock_radius_min_m: 1.5,
             rock_radius_max_m: 7.0,
             arch_span_max_m: 90.0,
-            rock_noise_part: 0.25,
+            rock_noise_part: 0.4,
             rock_smooth_m: 3.0,
             drop_chance: 0.9,
             drop_room_min_m: 120.0,

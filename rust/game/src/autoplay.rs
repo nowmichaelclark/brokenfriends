@@ -25,7 +25,9 @@ use crate::playtest::autoplay::{
     ObstacleInfo, Pad, Request, SeedResult, TaskKind, TaskRun, View, TOUR_SEEDS,
 };
 use crate::playtest::camera::{CameraFound, CameraParams};
-use crate::playtest::detect::{held_by_current, Detectors, Found, FrameInput};
+use crate::playtest::detect::{
+    ground_does_not_hold, held_by_current, Detectors, Found, FrameInput,
+};
 use crate::playtest::menu::LIMB_NAMES;
 use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, PhysicsParams};
 use crate::recorder::RECORDER_GROUP;
@@ -581,6 +583,9 @@ impl BfAutoplay {
         };
         let body_check = self.body_check_seconds.max(0.05);
         let stuck_current = self.stuck_current_min_mps;
+        let loose_grip = self.bear().map_or(0.25, |b| {
+            b.get("loose_grip").try_to::<f32>().unwrap_or(0.25)
+        });
 
         let Some(a) = &mut self.active else {
             return;
@@ -609,6 +614,18 @@ impl BfAutoplay {
                 if let Some(Found::ClimbLoop { .. }) =
                     a.detectors.grab(a.seed_t, [pos.x, pos.y, pos.z])
                 {
+                    let grip = terrain.bind().grip_at(pos.x, pos.z);
+                    if ground_does_not_hold(grip, loose_grip) {
+                        godot_print!(
+                            "BfAutoplay: seed {} climb loop on ground with grip {grip:.2} at ({:.1}, {:.1}, {:.1}) (not counted: it does not hold), task {}",
+                            a.seed.seed,
+                            pos.x,
+                            pos.y,
+                            pos.z,
+                            a.run.as_ref().map_or("?", |r| r.name())
+                        );
+                        continue;
+                    }
                     a.seed.counts.climb_loops += 1;
                     godot_print!(
                         "BfAutoplay: seed {} climb loop at ({:.1}, {:.1}, {:.1}), task {}",

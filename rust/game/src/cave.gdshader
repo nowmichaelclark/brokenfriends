@@ -28,6 +28,11 @@ uniform float smog_fog_density = 0.006;
 uniform vec3 mineral_colour_a : source_color = vec3(0.15, 0.85, 0.75);
 uniform vec3 mineral_colour_b : source_color = vec3(0.95, 0.55, 0.15);
 uniform float mineral_strength = 2.0;
+#ifdef FAR_WALLS
+// The far walls show only past this distance from the camera, where the
+// near walls may have no mesh (BfCaves `mesh_radius_m`).
+uniform float near_cut_m = 80.0;
+#endif
 
 varying vec2 grain_uv;
 
@@ -39,6 +44,11 @@ void vertex() {
 }
 
 void fragment() {
+#ifdef FAR_WALLS
+	if (length(VERTEX) < near_cut_m) {
+		discard;
+	}
+#endif
 	float g = texture(grain, grain_uv).r;
 	float sky = clamp(COLOR.a, 0.0, 1.0);
 	vec3 albedo = COLOR.rgb * mix(1.0, g, grain_strength) * brightness;

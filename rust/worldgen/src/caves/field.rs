@@ -462,6 +462,12 @@ impl Caves {
     /// The cave value from a sorted list of shapes that holds all shapes
     /// that can count at `p`.
     fn cave_from(&self, p: [f32; 3], ids: &[u32]) -> f32 {
+        self.cave_from_with(p, ids, true)
+    }
+
+    /// The cave value, with or without the rock forms.
+    #[inline]
+    fn cave_from_with(&self, p: [f32; 3], ids: &[u32], rocks: bool) -> f32 {
         let k = self.params.smooth_m;
         let mut acc: Option<f32> = None;
         let mut rock: Option<f32> = None;
@@ -477,6 +483,9 @@ impl Caves {
             }
             let n = *noise.get_or_insert_with(|| self.wall_noise(p));
             if s.is_rock() {
+                if !rocks {
+                    continue;
+                }
                 // The rock forms join each other with a hard maximum.
                 let d = s.rock_value(p, n);
                 rock = Some(rock.map_or(d, |r| r.max(d)));
@@ -529,6 +538,18 @@ impl Caves {
     /// `ix + dims[0] * (iy + dims[1] * iz)` (x changes fastest). The
     /// values are the same bits as [`Caves::cave_value`].
     pub fn fill_cave(&self, origin: [f32; 3], step: f32, dims: [usize; 3], out: &mut Vec<f32>) {
+        self.fill_cave_with(origin, step, dims, true, out);
+    }
+
+    /// The same as [`Caves::fill_cave`], with the rock forms or without.
+    pub fn fill_cave_with(
+        &self,
+        origin: [f32; 3],
+        step: f32,
+        dims: [usize; 3],
+        rocks: bool,
+        out: &mut Vec<f32>,
+    ) {
         let far = [
             origin[0] + (dims[0].max(1) - 1) as f32 * step,
             origin[2] + (dims[2].max(1) - 1) as f32 * step,
@@ -542,7 +563,7 @@ impl Caves {
                 let y = origin[1] + iy as f32 * step;
                 for ix in 0..dims[0] {
                     let x = origin[0] + ix as f32 * step;
-                    out.push(self.cave_from([x, y, z], &ids));
+                    out.push(self.cave_from_with([x, y, z], &ids, rocks));
                 }
             }
         }
@@ -558,7 +579,22 @@ impl Caves {
         dims: [usize; 3],
         out: &mut Vec<f32>,
     ) {
-        self.fill_cave(origin, step, dims, out);
+        self.fill_air_with(ground, origin, step, dims, true, out);
+    }
+
+    /// The same as [`Caves::fill_air`], with the rock forms or without.
+    /// The far walls of a big chamber leave the rock forms out: at 4 m
+    /// they would poke through the near mesh.
+    pub fn fill_air_with(
+        &self,
+        ground: &HeightMap,
+        origin: [f32; 3],
+        step: f32,
+        dims: [usize; 3],
+        rocks: bool,
+        out: &mut Vec<f32>,
+    ) {
+        self.fill_cave_with(origin, step, dims, rocks, out);
         let mut heights = Vec::with_capacity(dims[0] * dims[2]);
         for iz in 0..dims[2] {
             for ix in 0..dims[0] {

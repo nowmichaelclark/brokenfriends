@@ -352,6 +352,7 @@ pub struct BfCaves {
     /// Jobs of all zones that did not finish yet.
     jobs: usize,
     material: Option<Gd<ShaderMaterial>>,
+    far_material: Option<Gd<ShaderMaterial>>,
     terrain: Option<Gd<BfTerrain>>,
     /// The chunks under the ground show now (not only the rim chunks).
     inside_shown: bool,
@@ -375,6 +376,8 @@ impl INode3D for BfCaves {
                 self.enabled = false;
             } else if *arg == "--bf-cave-cut=off" {
                 self.deep_cut = false;
+            } else if *arg == "--bf-cave-far=off" {
+                self.far_view = false;
             }
         }
         register_cave_sky_global();
@@ -910,7 +913,8 @@ impl BfCaves {
             let data = self.far.get(&key).and_then(|c| c.data.clone());
             if let Some(data) = data {
                 if !data.indices.is_empty() {
-                    let node = self.mesh_node(&data, "CaveFar", true);
+                    let material = self.far_material();
+                    let node = self.mesh_node(&data, "CaveFar", true, &material);
                     if let Some(chunk) = self.far.get_mut(&key) {
                         chunk.mesh = Some(node);
                     }
@@ -989,8 +993,35 @@ impl BfCaves {
         if let Some(m) = &self.material {
             return m.clone();
         }
+        let m = self.make_material(false);
+        self.material = Some(m.clone());
+        m
+    }
+
+    /// The material of the far walls: the same shader, which shows
+    /// nothing nearer than `near_cut_m` (the near walls are there).
+    fn far_material(&mut self) -> Gd<ShaderMaterial> {
+        if let Some(m) = &self.far_material {
+            return m.clone();
+        }
+        let mut m = self.make_material(true);
+        let cut = (self.mesh_radius_m.max(MIN_MESH_RADIUS_M) - 16.0).max(MIN_MESH_RADIUS_M);
+        m.set_shader_parameter("near_cut_m", &cut.to_variant());
+        self.far_material = Some(m.clone());
+        m
+    }
+
+    fn make_material(&mut self, far: bool) -> Gd<ShaderMaterial> {
         let mut shader = Shader::new_gd();
-        shader.set_code(CAVE_SHADER);
+        if far {
+            shader.set_code(&CAVE_SHADER.replacen(
+                "shader_type spatial;",
+                "shader_type spatial;\n#define FAR_WALLS",
+                1,
+            ));
+        } else {
+            shader.set_code(CAVE_SHADER);
+        }
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
         material.set_shader_parameter("brightness", &self.brightness.to_variant());
@@ -1031,7 +1062,6 @@ impl BfCaves {
         if let Some(grain) = crate::terrain::grain_texture() {
             material.set_shader_parameter("grain", &grain.to_variant());
         }
-        self.material = Some(material.clone());
         material
     }
 
@@ -1048,7 +1078,8 @@ impl BfCaves {
         }
         let name = format!("Cave_{}_{}_{}", key[0], key[1], key[2]);
         let visible = rim || self.inside_shown;
-        let node = self.mesh_node(&data, &name, visible);
+        let material = self.material();
+        let node = self.mesh_node(&data, &name, visible, &material);
         if let Some(chunk) = self.chunks.get_mut(&key) {
             chunk.mesh = Some(node);
         }
@@ -1056,8 +1087,13 @@ impl BfCaves {
     }
 
     /// Makes a mesh node for chunk geometry and adds it as a child.
-    fn mesh_node(&mut self, data: &ChunkMesh, name: &str, visible: bool) -> Gd<MeshInstance3D> {
-        let material = self.material();
+    fn mesh_node(
+        &mut self,
+        data: &ChunkMesh,
+        name: &str,
+        visible: bool,
+        material: &Gd<ShaderMaterial>,
+    ) -> Gd<MeshInstance3D> {
         let positions: PackedVector3Array = data
             .positions
             .iter()
@@ -1084,7 +1120,7 @@ impl BfCaves {
         arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
         let mut mesh = ArrayMesh::new_gd();
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-        mesh.surface_set_material(0, &material);
+        mesh.surface_set_material(0, material);
         let mut node = MeshInstance3D::new_alloc();
         node.set_name(name);
         node.set_mesh(&mesh);
@@ -1214,6 +1250,8 @@ impl BfCaves {
             let scale = 1.0 + (self.cavern_fog_part.clamp(0.0, 1.0) - 1.0) * self.space;
             let mut material = self.material();
             material.set_shader_parameter("cave_fog_scale", &scale.to_variant());
+            let mut far = self.far_material();
+            far.set_shader_parameter("cave_fog_scale", &scale.to_variant());
         }
         // The cut. Stop at once if a mouth is in view; start only in the dark.
         let dark = self.deep_cut

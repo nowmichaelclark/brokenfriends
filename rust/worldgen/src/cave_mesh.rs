@@ -380,14 +380,20 @@ pub fn far_chunk_centre(key: ChunkKey) -> [f32; 3] {
 
 /// Makes the coarse mesh of a far chunk. The walls move `push_m` back
 /// into the rock, so a near chunk (1 m voxels) always hides them where
-/// both exist. Only the cave walls stay: no ground surface.
+/// both exist. Only the cave walls stay: no ground surface and no rock
+/// forms.
 pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkMesh {
     let origin = key.map(|k| k as f32 * FAR_CHUNK_M - FAR_VOXEL_M);
     let mut field = Vec::new();
     let n = SAMPLES as usize;
-    input
-        .caves
-        .fill_air(input.ground, origin, FAR_VOXEL_M, [n, n, n], &mut field);
+    input.caves.fill_air_with(
+        input.ground,
+        origin,
+        FAR_VOXEL_M,
+        [n, n, n],
+        false,
+        &mut field,
+    );
     let raw = surface_step(&field, origin, FAR_VOXEL_M);
     let p = input.params;
     let g = input.ground;
@@ -401,12 +407,21 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         if pos[1] > h - 2.0 * FAR_VOXEL_M {
             continue;
         }
-        let q = [
-            pos[0] + nrm[0] * p.sky_probe_m,
-            pos[1] + nrm[1] * p.sky_probe_m,
-            pos[2] + nrm[2] * p.sky_probe_m,
-        ];
-        let sky = input.caves.sky_visibility(g, q);
+        // A coarse vertex can be up to a voxel off the true wall, so the
+        // sky is read one to three voxels out (the most); a point in the
+        // rock would read 0 and show as a dark fleck.
+        let sky = [1.0_f32, 2.0, 3.0]
+            .iter()
+            .map(|k| {
+                let d = FAR_VOXEL_M * k;
+                let q = [
+                    pos[0] + nrm[0] * d,
+                    pos[1] + nrm[1] * d,
+                    pos[2] + nrm[2] * d,
+                ];
+                input.caves.sky_visibility(g, q)
+            })
+            .fold(0.0, f32::max);
         let back = [
             pos[0] - nrm[0] * push_m,
             pos[1] - nrm[1] * push_m,

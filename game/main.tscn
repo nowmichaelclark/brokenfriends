@@ -22,6 +22,8 @@ far = 3000.0
 
 [node name="Scatter" type="BfScatter" parent="."]
 
+[node name="Rocks" type="BfRocks" parent="."]
+
 [node name="Bear" type="BfBear" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 600, 0)
 
@@ -56,6 +58,8 @@ mouse_filter = 2
 [node name="DropCheck" type="BfDropCheck" parent="."]
 
 [node name="CaveCameraCheck" type="BfCaveCameraCheck" parent="."]
+
+[node name="RockCheck" type="BfRockCheck" parent="."]
 
 [node name="Autoplay" type="BfAutoplay" parent="."]
 

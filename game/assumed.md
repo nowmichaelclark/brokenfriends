@@ -377,3 +377,4 @@ Each line is a choice that a session made because the plans did not answer it. M
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.
 - **Cave water** (2026-12-20, `cave-water.md`). Moods, chances, looks, bank rule: guesses. Mikey says by eye and in play.
+- **Rock forms** (2026-12-20): the mix, sizes, colours and places are a first guess (`game/systems/rocks.md`). Mikey: which worlds feel right?

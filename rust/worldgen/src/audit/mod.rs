@@ -31,6 +31,7 @@
 
 mod caves;
 mod props;
+mod rocks;
 mod start;
 mod water;
 
@@ -304,6 +305,61 @@ pub const RULES: &[RuleSpec] = &[
         seed_count: 0,
         seed_worst: NO,
     },
+    RuleSpec {
+        id: "rock_float",
+        what: "Rock forms: a part of a near mesh whose lowest vertex is not under \
+               the ground (a rock that floats): its height over the ground",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_open_edges",
+        what: "Rock forms: the edges of a near mesh that have one triangle only \
+               (a hole in the rock), for each form",
+        unit: "edges",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_wet",
+        what: "Rock forms: the vertices at the foot of a form (less than 1 m over \
+               the ground) that stand in water, for each form",
+        unit: "vertices",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_keep_out",
+        what: "Rock forms: a form that reaches into the room of a cave mouth or the \
+               start point: the overlap",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_triangles",
+        what: "Rock forms: the near triangles of all forms of the zone, in \
+               thousands (the budget for the Intel GPU)",
+        unit: "k",
+        limit: 400.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
 ];
 
 /// The numbers that the rules need (not limits).
@@ -499,6 +555,7 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
     found.extend(props::run(g, &mut facts));
     found.extend(caves::run(g, &mut facts));
     found.extend(start::run(g, &mut facts));
+    found.extend(rocks::run(g, &mut facts));
     let findings = RULES
         .iter()
         .map(|r| {

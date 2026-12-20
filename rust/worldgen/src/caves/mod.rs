@@ -28,7 +28,7 @@
 mod build;
 mod field;
 mod landing;
-mod noise3;
+pub(crate) mod noise3;
 #[cfg(test)]
 mod tests;
 mod walk;

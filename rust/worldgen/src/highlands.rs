@@ -771,8 +771,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
 /// samples keep their old height). A sample in or at the edge of a
 /// riverbed that stands more
 /// than `bed_spike_m` over nearly all of a ring around it (13 of 16
-/// points, 3 m lower or more) takes the height of the ring, as the 13th
-/// lowest point. The ring reads the heights before the pass, so the
+/// points, 3 m lower or more) takes the height of the highest point of
+/// the ring. The ring reads the heights before the pass, so the
 /// order of the samples does not matter. Two passes, for wider columns.
 fn lower_bed_spires(heights: &mut HeightMap, riverbed: &[u8], params: &HighlandsParams) {
     let size = heights.size as isize;
@@ -801,8 +801,13 @@ fn lower_bed_spires(heights: &mut HeightMap, riverbed: &[u8], params: &Highlands
                 if below < 13 || g - mean <= params.bed_spike_m {
                     return None;
                 }
-                around.sort_by(f32::total_cmp);
-                Some((i, around[12].min(g)))
+                // The highest point of the ring: a spire comes down to
+                // the ground around it, but a thin wall (a bank between a
+                // river and lower ground) keeps its height, as the ring
+                // meets the wall on both sides (2026-12-20: lowering such
+                // a wall let a river over its bank, seed 4).
+                let top = around.iter().copied().fold(f32::MIN, f32::max);
+                Some((i, top.min(g)))
             })
             .collect();
         if lowered.is_empty() {

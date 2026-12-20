@@ -8,10 +8,12 @@
 //! Voronoi joints. Surface Nets makes the mesh (`mesh.rs`). No two forms
 //! are the same.
 //!
-//! **Each world has its own mix.** The seed chooses a temper (plain,
-//! mundane, wild or extraordinary), the number of forms, the weight of
-//! each kind (some kinds are missing), a size scale, the rock colours and
-//! the look of the rock (bent, rough, layered, jointed). A plain world
+//! **Each world has its own mix.** The wildness of the zone recipe
+//! (`recipe.rs`) chooses a temper (plain, mundane, wild or
+//! extraordinary) and how many and how big the forms are. The ground
+//! colours of the recipe (`looks.rs`) give the rock colours. The seed
+//! chooses the weight of each kind (some kinds are missing) and the look
+//! of the rock (bent, rough, layered, jointed). A plain world
 //! has a few boulders and tors. An extraordinary world has giant arches,
 //! tall spires and forests of hoodoos.
 //!
@@ -33,8 +35,10 @@ pub mod sdf;
 use crate::caves::Caves;
 use crate::detmath::sin_cos;
 use crate::highlands::Zone;
+use crate::looks::GroundPalette;
 use crate::noise::hash2;
 use crate::obstacles::Obstacle;
+use crate::recipe::{Mode, ZoneRecipe};
 use crate::scatter::{exclusions, ScatterParams};
 use sdf::{add, length, normalize, scale, sub, Look, Part, V3};
 
@@ -147,58 +151,29 @@ pub struct Palette {
     pub dust: [f32; 3],
 }
 
-/// The palettes. The first ones match the rust and ash rock of the
-/// ground.
-pub const PALETTES: [Palette; 8] = [
-    Palette {
-        name: "rust",
-        soft: [0.46, 0.28, 0.18],
-        hard: [0.60, 0.40, 0.28],
-        dust: [0.66, 0.56, 0.44],
-    },
-    Palette {
-        name: "ash",
-        soft: [0.42, 0.39, 0.37],
-        hard: [0.58, 0.55, 0.51],
-        dust: [0.66, 0.62, 0.56],
-    },
-    Palette {
-        name: "red sandstone",
-        soft: [0.58, 0.27, 0.17],
-        hard: [0.78, 0.50, 0.34],
-        dust: [0.80, 0.64, 0.48],
-    },
-    Palette {
-        name: "pale limestone",
-        soft: [0.64, 0.60, 0.52],
-        hard: [0.82, 0.78, 0.70],
-        dust: [0.84, 0.80, 0.72],
-    },
-    Palette {
-        name: "dark basalt",
-        soft: [0.18, 0.17, 0.18],
-        hard: [0.32, 0.29, 0.28],
-        dust: [0.52, 0.46, 0.40],
-    },
-    Palette {
-        name: "banded ochre",
-        soft: [0.52, 0.32, 0.22],
-        hard: [0.76, 0.56, 0.28],
-        dust: [0.74, 0.62, 0.44],
-    },
-    Palette {
-        name: "rose",
-        soft: [0.55, 0.34, 0.42],
-        hard: [0.80, 0.62, 0.58],
-        dust: [0.78, 0.66, 0.60],
-    },
-    Palette {
-        name: "green serpentine",
-        soft: [0.24, 0.32, 0.26],
-        hard: [0.44, 0.50, 0.40],
-        dust: [0.60, 0.58, 0.46],
-    },
-];
+impl Palette {
+    /// The rock colours of a zone from its ground colours: the soft
+    /// layers are the steep rock of the ground, the hard layers are
+    /// between the rock and the bands of the ground, a little lighter, and
+    /// the dust is the flat ground. A wilder zone has more contrast
+    /// between the layers.
+    pub fn from_ground(ground: &GroundPalette, name: &'static str, wild: f32) -> Self {
+        let band = 0.35 + 0.5 * wild.clamp(0.0, 1.0);
+        let mut hard = [0.0; 3];
+        let mut dust = [0.0; 3];
+        for i in 0..3 {
+            let h = ground.rock[i] + (ground.band[i] - ground.rock[i]) * band;
+            hard[i] = (h * 1.15).min(0.95);
+            dust[i] = 0.5 * (ground.flat[i] + ground.flat2[i]);
+        }
+        Self {
+            name,
+            soft: ground.rock,
+            hard,
+            dust,
+        }
+    }
+}
 
 /// The rock style of a world: what the seed chose.
 #[derive(Clone, Debug, PartialEq)]
@@ -249,19 +224,59 @@ impl Rng {
     }
 }
 
+/// The wildness where each temper starts. The last two are the cuts of
+/// `WildClass` (`recipe.rs`), so a wild world has wild rocks and an
+/// extraordinary world has extraordinary rocks. A calm world below the
+/// first cut is plain; the rest of the calm worlds and the ordinary
+/// worlds are mundane. In a hundred seeded worlds that is near 23 plain,
+/// 47 mundane, 20 wild and 10 extraordinary (the wildness is
+/// `unit ^ 2.2`).
+pub const TEMPER_CUTS: [f32; 3] = [0.04, 0.45, 0.8];
+
 impl RockStyle {
-    /// Chooses the style of a world from its seed.
-    pub fn for_seed(seed: u32) -> Self {
+    /// Chooses the style of a world from its recipe: the wildness of the
+    /// zone sets the temper and the count, and the ground colours of the
+    /// zone set the rock colours. So the rocks agree with the rest of the
+    /// world. The plain recipe (the tests and the bot) gets a middle
+    /// style with all kinds.
+    pub fn for_recipe(recipe: &ZoneRecipe) -> Self {
+        let plain = recipe.mode == Mode::Plain;
+        Self::for_world(
+            recipe.zone_seed(),
+            recipe.dials.wild,
+            plain,
+            &recipe.looks.ground,
+            recipe.looks.palette_name(),
+        )
+    }
+
+    /// The style from a seed, a wildness (0 to 1) and the ground colours.
+    pub fn for_world(
+        seed: u32,
+        wild: f32,
+        plain: bool,
+        ground: &GroundPalette,
+        ground_name: &'static str,
+    ) -> Self {
         let mut r = Rng::new(seed, 0xA0C5);
-        let t = r.f();
-        let temper = if t < 0.18 {
-            Temper::Plain
-        } else if t < 0.52 {
-            Temper::Mundane
-        } else if t < 0.84 {
-            Temper::Wild
+        let wild = wild.clamp(0.0, 1.0);
+        let (temper, lo_w, hi_w) = if plain {
+            (Temper::Mundane, 0.0, 1.0)
+        } else if wild < TEMPER_CUTS[0] {
+            (Temper::Plain, 0.0, TEMPER_CUTS[0])
+        } else if wild < TEMPER_CUTS[1] {
+            (Temper::Mundane, TEMPER_CUTS[0], TEMPER_CUTS[1])
+        } else if wild < TEMPER_CUTS[2] {
+            (Temper::Wild, TEMPER_CUTS[1], TEMPER_CUTS[2])
         } else {
-            Temper::Extraordinary
+            (Temper::Extraordinary, TEMPER_CUTS[2], 1.0)
+        };
+        // Where the zone is inside its temper, 0 to 1. A wilder zone gets
+        // more and bigger forms than a calmer zone of the same temper.
+        let inside = if plain {
+            0.5
+        } else {
+            ((wild - lo_w) / (hi_w - lo_w)).clamp(0.0, 1.0)
         };
         // The base weights of each kind for each temper, in the order of
         // `Kind::ALL`: mesa, butte, arch, bridge, hoodoos, spire, shelf,
@@ -275,9 +290,15 @@ impl RockStyle {
         let mut weights = [0.0; 11];
         for (w, b) in weights.iter_mut().zip(base) {
             // A random factor squared: some kinds are rare or missing in
-            // a world, others are common.
+            // a world, others are common. The plain recipe keeps all kinds.
             let f = r.f();
-            let f = if f < 0.2 { 0.0 } else { f * f * 2.0 };
+            let f = if plain {
+                1.0
+            } else if f < 0.2 {
+                0.0
+            } else {
+                f * f * 2.0
+            };
             *w = b * f;
         }
         // At least two kinds.
@@ -285,30 +306,18 @@ impl RockStyle {
             weights[Kind::Boulders.index()] = 1.0;
             weights[Kind::Tor.index()] = 0.6;
         }
-        let (lo, hi, size) = match temper {
-            Temper::Plain => (8, 16, r.range(0.6, 0.9)),
-            Temper::Mundane => (22, 38, r.range(0.85, 1.15)),
-            Temper::Wild => (45, 75, r.range(1.0, 1.4)),
-            Temper::Extraordinary => (60, 100, r.range(1.3, 1.9)),
+        let (lo, hi, size_lo, size_hi) = match temper {
+            Temper::Plain => (8.0, 16.0, 0.6, 0.9),
+            Temper::Mundane => (22.0, 38.0, 0.85, 1.15),
+            Temper::Wild => (45.0, 75.0, 1.0, 1.4),
+            Temper::Extraordinary => (60.0, 100.0, 1.3, 1.9),
         };
-        let target = r.int(lo, hi);
-        let palette = {
-            let i = match temper {
-                // Plain and mundane worlds keep the colours of the ground
-                // more often.
-                Temper::Plain | Temper::Mundane => {
-                    if r.f() < 0.6 {
-                        r.int(0, 1)
-                    } else {
-                        r.int(0, 5)
-                    }
-                }
-                Temper::Wild => r.int(0, 5),
-                Temper::Extraordinary => r.int(2, 7),
-            };
-            PALETTES[i as usize]
-        };
-        let wild = match temper {
+        let mix = |lo: f32, hi: f32, t: f32| lo + (hi - lo) * t;
+        // Half from the wildness, half from the dice.
+        let size = mix(size_lo, size_hi, 0.5 * inside + 0.5 * r.f());
+        let target = mix(lo, hi, 0.5 * inside + 0.5 * r.f()).round() as u32;
+        let palette = Palette::from_ground(ground, ground_name, wild);
+        let roughen = match temper {
             Temper::Plain => 0.5,
             Temper::Mundane => 0.8,
             Temper::Wild => 1.1,
@@ -318,7 +327,7 @@ impl RockStyle {
         let jointed = r.f() < 0.65;
         let look = Look {
             seed: seed ^ 0x0C0C_A11E,
-            warp: r.range(0.02, 0.10) * wild,
+            warp: r.range(0.02, 0.10) * roughen,
             rough: r.range(0.18, 0.45),
             rough_m: r.range(0.8, 2.5),
             flute: if r.f() < 0.7 { r.range(0.25, 0.6) } else { 0.0 },
@@ -788,8 +797,13 @@ fn roof_is_thick(zone: &Zone, caves: Option<&Caves>, x: f32, z: f32, r: f32) -> 
 }
 
 /// Makes the rock forms of a zone. The same zone gives the same forms.
-pub fn place(zone: &Zone, caves: Option<&Caves>, obstacles: &[Obstacle]) -> Rocks {
-    let style = RockStyle::for_seed(zone.seed);
+pub fn place(
+    zone: &Zone,
+    caves: Option<&Caves>,
+    obstacles: &[Obstacle],
+    recipe: &ZoneRecipe,
+) -> Rocks {
+    let style = RockStyle::for_recipe(recipe);
     place_with(zone, caves, obstacles, style)
 }
 
@@ -963,12 +977,103 @@ fn make_form(
     let size;
     let mut origin = [x, 0.0, z];
     match kind {
-        Kind::Mesa | Kind::Butte => {
-            let (w, h) = if kind == Kind::Mesa {
-                (r.range(22.0, 55.0) * k, r.range(10.0, 26.0) * k)
-            } else {
-                (r.range(8.0, 18.0) * k, r.range(14.0, 34.0) * k)
-            };
+        Kind::Butte => {
+            // A tower of hard rock on an apron of soft rock and fallen
+            // blocks: a cone for the apron, then one to three tiers that
+            // get narrower and move a little off centre (benches), a cap
+            // that hangs over on some, clefts down the walls, and on some
+            // a second, thinner tower beside it.
+            let w = r.range(8.0, 18.0) * k;
+            let h = r.range(16.0, 36.0) * k;
+            let s = site(zone, x, z, w * 1.6);
+            if s.slope > 0.6 || s.high - s.low > h * 0.8 {
+                return None;
+            }
+            let top_y = h + (s.high - s.low);
+            let apron_h = top_y * r.range(0.25, 0.5);
+            let apron_r = w * r.range(1.5, 2.1);
+            parts.push(Part::Cone {
+                c: [0.0, -SKIRT_M, 0.0],
+                h: apron_h + SKIRT_M,
+                r0: apron_r,
+                r1: w * r.range(0.75, 0.95),
+            });
+            let stretch = r.range(0.55, 1.0);
+            let square = r.range(0.1, 0.6);
+            let first = w * r.range(0.6, 0.8);
+            let mut rad = first;
+            let mut centre = [0.0f32, 0.0f32];
+            let mut y0 = -SKIRT_M;
+            let tiers = r.int(1, 3);
+            for i in 0..tiers {
+                let y1 = if i + 1 == tiers {
+                    top_y
+                } else {
+                    apron_h + (top_y - apron_h) * (i + 1) as f32 / tiers as f32 * r.range(0.8, 1.0)
+                };
+                parts.push(Part::Column {
+                    c: [centre[0], y0, centre[1]],
+                    rx: rad,
+                    rz: rad * stretch,
+                    h: y1 - y0,
+                    taper: r.range(0.04, 0.18),
+                    square,
+                });
+                let shrink = r.range(0.6, 0.85);
+                let d = dir(r.range(0.0, std::f32::consts::TAU));
+                let off = rad * (1.0 - shrink) * r.range(0.3, 0.9);
+                centre = [centre[0] + d[0] * off, centre[1] + d[1] * off];
+                if i + 1 < tiers {
+                    rad *= shrink;
+                }
+                y0 = y1 - 0.4;
+            }
+            // The cap: a hard layer a little wider than the top tier.
+            if r.f() < 0.6 {
+                let cap = r.range(1.0, 2.5) * k.min(1.4);
+                parts.push(Part::Column {
+                    c: [centre[0], top_y - cap, centre[1]],
+                    rx: rad * 1.07,
+                    rz: rad * stretch * 1.07,
+                    h: cap,
+                    taper: 0.0,
+                    square,
+                });
+            }
+            // A second, thinner tower on the apron.
+            if r.f() < 0.3 {
+                let d = dir(r.range(0.0, std::f32::consts::TAU));
+                let f = r.range(1.05, 1.35);
+                parts.push(Part::Column {
+                    c: [d[0] * first * f, -SKIRT_M, d[1] * first * stretch * f],
+                    rx: first * r.range(0.3, 0.45),
+                    rz: first * r.range(0.3, 0.45),
+                    h: SKIRT_M + top_y * r.range(0.55, 0.9),
+                    taper: r.range(0.15, 0.35),
+                    square: square * 0.5,
+                });
+            }
+            // Clefts down the walls, along the joints of the rock.
+            for _ in 0..r.int(0, 3) {
+                let d = dir(r.range(0.0, std::f32::consts::TAU));
+                let half = (top_y - apron_h) * r.range(0.25, 0.45);
+                holes.push(Part::TurnedBox {
+                    c: [d[0] * first, top_y - half * 0.8, d[1] * first * stretch],
+                    axes: [[-d[1], 0.0, d[0]], [0.0, 1.0, 0.0], [d[0], 0.0, d[1]]],
+                    h: [r.range(0.5, 1.2) * k.sqrt(), half, first * 0.3],
+                    round: 0.3,
+                });
+            }
+            blend = r.range(0.6, 1.5);
+            fillet = r.range(2.0, 4.0);
+            reach = apron_r + fillet + w * 0.35;
+            top = top_y;
+            size = w.max(h);
+            plan_warp = w * r.range(0.1, 0.25);
+            origin[1] = s.low;
+        }
+        Kind::Mesa => {
+            let (w, h) = (r.range(22.0, 55.0) * k, r.range(10.0, 26.0) * k);
             let s = site(zone, x, z, w);
             if s.slope > 0.6 || s.high - s.low > h * 0.9 {
                 return None;

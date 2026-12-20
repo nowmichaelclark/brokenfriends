@@ -185,8 +185,20 @@ impl BfRocks {
                 return;
             };
             let caves = t.cave_world().map(|w| &w.caves);
+            // The recipe of the zone; the plain recipe if there is none.
+            let plain;
+            let recipe = match t.recipe() {
+                Some(r) => r.as_ref(),
+                None => {
+                    plain = bf_worldgen::recipe::ZoneRecipe::plain(
+                        zone.seed,
+                        &bf_worldgen::recipe::Base::default(),
+                    );
+                    &plain
+                }
+            };
             (
-                place(zone, caves, t.obstacles()),
+                place(zone, caves, t.obstacles(), recipe),
                 Arc::new(zone.heights.clone()),
             )
         };
@@ -233,6 +245,8 @@ impl BfRocks {
         self.enabled = on;
         if on && !was {
             self.on_zone_changed();
+        } else if !on && was {
+            self.clear();
         }
     }
 

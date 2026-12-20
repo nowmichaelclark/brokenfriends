@@ -46,6 +46,8 @@ pub enum Action {
     NextObstacle,
     /// Turn the ground scatter (rocks, pebbles, shrubs) on or off.
     ToggleScatter,
+    /// Turn the rock forms (arches, mesas, hoodoos and more) on or off.
+    ToggleRocks,
     /// Show or hide the lakes and ponds (S-160).
     ToggleWater,
     /// Turn the caves on or off (S-187).
@@ -76,6 +78,7 @@ enum Kind {
     LimbsPage,
     NextObstacle,
     Scatter,
+    Rocks,
     Water,
     Caves,
     CaveHaze,
@@ -101,6 +104,8 @@ pub struct MenuState {
     pub overlay: bool,
     /// The ground scatter shows.
     pub scatter: bool,
+    /// The rock forms show.
+    pub rocks: bool,
     /// The lakes and ponds show.
     pub water: bool,
     /// The caves are on.
@@ -131,6 +136,7 @@ impl Default for MenuState {
             fly_camera: false,
             overlay: true,
             scatter: true,
+            rocks: true,
             water: true,
             caves: true,
             cave_haze: true,
@@ -167,6 +173,7 @@ impl MenuState {
                 Kind::Water,
                 Kind::NextObstacle,
                 Kind::Scatter,
+                Kind::Rocks,
                 Kind::Caves,
                 Kind::CaveHaze,
                 Kind::NearestMouth,
@@ -226,6 +233,10 @@ impl MenuState {
             Kind::Scatter => format!(
                 "Ground scatter (rocks, pebbles, shrubs): {}",
                 on(self.scatter)
+            ),
+            Kind::Rocks => format!(
+                "Rock forms (arches, mesas, hoodoos, ...): {}",
+                on(self.rocks)
             ),
             Kind::Water => format!("Water (lakes, ponds, rivers): {}", on(self.water)),
             Kind::Caves => format!("Caves: {}", on(self.caves)),
@@ -361,6 +372,7 @@ impl MenuState {
             Kind::NewZone => Action::NewZone,
             Kind::NextObstacle => Action::NextObstacle,
             Kind::Scatter => Action::ToggleScatter,
+            Kind::Rocks => Action::ToggleRocks,
             Kind::Water => Action::ToggleWater,
             Kind::Caves => Action::ToggleCaves,
             Kind::CaveHaze => Action::ToggleCaveHaze,
@@ -459,6 +471,9 @@ mod tests {
         m.up();
         assert_eq!(m.activate(), Action::ToggleCaves);
         assert!(m.lines().0[m.lines().1].contains("Caves: on"));
+        m.up();
+        assert_eq!(m.activate(), Action::ToggleRocks);
+        assert!(m.lines().0[m.lines().1].contains("Rock forms"));
         m.up();
         assert_eq!(m.activate(), Action::ToggleScatter);
         // The next obstacle is the item before the scatter.
@@ -634,8 +649,8 @@ mod tests {
     fn water_toggle_and_water_view() {
         let mut m = MenuState::default();
         // Up from the first item: recipe, nearest mouth, cave haze, caves,
-        // scatter, next obstacle, water.
-        for _ in 0..7 {
+        // rock forms, scatter, next obstacle, water.
+        for _ in 0..8 {
             m.up();
         }
         assert_eq!(m.activate(), Action::ToggleWater);

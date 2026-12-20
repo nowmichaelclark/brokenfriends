@@ -1429,18 +1429,29 @@ fn make_form(
                 return None;
             }
             let base = -SKIRT_M - (s.centre - s.low);
-            let neck = ped_r * r.range(0.4, 0.65);
+            let neck_f = r.range(0.4, 0.65);
+            let br = r.range(1.6, 3.2) * ped_r;
+            // The neck is at least two voxels wide, so the mesh does not
+            // break there and lose the top stone as a loose part.
+            let voxel = (br * 1.5 * 0.075).clamp(0.4, 2.0);
+            let neck = (ped_r * neck_f).max(voxel * 2.0).min(ped_r * 1.2);
             parts.push(Part::Cone {
                 c: [0.0, base, 0.0],
                 h: ped_h - base,
                 r0: ped_r * 1.4,
                 r1: neck,
             });
-            let br = r.range(1.6, 3.2) * ped_r;
             let by = br * r.range(0.55, 0.8);
             let off = r.range(-0.25, 0.25) * br;
             let bz = br * r.range(0.7, 1.0);
             parts.push(chipped([off, ped_h + by * 0.85, 0.0], [br, by, bz], r));
+            // A seat between the neck and the stone: a plane of the
+            // chipped stone can cut its underside away, and then the
+            // stone would float and the mesh would drop it.
+            parts.push(Part::Ellipsoid {
+                c: [off * 0.5, ped_h + by * 0.2, 0.0],
+                r: [neck * 1.3, by * 0.45, neck * 1.3],
+            });
             blend = neck * 0.6;
             fillet = 1.0;
             reach = br + off.abs() + fillet + 1.0;

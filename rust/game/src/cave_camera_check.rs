@@ -67,6 +67,10 @@ struct PlaceCount {
     clips: [u32; 5],
     cut_changes: u32,
     cut_at_start: bool,
+    /// The pipeline compiles from the arrival of the bear to the end.
+    compiles: u32,
+    /// The longest frame from the arrival to the end, in milliseconds.
+    max_frame_ms: f32,
 }
 
 struct Active {
@@ -79,6 +83,9 @@ struct Active {
     count: PlaceCount,
     clock: f64,
     cut_was: bool,
+    compiles_at_arrival: u32,
+    compiles_seen: u32,
+    max_frame_ms: f32,
     rock_clips: u32,
     cut_changes: u32,
     limit: u32,
@@ -157,6 +164,9 @@ impl BfCaveCameraCheck {
             count: PlaceCount::default(),
             clock: 0.0,
             cut_was: false,
+            compiles_at_arrival: 0,
+            compiles_seen: 0,
+            max_frame_ms: 0.0,
             rock_clips: 0,
             cut_changes: 0,
             limit: arg("limit").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -191,6 +201,19 @@ impl BfCaveCameraCheck {
             return;
         };
         a.clock += f64::from(delta);
+        if !matches!(a.stage, Stage::Zone { .. }) {
+            a.max_frame_ms = a.max_frame_ms.max(delta * 1000.0);
+            let now = crate::recorder::pipeline_compiles();
+            if now != a.compiles_seen {
+                godot_print!(
+                    "BfCaveCameraCheck: {} pipeline compiles at {:.2} s {:?}",
+                    now - a.compiles_seen,
+                    a.clock,
+                    crate::recorder::pipeline_compiles_by_kind()
+                );
+                a.compiles_seen = now;
+            }
+        }
         match &mut a.stage {
             Stage::Zone { requested } => {
                 let seed = a.seeds[a.seed_index];
@@ -277,10 +300,23 @@ impl BfCaveCameraCheck {
             &[Vector2::ZERO.to_variant(), false.to_variant()],
         );
         a.stage = Stage::Settle { t: 0.0, wait: 0.0 };
+        a.compiles_at_arrival = crate::recorder::pipeline_compiles();
+        a.compiles_seen = a.compiles_at_arrival;
+        godot_print!(
+            "BfCaveCameraCheck: at arrival, compiles by kind {:?}",
+            crate::recorder::pipeline_compiles_by_kind()
+        );
+        a.max_frame_ms = 0.0;
     }
 
     fn end_place(a: &mut Active, bear: &mut Gd<Node>) {
         let p = a.places[a.place_index];
+        a.count.compiles = crate::recorder::pipeline_compiles() - a.compiles_at_arrival;
+        godot_print!(
+            "BfCaveCameraCheck: compiles by kind (canvas, mesh, surface, draw, specialization) now {:?}",
+            crate::recorder::pipeline_compiles_by_kind()
+        );
+        a.count.max_frame_ms = a.max_frame_ms;
         let c = &a.count;
         let rock = c.clips[0] + c.clips[1] + c.clips[2];
         a.rock_clips += rock;
@@ -292,13 +328,16 @@ impl BfCaveCameraCheck {
             .collect();
         let _ = writeln!(
             a.report,
-            "- chamber at ({:.0}, {:.0}, {:.0}): {}; cut {} at the start, {} changes",
+            "- chamber at ({:.0}, {:.0}, {:.0}): {}; cut {} at the start, {} changes; \
+             {} pipeline compiles, longest frame {:.0} ms",
             p.x,
             p.y,
             p.z,
             parts.join(", "),
             if c.cut_at_start { "on" } else { "off" },
-            c.cut_changes
+            c.cut_changes,
+            c.compiles,
+            c.max_frame_ms
         );
         a.place_index += 1;
         Self::begin_place(a, bear);

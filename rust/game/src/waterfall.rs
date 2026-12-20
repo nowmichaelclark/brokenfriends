@@ -411,7 +411,37 @@ fn add_surface(mesh: &mut Gd<ArrayMesh>, s: &Surface, material: &Gd<ShaderMateri
         .iter()
         .map(|p| Vector3::new(p[0], p[1], p[2]))
         .collect();
-    let normals: PackedVector3Array = s.positions.iter().map(|_| Vector3::UP).collect();
+    // Smooth normals from the triangles, for the curtain's shape shade
+    // (the shader is unshaded: without them a bowed sheet looked flat
+    // from far, 2026-12-20). Cards and foam do not use them.
+    let mut acc = vec![[0.0f32; 3]; s.positions.len()];
+    for t in s.indices.chunks_exact(3) {
+        let (i, j, k) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let (a, b, c) = (s.positions[i], s.positions[j], s.positions[k]);
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        for q in [i, j, k] {
+            for d in 0..3 {
+                acc[q][d] += n[d];
+            }
+        }
+    }
+    let normals: PackedVector3Array = acc
+        .iter()
+        .map(|n| {
+            let v = Vector3::new(n[0], n[1], n[2]);
+            if v.length_squared() > 1e-12 {
+                v.normalized()
+            } else {
+                Vector3::UP
+            }
+        })
+        .collect();
     let colours: PackedColorArray = s
         .colours
         .iter()

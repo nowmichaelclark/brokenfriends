@@ -209,7 +209,8 @@ pub const RULES: &[RuleSpec] = &[
                the rim ring, cut at 64 m",
         unit: "m",
         limit: 0.5,
-        gate_count: 825,
+        // 2026-12-20, caves past the smoke wall: 50 seeds give 47 at most.
+        gate_count: 100,
         gate_worst: 80.0,
         // The cave rework (2026-12-19) makes about 2.5 times the cave
         // mesh and 3 times the mouths; the seams grow with them.
@@ -236,9 +237,12 @@ pub const RULES: &[RuleSpec] = &[
         // layers and the new rock forms make thin folds that Surface Nets
         // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180). The
         // 50-seed gate is a guess in the same ratio [unverified].
-        gate_count: 800,
+        // 2026-12-20, caves past the smoke wall: the mesh splits each
+        // voxel face whose corners change sign all around (a saddle), so
+        // no two sheets touch at an edge. 50 seeds give 14 at most.
+        gate_count: 30,
         gate_worst: 10.0,
-        seed_count: 600,
+        seed_count: 30,
         seed_worst: 2.5,
     },
     RuleSpec {

@@ -35,8 +35,10 @@ use godot::classes::{
 use godot::prelude::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The group that holds the `BfRocks` node.
 pub const ROCKS_GROUP: &str = "bf_rocks";
@@ -100,6 +102,12 @@ pub struct BfRocks {
     rocks: Option<Rocks>,
     placed: HashMap<usize, Placed>,
     receiver: Option<Receiver<Built>>,
+    /// The mesh jobs that run on the worker threads now, and the flag that
+    /// tells them to stop. The game waits for them when it quits: a job
+    /// that still runs when Godot unloads the library crashes the process
+    /// (2026-12-20: seed 42 bot run, as the caves had).
+    running: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
     /// The meshes that came from the threads and wait for their nodes.
     waiting: Vec<Built>,
     material: Option<Gd<StandardMaterial3D>>,
@@ -163,6 +171,35 @@ impl INode3D for BfRocks {
         }
         self.since_bodies = 0.0;
         self.update_bodies();
+    }
+
+    fn exit_tree(&mut self) {
+        // The forms not started yet are left out; the game waits for the
+        // ones that run (at most 5 s).
+        self.stop.store(true, Ordering::Release);
+        self.receiver = None;
+        let start = Instant::now();
+        while self.running.load(Ordering::Acquire) > 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // A worker thread spins a little in its pool before it sleeps.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Counts one running mesh job, from its start to its end.
+struct JobGuard(Arc<AtomicUsize>);
+
+impl JobGuard {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count.clone())
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -229,10 +266,16 @@ impl BfRocks {
         }
         let (tx, rx) = channel();
         self.receiver = Some(rx);
+        let guard = JobGuard::new(&self.running);
+        let stop = self.stop.clone();
         rayon::spawn(move || {
+            let _guard = guard;
             // The nearest forms to the start first would be better; the
             // order of the zone is good enough, as all take a few seconds.
             (0..forms.len()).into_par_iter().for_each_with(tx, |tx, i| {
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
                 let _ = tx.send(build(i, &forms, &ground));
             });
         });

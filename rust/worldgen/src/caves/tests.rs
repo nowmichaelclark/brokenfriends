@@ -162,7 +162,18 @@ fn caves_stay_in_the_safe_part() {
     for seed in SEEDS {
         let (_, caves) = zone(seed);
         let safe = caves.safe_radius_m;
+        let reach = caves.reach_radius_m;
         assert!(safe > 400.0, "the safe radius is {safe} m");
+        assert!(
+            reach >= safe,
+            "the reach {reach} m is less than the safe radius"
+        );
+        // The mouths and the holes in the ground are inside the smoke front.
+        for m in caves.mouths() {
+            let r = m.pos[0].hypot(m.pos[2]);
+            assert!(r <= safe, "seed {seed}: a mouth at {r} m");
+        }
+        // The rooms and tunnels can go under the smoke, not past the reach.
         for sys in &caves.systems {
             for n in &sys.nodes {
                 let r = (n.pos[0].powi(2) + n.pos[2].powi(2)).sqrt();
@@ -171,12 +182,12 @@ fn caves_stay_in_the_safe_part() {
                 } else {
                     0.0
                 };
-                assert!(r + extent <= safe, "seed {seed}: a node at {r} m");
+                assert!(r + extent <= reach, "seed {seed}: a node at {r} m");
             }
             for e in &sys.edges {
                 for (q, rad) in e.path.iter().zip(&e.radii) {
                     let r = (q[0].powi(2) + q[2].powi(2)).sqrt();
-                    assert!(r + rad <= safe, "seed {seed}: a tunnel at {r} m");
+                    assert!(r + rad <= reach, "seed {seed}: a tunnel at {r} m");
                 }
             }
         }
@@ -187,7 +198,7 @@ fn caves_stay_in_the_safe_part() {
 /// `roof_min_m` below the ground, away from the mouths, and the number
 /// of columns that the check read.
 fn thin_roofs(zone: &Zone, caves: &Caves) -> (Vec<(f32, f32, f32)>, usize) {
-    let safe = caves.safe_radius_m;
+    let safe = caves.reach_radius_m;
     let mut columns = 0;
     let mut bad = Vec::new();
     let step = 2.0;
@@ -365,8 +376,8 @@ fn the_bound_check_never_skips_a_wall() {
             .iter()
             .map(|s| s.highest_y)
             .fold(f32::NEG_INFINITY, f32::max);
-        let lo = chunk_of([-caves.safe_radius_m, low - 40.0, -caves.safe_radius_m]);
-        let hi = chunk_of([caves.safe_radius_m, high + 40.0, caves.safe_radius_m]);
+        let lo = chunk_of([-caves.reach_radius_m, low - 40.0, -caves.reach_radius_m]);
+        let hi = chunk_of([caves.reach_radius_m, high + 40.0, caves.reach_radius_m]);
         let mut z = lo[2];
         while z <= hi[2] {
             let mut x = lo[0];

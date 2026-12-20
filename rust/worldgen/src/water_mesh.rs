@@ -45,6 +45,10 @@ pub struct MeshParams {
     /// A large quad near the shore is cut into four quads: when a corner
     /// is dry or less deep than this, in metres.
     pub shore_detail_m: f32,
+    /// A small shore quad is cut once more when a sample inside it is
+    /// deeper than this but none of its corners is: the corners missed a
+    /// thin film of water (the audit's `visible_depth_m`), in metres.
+    pub film_m: f32,
     /// The size of one tile (one mesh, one draw call), in metres.
     pub tile_m: f32,
     /// The size of one quad of a river, in metres. Rivers are shallow, so
@@ -99,6 +103,7 @@ impl Default for MeshParams {
             large_cell_m: 4.0,
             large_area_m2: 20_000.0,
             shore_detail_m: 1.5,
+            film_m: 0.075,
             tile_m: 1024.0,
             river_cell_m: 1.0,
             max_quad_drop_m: 1.0,
@@ -637,7 +642,29 @@ fn add_body(
             if split_at(x, z) {
                 let h = k / 2;
                 for (dx, dz) in [(0, 0), (h, 0), (0, h), (h, h)] {
-                    quad(x + dx, z + dz, h);
+                    let (sx, sz) = (x + dx, z + dz);
+                    // A thin film between the corners (a mudflat of a few
+                    // cm, seed 40 lake #8): the corners are shallower than
+                    // the film, so it never showed. Quads of 1 sample put a
+                    // corner on each sample.
+                    let (sxe, sze) = ((sx + h).min(size - 1), (sz + h).min(size - 1));
+                    let corners_thin = [(sx, sz), (sxe, sz), (sx, sze), (sxe, sze)]
+                        .iter()
+                        .all(|&(cx, cz)| ground_depth(cx, cz) <= p.film_m);
+                    let hides_film = h >= 2
+                        && corners_thin
+                        && (sz..=sze).any(|zz| {
+                            (sx..=sxe).any(|xx| wet(xx, zz) && ground_depth(xx, zz) > p.film_m)
+                        });
+                    if hides_film {
+                        for zz in sz..sz + h {
+                            for xx in sx..sx + h {
+                                quad(xx, zz, 1);
+                            }
+                        }
+                    } else {
+                        quad(sx, sz, h);
+                    }
                 }
             } else {
                 quad(x, z, k);

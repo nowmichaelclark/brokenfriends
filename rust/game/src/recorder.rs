@@ -1379,7 +1379,21 @@ fn stick(input: &Gd<Input>, x: JoyAxis, y: JoyAxis) -> [f32; 2] {
     ]
 }
 
-fn pipeline_compiles() -> u32 {
+/// The pipeline compiles of each kind: canvas, mesh, surface, draw,
+/// specialization.
+pub(crate) fn pipeline_compiles_by_kind() -> [u32; 5] {
+    let perf = Performance::singleton();
+    [
+        Monitor::PIPELINE_COMPILATIONS_CANVAS,
+        Monitor::PIPELINE_COMPILATIONS_MESH,
+        Monitor::PIPELINE_COMPILATIONS_SURFACE,
+        Monitor::PIPELINE_COMPILATIONS_DRAW,
+        Monitor::PIPELINE_COMPILATIONS_SPECIALIZATION,
+    ]
+    .map(|m| perf.get_monitor(m) as u32)
+}
+
+pub(crate) fn pipeline_compiles() -> u32 {
     let perf = Performance::singleton();
     [
         Monitor::PIPELINE_COMPILATIONS_CANVAS,

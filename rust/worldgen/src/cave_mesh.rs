@@ -413,13 +413,73 @@ pub struct ChunkInput<'a> {
 /// Makes the mesh of one chunk. It runs on a worker thread.
 pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     let origin = chunk_origin(key);
-    let mut field = Vec::new();
+    let mut big = Vec::new();
     let n = SAMPLES as usize;
+    // One more sample on each side, so the saddle test of each sample
+    // sees all its neighbours, in this chunk and in the next one.
+    let m = n + 2;
+    let start = origin.map(|o| o - VOXEL_M);
     input
         .caves
-        .fill_air(input.ground, origin, VOXEL_M, [n, n, n], &mut field);
+        .fill_air(input.ground, start, VOXEL_M, [m, m, m], &mut big);
+    let field = split_saddles(&big, m);
     let raw = surface(&field, origin);
     apply_ground_rules(input, key, &raw)
+}
+
+/// Takes a field of `m`³ samples and gives the inner `(m - 2)`³ samples
+/// with the saddles split. A voxel face whose corners change sign around
+/// it (air, rock, air, rock) makes Surface Nets put four triangles on one
+/// edge: two sheets that touch (the audit rule `cave_double_face`). The
+/// corner of such a face that is nearest to the surface (the smallest
+/// value) changes its sign, so the face has one crossing pair less. The
+/// test reads only the first values, so two chunks at a seam agree.
+pub fn split_saddles(big: &[f32], m: usize) -> Vec<f32> {
+    let n = m - 2;
+    let at = |x: usize, y: usize, z: usize| big[x + m * (y + m * z)];
+    let mut flip = vec![false; m * m * m];
+    let mut mark = |corners: [[usize; 3]; 4]| {
+        let v = corners.map(|[x, y, z]| at(x, y, z));
+        let s = v.map(|a| a >= 0.0);
+        // Corners in order around the face: 0, 1, 2, 3.
+        if s[0] == s[2] && s[1] == s[3] && s[0] != s[1] {
+            let mut k = 0;
+            for j in 1..4 {
+                if v[j].abs() < v[k].abs() {
+                    k = j;
+                }
+            }
+            let [x, y, z] = corners[k];
+            flip[x + m * (y + m * z)] = true;
+        }
+    };
+    // Every face of the big field: the flips of the inner samples then
+    // depend on their own neighbours only.
+    for z in 0..m {
+        for y in 0..m {
+            for x in 0..m {
+                if x + 1 < m && y + 1 < m {
+                    mark([[x, y, z], [x + 1, y, z], [x + 1, y + 1, z], [x, y + 1, z]]);
+                }
+                if x + 1 < m && z + 1 < m {
+                    mark([[x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1]]);
+                }
+                if y + 1 < m && z + 1 < m {
+                    mark([[x, y, z], [x, y + 1, z], [x, y + 1, z + 1], [x, y, z + 1]]);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(n * n * n);
+    for z in 1..=n {
+        for y in 1..=n {
+            for x in 1..=n {
+                let v = at(x, y, z);
+                out.push(if flip[x + m * (y + m * z)] { -v } else { v });
+            }
+        }
+    }
+    out
 }
 
 /// The side of a far chunk (the far walls of a big chamber), in metres.

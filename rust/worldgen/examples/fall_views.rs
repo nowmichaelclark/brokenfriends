@@ -100,6 +100,59 @@ fn main() {
         }
         return;
     }
+    // `--fall seed n [far]`: the view of one fall, by its number.
+    if args.first().map(|a| a == "--fall").unwrap_or(false) {
+        let seed: u32 = args[1].parse().expect("a seed");
+        let n: u32 = args[2].parse().expect("a fall number");
+        let far: f32 = args.get(3).map(|a| a.parse().unwrap()).unwrap_or(1.0);
+        let g = game_zone(seed);
+        match g.zone.water.falls.iter().find(|f| f.number == n) {
+            Some(f) => {
+                let (x, z, yaw, pitch, hgt) = view(f, &g.zone.heights, far);
+                println!(
+                    "{seed} fall {n} {} h {:.1} len {:.1} w {:.1}->{:.1} glow {} thick {} joins {:?} feature {:?} at {:.0},{:.0} --at {seed},{x:.1},{z:.1},{yaw:.1},{pitch:.1},{hgt:.1}",
+                    class_name(f.width_m, &p),
+                    f.height_m,
+                    f.length_m,
+                    f.widths[0],
+                    f.widths[f.widths.len() - 1],
+                    f.glow,
+                    f.thick,
+                    f.joins,
+                    f.feature,
+                    f.top()[0],
+                    f.top()[2],
+                );
+            }
+            None => println!("{seed}: no fall {n}"),
+        }
+        return;
+    }
+    // `--ground seed x z r`: the ground and water around a place, 2 m apart.
+    if args.first().map(|a| a == "--ground").unwrap_or(false) {
+        let v: Vec<f32> = args[1..5].iter().map(|a| a.parse().unwrap()).collect();
+        let g = game_zone(v[0] as u32);
+        let (h, w) = (&g.zone.heights, &g.zone.water);
+        let r = v[3] as i32;
+        for dz in (-r..=r).step_by(2) {
+            let row: Vec<String> = (-r..=r)
+                .step_by(2)
+                .map(|dx| {
+                    let (x, z) = (v[1] + dx as f32, v[2] + dz as f32);
+                    let y = h.sample_world(x, z);
+                    let lvl = w
+                        .nearest_sample(x, z)
+                        .and_then(|(sx, sz)| w.level_at_sample(sx, sz));
+                    match lvl {
+                        Some(l) => format!("{:5.1}~{:<4.1}", y, l - y),
+                        None => format!("{y:5.1}     "),
+                    }
+                })
+                .collect();
+            println!("{:+4} {}", dz, row.join(" "));
+        }
+        return;
+    }
     if args.first().map(|a| a == "--map").unwrap_or(false) {
         let v: Vec<f32> = args[1..5].iter().map(|a| a.parse().unwrap()).collect();
         map(v[0] as u32, v[1], v[2], v[3], &args[5]);

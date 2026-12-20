@@ -109,6 +109,25 @@ pub struct FallParams {
     /// A fall at least this wide is drawn as one smooth face over the
     /// rock, not lying on each ledge.
     pub smooth_face_m: f32,
+    /// A fall lower than this is never a smooth face (see `is_wide`).
+    pub wide_min_drop_m: f32,
+    /// The roll of water over a wide lip: its height (plus 1.2 % of the
+    /// width, up to `roll_max_m`) and its run past the lip.
+    pub roll_m: f32,
+    pub roll_max_m: f32,
+    pub roll_run_m: f32,
+    /// A wide sheet bows out from its cliff by this part of its height in
+    /// the middle of the fall, up to `bow_max_m`.
+    pub bow_part: f32,
+    pub bow_max_m: f32,
+    /// The most spray cards across the foot of a wide fall.
+    pub spray_max: usize,
+    /// Where the ground slopes more than this along the flow, a sheet that
+    /// lies on it is a cascade: `cascade_offset_m` over the rock, whiter.
+    pub cascade_slope: f32,
+    pub cascade_offset_m: f32,
+    /// How far a cascade's colour goes toward white.
+    pub cascade_white: f32,
     /// A smooth face lies at least this far over the highest ground near
     /// each vertex, so the far terrain does not poke through it.
     pub wide_offset_m: f32,
@@ -154,6 +173,16 @@ impl Default for FallParams {
             bulge_m: 0.2,
             bulge_max_m: 1.4,
             smooth_face_m: 20.0,
+            wide_min_drop_m: 8.0,
+            roll_m: 0.8,
+            roll_max_m: 3.0,
+            roll_run_m: 6.0,
+            bow_part: 0.18,
+            bow_max_m: 14.0,
+            spray_max: 24,
+            cascade_slope: 0.3,
+            cascade_offset_m: 0.15,
+            cascade_white: 0.45,
             wide_offset_m: 0.9,
             lip_drop_m: 1.5,
             lip_drop_part: 0.06,
@@ -431,17 +460,13 @@ fn add_curtain(
     let rows = ds.len();
     let speed = fall_speed(f)
         + if f.glow { GLOW_SPEED_FLAG } else { 0.0 }
-        + if f.width_m >= p.smooth_face_m {
-            WIDE_SPEED_FLAG
-        } else {
-            0.0
-        };
+        + if is_wide(f, p) { WIDE_SPEED_FLAG } else { 0.0 };
     let flag = if f.thick { THICK_FLAG } else { 0.0 };
     let base = t.curtain.positions.len() as i32;
     // The speed of the water at the lip: a large river throws its water
     // further out.
     // A wide fall throws its water further: it stands off its cliff.
-    let v_max = if f.width_m >= p.smooth_face_m {
+    let v_max = if is_wide(f, p) {
         p.lip_speed_wide_mps
     } else {
         p.lip_speed_max_mps
@@ -449,7 +474,10 @@ fn add_curtain(
     let v = (p.lip_speed_mps + 0.02 * f.width_m.min(100.0) + 0.2 * f.flow_mps)
         .clamp(1.0, v_max.max(1.0));
     let g2v2 = 9.81 / (2.0 * v * v);
-    let wide = f.width_m >= p.smooth_face_m;
+    let wide = is_wide(f, p);
+    // The height of the roll of water over a wide lip.
+    let roll_m = (p.roll_m + f.width_m * 0.012).min(p.roll_max_m);
+    let bow_m = (f.height_m * p.bow_part).min(p.bow_max_m);
     let mut wide_lip: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     let mut lip_ground: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     // The state of each column: its y in the last row, and where it left
@@ -520,8 +548,14 @@ fn add_curtain(
         let side = [-dir[1], dir[0]];
         let level = pos[1].clamp(bottom[1], top[1]);
         let along = (d / f.length_m.max(0.1)).clamp(0.0, 1.0);
-        let taper =
-            p.lip_width_part + (1.0 - p.lip_width_part) * along * along * (3.0 - 2.0 * along);
+        let ease = along * along * (3.0 - 2.0 * along);
+        // A narrow fall spreads as it falls. A wide one draws in a little,
+        // so its foot does not flare out over the pool (2026-12-20).
+        let taper = if wide {
+            1.0 - (1.0 - p.lip_width_part) * ease
+        } else {
+            p.lip_width_part + (1.0 - p.lip_width_part) * ease
+        };
         let row_half = (f.width_at(d.clamp(0.0, f.length_m)) * 0.5 * taper).max(0.5);
         let reach = |sign: f32| -> (f32, bool) {
             let step = 0.5f32.max(row_half / 40.0);
@@ -569,13 +603,17 @@ fn add_curtain(
             .min(row_half);
         // The highest ground near a place: the sheet clears small bumps
         // and the coarse triangles of the far terrain.
+        // On a narrow fall the samples stay near the vertex: on the walls
+        // of a gorge they lifted a creek 1 to 3 m off its bed (2026-12-20:
+        // its foot read as a floating box).
+        let (na, nb) = (0.75f32.min(f.width_m * 0.12), 0.5f32.min(f.width_m * 0.1));
         let ground_near = |x: f32, z: f32| {
             [
                 (0.0f32, 0.0f32),
-                (0.75, 0.0),
-                (-0.75, 0.0),
-                (0.0, 0.5),
-                (0.0, -0.5),
+                (na, 0.0),
+                (-na, 0.0),
+                (0.0, nb),
+                (0.0, -nb),
             ]
             .iter()
             .map(|&(a, b)| ground_at(x + side[0] * a + dir[0] * b, z + side[1] * a + dir[1] * b))
@@ -590,11 +628,20 @@ fn add_curtain(
             0.0
         };
         // The end of a joined fall fades into the other sheet.
-        let fade_end = if joined && row + 1 == rows { 0.0 } else { 1.0 };
+        // The end of every sheet fades into its pool or the other sheet,
+        // so it has no square end (2026-12-20: a creek's foot read as a
+        // box).
+        let fade_end = if row + 1 == rows {
+            0.0
+        } else if row + 2 == rows && !joined {
+            0.6
+        } else {
+            1.0
+        };
         // The vertices of this row: first all of them, then the free
         // columns are smoothed across the sheet, so columns that leave
         // the rock at slightly different places do not crumple it.
-        let mut row_v: Vec<([f32; 3], f32, f32, bool, f32, f32)> = Vec::with_capacity(columns);
+        let mut row_v: Vec<RowVertex> = Vec::with_capacity(columns);
         let last_y = prev_y.clone();
         for c in 0..columns {
             let (offset, edge, bank) = if c == 0 {
@@ -610,8 +657,17 @@ fn add_curtain(
             let near = ground_near(x, z);
             // On the ground, as the water of a river: never above the
             // water level, unless the ground itself is higher there.
+            // The slope of the ground along the flow here.
+            let slope =
+                (ground_at(x - dir[0], z - dir[1]) - ground_at(x + dir[0], z + dir[1])).abs() * 0.5;
+            let cascade = d > 0.0 && past <= 0.0 && slope > p.cascade_slope;
             let lying = if past > 0.0 {
                 bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
+            } else if cascade {
+                // On a steep slope the water runs down the rock as a cascade:
+                // it hugs the rock (2026-12-20: 1 m over the slope it read
+                // as a raised paper strip).
+                (ground + p.cascade_offset_m).clamp(bottom[1], top[1] + 0.1)
             } else {
                 (near + ground_offset)
                     .min(level.max(near + 0.05))
@@ -643,12 +699,18 @@ fn add_curtain(
                 // hangs free in front of the rock (on an arc from the
                 // speed of the water alone it lay on the cliff), never
                 // faster than `wide_speed_max_mps`.
+                // The water mounds over the brink before it falls: a seeded,
+                // uneven roll just past each column's lip, so the top edge
+                // of the sheet is rounded and not a ruler line (2026-12-20).
+                let roll = roll_m * (0.5 + 0.9 * ribs[c]);
                 let arc = match wide_lip[c] {
                     Some(l) => {
                         let run = (f.length_m - l - 1.0).max(1.0);
                         let k = ((top[1] - bottom[1]) / (run * run))
                             .max(9.81 / (2.0 * p.wide_speed_max_mps * p.wide_speed_max_mps));
-                        top[1] + 0.1 - k * (d - l) * (d - l)
+                        let u = ((d - l) / p.roll_run_m).clamp(0.0, 1.0);
+                        top[1] + 0.1 + roll * (1.0 - u * u) * (d > l) as u8 as f32
+                            - k * (d - l) * (d - l)
                     }
                     None => top[1] + 0.1,
                 };
@@ -658,7 +720,7 @@ fn add_curtain(
                 for a in [1.5f32, -1.5, 0.75, -0.75] {
                     high = high.max(ground_at(x + side[0] * a, z + side[1] * a));
                 }
-                y = arc.max(high + p.wide_offset_m).min(top[1] + 0.1);
+                y = arc.max(high + p.wide_offset_m).min(top[1] + 0.1 + roll);
                 // On the river above the lip and on a gentle slope, the
                 // water surface of the row.
                 if d <= 0.0 {
@@ -715,7 +777,15 @@ fn add_curtain(
                 let grow = (d / 2.0).min((f.length_m - d) / 2.0).clamp(0.0, 1.0);
                 bulge * round * (0.7 + 0.6 * ribs[c]) * grow
             };
-            row_v.push(([x, y, z], rise, lying, edge && bank, cover, offset));
+            row_v.push((
+                [x, y, z],
+                rise,
+                lying,
+                edge && bank,
+                cover,
+                offset,
+                cascade && y <= lying + 0.05,
+            ));
             let _ = ground;
         }
         // Smooth the free columns across the sheet (never under the
@@ -729,8 +799,26 @@ fn add_curtain(
             let lying = row_v[c].2;
             row_v[c].0[1] = near.max(lying).min(last_y[c].max(lying));
         }
+        // A banked edge beside a column that stands off the rock does not
+        // dive into the bank: it fades out beside its neighbour, so a sheet
+        // in the air has no skirts down to the rock (2026-12-20: a creek
+        // in a gorge read as a box).
+        for (c, n) in [(0usize, 1usize), (columns - 1, columns - 2)] {
+            if !row_v[c].3 || columns < 3 {
+                continue;
+            }
+            let (ny, nlying) = (row_v[n].0[1], row_v[n].2);
+            // Also where the bank falls away beside the sheet: diving to
+            // it made a side wall (2026-12-20: a creek on a ridge read as
+            // a raised paper strip).
+            if ny - nlying > 0.6 || ny - row_v[c].0[1] > p.bank_dive_m + 0.6 {
+                row_v[c].0[1] = ny;
+                row_v[c].3 = false;
+                row_v[c].4 = 0.0;
+            }
+        }
         for (c, v) in row_v.into_iter().enumerate() {
-            let ([x, y, z], rise, _, banked, cover, offset) = v;
+            let ([mut x, y, mut z], rise, _, banked, mut cover, offset, foamy) = v;
             if !banked {
                 prev_y[c] = y;
             }
@@ -739,10 +827,55 @@ fn add_curtain(
                 out_y = out_y.min(prev_out[c]);
                 prev_out[c] = out_y;
             }
+            if wide && d > 0.0 && past <= 0.0 {
+                // The sheet bows out from its cliff, most in the middle of
+                // its fall, so it has a body and is not a flat panel
+                // (2026-12-20, Mikey: "they need more volume").
+                let s = ((top[1] - out_y) / f.height_m.max(1.0)).clamp(0.0, 1.0);
+                // Never into the ground in front: then the sheet's foot was
+                // buried and it hung over its pool.
+                // The bow goes out in eight steps and stops before the
+                // first one that meets the ground, so it shrinks smoothly
+                // where the ground rises (halving it made a step across the
+                // sheet, 2026-12-20).
+                let want = bow_m * 4.0 * s * (1.0 - s);
+                let mut bow = 0.0;
+                for i in 1..=8 {
+                    let b = want * i as f32 / 8.0;
+                    if ground_at(x + dir[0] * b, z + dir[1] * b) >= out_y - 0.3 {
+                        break;
+                    }
+                    bow = b;
+                }
+                x += dir[0] * bow;
+                z += dir[1] * bow;
+                // Torn sides: a band of columns at each edge is less and
+                // less covered toward the edge, in tongues a few rows long,
+                // so the shader's noise tears it into ribbons that read from
+                // far (2026-12-20: one torn column did not show at play
+                // distance).
+                let from_edge = c.min(columns - 1 - c);
+                let band = (columns / 8).clamp(2, 5);
+                if from_edge >= 1 && from_edge <= band && s > 0.08 {
+                    let tongue = rand(f.number, ((row / 3) * 7 + c) as u32, 31);
+                    let k = from_edge as f32 / (band + 1) as f32;
+                    let torn = 0.3 + 0.6 * k + 0.35 * (tongue - 0.5) - 0.25 * s;
+                    cover = cover.min(torn.clamp(0.15, 1.0));
+                }
+            }
             t.curtain.positions.push([x, out_y, z]);
-            t.curtain
-                .colours
-                .push([colour[0], colour[1], colour[2], cover]);
+            t.curtain.colours.push(if foamy {
+                // A cascade is white water.
+                let w = p.cascade_white;
+                [
+                    colour[0] + (0.85 - colour[0]) * w,
+                    colour[1] + (0.85 - colour[1]) * w,
+                    colour[2] + (0.82 - colour[2]) * w,
+                    cover,
+                ]
+            } else {
+                [colour[0], colour[1], colour[2], cover]
+            });
             t.curtain.uvs.push([offset, d]);
             t.curtain.uvs2.push([speed, f.length_m + flag]);
             grounds.push(ground_at(x, z));
@@ -763,9 +896,13 @@ fn add_curtain(
             y
         } else if wide {
             let dir = frames[k / columns].1;
-            xb -= dir[0] * wide_gap;
-            zb -= dir[1] * wide_gap;
-            (y - wide_gap * 0.4)
+            // The sheet thickens as it falls, to about four times its
+            // gap at the foot, so it has a body seen from the side.
+            let s = ((top[1] - y) / f.height_m.max(1.0)).clamp(0.0, 1.0);
+            let gap = wide_gap * (0.8 + 3.0 * s);
+            xb -= dir[0] * gap;
+            zb -= dir[1] * gap;
+            (y - gap * 0.4)
                 .max(ground_at(xb, zb) + 0.1)
                 .max(ground + 0.1)
                 .min(y)
@@ -796,6 +933,19 @@ fn add_curtain(
             }
         }
     }
+}
+
+/// One vertex of a curtain row while the row is built: position, volume
+/// rise, the height it lies at, banked edge, cover, offset across, and
+/// whether it is cascade white water.
+type RowVertex = ([f32; 3], f32, f32, bool, f32, f32, bool);
+
+/// A wide fall is drawn as one smooth face that hangs off its cliff. A
+/// low one (under `wide_min_drop_m`) is a weir: it lies on its rock, as a
+/// narrow fall does (2026-12-20: a 147 m wide fall 4 m high, drawn as a
+/// hanging face, read as a pier or a fence).
+fn is_wide(f: &Waterfall, p: &FallParams) -> bool {
+    f.width_m >= p.smooth_face_m && f.height_m >= p.wide_min_drop_m
 }
 
 /// Gives true if (x, z) is on the sheet of a fall: within its half width
@@ -844,7 +994,7 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
     // river, so it does not lie over the banks (S-248).
     let patches = ((foot_w / 30.0).ceil() as usize).clamp(1, 6);
     let part = foot_w / patches as f32;
-    let half = (part * 0.6 + f.height_m * 0.03).clamp(1.5, 28.0);
+    let half = (part * 0.5 + f.height_m * 0.02).clamp(0.6, 28.0);
     for k in 0..patches {
         let across = ((k as f32 + 0.5) / patches as f32 - 0.5) * foot_w;
         let centre = [
@@ -910,6 +1060,30 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
         );
     }
     t.mist += mist;
+
+    // A wide fall throws up a wall of spray across its foot: a card every
+    // 6 m of the foot, rising to a fifth of its height (2026-12-20).
+    if is_wide(f, p) {
+        let cards = ((foot_w / 6.0).ceil() as usize).clamp(3, p.spray_max);
+        let size = (5.0 + f.height_m * 0.12).clamp(5.0, 14.0);
+        for i in 0..cards {
+            let across = ((i as f32 + rand(n, 200 + i as u32, 10)) / cards as f32 - 0.5) * foot_w;
+            let up = size * 0.5 + rand(n, 200 + i as u32, 11) * f.height_m * 0.2;
+            let pos = [
+                bottom[0] + side[0] * across + dir[0] * 1.5,
+                bottom[1] + up,
+                bottom[2] + side[1] * across + dir[1] * 1.5,
+            ];
+            t.effects.quad(
+                pos,
+                tint,
+                size * (0.8 + 0.4 * rand(n, 200 + i as u32, 12)),
+                KIND_MIST + glow,
+                rand(n, 200 + i as u32, 13),
+            );
+        }
+        t.mist += cards;
+    }
 
     // Spray along a tall fall: a small mist card every 12 m of its path,
     // where the water breaks on the rock.
@@ -1063,10 +1237,15 @@ mod dump {
                 })
                 .collect();
             let q = t.curtain.positions[r * columns + columns / 2];
+            let (a, b) = (
+                t.curtain.positions[r * columns],
+                t.curtain.positions[r * columns + columns - 1],
+            );
             println!(
-                "d {:5.1} y {:6.1} | {}",
+                "d {:5.1} y {:6.1} w {:5.1} | {}",
                 t.curtain.uvs[r * columns][1],
                 q[1],
+                (a[0] - b[0]).hypot(a[2] - b[2]),
                 row.join(" ")
             );
         }

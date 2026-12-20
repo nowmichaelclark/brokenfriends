@@ -140,6 +140,7 @@ impl INode for BfTestRunner {
                     || name == "drop-check"
                     || name == "cave-camera"
                     || name == "rock-check"
+                    || name == "smoke-cave"
                 {
                     continue;
                 }

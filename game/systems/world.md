@@ -36,7 +36,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   The numbers of the dials are data in `DIAL_TABLE`.
 - **One recipe** (S-219). `BfTerrain::regenerate` makes one `ZoneRecipe`
   for each zone: `ZoneRecipe::plain` or `seeded`, from `--bf-recipe=plain|seeded`
-  (default `plain`, also the export `recipe_seeded` and the dev menu
+  (default `seeded` for play and `plain` for `--bf-test=` and the bot,
+  `plan/variety.md`; also the export `recipe_seeded` and the dev menu
   line). The base comes from the exports: the 12 terrain values, the
   obstacle values, and the smoke values of `BfSmokeEdge` (the terrain
   finds that node among its siblings and reads its exports). The recipe

@@ -13,7 +13,7 @@ everything in between", all from maths, not cookie-cutter models.
 - Each system has a knob table, but all seven tables were empty. So
   the dials changed nothing (the map thread found the same: relief 550
   to 578 m in all 12 zones it drew).
-- The game uses the plain recipe (`recipe_seeded` is off).
+- The game used the plain recipe (`recipe_seeded` was off).
 - Each hero had a size of 0.6 to 1.0. So each seeded zone had one
   big difference, and no zone was simple or extraordinary.
 - The ground, the smog and the sky had one palette: ochre and tan.
@@ -116,12 +116,16 @@ structures now. They can read `recipe.dials` and `recipe.looks`:
 - `--example preview -- --seeded --maps-only --seed N`: relief and
   water maps with the palette of the world.
 - `tools/look-tour.sh --recipe seeded`: the look tour of seeded worlds.
-- In the game: `--bf-recipe=seeded` (the default stays plain until
-  Mikey says yes, `recipe.md` question 4).
+- In the game: seeded is the default for play. `--bf-recipe=plain`, or
+  the Recipe line of the dev menu, gives the plain zone. A test
+  (`--bf-test=`) and the bot use the plain zone unless they name
+  `--bf-recipe=seeded`. A tape stores the recipe, so a replay makes the
+  same zone.
 
 ## Questions for Mikey (taste)
 
 1. Is 10% extraordinary and 42% calm a good mix? More wild worlds is
    one number (`wild_power`).
 2. Which palettes does he like, and which should be rarer?
-3. Should seeded worlds be the default in his build?
+3. Seeded is the default in his build now (the coordinator asked on
+   his behalf, 2026-12-20). Does he want it to stay?

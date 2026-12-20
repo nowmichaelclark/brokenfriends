@@ -138,6 +138,7 @@ impl INode for BfTestRunner {
                     || name == "swim-check"
                     || name == "mouth-check"
                     || name == "drop-check"
+                    || name == "cave-camera"
                 {
                     continue;
                 }

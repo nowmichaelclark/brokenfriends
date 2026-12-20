@@ -37,7 +37,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       into a cave (a sink), leave it (a spring at a hillside mouth), or
       fall inside it (a ledge or a wall outlet). The cave field checks
       each one: `top` is where the water starts, `bottom` where it
-      lands. The water code does not use them yet.
+      lands. The world joins use the springs and the sinks (below).
     - The cave value is never below -12 m (`DEEP_M`), so a rock form
       can stop at its reach with no step in the field.
   - **The second cave pass** (2026-12-20, Mikey's ask for more dynamic
@@ -104,6 +104,24 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     build): the graph and the grid take 30 to 70 ms for a full zone. In
     the tests, one SDF sample takes about 0.2 to 0.3 µs, and one chunk
     of 34³ samples takes 1.5 to 3.2 ms on one thread.
+- **The world joins** (2026-12-20, `bf-worldgen`, `joins.rs`). A
+  hillside site with a calm river below it (`spring_site_weight`) or a
+  steep face (`cliff_site_weight`) comes first for a mouth. Then
+  `join_cave_water` (in `make_world`, after the caves) adds streams to
+  `Water::falls`. Each zone draws a wetness from 0 to 1 (`WorldWater`):
+  it sets the most seeps (`seeps_max`), the most streams
+  (`streams_min`, `streams_max`) and the chance that a mouth with water
+  below runs (`mouth_spring_chance_min`, `_max`), so most mouths stay
+  dry. A stream starts at a **spring** (`FallFeature::Spring`, a mouth)
+  or a **seep** (`Seep`, a hollow on a slope, high ground preferred,
+  `seep_*`), `source_spacing_m` apart. It walks the way rain goes: each
+  2 m to the lowest ground, with inertia and a seeded meander, to a
+  lake, pond, river or an earlier stream (a tributary, `joins`). It
+  starts thin, widens by `spring_widen_per_m` and fans out at the end.
+  Its bed is cut 0.6 m under the water (at most 2 m, banks 4 m) and
+  marked as riverbed (sand and pebbles). **Sinks** are off
+  (`sink_chance` 0). `cargo test -p bf-worldgen print_joins --
+  --ignored --nocapture` lists them with look-tour views.
 - **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
   `cave.gdshader`; the chunk mesh code `cave_mesh.rs` is in
   `rust/worldgen/src` since S-214 and `rust/game/src/cave_mesh.rs`

@@ -108,6 +108,18 @@ pub struct CaveParams {
     pub hill_slope_max: f32,
     /// The slope of the first tunnel from a hillside mouth into the hill.
     pub entry_descent: f32,
+    /// The rock over a hillside mouth, as a part of its radius: the
+    /// mouth opens in a rock face with this much rock above the opening.
+    pub mouth_lip_part: f32,
+    /// The rock over a hillside mouth is at least this thick, in metres.
+    pub mouth_lip_min_m: f32,
+    /// The half width of the cut in front of a hillside mouth, as a
+    /// part of the mouth radius.
+    pub mouth_cut_width_part: f32,
+    /// The face of a hillside mouth is at most this far into the hill
+    /// from its site, in metres. Further in (on gentle ground), the
+    /// mouth has no cut and opens in the slope as before.
+    pub mouth_cut_max_m: f32,
     /// The tunnel from the entrance to the hall is not steeper than this.
     pub walk_slope: f32,
     /// The steepest tunnel between two chambers.
@@ -224,8 +236,10 @@ pub struct CaveParams {
     pub huge_mouth_width_min_m: f32,
     /// The largest width of a huge hillside mouth.
     pub huge_mouth_width_max_m: f32,
-    /// The most extra hillside mouths of a system (after the first one).
-    pub extra_mouths_max: u32,
+    /// The weights of how many hillside mouths a system has: one, two,
+    /// and so on up to eight. Many systems have one or two, a few have
+    /// many. A sinkhole or a drop hole comes on top of these.
+    pub entrance_weights: [f32; 8],
     /// An extra hillside mouth is at most this far from a chamber of its
     /// system, on the ground plane.
     pub extra_mouth_reach_m: f32,
@@ -449,6 +463,10 @@ impl Default for CaveParams {
             hill_slope_min: 0.35,
             hill_slope_max: 1.2,
             entry_descent: 0.15,
+            mouth_lip_part: 0.5,
+            mouth_lip_min_m: 2.5,
+            mouth_cut_width_part: 1.25,
+            mouth_cut_max_m: 45.0,
             walk_slope: 0.36,
             steep_slope: 0.9,
             roof_min_m: 8.0,
@@ -497,7 +515,7 @@ impl Default for CaveParams {
             crack_width_min_m: 3.0,
             huge_mouth_width_min_m: 12.0,
             huge_mouth_width_max_m: 18.0,
-            extra_mouths_max: 2,
+            entrance_weights: [0.3, 0.24, 0.17, 0.11, 0.07, 0.05, 0.035, 0.025],
             extra_mouth_reach_m: 320.0,
             links_max: 2,
             ledge_exit_chance: 0.4,
@@ -701,6 +719,24 @@ pub enum VoidKind {
     Chimney,
 }
 
+/// The cut in the hillside in front of a hillside mouth: an open notch
+/// with a flat floor and steep rock walls. Its back is a rock face, and
+/// the mouth tunnel goes into the face with rock over it, so the mouth
+/// is a dark opening in a face and not a hole in the slope.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MouthCut {
+    /// The middle of the back of the floor, at the foot of the face.
+    pub back: [f32; 3],
+    /// The direction out of the hill (x, z), a unit vector.
+    pub out: [f32; 2],
+    /// The length of the floor from the face out to the slope.
+    pub length_m: f32,
+    /// The half width of the floor.
+    pub half_width_m: f32,
+    /// The walls go up to this height (above the ground of the cut).
+    pub top_y: f32,
+}
+
 /// A hollow of a chamber: an upright cylinder of air with flat ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveVoid {
@@ -805,6 +841,8 @@ pub struct CaveSystem {
     pub rocks: Vec<CaveRock>,
     /// The potholes and chimneys of the chambers.
     pub voids: Vec<CaveVoid>,
+    /// The cuts in the hillside in front of the hillside mouths.
+    pub cuts: Vec<MouthCut>,
     /// The chamber nodes that are lobes of another chamber (also in
     /// `nodes`).
     pub lobes: Vec<usize>,

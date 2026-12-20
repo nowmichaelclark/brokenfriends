@@ -132,6 +132,34 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "cave_mouths",
+            "Cave with the most ways in",
+            "The cave system with the most hillside mouths: its tightest group of mouths, from up and outside. Each mouth is a dark opening in a slope or a cliff.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_1",
+            "Cave mouth face at eye height",
+            "The widest cut of the cave system with the most hillside mouths, at eye height from in front: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_2",
+            "Second cave mouth face at eye height",
+            "The second widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_3",
+            "Third cave mouth face at eye height",
+            "The third widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
             "cave_rim",
             "Cave mouth rim, close",
             "The lip of a mouth from about 10 m, low. The terrain edge and the rim mesh have the same colour and grain, the edge has no step and no crack, and the opening is dark rock, not a flat grey haze.",
@@ -360,6 +388,10 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "rapids" => rapids_view(world),
                 "tall_fall" => fall_view(world, 15.0),
                 "cave_mouth" => cave_mouth_view(world),
+                "cave_mouths" => cave_mouths_view(world),
+                "cave_face_1" => cave_face_view(world, 0),
+                "cave_face_2" => cave_face_view(world, 1),
+                "cave_face_3" => cave_face_view(world, 2),
                 "cave_rim" => cave_rim_view(world),
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
@@ -856,6 +888,147 @@ fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
         }
     }
     best
+}
+
+/// The cave system with the most hillside mouths, from high up on the
+/// side that the mouths face, so that all of them are in the view.
+fn cave_mouths_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let hill = |sys: &bf_worldgen::caves::CaveSystem| {
+        sys.mouths
+            .iter()
+            .filter(|m| m.kind == MouthKind::Hillside)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let Some((si, mouths)) = caves
+        .systems
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i, hill(s)))
+        .max_by_key(|(_, m)| m.len())
+    else {
+        return Err("the zone has no caves".to_string());
+    };
+    if mouths.is_empty() {
+        return Err("the zone has no hillside mouth".to_string());
+    }
+    let total = mouths.len();
+    // The mouths of a system can be a kilometre apart: the view shows the
+    // tightest group, the mouths within 180 m of the one with the most
+    // neighbours.
+    let near = |a: &bf_worldgen::caves::Mouth, b: &bf_worldgen::caves::Mouth| {
+        len2([a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]]) < 180.0
+    };
+    let hub = mouths
+        .iter()
+        .max_by_key(|a| mouths.iter().filter(|b| near(a, b)).count())
+        .cloned()
+        .expect("one mouth");
+    let mouths: Vec<_> = mouths.into_iter().filter(|b| near(&hub, b)).collect();
+    let n = mouths.len() as f32;
+    let c = [
+        mouths.iter().map(|m| m.pos[0]).sum::<f32>() / n,
+        mouths.iter().map(|m| m.pos[1]).sum::<f32>() / n,
+        mouths.iter().map(|m| m.pos[2]).sum::<f32>() / n,
+    ];
+    let spread = mouths
+        .iter()
+        .map(|m| len2([m.pos[0] - c[0], m.pos[2] - c[2]]))
+        .fold(20.0, f32::max);
+    // The mouths face into the hill; the eye is on the open side.
+    let f = [
+        mouths.iter().map(|m| m.facing[0]).sum::<f32>(),
+        mouths.iter().map(|m| m.facing[1]).sum::<f32>(),
+    ];
+    let fl = len2(f);
+    let out = if fl > 0.2 {
+        [-f[0] / fl, -f[1] / fl]
+    } else {
+        [0.0, 1.0]
+    };
+    let back = spread * 1.3 + 50.0;
+    let (ex, ez) = (c[0] + out[0] * back, c[2] + out[1] * back);
+    let top = mouths
+        .iter()
+        .map(|m| m.pos[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let eye = [
+        ex,
+        ground(world.zone, ex, ez).max(top) + spread * 0.5 + 25.0,
+        ez,
+    ];
+    raw(
+        format!(
+            "cave system {si} with {total} hillside mouths, {} of them within {:.0} m, seen from {back:.0} m outside",
+            mouths.len(),
+            spread * 2.0
+        ),
+        eye,
+        c,
+    )
+}
+
+/// The face of the cut in front of a hillside mouth, at eye height: the
+/// `rank`-th widest cut of the system with the most hillside mouths (or
+/// of the zone, if that system has too few).
+fn cave_face_view(world: &LookWorld, rank: usize) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let hill = |s: &bf_worldgen::caves::CaveSystem| {
+        s.mouths
+            .iter()
+            .filter(|m| m.kind == MouthKind::Hillside)
+            .count()
+    };
+    let Some((si, sys)) = caves
+        .systems
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, s)| hill(s))
+    else {
+        return Err("the zone has no caves".to_string());
+    };
+    let mut cuts: Vec<(usize, &bf_worldgen::caves::MouthCut)> =
+        sys.cuts.iter().map(|c| (si, c)).collect();
+    if cuts.len() <= rank {
+        cuts = caves
+            .systems
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.cuts.iter().map(move |c| (i, c)))
+            .collect();
+    }
+    cuts.sort_by(|a, b| b.1.half_width_m.total_cmp(&a.1.half_width_m));
+    let Some(&(si, c)) = cuts.get(rank) else {
+        return Err("the zone has too few mouth cuts".to_string());
+    };
+    let zone = world.zone;
+    let r = ((c.half_width_m - 1.0) / 1.25).max(1.0);
+    let face = [c.back[0], c.back[1] + r * 0.8, c.back[2]];
+    // The eye is on the line of the cut, out past its front, at eye
+    // height over the ground or the cut floor. The ground of the height
+    // map has no cut, so a line-of-sight test on it would fail.
+    let dist = c.length_m.min(3.0 * r + 8.0);
+    let (ex, ez) = (c.back[0] + c.out[0] * dist, c.back[2] + c.out[1] * dist);
+    let eye = [ex, ground(zone, ex, ez).max(c.back[1]) + 1.7, ez];
+    let hidden = false;
+    let face_h = ground(zone, c.back[0], c.back[2]) - c.back[1];
+    Ok(Raw {
+        place: format!(
+            "cut of cave system {si}: face {face_h:.0} m tall, floor {:.0} m wide and {:.0} m long, seen from {dist:.0} m out at {:.1} m",
+            c.half_width_m * 2.0,
+            c.length_m,
+            eye[1] - ground(zone, eye[0], eye[2]),
+        ),
+        eye,
+        target: face,
+        bear: None,
+        hidden,
+    })
 }
 
 fn cave_mouth_view(world: &LookWorld) -> Result<Raw, String> {
@@ -2099,9 +2272,10 @@ mod tests {
             assert_eq!(pick.kind, spec.id);
         }
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
-        // kinds of the cave rework, 3 rock forms of the cave shape pass, 4 cave water
-        // kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 4 + 11 + 1 + 1 + 2 + 1);
+        // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
+        // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
+        // 1 wide view.
+        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 3);
     }
 
     #[test]

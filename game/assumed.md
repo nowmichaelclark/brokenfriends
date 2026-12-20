@@ -304,6 +304,9 @@ Each line is a choice that a session made because the plans did not answer it. M
     layers that make ledges. Mesas and towers (5 to 22 m), bridges over
     pits, terraces up to high tunnels, alcoves, chimneys and potholes
     (up to 14 m deep) are in `CaveParams`.
+  - Cave shape pass (2026-12-20): when the slopes are too steep for a
+    normal drop hole, a zone gets a deeper one (seed 3). Its fall is up
+    to 330 m. Mikey: is so long a fall fun?
   - Mikey has not said how dark a cave is. For now it is dim but easy to
     see (`BfCaves.cave_light` 0.4), with a soft shaft of daylight under
     each hole and glowing minerals in about a third of the places. Is

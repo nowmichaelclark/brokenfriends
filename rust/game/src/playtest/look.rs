@@ -194,6 +194,27 @@ pub fn kinds() -> Vec<KindSpec> {
             true,
             None,
         ),
+        spec(
+            "cave_bridge",
+            "Natural bridge",
+            "The natural bridge with the most air under it, over a pit or between two mesas, seen from the side and a little below: the span shows against the air under it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_stair",
+            "Terraces up a cave wall",
+            "The longest stair of terraces in a chamber: flat steps with steep sides that climb along the wall to a high tunnel, a shelf or a lookout.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_mesa",
+            "Mesa in a chamber",
+            "The biggest mesa in a cave: a rock block with a flat top and steep, banded sides on the chamber floor.",
+            true,
+            None,
+        ),
     ];
     for name in KIND_NAMES {
         out.push(spec(
@@ -320,6 +341,9 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "drop_up" => drop_view(world, DropView::Up),
                 "cavern" => cavern_view(world),
                 "cave_ledge" => ledge_view(world),
+                "cave_bridge" => rock_view(world, RockView::Bridge),
+                "cave_stair" => rock_view(world, RockView::Stair),
+                "cave_mesa" => rock_view(world, RockView::Mesa),
                 "smoke_wall" => smoke_view(world, front_at),
                 "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
@@ -987,6 +1011,190 @@ fn ledge_view(world: &LookWorld) -> Result<Raw, String> {
         );
     }
     Err("no eye with air below the ledge".to_string())
+}
+
+/// A rock form to look at: score, target, size, side to look from, place.
+type RockPick = (f32, [f32; 3], f32, [f32; 2], String);
+
+/// The rock form that a cave view looks at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RockView {
+    Bridge,
+    Stair,
+    Mesa,
+}
+
+/// A view of one rock form of the second cave pass: the longest bridge,
+/// the longest stair of terraces or the tallest mesa, from the side, with
+/// the form in sight.
+fn rock_view(world: &LookWorld, which: RockView) -> Result<Raw, String> {
+    use bf_worldgen::caves::RockKind;
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let g = &world.zone.heights;
+    let mut all: Vec<RockPick> = Vec::new();
+    for (si, sys) in caves.systems.iter().enumerate() {
+        match which {
+            RockView::Bridge => {
+                for r in sys.rocks.iter().filter(|r| r.kind == RockKind::Bridge) {
+                    let (a, b) = (r.path[0], r.path[r.path.len() - 1]);
+                    let span = (b[0] - a[0]).hypot(b[2] - a[2]);
+                    let m = r.path.len() / 2;
+                    let mid = r.path[m];
+                    // The open air under the span: a bridge low over a
+                    // shallow pit hardly shows.
+                    let mut clear = 0.0;
+                    while clear < 40.0
+                        && caves.air_value(g, [mid[0], mid[1] - r.radii[m] - 2.0 - clear, mid[2]])
+                            > 0.5
+                    {
+                        clear += 2.0;
+                    }
+                    let side = [
+                        -(b[2] - a[2]) / span.max(1e-3),
+                        (b[0] - a[0]) / span.max(1e-3),
+                    ];
+                    let score = span.min(45.0) + 2.0 * clear;
+                    {
+                        let place = format!(
+                            "a natural bridge of {span:.0} m with {clear:.0} m of air under it in cave system {si}"
+                        );
+                        all.push((score, mid, span.max(20.0), side, place));
+                    }
+                }
+            }
+            RockView::Mesa => {
+                for r in sys.rocks.iter().filter(|r| r.kind == RockKind::Mesa) {
+                    let h = r.path[1][1] - r.path[0][1];
+                    let c = sys.nodes[r.node];
+                    let axis = [r.path[0][0], r.path[1][1] - h * 0.3, r.path[0][2]];
+                    let v = [c.pos[0] - axis[0], c.pos[2] - axis[2]];
+                    let l = v[0].hypot(v[1]).max(1e-3);
+                    // The side that faces the middle of the chamber.
+                    let rr = r.radii[1] * 0.95;
+                    let target = [axis[0] + v[0] / l * rr, axis[1], axis[2] + v[1] / l * rr];
+                    // A wide block reads as a mesa; a thin tall one is a tower.
+                    let score = r.radii[0] * h.min(25.0);
+                    {
+                        let place = format!(
+                            "a mesa {:.0} m wide and {h:.0} m high in cave system {si}",
+                            r.radii[0] * 2.0
+                        );
+                        all.push((
+                            score,
+                            target,
+                            h.max(r.radii[0] * 2.0),
+                            [v[0] / l, v[1] / l],
+                            place,
+                        ));
+                    }
+                }
+            }
+            RockView::Stair => {
+                // The steps of one chamber that follow each other in the list.
+                let mut i = 0;
+                let rocks = &sys.rocks;
+                while i < rocks.len() {
+                    if rocks[i].kind != RockKind::Ledge {
+                        i += 1;
+                        continue;
+                    }
+                    // A stair is a run of terrace blocks of one chamber.
+                    let mut j = i;
+                    while j + 1 < rocks.len()
+                        && rocks[j + 1].kind == RockKind::Ledge
+                        && rocks[j + 1].node == rocks[i].node
+                    {
+                        j += 1;
+                    }
+                    let run = &rocks[i..=j];
+                    let tops = run.iter().map(|r| r.path[1][1]);
+                    let high = tops.clone().fold(f32::NEG_INFINITY, f32::max);
+                    let low = tops.fold(f32::INFINITY, f32::min);
+                    let c = sys.nodes[rocks[i].node];
+                    // Look at the middle of the stair, between its ends.
+                    let n = run.len() as f32;
+                    // The step whose top is nearest the middle height.
+                    let mid_y = (high + low) * 0.5;
+                    let step = run
+                        .iter()
+                        .min_by(|p, q| {
+                            (p.path[1][1] - mid_y)
+                                .abs()
+                                .total_cmp(&(q.path[1][1] - mid_y).abs())
+                        })
+                        .map_or([0.0; 3], |r| r.path[1]);
+                    // Just above the step, so its top shows.
+                    let target = [step[0], step[1] + 2.0, step[2]];
+                    let v = [c.pos[0] - target[0], c.pos[2] - target[2]];
+                    let l = v[0].hypot(v[1]).max(1e-3);
+                    // From the inside, a little to the side, so the steps
+                    // show one behind the other.
+                    let side = [
+                        v[0] / l * 0.8 - v[1] / l * 0.6,
+                        v[1] / l * 0.8 + v[0] / l * 0.6,
+                    ];
+                    let score = high - c.floor_y + n;
+                    if run.len() >= 3 {
+                        let place = format!(
+                            "a stair of terraces ({} blocks) that climbs {:.0} m in cave system {si}",
+                            run.len(),
+                            high - c.floor_y
+                        );
+                        all.push((score, target, (high - low).clamp(20.0, 35.0), side, place));
+                    }
+                    i = j + 1;
+                }
+            }
+        }
+    }
+    if all.is_empty() {
+        return Err("the zone has no such rock form".to_string());
+    }
+    // The best one first; the next ones if no eye sees the best.
+    all.sort_by(|p, q| q.0.total_cmp(&p.0));
+    let first = all[0].4.clone();
+    for (_, target, size, side, place) in all.into_iter().take(6) {
+        // The preferred side first (both sides for a bridge), then all eight.
+        let mut dirs = vec![side, [-side[0], -side[1]]];
+        dirs.extend(DIRS8.iter().copied());
+        // Near views first: the cave haze hides what is far.
+        for k in [0.9_f32, 0.7, 0.5, 0.35, 1.2, 0.25] {
+            let back = (size * k).clamp(8.0, 45.0);
+            let ups: &[f32] = if which == RockView::Bridge {
+                &[-0.15, 0.0, -0.3, 0.15]
+            } else {
+                &[0.2, 0.35, 0.05]
+            };
+            for &up in ups {
+                for d in &dirs {
+                    let eye = [
+                        target[0] + d[0] * back,
+                        target[1] + back * up,
+                        target[2] + d[1] * back,
+                    ];
+                    if caves.air_value(g, eye) <= 2.0 || !caves.in_cave(g, eye) {
+                        continue;
+                    }
+                    let v = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+                    let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    let dir = [v[0] / dist, v[1] / dist, v[2] / dist];
+                    // The ray may stop on the rock form itself, short of its
+                    // middle, but not on anything well before it.
+                    let near = (size * 0.25).clamp(4.0, 12.0);
+                    if caves
+                        .ray_hit(g, eye, dir, dist)
+                        .is_some_and(|t| t < dist - near)
+                    {
+                        continue;
+                    }
+                    return raw(format!("{place}, seen from {back:.0} m"), eye, target);
+                }
+            }
+        }
+    }
+    Err(format!("no clear eye for {first}"))
 }
 
 /// The chamber that the Cave tour goes around: the widest one that the
@@ -1728,6 +1936,9 @@ mod tests {
                             | "drop_up"
                             | "cavern"
                             | "cave_ledge"
+                            | "cave_bridge"
+                            | "cave_stair"
+                            | "cave_mesa"
                     );
                     if outside {
                         let g = ground(&b.zone, v.eye[0], v.eye[2]);

@@ -327,6 +327,25 @@ pub struct CaveParams {
     pub beam_light: f32,
     /// The light of the patch falls to half at this depth below the hole.
     pub beam_half_m: f32,
+    /// A system where no drop hole fits the limits above tries again with
+    /// these: the steepest ground at the hole,
+    pub drop_far_slope: f32,
+    /// the longest shaft from the ground to the room roof,
+    pub drop_far_shaft_m: f32,
+    /// and the longest fall to the floor.
+    pub drop_far_fall_m: f32,
+    /// The chance (0 to 1) that a shelf lobe more than 6 m up gets a stair
+    /// of terraces. A big chamber with no stair gets one to a lookout at
+    /// the same chance. A high side tunnel gets one at `ledge_path_chance`.
+    pub stair_chance: f32,
+    /// The chance (0 to 1) that two mesas near each other get a high
+    /// natural bridge between their tops.
+    pub high_bridge_chance: f32,
+    /// The longest natural bridge over a pit.
+    pub bridge_span_max_m: f32,
+    /// How rough a natural bridge is, as a part of its radius. Above about
+    /// 0.4 a thin span can break into floating bits.
+    pub bridge_rough_part: f32,
 }
 
 impl Default for CaveParams {
@@ -450,6 +469,13 @@ impl Default for CaveParams {
             beam_spread: 0.18,
             beam_light: 0.6,
             beam_half_m: 60.0,
+            drop_far_slope: 1.3,
+            drop_far_shaft_m: 280.0,
+            drop_far_fall_m: 330.0,
+            stair_chance: 0.7,
+            high_bridge_chance: 0.6,
+            bridge_span_max_m: 70.0,
+            bridge_rough_part: 0.3,
         }
     }
 }

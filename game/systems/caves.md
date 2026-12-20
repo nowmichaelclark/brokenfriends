@@ -64,6 +64,17 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       steep, up to 14 m deep, with a ledge hook at the rim), chimneys in
       the roofs (they end in the rock), and alcoves (small rooms, 6 to
       18 m, in the walls at all heights).
+    - **Shape pass** (2026-12-20). A mesa is a cluster: one wide block
+      and one to three lower blocks around it, with banded sides.
+      Terraces climb the wall in steps 16 to 28 m wide. They go to a high
+      side tunnel, to a shelf lobe more than 6 m up (`stair_chance`), or
+      to a lookout in a big room. High bridges join the tops of two
+      blocks (`high_bridge_chance`). A pit bridge needs a pit 10 m deep,
+      spans at most `bridge_span_max_m` and is rough
+      (`bridge_rough_part`). Columns, spikes and arches have no layers,
+      so they have no rings. A zone with steep ground gets a deeper drop
+      hole on a second try (`drop_far_slope`, `drop_far_shaft_m`,
+      `drop_far_fall_m`).
     - **Light.** `Caves::beams` are the cones of daylight under the
       sinkholes and drop holes. `beam_light` lights the floor and walls
       in each cone (in the sky visibility). `BfCaves` draws a soft

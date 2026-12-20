@@ -7,7 +7,8 @@
 //   UV.x       surface: the depth (level minus floor, negative on dry
 //              floor); fall: 0 at the top to 1 at the foot; splash: radius
 //   UV.y       the foam (0 to 0.99), + 10 for water that glows, + 20 × the
-//              sky step (0 to 9), + 1000 for a fall, + 2000 for a splash
+//              sky step (0 to 9), + 1000 for a fall, + 2000 for a splash,
+//              + 3000 for the spray skirt at the foot of a fall
 //   UV2        surface: the flow (m/s) of a stream, or (0, 1000 + the
 //              distance to the shore) for a pool; fall: (across, down) in
 //              metres; splash: the place on the disc (-1 to 1)
@@ -62,7 +63,8 @@ uniform float smog_fog_density = 0.006;
 
 varying vec3 world_pos;
 varying float cam_dist;
-varying float mode; // 0 surface, 1 fall, 2 splash
+varying float mode; // 0 surface, 1 fall, 2 splash, 3 spray
+varying vec3 world_nrm;
 varying float foam;
 varying float glow;
 varying float sky;
@@ -71,7 +73,8 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	cam_dist = distance(CAMERA_POSITION_WORLD, world_pos);
 	float y = UV.y;
-	mode = y >= 1500.0 ? 2.0 : (y >= 500.0 ? 1.0 : 0.0);
+	mode = y >= 2500.0 ? 3.0 : (y >= 1500.0 ? 2.0 : (y >= 500.0 ? 1.0 : 0.0));
+	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	y -= mode * 1000.0;
 	float step_ = floor(y / 20.0);
 	sky = step_ / 9.0;
@@ -163,13 +166,28 @@ void fragment() {
 		float side = abs(across) / half_w;
 		float white = clamp(streak * 0.8 + side * 0.35 + UV.x * 0.3, 0.0, 1.0);
 		vec3 base = mix(COLOR.rgb * shallow_lift, foam_colour, white * 0.75);
-		colour = base * lit;
+		// The sheet is round: the part that faces the eye is lighter, the
+		// sides that turn away are darker.
+		float face = abs(dot(normalize(world_nrm), to_eye));
+		colour = base * lit * (0.55 + 0.6 * face);
 		emission += lit * sheen * 0.25 * streak;
-		float edge_fade = 1.0 - smoothstep(0.7, 1.0, side + (streak - 0.5) * 0.3);
+		// Ragged edges that break up more near the foot.
+		float edge_fade = 1.0 - smoothstep(0.65 - 0.3 * UV.x, 1.0, side + (streak - 0.5) * (0.4 + 0.6 * UV.x));
 		float top_fade = smoothstep(0.0, 0.03, UV.x);
 		alpha = clamp(0.45 + streak * 0.5, 0.0, 0.95) * edge_fade * top_fade;
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * (0.7 + streak);
+		}
+	} else if (mode > 2.5) {
+		// The spray at the foot: it rises, churns and thins out upward.
+		float v = UV.x;
+		float p1 = texture(ripples, vec2(UV2.x * 2.0, UV2.y * 0.25 + TIME * 0.7)).z;
+		float p2 = texture(ripples, vec2(UV2.x * 3.7 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
+		float churn = clamp(p1 * 0.7 + p2 * 0.6 - 0.25, 0.0, 1.0);
+		colour = mix(COLOR.rgb * shallow_lift, foam_colour, 0.8) * lit;
+		alpha = churn * pow(clamp(1.0 - v, 0.0, 1.0), 1.2) * 0.75;
+		if (glow > 0.5) {
+			emission += COLOR.rgb * glow_strength * churn * 0.6;
 		}
 	} else {
 		// A splash: a ring of churning foam on the water or the floor.

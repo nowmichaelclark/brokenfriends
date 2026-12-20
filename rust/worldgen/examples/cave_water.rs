@@ -18,7 +18,11 @@ fn main() {
         let t = Instant::now();
         let w = CaveWater::generate(&g.caves, &g.zone.heights, &CaveWaterParams::default());
         let ms = t.elapsed().as_secs_f32() * 1000.0;
-        println!("seed {seed}: {} ({ms:.0} ms)", w.summary());
+        let tris: usize = w.meshes().iter().map(|m| m.indices.len() / 3).sum();
+        println!(
+            "seed {seed}: {} ({ms:.0} ms, {tris} triangles)",
+            w.summary()
+        );
         println!("  {:?}", w.stats);
         if let Some(n) = &near {
             for b in &w.bodies {

@@ -545,15 +545,16 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
             .collect();
         falls.sort_by(|a, b| b.height_m().total_cmp(&a.height_m()));
         for f in falls {
+            // The lower part of the fall, so the foot and its spray show.
             let mid = [
-                f.top[0] + f.dir[0] * 0.8,
-                (f.top[1] + f.bottom[1]) * 0.5,
-                f.top[2] + f.dir[1] * 0.8,
+                f.top[0] + f.dir[0] * 1.2,
+                f.bottom[1] + (f.top[1] - f.bottom[1]) * 0.4,
+                f.top[2] + f.dir[1] * 1.2,
             ];
             let h = f.height_m();
             let side = [-f.dir[1], f.dir[0]];
             let mut tries = Vec::new();
-            for back in [h * 1.1 + 6.0, h * 0.8 + 5.0, h * 0.5 + 4.0, 6.0] {
+            for back in [h * 0.55 + 6.0, h * 0.4 + 5.0, h * 0.8 + 6.0, 8.0] {
                 for (sx, up) in [(0.3f32, 0.3f32), (-0.3, 0.3), (0.0, 0.15), (0.6, 0.4)] {
                     let e = [
                         f.bottom[0] + (f.dir[0] + side[0] * sx) * back,

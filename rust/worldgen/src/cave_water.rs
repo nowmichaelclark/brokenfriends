@@ -97,7 +97,7 @@ impl Default for CaveWaterParams {
             landing_clear_m: 8.0,
             mouth_clear_m: 14.0,
             bank_max_m: 0.28,
-            fall_width_m: (0.5, 5.0),
+            fall_width_m: (1.2, 9.0),
             fall_height_max_m: 140.0,
         }
     }
@@ -934,7 +934,7 @@ impl CaveWater {
                     FallSource::Sink => rng.range(0.4, 1.6).min(h.width_m * 0.3),
                     _ => rng
                         .range(params.fall_width_m.0, params.fall_width_m.1)
-                        .min(h.width_m * 0.5)
+                        .min(h.width_m * 0.8)
                         .max(params.fall_width_m.0),
                 };
                 let fall_look = if rng.chance(0.75) {
@@ -1729,6 +1729,8 @@ pub const CAVE_SKY_STEP: f32 = 20.0;
 pub const CAVE_FALL_FLAG: f32 = 1000.0;
 /// `UV.y` of a splash vertex has this added.
 pub const CAVE_SPLASH_FLAG: f32 = 2000.0;
+/// `UV.y` of a spray vertex has this added.
+pub const CAVE_MIST_FLAG: f32 = 3000.0;
 /// `UV2.y` of still water is this plus the distance to the shore.
 pub const CAVE_STILL_FLAG: f32 = 1000.0;
 /// `COLOR.a` of a surface vertex is the clarity divided by this.
@@ -1868,97 +1870,130 @@ impl CaveWaterMesh {
 
     /// Adds a fall: a sheet over an edge, or a column down a sinkhole,
     /// and a splash at its foot.
+    /// Adds a grid of `rows` × `cols` quads; `at(s, a)` gives a vertex for
+    /// the place `s` (0 at the top, 1 at the foot) and `a` (-1 to 1 across).
+    fn add_grid(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        mut at: impl FnMut(f32, f32) -> ([f32; 3], [f32; 3], [f32; 4], [f32; 2], [f32; 2]),
+    ) {
+        let base = self.positions.len() as u32;
+        for r in 0..=rows {
+            let s = r as f32 / rows as f32;
+            for k in 0..=cols {
+                let a = k as f32 / cols as f32 * 2.0 - 1.0;
+                let (p, n, c, uv, uv2) = at(s, a);
+                self.vertex(p, n, c, uv, uv2);
+            }
+        }
+        let w = (cols + 1) as u32;
+        for r in 0..rows as u32 {
+            for k in 0..cols as u32 {
+                let a = base + r * w + k;
+                let b = a + w;
+                self.indices
+                    .extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+    }
+
+    /// Adds a fall: a curved, thick sheet over an edge, or a column down a
+    /// sinkhole, with a splash and a skirt of spray at its foot.
     fn add_fall(&mut self, f: &CaveFall) {
         let lin = srgb_to_linear(f.colour);
+        let dark = [lin[0] * 0.55, lin[1] * 0.55, lin[2] * 0.55];
         let glow = f.look.glows();
         let h = f.height_m().max(0.5);
-        let half = f.width_m * 0.5;
-        let rows = ((h / 1.0).ceil() as usize).clamp(4, 80);
+        let half = (f.width_m * 0.5).max(0.3);
+        let rows = ((h / 0.8).ceil() as usize).clamp(6, 100);
         let sky_at = |s: f32| f.sky[0] + (f.sky[1] - f.sky[0]) * s;
+        let key = (f.top[0] * 3.0) as i32 ^ ((f.top[2] * 3.0) as i32).rotate_left(11);
+        // Seeded ribs along the flow: each column of the water bulges a
+        // little out or in, so the sheet has folds, not a flat face.
+        let rib = |a: f32| -> f32 {
+            let x = (a + 1.0) * 4.0;
+            let i = x.floor();
+            let t = x - i;
+            let r0 = crate::noise::hash01(i as i32, key, 0x000F_A115) - 0.5;
+            let r1 = crate::noise::hash01(i as i32 + 1, key, 0x000F_A115) - 0.5;
+            let t = t * t * (3.0 - 2.0 * t);
+            r0 + (r1 - r0) * t
+        };
+        let (fx, fz);
         if f.source == FallSource::Sink {
-            // A column of 6 sides.
-            let sides = 6usize;
-            let base = self.positions.len() as u32;
-            for r in 0..=rows {
-                let s = r as f32 / rows as f32;
-                let y = f.top[1] - h * s;
-                let rad = half * (1.0 + 0.5 * s);
-                for k in 0..=sides {
-                    let a = k as f32 / sides as f32;
-                    let (sn, cs) = crate::detmath::sin_cos(a * std::f32::consts::TAU);
-                    let p = [f.bottom[0] + cs * rad, y, f.bottom[2] + sn * rad];
-                    self.vertex(
-                        p,
+            // A round column, and a thin shell of spray around it.
+            let core = half.max(0.45);
+            (fx, fz) = (f.bottom[0], f.bottom[2]);
+            for (shell, colour) in [(1.0f32, lin), (1.8, lin)] {
+                let mist = shell > 1.0;
+                self.add_grid(rows, 10, |s, a| {
+                    let ang = (a + 1.0) * std::f32::consts::PI;
+                    let (sn, cs) = crate::detmath::sin_cos(ang);
+                    let rad = core * shell * (1.0 + 0.6 * s) * (1.0 + 0.25 * rib(a));
+                    let y = f.top[1] - h * s;
+                    (
+                        [fx + cs * rad, y, fz + sn * rad],
                         [cs, 0.0, sn],
-                        [lin[0], lin[1], lin[2], rad / 8.0],
-                        [s, flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG)],
-                        [(a - 0.5) * rad * std::f32::consts::TAU, h * s],
-                    );
-                }
-            }
-            let w = (sides + 1) as u32;
-            for r in 0..rows as u32 {
-                for k in 0..sides as u32 {
-                    let a = base + r * w + k;
-                    let b = a + w;
-                    self.indices
-                        .extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
-                }
+                        [colour[0], colour[1], colour[2], rad / 8.0],
+                        [
+                            s,
+                            flags(
+                                if mist { 0.5 } else { 0.0 },
+                                glow,
+                                sky_at(s),
+                                CAVE_FALL_FLAG,
+                            ),
+                        ],
+                        [a * rad * std::f32::consts::PI, h * s],
+                    )
+                });
             }
         } else {
-            // A sheet that leaves the lip and falls in an arc.
+            // A sheet that leaves the lip and falls in an arc. It bows out
+            // in the middle (water piles up where the lip is lowest), its
+            // ends curl back to the rock, and it widens as it falls. A
+            // darker back layer gives it body.
             let d = f.dir;
             let side = [-d[1], d[0]];
-            let reach = {
-                let horiz =
-                    ((f.bottom[0] - f.top[0]).powi(2) + (f.bottom[2] - f.top[2]).powi(2)).sqrt();
-                let throw = 1.2 * (2.0 * h / 9.8).sqrt();
-                horiz.clamp(0.3, throw.max(0.3))
-            };
-            let cols = 3usize;
-            let base = self.positions.len() as u32;
-            for r in 0..=rows {
-                let s = r as f32 / rows as f32;
-                let y = f.top[1] - h * s;
-                let out = 0.2 + reach * s.sqrt();
-                let wide = half * (1.0 + 0.35 * s);
-                for k in 0..=cols {
-                    let a = k as f32 / cols as f32 * 2.0 - 1.0;
+            let horiz =
+                ((f.bottom[0] - f.top[0]).powi(2) + (f.bottom[2] - f.top[2]).powi(2)).sqrt();
+            let throw = 1.2 * (2.0 * h / 9.8).sqrt();
+            let reach = horiz.clamp(0.3, throw.max(0.3));
+            let bow = (half * 0.45).clamp(0.2, 2.0);
+            let thick = (0.25 + half * 0.12).min(0.9);
+            for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
+                self.add_grid(rows, 12, |s, a| {
+                    let y = f.top[1] - h * s;
+                    // It spreads and breaks up near the foot.
+                    let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
+                    let curl = a * a * a * a;
+                    let out = 0.2 + reach * s.sqrt() + bow * (1.0 - a * a) - curl * bow * 0.8
+                        + rib(a) * thick * (0.5 + s)
+                        - (1.0 - layer) * thick;
                     let p = [
                         f.top[0] + d[0] * out + side[0] * wide * a,
                         y,
                         f.top[2] + d[1] * out + side[1] * wide * a,
                     ];
-                    self.vertex(
+                    // The normal turns with the bow, so the light rolls
+                    // across the sheet.
+                    let n = [d[0] - side[0] * a * 0.7, 0.0, d[1] - side[1] * a * 0.7];
+                    (
                         p,
-                        [d[0], 0.0, d[1]],
-                        [lin[0], lin[1], lin[2], wide / 8.0],
+                        n,
+                        [colour[0], colour[1], colour[2], wide / 8.0],
                         [s, flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG)],
                         [a * wide, h * s],
-                    );
-                }
+                    )
+                });
             }
-            let w = (cols + 1) as u32;
-            for r in 0..rows as u32 {
-                for k in 0..cols as u32 {
-                    let a = base + r * w + k;
-                    let b = a + w;
-                    self.indices
-                        .extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
-                }
-            }
+            let out = 0.2 + reach + bow;
+            fx = f.top[0] + d[0] * out;
+            fz = f.top[2] + d[1] * out;
         }
         // The splash: a disc of foam at the foot.
-        let (fx, fz) = if f.source == FallSource::Sink {
-            (f.bottom[0], f.bottom[2])
-        } else {
-            let horiz =
-                ((f.bottom[0] - f.top[0]).powi(2) + (f.bottom[2] - f.top[2]).powi(2)).sqrt();
-            let throw = 1.2 * (2.0 * h / 9.8).sqrt();
-            let out = 0.2 + horiz.clamp(0.3, throw.max(0.3));
-            (f.top[0] + f.dir[0] * out, f.top[2] + f.dir[1] * out)
-        };
-        let rad = half * 1.4 + 0.6 + (h * 0.04).min(2.5);
+        let rad = half * 2.0 + 1.0 + (h * 0.05).min(3.0);
         let y = f.bottom[1] + 0.05;
         let centre = self.vertex(
             [fx, y, fz],
@@ -1967,7 +2002,7 @@ impl CaveWaterMesh {
             [rad, flags(0.0, glow, f.sky[1], CAVE_SPLASH_FLAG)],
             [0.0, 0.0],
         );
-        let seg = 12usize;
+        let seg = 16usize;
         let ring = self.positions.len() as u32;
         for k in 0..seg {
             let a = k as f32 / seg as f32;
@@ -1985,6 +2020,22 @@ impl CaveWaterMesh {
             self.indices
                 .extend_from_slice(&[centre, ring + n, ring + k]);
         }
+        // A skirt of spray that rises from the foot and thins out upward.
+        let mist_h = (1.5 + h * 0.14).min(9.0);
+        let mist_r = rad * 0.8;
+        self.add_grid(3, 16, |s, a| {
+            let ang = (a + 1.0) * std::f32::consts::PI;
+            let (sn, cs) = crate::detmath::sin_cos(ang);
+            // s = 0 at the top of the skirt: it is wider there.
+            let r = mist_r * (0.7 + 0.5 * (1.0 - s));
+            (
+                [fx + cs * r, y + mist_h * (1.0 - s), fz + sn * r],
+                [cs, 0.0, sn],
+                [lin[0], lin[1], lin[2], r / 8.0],
+                [1.0 - s, flags(0.0, glow, f.sky[1], CAVE_MIST_FLAG)],
+                [a, mist_h * (1.0 - s)],
+            )
+        });
     }
 
     fn finish(&mut self) {

@@ -311,9 +311,8 @@ Each line is a choice that a session made because the plans did not answer it. M
     value for all of its air.
   - The caves come from the heights before the obstacles dig their
     pits.
-  - World joins (2026-12-20): a mouth prefers a river below it, then a
-    steep face (`CaveParams`). Most get a spring that runs down the
-    gullies to water. Sinks are off. Mikey: are 30 too many?
+  - World joins (2026-12-20): streams start at seeps and some mouths,
+    more in a wet world (0 to 10 a zone). Sinks are off.
 - **Cave light (S-166).** Dim but easy to see (Mikey, Dec 20). Guesses:
   no light on the bear; minerals light only themselves; the haze size.
 - **Walkable caves (S-164).** These are first guesses too:

@@ -104,26 +104,23 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     build): the graph and the grid take 30 to 70 ms for a full zone. In
     the tests, one SDF sample takes about 0.2 to 0.3 µs, and one chunk
     of 34³ samples takes 1.5 to 3.2 ms on one thread.
-- **The world joins** (2026-12-20, `bf-worldgen`, `joins.rs`). The caves
-  read the rivers. A hillside site with a calm river below it
-  (`spring_site_weight`) and a steep site (`cliff_site_weight`) come
-  first for a mouth. A sinkhole takes the try with a river above it
-  (`sink_site_weight`). Then `join_cave_water` (in `make_world`, after
-  the caves) adds streams to `Water::falls`:
-  - a **spring** (`FallFeature::Spring`): from the floor of a hillside
-    mouth the water walks the way rain goes (v2, 2026-12-20): each 2 m
-    step to the lowest ground, with some inertia and a seeded meander
-    (`MEANDER_RAD`), until it meets a lake, a pond or a river, at most
-    `spring_reach_m` away. It starts `stream_width_min_m` wide, widens
-    by `spring_widen_per_m` and fans out over its last `spring_fan_m`.
-    `spring_chance` of the mouths that reach water get one.
-  - a **sink** (`FallFeature::Sink`) from a river above a sinkhole: off
-    for now (`sink_chance` 0, it looked wrong).
-  The joins cut a bed along each stream 0.6 m under the water, at most
-  2 m deep, with soft banks 4 m wide, where 4 m of rock stays over the
-  caves. On the way the ground may rise only 1.6 m over the water.
-  The sheet lies 0.12 m over the bed with no bulge. Seeds 1, 3, 7, 12,
-  42 and 99 have 30 springs. `cargo test -p bf-worldgen print_joins --
+- **The world joins** (2026-12-20, `bf-worldgen`, `joins.rs`). A
+  hillside site with a calm river below it (`spring_site_weight`) or a
+  steep face (`cliff_site_weight`) comes first for a mouth. Then
+  `join_cave_water` (in `make_world`, after the caves) adds streams to
+  `Water::falls`. Each zone draws a wetness from 0 to 1 (`WorldWater`):
+  it sets the most seeps (`seeps_max`), the most streams
+  (`streams_min`, `streams_max`) and the chance that a mouth with water
+  below runs (`mouth_spring_chance_min`, `_max`), so most mouths stay
+  dry. A stream starts at a **spring** (`FallFeature::Spring`, a mouth)
+  or a **seep** (`Seep`, a hollow on a slope, high ground preferred,
+  `seep_*`), `source_spacing_m` apart. It walks the way rain goes: each
+  2 m to the lowest ground, with inertia and a seeded meander, to a
+  lake, pond, river or an earlier stream (a tributary, `joins`). It
+  starts thin, widens by `spring_widen_per_m` and fans out at the end.
+  Its bed is cut 0.6 m under the water (at most 2 m, banks 4 m) and
+  marked as riverbed (sand and pebbles). **Sinks** are off
+  (`sink_chance` 0). `cargo test -p bf-worldgen print_joins --
   --ignored --nocapture` lists them with look-tour views.
 - **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
   `cave.gdshader`; the chunk mesh code `cave_mesh.rs` is in

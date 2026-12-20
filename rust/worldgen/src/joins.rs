@@ -54,6 +54,10 @@ const CUT_BANK_M: f32 = 4.0;
 /// A channel cuts at most this deep into the ground.
 const CUT_MAX_M: f32 = 2.0;
 
+/// The sand of a stream bed reaches this far past the edge of the water,
+/// in metres.
+const BED_EDGE_M: f32 = 1.5;
+
 /// No channel is cut this near a mouth (past its radius): the cave rim
 /// meets the ground there.
 const CUT_CLEAR_M: f32 = 4.0;
@@ -92,7 +96,7 @@ const FOAM_MAX: f32 = 0.5;
 /// What the joins made in a zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct JoinReport {
-    /// The spring streams (cave mouth to river).
+    /// The spring streams (cave mouth to water).
     pub springs: u32,
     /// The sink streams (river to sinkhole).
     pub sinks: u32,
@@ -100,8 +104,14 @@ pub struct JoinReport {
     pub spring_places: u32,
     /// The sinkholes with a river above them in reach.
     pub sink_places: u32,
+    /// The seeps and the high springs (streams from open ground).
+    pub seeps: u32,
+    /// The streams that end in another stream.
+    pub tributaries: u32,
     /// The deepest channel cut for a stream, in metres.
     pub deepest_cut_m: f32,
+    /// How wet the world is (0 to 1, [`WorldWater`]).
+    pub wetness: f32,
 }
 
 /// The nearest river cell to (x, z) in `reach` m for which `ok` holds.
@@ -429,12 +439,22 @@ fn spring(
         FallFeature::Spring,
         None,
     )?;
-    // Thin at the mouth; it gathers water and widens as it goes, and fans
-    // out where it meets the water below.
+    shape_widths(
+        &mut f,
+        p.stream_width_min_m,
+        stream_width(hook.width_m, p),
+        p,
+    );
+    Some(f)
+}
+
+/// Sets the widths of a stream: `start` at its source, then wider by
+/// `spring_widen_per_m` each metre (it gathers water) up to `most`, and a
+/// fan of `spring_fan_part` over its last `spring_fan_m` where it meets
+/// the water below.
+fn shape_widths(f: &mut Waterfall, start: f32, most: f32, p: &CaveParams) {
     let n = f.path.len();
-    let start = p.stream_width_min_m;
-    let grown =
-        (start + f.length_m * p.spring_widen_per_m).min(stream_width(hook.width_m, p).max(start));
+    let grown = (start + f.length_m * p.spring_widen_per_m).min(most.max(start));
     let mut run = 0.0f32;
     let mut widths = Vec::with_capacity(n);
     for k in 0..n {
@@ -442,7 +462,9 @@ fn spring(
             let (a, b) = (f.path[k - 1], f.path[k]);
             run += (b[0] - a[0]).hypot(b[2] - a[2]);
         }
-        let t = run / f.length_m.max(1.0);
+        let t = (run / f.length_m.max(1.0)).clamp(0.0, 1.0);
+        // Most of the growth comes early, as the first gullies join.
+        let t = 1.0 - (1.0 - t) * (1.0 - t);
         let mut w = start + (grown - start) * t;
         let to_end = f.length_m - run;
         if to_end < p.spring_fan_m {
@@ -452,7 +474,173 @@ fn spring(
     }
     f.width_m = widths.iter().copied().fold(0.0, f32::max);
     f.widths = widths;
+}
+
+/// How much water a world has outside its rivers (world joins v3,
+/// 2026-12-20, Mikey: "simple, mundane, wild, extraordinary and
+/// everything in between"). Seeded from the zone, so worlds differ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldWater {
+    /// 0 (dry) to 1 (wet): it scales the counts below.
+    pub wetness: f32,
+    /// The chance that a hillside mouth with water below it gets a spring.
+    pub mouth_chance: f32,
+    /// The most seeps and high springs (water that starts on open ground).
+    pub seeps: usize,
+    /// The most streams in the zone, of all kinds.
+    pub streams: usize,
+}
+
+impl WorldWater {
+    /// The water of the zone with `seed`.
+    pub fn of(seed: u32, p: &CaveParams) -> Self {
+        // Even across 0 to 1: a dry world is as likely as a wet one.
+        let wetness = hash01(seed as i32, 0x57, 0x3A7E_5EED);
+        let lerp = |lo: f32, hi: f32| lo + (hi - lo) * wetness;
+        let mouth = hash01(seed as i32, 0x58, 0x3A7E_5EED);
+        Self {
+            wetness,
+            mouth_chance: p.mouth_spring_chance_min
+                + (p.mouth_spring_chance_max - p.mouth_spring_chance_min) * mouth,
+            seeps: lerp(0.0, p.seeps_max as f32 + 0.99) as usize,
+            streams: lerp(p.streams_min as f32, p.streams_max as f32 + 0.99) as usize,
+        }
+    }
+}
+
+/// The places on open ground where water can start (seeps on hillsides
+/// and springs on high ground), best first. A place is in a hollow (the
+/// ground around it is higher, so water gathers there), on a slope, far
+/// from water and from the cave mouths. Its score adds how hollow and how
+/// high it is, with a seeded share, so the choice makes no pattern.
+fn seep_places(zone: &Zone, caves: &Caves, p: &CaveParams) -> Vec<[f32; 3]> {
+    let h = &zone.heights;
+    let step = p.seep_grid_m.max(4.0);
+    let safe = caves.safe_radius_m;
+    let n = (safe / step).floor() as i32;
+    let (lo, hi) = h.min_max();
+    let mut out: Vec<(f32, [f32; 3])> = Vec::new();
+    for iz in -n..=n {
+        for ix in -n..=n {
+            let jx = (hash01(ix, iz, zone.seed ^ 0x5EE9_0001) - 0.5) * step;
+            let jz = (hash01(ix, iz, zone.seed ^ 0x5EE9_0002) - 0.5) * step;
+            let (x, z) = (ix as f32 * step + jx, iz as f32 * step + jz);
+            if x * x + z * z > safe * safe {
+                continue;
+            }
+            let g = h.sample_world(x, z);
+            if downhill(h, x, z) == [0.0, 0.0] {
+                continue;
+            }
+            let d = 2.0 * h.spacing;
+            let gx = (h.sample_world(x + d, z) - h.sample_world(x - d, z)) / (2.0 * d);
+            let gz = (h.sample_world(x, z + d) - h.sample_world(x, z - d)) / (2.0 * d);
+            let slope = (gx * gx + gz * gz).sqrt();
+            if !(0.12..=1.0).contains(&slope) {
+                continue;
+            }
+            // The hollow: the mean of a ring of 12 m over the place.
+            let mut ring = 0.0;
+            for k in 0..12 {
+                let (sn, cs) = sin_cos(k as f32 * std::f32::consts::TAU / 12.0);
+                ring += h.sample_world(x + cs * 12.0, z + sn * 12.0);
+            }
+            let hollow = ring / 12.0 - g;
+            if hollow < p.seep_hollow_min_m {
+                continue;
+            }
+            if zone.water.at(h, x, z).is_some()
+                || river_near(&zone.water, x, z, 40.0, |_, _, _| true).is_some()
+            {
+                continue;
+            }
+            if caves
+                .systems
+                .iter()
+                .flat_map(|s| &s.mouths)
+                .any(|m| (m.pos[0] - x).hypot(m.pos[2] - z) < m.radius_m + 40.0)
+            {
+                continue;
+            }
+            let high = (g - lo) / (hi - lo).max(1.0);
+            let score = hollow.min(6.0) / 6.0
+                + high * p.seep_high_weight
+                + hash01(ix, iz, zone.seed ^ 0x5EE9_0003) * 0.6;
+            out.push((score, [x, g, z]));
+        }
+    }
+    out.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.into_iter().map(|(_, q)| q).collect()
+}
+
+/// A seep or a high spring: water that starts on open ground and walks
+/// the way rain goes to the first water below.
+fn seep(
+    water: &Water,
+    h: &HeightMap,
+    caves: &Caves,
+    at: [f32; 3],
+    p: &CaveParams,
+    seed: u32,
+) -> Option<Waterfall> {
+    let out = downhill(h, at[0], at[2]);
+    let (path, body) = flow_walk(
+        h,
+        water,
+        at,
+        out,
+        0.0,
+        SPRING_RISE_MAX_M,
+        p.spring_reach_m * 1.5,
+        seed,
+    )?;
+    if path.len() < 8 || !roof_holds(caves, h, &path, [at[0], at[2], 0.0]) {
+        return None;
+    }
+    let mut f = stream(
+        water,
+        path,
+        p.stream_width_max_m,
+        body,
+        FallFeature::Seep,
+        None,
+    )?;
+    if f.height_m < 6.0 {
+        return None;
+    }
+    shape_widths(&mut f, p.seep_width_start_m, p.stream_width_max_m, p);
     Some(f)
+}
+
+/// Ends `f` where it meets one of `taken` (a tributary): its path stops
+/// at the first point within the two half widths, and `joins` names the
+/// stream that it runs into. Gives `false` if it meets one too soon to be
+/// a stream of its own.
+fn end_at_meeting(f: &mut Waterfall, taken: &[Waterfall]) -> bool {
+    for k in 3..f.path.len() {
+        let q = f.path[k];
+        let w = f.widths[k] * 0.5;
+        for t in taken {
+            let near = t
+                .path
+                .iter()
+                .zip(&t.widths)
+                .any(|(r, tw)| (r[0] - q[0]).hypot(r[2] - q[2]) < w + tw * 0.5 + 1.0);
+            if near {
+                if k < 6 {
+                    return false;
+                }
+                f.path.truncate(k + 1);
+                f.widths.truncate(k + 1);
+                f.joins = Some(t.number);
+                f.height_m = f.path[0][1] - f.path[k][1];
+                f.length_m = path_length(&f.path).max(1.0);
+                f.width_m = f.widths.iter().copied().fold(0.0, f32::max);
+                return f.height_m > 0.5;
+            }
+        }
+    }
+    true
 }
 
 /// A sink stream from the nearest calm river cell above a sinkhole down
@@ -509,15 +697,22 @@ fn sink(
 /// ground is at most `CUT_DEPTH_M` under the water, with a soft bank. It
 /// only lowers the ground, and it leaves the ground near `clear` (x, z,
 /// radius: the mouth) as it is. Gives the deepest cut in metres.
-fn cut_channel(h: &mut HeightMap, path: &[[f32; 3]], width: f32, clear: [f32; 3]) -> f32 {
-    let inner = width * 0.5;
-    let outer = inner + CUT_BANK_M;
+fn cut_channel(
+    h: &mut HeightMap,
+    bed: &mut [u8],
+    path: &[[f32; 3]],
+    widths: &[f32],
+    clear: [f32; 3],
+) -> f32 {
+    let widest = widths.iter().copied().fold(0.0, f32::max);
     let sp = h.spacing;
     let half = h.size as f32 * 0.5;
     let n = h.size as isize;
     let mut deepest = 0.0f32;
-    for w in path.windows(2) {
+    for (j, w) in path.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
+        let inner = widths.get(j).copied().unwrap_or(widest) * 0.5;
+        let outer = inner + CUT_BANK_M;
         let (sx, sz) = (b[0] - a[0], b[2] - a[2]);
         let len2 = sx * sx + sz * sz;
         let to_i = |v: f32| (v / sp + half).floor() as isize;
@@ -545,8 +740,16 @@ fn cut_channel(h: &mut HeightMap, path: &[[f32; 3]], width: f32, clear: [f32; 3]
                 if d >= outer {
                     continue;
                 }
-                let target = a[1] + (b[1] - a[1]) * t - CUT_DEPTH_M;
                 let k = iz as usize * h.size + ix as usize;
+                // The bed: sand and pebbles under the water and a little
+                // past its edge, fading out on the bank, so the stream
+                // has a bed that shows.
+                let edge = ((d - inner) / BED_EDGE_M).clamp(0.0, 1.0);
+                let mark = (255.0 * (1.0 - edge * edge)) as u8;
+                if mark > bed[k] {
+                    bed[k] = mark;
+                }
+                let target = a[1] + (b[1] - a[1]) * t - CUT_DEPTH_M;
                 let g = h.data[k];
                 if g <= target {
                     continue;
@@ -572,13 +775,23 @@ fn clear_of(hook: &WaterHook) -> [f32; 3] {
     }
 }
 
-/// Joins the cave water to the rivers of the zone: adds the spring and
-/// the sink streams to `zone.water.falls`, and cuts their channels into
-/// the ground where a bank or a bump is in the way. Call it once, after
-/// [`Caves::generate`] and before the ground goes to the game.
+/// Joins the water that starts away from the rivers to the rest: the
+/// springs from some hillside cave mouths, the seeps in hillside hollows
+/// and the springs on high ground. Each world draws how wet it is
+/// ([`WorldWater`]), so some have a few streams and others many, and in
+/// most worlds most cave mouths stay dry. A stream walks the way rain
+/// goes to the first lake, pond, river or stream below, and cuts its bed
+/// and banks into the ground. Call it once, after [`Caves::generate`]
+/// and before the ground goes to the game.
 pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinReport {
-    let mut report = JoinReport::default();
-    let mut made = Vec::new();
+    let world = WorldWater::of(zone.seed, p);
+    let mut report = JoinReport {
+        wetness: world.wetness,
+        ..JoinReport::default()
+    };
+    // The streams found, each with the place near its start where no
+    // channel is cut.
+    let mut found: Vec<(Waterfall, [f32; 3])> = Vec::new();
     for (k, hook) in caves.hooks.iter().enumerate() {
         let roll = hash01(k as i32, hook.system as i32, zone.seed ^ 0x501E_D0A7);
         let f = match hook.kind {
@@ -592,7 +805,7 @@ pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinRe
                     zone.seed ^ (k as u32).wrapping_mul(0x9E37_79B9),
                 );
                 report.spring_places += f.is_some() as u32;
-                f.filter(|_| roll < p.spring_chance)
+                f.filter(|_| roll < world.mouth_chance)
             }
             HookKind::Sink => {
                 let f = sink(&zone.water, &zone.heights, caves, hook, p);
@@ -602,10 +815,44 @@ pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinRe
             HookKind::Ledge | HookKind::WallOutlet => None,
         };
         if let Some(f) = f {
-            made.push((f, hook));
+            found.push((f, clear_of(hook)));
         }
     }
-    for (f, hook) in &made {
+    // The water that starts on open ground, best places first, apart from
+    // the other sources.
+    let far = |found: &[(Waterfall, [f32; 3])], at: [f32; 3]| {
+        found
+            .iter()
+            .all(|(f, _)| (f.path[0][0] - at[0]).hypot(f.path[0][2] - at[2]) >= p.source_spacing_m)
+    };
+    let mut seeps = 0;
+    for (i, at) in seep_places(zone, caves, p).into_iter().enumerate() {
+        if seeps >= world.seeps || found.len() >= world.streams {
+            break;
+        }
+        if !far(&found, at) {
+            continue;
+        }
+        let seed = zone.seed ^ (i as u32).wrapping_mul(0x85EB_CA6B) ^ 0x5EE9;
+        if let Some(f) = seep(&zone.water, &zone.heights, caves, at, p, seed) {
+            found.push((f, [at[0], at[2], 0.0]));
+            seeps += 1;
+        }
+    }
+    found.truncate(world.streams);
+    // A stream that meets one made before it ends there (a tributary).
+    let base = zone.water.falls.len() as u32;
+    let mut made: Vec<Waterfall> = Vec::new();
+    let mut clears = Vec::new();
+    for (mut f, clear) in found {
+        f.number = base + made.len() as u32;
+        if !end_at_meeting(&mut f, &made) {
+            continue;
+        }
+        made.push(f);
+        clears.push(clear);
+    }
+    for (f, clear) in made.iter().zip(&clears) {
         // Where the ground is higher than the water along the path, before
         // the cut (for the probe).
         if std::env::var("BF_JOIN_PATHS").is_ok() {
@@ -616,15 +863,22 @@ pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinRe
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             println!("RISE {} top {:?}: {:?}", f.feature.name(), f.top(), worst);
         }
-        let cut = cut_channel(&mut zone.heights, &f.path, f.width_m, clear_of(hook));
+        let cut = cut_channel(
+            &mut zone.heights,
+            &mut zone.riverbed,
+            &f.path,
+            &f.widths,
+            *clear,
+        );
         report.deepest_cut_m = report.deepest_cut_m.max(cut);
     }
-    for (mut f, _) in made {
-        f.number = zone.water.falls.len() as u32;
+    for f in made {
         match f.feature {
             FallFeature::Spring => report.springs += 1,
+            FallFeature::Seep => report.seeps += 1,
             _ => report.sinks += 1,
         }
+        report.tributaries += f.joins.is_some() as u32;
         zone.water.falls.push(f);
     }
     report
@@ -655,7 +909,7 @@ mod tests {
             assert_eq!(r, again);
             assert_eq!(
                 zone.water.falls.len() - before,
-                (r.springs + r.sinks) as usize
+                (r.springs + r.sinks + r.seeps) as usize
             );
             for f in &zone.water.falls[before..] {
                 assert!(!f.feature.of_river());
@@ -663,24 +917,56 @@ mod tests {
                 for w in f.path.windows(2) {
                     assert!(w[1][1] <= w[0][1] + 1e-4, "seed {seed}: {f:?}");
                 }
-                assert!(f.widths.iter().all(|&w| w >= p.stream_width_min_m - 1e-3));
+                let thinnest = p.stream_width_min_m.min(p.seep_width_start_m);
+                assert!(f.widths.iter().all(|&w| w >= thinnest - 1e-3));
+                // It starts thin and gets wider.
+                assert!(f.widths[0] <= f.width_m * 0.75 + 1e-3, "seed {seed}: {f:?}");
                 assert!(f.width_m <= p.stream_width_max_m * p.spring_fan_part + 1e-3);
                 assert_eq!(f.hole.is_some(), f.feature == FallFeature::Sink);
-                // It ends in the body that it joins.
+                // It ends in the body that it joins, or in a stream made
+                // before it.
                 let end = f.bottom();
-                assert!(
-                    zone.water.body_at(end[0], end[2]).is_some(),
-                    "seed {seed}: {f:?}"
-                );
+                match f.joins {
+                    Some(j) => assert!(j < f.number && j as usize >= before),
+                    None => assert!(
+                        zone.water.body_at(end[0], end[2]).is_some(),
+                        "seed {seed}: {f:?}"
+                    ),
+                }
             }
             total.springs += r.springs;
+            total.seeps += r.seeps;
+            total.tributaries += r.tributaries;
             total.sinks += r.sinks;
             total.spring_places += r.spring_places;
             total.sink_places += r.sink_places;
             total.deepest_cut_m = total.deepest_cut_m.max(r.deepest_cut_m);
         }
         println!("joins: {total:?}");
-        assert!(total.springs >= 2, "{total:?}");
+        assert!(total.springs + total.seeps >= 3, "{total:?}");
+        assert!(total.seeps >= 1, "{total:?}");
+    }
+}
+
+#[cfg(test)]
+mod world_water {
+    use super::*;
+
+    #[test]
+    fn worlds_differ_in_how_wet_they_are() {
+        let p = CaveParams::default();
+        let all: Vec<WorldWater> = (0..200).map(|s| WorldWater::of(s, &p)).collect();
+        assert_eq!(WorldWater::of(7, &p), WorldWater::of(7, &p));
+        let dry = all.iter().filter(|w| w.wetness < 0.25).count();
+        let wet = all.iter().filter(|w| w.wetness > 0.75).count();
+        assert!(dry >= 10 && wet >= 10, "dry {dry} wet {wet}");
+        for w in &all {
+            assert!(
+                (p.mouth_spring_chance_min..=p.mouth_spring_chance_max).contains(&w.mouth_chance)
+            );
+            assert!(w.seeps <= p.seeps_max as usize);
+            assert!((p.streams_min as usize..=p.streams_max as usize).contains(&w.streams));
+        }
     }
 }
 
@@ -758,6 +1044,18 @@ mod probe {
                         ];
                         let m = f.at_distance(f.length_m * 0.45).0;
                         view(format!("{name}-below"), e, 4.0, m);
+                    }
+                    FallFeature::Seep => {
+                        // Beside the start, looking down the stream: thin
+                        // at first, wider below.
+                        let (q, _) = f.at_distance(f.length_m.min(16.0) * 0.5);
+                        let e = [q[0] + side[0] * 6.0, q[2] + side[1] * 6.0];
+                        let m = f.at_distance(f.length_m * 0.4).0;
+                        view(format!("{name}-start"), e, 3.0, m);
+                        // From the side, half way down.
+                        let m = f.at_distance(f.length_m * 0.5).0;
+                        let e = [m[0] + side[0] * 20.0, m[2] + side[1] * 20.0];
+                        view(format!("{name}-side"), e, 6.0, [m[0], m[1] - 1.0, m[2]]);
                     }
                     _ => {
                         let m = f.at_distance(f.length_m * 0.5).0;

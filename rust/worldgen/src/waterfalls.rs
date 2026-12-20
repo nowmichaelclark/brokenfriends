@@ -51,6 +51,9 @@ pub enum FallFeature {
     /// A stream from a river into a sinkhole (`joins.rs`): it pours
     /// into the shaft.
     Sink,
+    /// A stream that starts on open ground (`joins.rs`): a seep in a
+    /// hillside hollow or a spring on high ground.
+    Seep,
 }
 
 impl FallFeature {
@@ -61,6 +64,7 @@ impl FallFeature {
             FallFeature::Wide => "wide",
             FallFeature::Spring => "spring",
             FallFeature::Sink => "sink",
+            FallFeature::Seep => "seep",
         }
     }
 

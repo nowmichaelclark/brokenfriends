@@ -41,6 +41,7 @@ mod replay;
 mod rock_check;
 mod rocks;
 mod scatter;
+mod smoke_cave_check;
 mod smoke_dose;
 mod smoke_edge;
 mod spring;

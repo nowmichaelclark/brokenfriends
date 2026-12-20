@@ -61,6 +61,8 @@ mouse_filter = 2
 
 [node name="RockCheck" type="BfRockCheck" parent="."]
 
+[node name="SmokeCaveCheck" type="BfSmokeCaveCheck" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="Replay" type="BfReplay" parent="."]

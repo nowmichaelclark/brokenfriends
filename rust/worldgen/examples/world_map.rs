@@ -40,6 +40,7 @@ use bf_worldgen::fingerprint::{game_zone, GameZone};
 use bf_worldgen::highlands::Zone;
 use bf_worldgen::recipe::{zone_seed, Dial, Dials, Draw};
 use bf_worldgen::scatter::{chunk_instances, exclusions, Class, ScatterParams};
+use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::water::WaterKind;
 use rayon::prelude::*;
 use std::fmt::Write as _;
@@ -492,7 +493,7 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         j,
         "\"ground\": {{\"low_m\": {}, \"high_m\": {}, \"walk_pct\": {:.1}, \"climb_pct\": {:.1}, \
          \"dry_lake_bed_pct\": {:.2}, \"dry_riverbed_pct\": {:.2}}},\n\
-         \"start\": [{}, {}],\n\"safe_radius_m\": {},\n",
+         \"start\": [{}, {}],\n\"safe_radius_m\": {},\n\"reach_radius_m\": {},\n",
         num(lo),
         num(hi),
         walk as f32 / quarter as f32 * 100.0,
@@ -501,8 +502,20 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         dry_river as f32 / (size * size) as f32 * 100.0,
         num(sx),
         num(sz),
-        num(caves.safe_radius_m)
+        num(caves.safe_radius_m),
+        num(caves.reach_radius_m)
     );
+    // The smoke front at the start (time 0), as the game draws it.
+    let half = zone.heights.world_size() * 0.5;
+    let edge = bf_worldgen::smoke::SmokeEdge::new(seed as i64, half, SmokeParams::default());
+    let front: Vec<String> = (0..128)
+        .map(|k| {
+            let a = k as f32 / 128.0 * std::f32::consts::TAU;
+            let r = edge.sample(a, 0.0).front_m;
+            format!("[{}, {}]", num(r * a.cos()), num(r * a.sin()))
+        })
+        .collect();
+    let _ = writeln!(j, "\"smoke_front\": [{}],", front.join(", "));
 
     let (minor, major) = contour_step(hi - lo);
     let _ = writeln!(

@@ -924,6 +924,15 @@ impl BfCaves {
         }
     }
 
+    /// Tells if a point is in cave air under the ground. There is no
+    /// smoke there, also past the smoke wall (`BfSmokeEdge`).
+    #[func]
+    pub fn is_in_cave(&self, at: Vector3) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(|w| w.caves.in_cave(&w.ground, [at.x, at.y, at.z]))
+    }
+
     /// Tells if the cave haze is on.
     #[func]
     pub fn is_cave_haze_on(&self) -> bool {

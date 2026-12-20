@@ -188,6 +188,11 @@ def draw_ground_symbols(dr, d, M):
 def draw_start(dr, d, M):
     c = M(0.0, 0.0)
     dashed_circle(dr, c, M.m(d["safe_radius_m"]), (255, 255, 255))
+    if "reach_radius_m" in d:
+        dashed_circle(dr, c, M.m(d["reach_radius_m"]), (120, 200, 255))
+    if "smoke_front" in d:
+        pts = [M(x, z) for x, z in d["smoke_front"]]
+        dr.line(pts + pts[:1], fill=(240, 140, 30), width=3)
     s = M(*d["start"])
     dr.line([(s[0] - 10, s[1]), (s[0] + 10, s[1])], fill=(0, 0, 0), width=5)
     dr.line([(s[0], s[1] - 10), (s[0], s[1] + 10)], fill=(0, 0, 0), width=5)
@@ -330,7 +335,8 @@ def legend(dr, x, y, f, fb):
         ("sq", OBST_ROCK, "Rock obstacle (teeth, falling, rolling, stepping)"),
         ("sq", OBST, "Other obstacle"),
         ("pt", ROCK, "Large rock prop (2.5 m or more)"),
-        ("start", None, "Start point; dashed ring: safe circle"),
+        ("start", None, "Start point; white ring: mouths stay in; blue ring: caves stay in"),
+        ("pt", (240, 140, 30), "Orange line: smoke front at the start"),
         ("tint", None, "Purple tint: cave under the ground; black: hole"),
     ]
     for col, items in enumerate([items_a, items_b, items_c]):

@@ -55,6 +55,9 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
 
 uniform sampler2D edge_data : filter_nearest, repeat_disable;
 uniform sampler2D puffs : filter_linear_mipmap, repeat_enable;
+// The sky visibility at the bear (BfCaves): deep in a cave there is no
+// smoke, also where the cave goes on past the wall.
+global uniform float bf_cave_sky;
 uniform float samples = 256.0;
 uniform float outer = 0.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
@@ -91,7 +94,7 @@ void fragment() {
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
     ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb, haze);
-    ALPHA = clamp(body * top * near * opacity, 0.0, 1.0);
+    ALPHA = clamp(body * top * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky);
 }
 ";
 
@@ -104,6 +107,9 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
 
 uniform sampler2D edge_data : filter_nearest, repeat_disable;
 uniform sampler2D puffs : filter_linear_mipmap, repeat_enable;
+// The sky visibility at the bear (BfCaves): deep in a cave there is no
+// smoke, also where the cave goes on past the wall.
+global uniform float bf_cave_sky;
 uniform float samples = 256.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
 uniform float haze_density = 0.0025;
@@ -144,7 +150,7 @@ void fragment() {
     float near = smoothstep(10.0, fade_distance * 4.0, v_dist);
     float haze = 1.0 - exp(-v_dist * haze_density);
     ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb, haze);
-    ALPHA = clamp(shape * near * opacity, 0.0, 1.0);
+    ALPHA = clamp(shape * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky);
 }
 ";
 
@@ -435,6 +441,12 @@ impl BfSmokeEdge {
         self.dose.danger(self.max_seconds, self.max_depth_m)
     }
 
+    /// Sets the smoke time back to none (for the tests).
+    #[func]
+    pub fn reset_dose(&mut self) {
+        self.dose.reset();
+    }
+
     /// Gives the radius of the front of the wall at an angle (radians) at
     /// the time now, in metres. It gives 0 if there is no wall yet.
     #[func]
@@ -523,7 +535,11 @@ impl BfSmokeEdge {
         let index = ((angle.rem_euclid(TAU) / TAU * SAMPLES as f32).round() as usize) % SAMPLES;
         let ground = self.ground_y.get(index).copied().unwrap_or(0.0);
         self.above_wall = depth > 0.0 && pos.y > ground + sample.height_m;
-        if self.above_wall {
+        // The bear's place is at its feet, on the cave floor, where the
+        // rock starts: the test is 1 m higher, in the air of the cave.
+        if self.above_wall || (depth > 0.0 && self.in_cave(pos + Vector3::UP)) {
+            // Over the wall, or in a cave under it: there is no smoke
+            // under the ground (Mikey, 2026-12-20).
             depth = -1.0;
         }
         let step = self.dose.step(
@@ -560,6 +576,15 @@ impl BfSmokeEdge {
         };
         self.fog_amount += (target - self.fog_amount) * (delta * 3.0).min(1.0);
         self.set_fog(self.fog_amount);
+    }
+
+    /// Tells if a point is in cave air under the ground.
+    fn in_cave(&self, at: Vector3) -> bool {
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(crate::caves::CAVES_GROUP)
+            .and_then(|n| n.try_cast::<crate::caves::BfCaves>().ok())
+            .is_some_and(|c| c.bind().is_in_cave(at))
     }
 
     fn set_fog(&self, amount: f32) {
@@ -713,6 +738,8 @@ fn make_material(
     data: &Gd<ImageTexture>,
     noise: &Gd<ImageTexture>,
 ) -> Gd<ShaderMaterial> {
+    // The shaders read the global sky visibility of the caves.
+    crate::caves::register_cave_sky_global();
     let mut shader = Shader::new_gd();
     shader.set_code(code);
     let mut material = ShaderMaterial::new_gd();

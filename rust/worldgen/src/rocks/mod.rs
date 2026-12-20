@@ -52,7 +52,7 @@ pub const EDGE_KEEP_M: f32 = 200.0;
 /// The most near triangles that the forms of a zone should make (a guess
 /// for the Intel GPU; the audit rule `rock_triangles` checks the real
 /// number).
-pub const TRIANGLE_BUDGET: f32 = 320_000.0;
+pub const TRIANGLE_BUDGET: f32 = 290_000.0;
 /// The radius from the zone centre inside which the forms stand: where
 /// the smoke front never comes (`caves::safe_radius`, 584 m in a 2 km
 /// zone), so the bear can reach every form and does not die there.

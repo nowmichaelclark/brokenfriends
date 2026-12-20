@@ -128,6 +128,31 @@ fn main() {
         }
         return;
     }
+    // `--ground seed x z r`: the ground and water around a place, 2 m apart.
+    if args.first().map(|a| a == "--ground").unwrap_or(false) {
+        let v: Vec<f32> = args[1..5].iter().map(|a| a.parse().unwrap()).collect();
+        let g = game_zone(v[0] as u32);
+        let (h, w) = (&g.zone.heights, &g.zone.water);
+        let r = v[3] as i32;
+        for dz in (-r..=r).step_by(2) {
+            let row: Vec<String> = (-r..=r)
+                .step_by(2)
+                .map(|dx| {
+                    let (x, z) = (v[1] + dx as f32, v[2] + dz as f32);
+                    let y = h.sample_world(x, z);
+                    let lvl = w
+                        .nearest_sample(x, z)
+                        .and_then(|(sx, sz)| w.level_at_sample(sx, sz));
+                    match lvl {
+                        Some(l) => format!("{:5.1}~{:<4.1}", y, l - y),
+                        None => format!("{y:5.1}     "),
+                    }
+                })
+                .collect();
+            println!("{:+4} {}", dz, row.join(" "));
+        }
+        return;
+    }
     if args.first().map(|a| a == "--map").unwrap_or(false) {
         let v: Vec<f32> = args[1..5].iter().map(|a| a.parse().unwrap()).collect();
         map(v[0] as u32, v[1], v[2], v[3], &args[5]);

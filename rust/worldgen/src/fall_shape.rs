@@ -52,6 +52,9 @@ pub struct FallShapeParams {
     pub width_per_drop: f32,
     /// A fall is at least this part of its river's natural width.
     pub narrow_part: f32,
+    /// Above a wide lip, the curved-lip pass eases the ground to the lip
+    /// over this distance upstream.
+    pub lip_ease_m: f32,
     /// The width ranges of the classes: creek, stream, river, broad,
     /// great.
     pub class_widths: [(f32, f32); 5],
@@ -111,6 +114,7 @@ impl Default for FallShapeParams {
             min_drop_m: 2.5,
             width_per_drop: 8.0,
             narrow_part: 0.35,
+            lip_ease_m: 60.0,
             class_widths: [
                 (1.0, 2.5),
                 (2.5, 9.0),

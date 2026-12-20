@@ -379,6 +379,8 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Falls fixes after the playtest** (2026-12-20). A low wide fall
   (under 8 m) lies on its rock as a weir; a fall is at most 8 times as
   wide as it drops; wide sheets have wandering streaks and white clumps.
+  A fall into a lower lake ends on the water. Above a wide lip the
+  ground eases to the lip over 60 m (no step under the river).
   Mikey: do low wide falls still read as a fence or pier?
 - **Fall widths** (2026-12-20, `fall_shape.rs`). The class weights
   (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half

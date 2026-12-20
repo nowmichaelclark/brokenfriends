@@ -20,6 +20,7 @@ pub mod obstacles;
 pub mod props;
 pub mod recipe;
 pub mod rivers;
+pub mod rocks;
 pub mod scatter;
 pub mod smoke;
 pub mod water;

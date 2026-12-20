@@ -18,6 +18,7 @@
 
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::camera_probe::CameraProbe;
+use crate::caves::{BfCaves, CAVES_GROUP};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::obstacles::OBSTACLES_GROUP;
 use crate::playtest::autoplay::{
@@ -33,6 +34,7 @@ use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, Phys
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use godot::classes::node::ProcessMode;
 use godot::classes::{
     Camera3D, CanvasLayer, DisplayServer, INode, Input, InputEvent, InputEventJoypadButton,
     InputEventJoypadMotion, InputEventKey, Label, Os, RigidBody3D, SceneTree, Time,
@@ -42,6 +44,9 @@ use godot::prelude::*;
 
 /// The group that holds the autoplay bot.
 pub const AUTOPLAY_GROUP: &str = "bf_autoplay";
+
+/// The longest wait for the caves, in seconds of real time (S-250).
+const CAVE_WAIT_LIMIT_SECONDS: f32 = 30.0;
 
 /// What the bot does now.
 enum Phase {
@@ -90,6 +95,15 @@ struct Active {
     saved_seed: i64,
     quit_at_end: bool,
     out_path: Option<String>,
+    /// The real time when the bot paused the world for the caves (S-250).
+    cave_wait: Option<std::time::Instant>,
+    /// The waits for the caves, and the waits that hit the time limit.
+    cave_waits: u32,
+    cave_wait_timeouts: u32,
+    /// The caves hit the time limit; do not wait until they are done.
+    cave_gave_up: bool,
+    /// The process mode of the bot and of the caves before the run.
+    saved_modes: Vec<(Gd<Node>, ProcessMode)>,
 }
 
 /// The autoplay bot. It plays the bear through the gamepad.
@@ -212,6 +226,9 @@ impl INode for BfAutoplay {
     fn physics_process(&mut self, delta: f64) {
         if self.active.is_none() {
             self.start_pending();
+            return;
+        }
+        if self.wait_for_world() {
             return;
         }
         self.step(delta as f32);
@@ -414,7 +431,24 @@ impl BfAutoplay {
             saved_seed,
             quit_at_end,
             out_path,
+            cave_wait: None,
+            cave_waits: 0,
+            cave_wait_timeouts: 0,
+            cave_gave_up: false,
+            saved_modes: Vec::new(),
         });
+        // The bot, the terrain and the caves run while the bot pauses the
+        // world for a new zone or for the cave chunks (`wait_for_world`).
+        let mut saved = Vec::new();
+        let me = self.to_gd().upcast::<Node>();
+        let nodes = [Some(me), self.node(TERRAIN_GROUP), self.node(CAVES_GROUP)];
+        for mut node in nodes.into_iter().flatten() {
+            saved.push((node.clone(), node.get_process_mode()));
+            node.set_process_mode(ProcessMode::ALWAYS);
+        }
+        if let Some(a) = &mut self.active {
+            a.saved_modes = saved;
+        }
         self.begin_seed();
         true
     }
@@ -971,9 +1005,78 @@ impl BfAutoplay {
     }
 
     /// Ends the run: writes the report and puts back the game state.
+    /// Pauses the world while a zone is made and while the caves make
+    /// chunks (S-250). Both run on worker threads, so their result came
+    /// in another frame on a slower computer: the bear landed at another
+    /// time, or it went into a new zone with another state. While the bot
+    /// runs, no physics frame runs with this work left: the world waits,
+    /// in real time, and then goes on. Gives true while the bot must wait
+    /// too (the caves); in a zone wait, the bot itself goes on.
+    fn wait_for_world(&mut self) -> bool {
+        let caves_busy = self
+            .node(CAVES_GROUP)
+            .and_then(|n| n.try_cast::<BfCaves>().ok())
+            .is_some_and(|c| {
+                let s = c.bind().stats();
+                s.queue > 0 || s.jobs > 0
+            });
+        let mut tree = self.base().get_tree();
+        let Some(a) = &mut self.active else {
+            return false;
+        };
+        if matches!(a.phase, Phase::Zone { .. }) {
+            a.cave_wait = None;
+            if !tree.is_paused() {
+                tree.set_pause(true);
+            }
+            return false;
+        }
+        if caves_busy && !a.cave_gave_up {
+            let since = *a.cave_wait.get_or_insert_with(|| {
+                a.cave_waits += 1;
+                std::time::Instant::now()
+            });
+            if since.elapsed().as_secs_f32() < CAVE_WAIT_LIMIT_SECONDS {
+                if !tree.is_paused() {
+                    tree.set_pause(true);
+                }
+                return true;
+            }
+            godot_warn!(
+                "BfAutoplay: the caves did not finish in {CAVE_WAIT_LIMIT_SECONDS} s; the run goes on, and it can differ from run to run."
+            );
+            a.cave_wait_timeouts += 1;
+            a.cave_gave_up = true;
+        }
+        if !caves_busy {
+            a.cave_gave_up = false;
+        }
+        a.cave_wait = None;
+        if tree.is_paused() {
+            tree.set_pause(false);
+        }
+        false
+    }
+
     fn finish(&mut self, cancelled: bool) {
         if self.active.is_none() {
             return;
+        }
+        let mut tree = self.base().get_tree();
+        if let Some(a) = &mut self.active {
+            if tree.is_paused() {
+                tree.set_pause(false);
+            }
+            for (mut node, mode) in std::mem::take(&mut a.saved_modes) {
+                if node.is_instance_valid() {
+                    node.set_process_mode(mode);
+                }
+            }
+            godot_print!(
+                "BfAutoplay: waited for the caves {} times ({} hit the limit)",
+                a.cave_waits,
+                a.cave_wait_timeouts
+            );
         }
         self.send_pad(Pad::default());
         let Some(mut a) = self.active.take() else {

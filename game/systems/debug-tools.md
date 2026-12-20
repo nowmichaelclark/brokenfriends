@@ -122,8 +122,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     for each seed) and `--bf-autoplay-out=<file.md>` (also writes a
     `.json`). The game quits at the end. The exit code is 1 if the
     bear fell through the ground or a zone did not load. Add
-    `--fixed-fps 60` to a headless run: the game then runs faster than
-    real time. In the cloud container, the tour of 3 seeds takes 43 s.
+    `--fixed-fps 60`: faster than real time, and the same tour on each
+    computer (S-250: it waits for the zone and cave threads; S-257).
   - **Cost.** Nothing when it does not run. The search for a face or a
     ledge reads the Rust heightmap once for each task.
 - **`BfDebugOverlay`** shows fps, frame time, draw calls, primitives,

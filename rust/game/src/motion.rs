@@ -152,6 +152,89 @@ pub fn lift_pitch(
     best
 }
 
+/// Finds the pitch with room: first up from `pitch` to `max_pitch`, as
+/// `lift_pitch` does, then down to `min_pitch` (S-247: a stepping stone
+/// over the bear in the water left room only below the player's pitch).
+/// If no pitch has room, it gives the pitch with the most room.
+pub fn room_pitch(
+    pitch: f32,
+    max_pitch: f32,
+    min_pitch: f32,
+    steps: u32,
+    min_distance: f32,
+    distance_at: impl Fn(f32) -> f32,
+) -> (f32, f32) {
+    let up = lift_pitch(pitch, max_pitch, steps, min_distance, &distance_at);
+    if up.1 >= min_distance || min_pitch >= pitch {
+        return up;
+    }
+    let mut best = up;
+    for i in 1..=steps.max(1) {
+        let p = pitch + (min_pitch - pitch) * i as f32 / steps.max(1) as f32;
+        let d = distance_at(p);
+        if d >= min_distance {
+            return (p, d);
+        }
+        if d > best.1 {
+            best = (p, d);
+        }
+    }
+    best
+}
+
+/// Moves the extra pitch of the camera (`lift`, up or down) toward the
+/// `needed` extra pitch. It goes away from the player's pitch without
+/// delay, and comes back at most `step` radians.
+pub fn follow_lift(lift: f32, needed: f32, step: f32) -> f32 {
+    let further = needed.abs() >= lift.abs() && (needed * lift >= 0.0);
+    if further || (needed * lift < 0.0 && needed != 0.0) {
+        return needed;
+    }
+    if lift > needed {
+        (lift - step).max(needed)
+    } else {
+        (lift + step).min(needed)
+    }
+}
+
+/// Gives the room for the camera along a line, from a physics cast
+/// against the bodies of the world (S-247: rocks, ash crusts, sinking
+/// sand and stepping stones; the heightmap does not see them).
+///
+/// `cast` is the safe part (0 to 1) of a sphere moved from the target
+/// to the camera, or `None` if the sphere starts inside a body. A
+/// sphere that starts inside a body cannot move at all, so a thin ray
+/// gives the room then: `ray_hit` is the distance to its first hit.
+/// `radius` is the radius of the sphere, which holds the near plane.
+pub fn body_room(cast: Option<f32>, ray_hit: Option<f32>, wanted: f32, radius: f32) -> f32 {
+    match cast {
+        Some(safe) => wanted * safe.clamp(0.0, 1.0),
+        None => ray_hit.map_or(wanted, |hit| (hit - radius).clamp(0.0, wanted)),
+    }
+}
+
+/// Finds a turn around the bear that gives the camera room, when no
+/// pitch has room (S-247: on a climb, the wall fills the whole view
+/// behind the bear, and the camera went into the bear). `offsets` are
+/// the yaw turns to try, in order (the small ones first).
+/// `room_at(offset)` gives the best clear distance at that turn. Gives
+/// the first turn with at least `min_distance`, else the turn with the
+/// most room, or `None` if no turn is better than no turn.
+pub fn swing_yaw(offsets: &[f32], min_distance: f32, room_at: impl Fn(f32) -> f32) -> Option<f32> {
+    let mut best: Option<(f32, f32)> = None;
+    let here = room_at(0.0);
+    for &o in offsets {
+        let d = room_at(o);
+        if d >= min_distance {
+            return Some(o);
+        }
+        if d > here && best.is_none_or(|(_, b)| d > b) {
+            best = Some((o, d));
+        }
+    }
+    best.map(|(o, _)| o)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +383,54 @@ mod tests {
         assert!((d - 1.8).abs() < 1e-4, "distance {d}");
         let x = target[0] + dir[0] * d;
         assert!(target[1] + dir[1] * d >= top(x) + 0.15);
+    }
+
+    #[test]
+    fn a_body_stops_the_camera() {
+        // A rock 1.0 m behind the bear: the sphere moves 55% of 1.8 m.
+        assert!((body_room(Some(0.55), None, 1.8, 0.12) - 0.99).abs() < 1e-5);
+        // Nothing in the way.
+        assert_eq!(body_room(Some(1.0), None, 1.8, 0.12), 1.8);
+        // The sphere starts in a crust lid: the ray gives the room.
+        assert!((body_room(None, Some(0.8), 1.8, 0.12) - 0.68).abs() < 1e-5);
+        assert_eq!(body_room(None, None, 1.8, 0.12), 1.8);
+        assert_eq!(body_room(None, Some(0.05), 1.8, 0.12), 0.0);
+    }
+
+    #[test]
+    fn the_camera_turns_away_from_a_wall_on_a_climb() {
+        // The bear climbs a wall at +x. Behind the bear (offset 0, the
+        // camera at +x) there is no room. Room grows as the camera turns
+        // to -x, away from the wall.
+        let room = |o: f32| (1.8 * (1.0 - o.cos()) * 0.5).max(0.0);
+        let offsets = [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.2, -2.2, 3.0];
+        let o = swing_yaw(&offsets, 0.7, room).expect("a turn");
+        assert!(room(o) >= 0.7, "offset {o}");
+        // The smallest turn with room comes first.
+        assert!(o.abs() < 1.7, "offset {o}");
+        // A pit with walls on all sides: no turn helps.
+        assert_eq!(swing_yaw(&offsets, 0.7, |_| 0.1), None);
+    }
+
+    #[test]
+    fn the_camera_goes_down_when_only_a_low_view_has_room() {
+        // A stone above the bear blocks all pitches above 0.3 rad.
+        let at = |p: f32| if p <= 0.3 { 1.8 } else { 0.5 };
+        let (p, d) = room_pitch(0.96, 1.48, -0.6, 6, 0.7, at);
+        assert!(p <= 0.3 && d == 1.8, "pitch {p}, distance {d}");
+        // Room above: it goes up first.
+        let at = |p: f32| if p >= 1.2 || p <= 0.3 { 1.8 } else { 0.5 };
+        let (p, _) = room_pitch(0.96, 1.48, -0.6, 6, 0.7, at);
+        assert!(p >= 1.2, "pitch {p}");
+    }
+
+    #[test]
+    fn the_lift_goes_out_at_once_and_back_slowly() {
+        assert_eq!(follow_lift(0.0, 0.5, 0.1), 0.5);
+        assert_eq!(follow_lift(0.0, -0.5, 0.1), -0.5);
+        assert!((follow_lift(0.5, 0.0, 0.1) - 0.4).abs() < 1e-6);
+        assert!((follow_lift(-0.5, 0.0, 0.1) + 0.4).abs() < 1e-6);
+        // From up to down: at once.
+        assert_eq!(follow_lift(0.3, -0.2, 0.1), -0.2);
     }
 }

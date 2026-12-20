@@ -192,14 +192,14 @@ pub const RULES: &[RuleSpec] = &[
     },
     RuleSpec {
         id: "obstacle_in_water",
-        what: "The water depth at an obstacle (stepping stones are made for water \
-               and are not counted)",
+        what: "The water depth at an obstacle (none stands in water since 2026-12-20, \
+               stepping stones too)",
         unit: "m",
         limit: 0.1,
-        gate_count: 235,
-        gate_worst: 241.0,
-        seed_count: 192,
-        seed_worst: 109.0,
+        gate_count: 0,
+        gate_worst: 0.1,
+        seed_count: 0,
+        seed_worst: 0.1,
     },
     RuleSpec {
         id: "cave_open_edge",

@@ -111,10 +111,10 @@ pub(super) fn run(
         o_buried.see(ground - y, || {
             place(format!("y {y:.2}, ground {ground:.2}"))
         });
-        if !matches!(o.kind, Kind::SteppingStones { .. }) {
-            let depth = zone.water.at(h, x, z).map_or(0.0, |w| w.depth);
-            o_wet.see(depth, || place(format!("water {depth:.2} m deep")));
-        }
+        // Every obstacle, stepping stones too, keeps out of water
+        // (2026-12-20: `obstacles::WATER_EDGE_M`).
+        let depth = zone.water.at(h, x, z).map_or(0.0, |w| w.depth);
+        o_wet.see(depth, || place(format!("water {depth:.2} m deep")));
     }
     facts.push(("obstacles", format!("{}", g.obstacles.len())));
     vec![

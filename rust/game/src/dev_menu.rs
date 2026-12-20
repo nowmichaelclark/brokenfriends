@@ -251,6 +251,7 @@ impl BfDevMenu {
         }
         if let Some(mut caves) = self.node(CAVES_GROUP) {
             self.state.caves = caves.call("is_caves_enabled", &[]).booleanize();
+            self.state.cave_haze = caves.call("is_cave_haze_on", &[]).booleanize();
         }
         if let Some(mut terrain) = self.node(TERRAIN_GROUP) {
             self.state.recipe_seeded = terrain.call("is_recipe_seeded", &[]).booleanize();
@@ -337,6 +338,13 @@ impl BfDevMenu {
                 if let Some(mut caves) = self.node(CAVES_GROUP) {
                     let on = caves.call("is_caves_enabled", &[]).booleanize();
                     caves.call("set_caves_enabled", &[(!on).to_variant()]);
+                }
+                self.read_game_state();
+            }
+            Action::ToggleCaveHaze => {
+                if let Some(mut caves) = self.node(CAVES_GROUP) {
+                    let on = caves.call("is_cave_haze_on", &[]).booleanize();
+                    caves.call("set_cave_haze_on", &[(!on).to_variant()]);
                 }
                 self.read_game_state();
             }

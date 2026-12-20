@@ -294,11 +294,12 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - Each system has one hillside mouth and sometimes one sinkhole. The
-    generator makes no crumbling floors yet (S-172 does).
-  - Chamber floors are flat, with small bumps (30% of the wall bumps),
-    so that the bear can walk on them. Chamber walls and roofs are
-    round with bumps of up to 8 m.
+  - One to four mouths per system, often a drop hole 3 to 6 m wide
+    over a big room; no crumbling floors yet (S-172). Mikey: a drop
+    hole falls 130 to 240 m (330 m where the ground is steep, as in
+    seed 3) and tears the legs. Is that fun, or must a pool catch it?
+  - Sizes, floors, rough walls and rock forms: `game/systems/caves.md`;
+    the weights are in `CaveParams`.
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the
@@ -310,17 +311,10 @@ Each line is a choice that a session made because the plans did not answer it. M
     value for all of its air.
   - The caves come from the heights before the obstacles dig their
     pits.
-- **Cave light (S-166).** These are first guesses. Mikey: how dark
-  should a deep cave be?
-  - A cave with no sky is dim, not black (`dark_level` 0.35), so the
-    bear can see the walls. There is no light on the bear.
-  - Glowing minerals are the only light source, until Mikey selects
-    others. They are cyan and amber, and they make no light on other
-    things.
-  - The deep-cave cut is on in the normal game. It is a saving, not a
-    need.
+- **Cave light (S-166).** Dim but easy to see (Mikey, Dec 20). Guesses:
+  no light on the bear; minerals light only themselves; the haze size.
 - **Walkable caves (S-164).** These are first guesses too:
-  - The cave rock is a warm brown (`rock_colour`). Near a mouth, the
+  - The rock takes 3 of 6 colour families per zone. Near a mouth, the
     walls have the colour of the ground above them.
   - The cave walls have the grip 0.85. Mikey: are the cave walls easy
     enough to climb?

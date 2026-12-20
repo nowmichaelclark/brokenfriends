@@ -51,11 +51,15 @@ const DUST_SHADER: &str = "
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
 uniform vec4 tint : source_color = vec4(0.85, 0.72, 0.5, 1.0);
+// The sky visibility at the bear (BfCaves). Deep in a cave the dust is
+// faint, so it does not show as bright specks in the dark.
+global uniform float bf_cave_sky;
+uniform float cave_part = 0.15;
 void fragment() {
     float d = length(UV - vec2(0.5)) * 2.0;
     float a = clamp(1.0 - d, 0.0, 1.0);
     ALBEDO = tint.rgb;
-    ALPHA = a * a * tint.a * COLOR.a;
+    ALPHA = a * a * tint.a * COLOR.a * mix(cave_part, 1.0, clamp(bf_cave_sky, 0.0, 1.0));
 }
 ";
 
@@ -333,6 +337,7 @@ impl BfAtmosphere {
     }
 
     fn make_dust(&mut self) {
+        crate::caves::register_cave_sky_global();
         let mut shader = Shader::new_gd();
         shader.set_code(DUST_SHADER);
         let mut material = ShaderMaterial::new_gd();

@@ -50,6 +50,9 @@ pub enum Action {
     ToggleWater,
     /// Turn the caves on or off (S-187).
     ToggleCaves,
+    /// Turn the cave haze on or off (the light pass): off is a clear view
+    /// to look at the caves.
+    ToggleCaveHaze,
     /// Put the bear in front of the nearest cave mouth (S-187).
     NearestMouth,
     /// Change the recipe mode (plain or seeded) and make the zone again
@@ -75,6 +78,7 @@ enum Kind {
     Scatter,
     Water,
     Caves,
+    CaveHaze,
     NearestMouth,
     Recipe,
     Limb(usize),
@@ -101,6 +105,8 @@ pub struct MenuState {
     pub water: bool,
     /// The caves are on.
     pub caves: bool,
+    /// The cave haze is on.
+    pub cave_haze: bool,
     /// The next zone is made from a seeded recipe (S-219).
     pub recipe_seeded: bool,
     /// The recipe of the zone on the screen, as one line (`describe()`).
@@ -127,6 +133,7 @@ impl Default for MenuState {
             scatter: true,
             water: true,
             caves: true,
+            cave_haze: true,
             recipe_seeded: false,
             recipe_text: String::new(),
             recipe_version: 0,
@@ -161,6 +168,7 @@ impl MenuState {
                 Kind::NextObstacle,
                 Kind::Scatter,
                 Kind::Caves,
+                Kind::CaveHaze,
                 Kind::NearestMouth,
                 Kind::Recipe,
             ],
@@ -221,6 +229,10 @@ impl MenuState {
             ),
             Kind::Water => format!("Water (lakes, ponds, rivers): {}", on(self.water)),
             Kind::Caves => format!("Caves: {}", on(self.caves)),
+            Kind::CaveHaze => format!(
+                "Cave haze (off: a clear view for tests): {}",
+                on(self.cave_haze)
+            ),
             Kind::NearestMouth => "Go to the nearest cave mouth".into(),
             Kind::Recipe => format!(
                 "Recipe: {}   (A: change; the zone is made again)",
@@ -351,6 +363,7 @@ impl MenuState {
             Kind::Scatter => Action::ToggleScatter,
             Kind::Water => Action::ToggleWater,
             Kind::Caves => Action::ToggleCaves,
+            Kind::CaveHaze => Action::ToggleCaveHaze,
             Kind::NearestMouth => Action::NearestMouth,
             Kind::Recipe => {
                 self.recipe_seeded = !self.recipe_seeded;
@@ -440,6 +453,9 @@ mod tests {
         assert_eq!(m.activate(), Action::NearestMouth);
         assert_eq!(m.page, Page::Main);
         assert!(m.lines().0[m.lines().1].contains("nearest cave mouth"));
+        m.up();
+        assert_eq!(m.activate(), Action::ToggleCaveHaze);
+        assert!(m.lines().0[m.lines().1].contains("Cave haze"));
         m.up();
         assert_eq!(m.activate(), Action::ToggleCaves);
         assert!(m.lines().0[m.lines().1].contains("Caves: on"));
@@ -617,9 +633,9 @@ mod tests {
     #[test]
     fn water_toggle_and_water_view() {
         let mut m = MenuState::default();
-        // Up from the first item: recipe, nearest mouth, caves, scatter,
-        // next obstacle, water.
-        for _ in 0..6 {
+        // Up from the first item: recipe, nearest mouth, cave haze, caves,
+        // scatter, next obstacle, water.
+        for _ in 0..7 {
             m.up();
         }
         assert_eq!(m.activate(), Action::ToggleWater);

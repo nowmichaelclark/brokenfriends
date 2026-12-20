@@ -51,6 +51,8 @@ mouse_filter = 2
 
 [node name="MouthCheck" type="BfMouthCheck" parent="."]
 
+[node name="DropCheck" type="BfDropCheck" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="Replay" type="BfReplay" parent="."]

@@ -89,7 +89,7 @@ session sorts them.
 - Caves: use the run-length columns in the wiki page `Broken Friends/Caves` if caves must change while the game runs (digging, collapse).
 - Swimming: diving under water, with the view and the light under the surface (demo 2 has floating only).
 - Caves: bake the sky visibility with a few ray casts for each chunk (S-166) if the value from the tunnel distance looks wrong, mainly under sinkholes.
-- Caves: chambers with more shape (two or three joined balls, pillars, fallen blocks) after Mikey sees the first chamber.
+- Caves: water at the cave hooks (`Caves::hooks`: sinks, springs, ledges, wall outlets) and a pool under a drop hole.
 - Caves: a min-height pyramid for the roof checks in `caves/build.rs` if zones get larger than 2 km.
 - Water: one mesh for each lake (as `demo-2.md` says) with a visibility range, if the tiles of 512 m draw too much water that is out of view.
 - Water: a lake mesh with large quads in deep water and small quads at the shore only, with stitched edges, if the triangles of the large lakes cost vertex time on the Intel GPU.

@@ -83,6 +83,25 @@ fn sizes_follow_the_spec() {
                 let c = &sys.nodes[i];
                 let (w, h) = (c.radius_m * 2.0, c.half_height_m * 2.0);
                 widest = widest.max(w);
+                if w < p.chamber_width_min_m && sys.lobes.contains(&i) {
+                    // An alcove: a small room in the wall of a chamber.
+                    assert!(
+                        (p.alcove_width_min_m - 0.01..=p.alcove_width_max_m + 0.01).contains(&w),
+                        "seed {seed}: alcove {w} m wide"
+                    );
+                    continue;
+                }
+                if sys.cavern == Some(i) {
+                    assert!(
+                        (p.cavern_width_min_m..=p.cavern_width_max_m).contains(&w),
+                        "seed {seed}: cavern {w} m wide"
+                    );
+                    assert!(
+                        (p.cavern_height_min_m..=p.cavern_height_max_m).contains(&h),
+                        "seed {seed}: cavern {h} m high"
+                    );
+                    continue;
+                }
                 assert!(
                     (40.0..=250.0).contains(&w),
                     "seed {seed}: chamber {w} m wide"
@@ -98,7 +117,18 @@ fn sizes_follow_the_spec() {
                 }
                 for r in &e.radii {
                     let w = r * 2.0;
-                    assert!((3.0..=25.0).contains(&w), "seed {seed}: tunnel {w} m wide");
+                    if e.kind == EdgeKind::Shaft {
+                        assert!(
+                            (p.drop_width_min_m..=p.pit_width_max_m).contains(&w),
+                            "seed {seed}: shaft {w} m wide"
+                        );
+                    } else {
+                        assert!(
+                            (p.squeeze_width_min_m - 0.01..=p.tunnel_width_max_m + 0.01)
+                                .contains(&w),
+                            "seed {seed}: tunnel {w} m wide"
+                        );
+                    }
                 }
             }
             let walk = &sys.edges[1];
@@ -413,7 +443,8 @@ fn the_queries_answer_without_a_mesh() {
             })
         );
         let floor = caves.floor_below(ground, inside, 200.0).expect("a floor");
-        let bumps = caves.params.noise_max_m + caves.params.smooth_m;
+        let pr = &caves.params;
+        let bumps = pr.noise_max_m + pr.smooth_m + pr.broken_relief_m + pr.rough_max_m;
         assert!(
             (floor - hall.floor_y).abs() <= bumps,
             "seed {seed}: floor at {floor}, the plan says {}",
@@ -424,8 +455,14 @@ fn the_queries_answer_without_a_mesh() {
             hall.pos[1] + hall.half_height_m + 30.0,
             hall.pos[2],
         ];
-        if rock[1] < ground.sample_world(rock[0], rock[2]) {
-            assert!(!caves.in_cave(ground, rock));
+        // A chimney of the hall can go up through that point.
+        let chimney = sys.voids.iter().any(|v| {
+            v.node == hall_i
+                && (v.base[0] - rock[0]).hypot(v.base[2] - rock[2])
+                    < v.radius_bottom_m.max(v.radius_top_m) + 12.0
+        });
+        if rock[1] < ground.sample_world(rock[0], rock[2]) && !chimney {
+            assert!(!caves.in_cave(ground, rock), "seed {seed}");
             assert_eq!(caves.sky_visibility(ground, rock), 0.0);
             assert_eq!(caves.floor_below(ground, rock, 10.0), None);
         }
@@ -596,17 +633,29 @@ fn floor_under_finds_the_chamber_floor() {
             for c in sys.chambers() {
                 let n = sys.nodes[c];
                 let p = [n.pos[0], n.floor_y + 2.0, n.pos[2]];
-                if !caves.in_cave(g, p) {
+                // An alcove is small and can sit over a pothole or a pit.
+                if !caves.in_cave(g, p) || n.radius_m * 2.0 < caves.params.chamber_width_min_m {
                     continue;
                 }
                 let floor = caves.floor_under(g, p, 100.0);
+                // A pit lobe of the chamber can be under the point.
+                let lowest = sys
+                    .chambers()
+                    .map(|o| &sys.nodes[o])
+                    .filter(|o| (o.pos[0] - p[0]).hypot(o.pos[2] - p[2]) < o.radius_m + 12.0)
+                    .map(|o| o.floor_y)
+                    .fold(n.floor_y, f32::min);
                 assert!(
-                    (floor - n.floor_y).abs() < 3.0,
-                    "seed {seed}: floor {floor} for a chamber floor at {}",
+                    floor < n.floor_y + 3.0 && floor > lowest - 3.0,
+                    "seed {seed}: floor {floor} for a chamber floor at {} (lowest {lowest})",
                     n.floor_y
                 );
                 // A point 0.5 m in the rock under the floor goes back up.
+                // (A thin lip of a rock layer can have air under it.)
                 let below = [p[0], floor - 0.5, p[2]];
+                if caves.cave_value(below) <= 0.0 {
+                    continue;
+                }
                 let back = caves.floor_under(g, below, 100.0);
                 assert!(
                     (back - floor).abs() < 0.05,
@@ -700,4 +749,86 @@ fn a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42() 
             }
         }
     }
+}
+
+// The cave rework (2026-12-19): caverns, drop holes, lobes, rock forms,
+// more mouths and the water hooks.
+
+#[test]
+fn caverns_drop_holes_and_more_ways_in() {
+    let p = CaveParams::default();
+    let mut drops = 0;
+    let mut many_mouths = 0;
+    let mut kinds = std::collections::BTreeMap::new();
+    let mut rocks = std::collections::BTreeMap::new();
+    for seed in SEEDS {
+        let (zone, caves) = zone(seed);
+        let g = &zone.heights;
+        for sys in &caves.systems {
+            if sys.mouths.len() > 1 {
+                many_mouths += 1;
+            }
+            for r in &sys.rocks {
+                *rocks.entry(format!("{:?}", r.kind)).or_insert(0) += 1;
+            }
+            let widths: Vec<String> = sys
+                .mouths
+                .iter()
+                .map(|m| format!("{:?} {:.0} m", m.kind, m.radius_m * 2.0))
+                .collect();
+            println!(
+                "seed {seed} system {}: {} rooms ({} lobes), cavern {:?}, {} rocks, mouths: {}",
+                sys.index,
+                sys.chambers().count(),
+                sys.lobes.len(),
+                sys.cavern.map(|c| sys.nodes[c].radius_m * 2.0),
+                sys.rocks.len(),
+                widths.join(", ")
+            );
+            let Some(di) = sys.drop else { continue };
+            let m = &sys.mouths[di];
+            // The way down from the hole is open to the floor of a big room.
+            let from = [m.pos[0], m.pos[1] - 0.5, m.pos[2]];
+            let floor = caves
+                .floor_below(g, from, 800.0)
+                .expect("a floor under the drop hole");
+            let fall = m.pos[1] - floor;
+            let room = sys
+                .chambers()
+                .map(|i| &sys.nodes[i])
+                .filter(|n| (n.pos[0] - m.pos[0]).hypot(n.pos[2] - m.pos[2]) < n.radius_m)
+                .map(|n| n.radius_m * 2.0)
+                .fold(0.0, f32::max);
+            println!(
+                "  drop hole {:.1} m wide: a fall of {fall:.0} m to {floor:.0}, into a room {room:.0} m wide",
+                m.radius_m * 2.0,
+            );
+            assert!(
+                (p.drop_fall_min_m - 5.0..=p.drop_fall_max_m + 5.0).contains(&fall),
+                "seed {seed}: the fall is {fall} m"
+            );
+            assert!(
+                room >= p.drop_room_min_m,
+                "seed {seed}: the room is {room} m wide"
+            );
+            drops += 1;
+        }
+        for h in &caves.hooks {
+            *kinds.entry(format!("{:?}", h.kind)).or_insert(0) += 1;
+            assert!(h.top[1] >= h.bottom[1] - 0.01, "seed {seed}: {h:?}");
+            if h.kind != HookKind::Spring {
+                assert!(h.drop_m() >= p.hook_fall_min_m, "seed {seed}: {h:?}");
+            }
+        }
+    }
+    println!("hooks: {kinds:?}; rocks: {rocks:?}; {drops} drop holes; {many_mouths} systems with more than one mouth");
+    assert!(drops >= 3, "only {drops} drop holes on seeds 1, 7, 42");
+    assert!(
+        many_mouths >= 4,
+        "only {many_mouths} systems with more than one mouth"
+    );
+    for k in ["Sink", "Spring", "Ledge"] {
+        assert!(kinds.contains_key(k), "no {k} hook: {kinds:?}");
+    }
+    assert!(rocks.len() >= 4, "too few kinds of rock forms: {rocks:?}");
 }

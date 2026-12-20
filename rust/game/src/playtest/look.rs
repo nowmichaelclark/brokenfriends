@@ -473,6 +473,13 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
         return Err("the zone has no caves".to_string());
     };
     let water = CaveWater::generate(caves, &world.zone.heights, &CaveWaterParams::default());
+    // An eye in or just over the water sees only its surface.
+    let dry = |tries: Vec<([f32; 3], [f32; 3])>| -> Vec<([f32; 3], [f32; 3])> {
+        tries
+            .into_iter()
+            .filter(|(e, _)| water.at(e[0], e[1], e[2], 0.8).is_none())
+            .collect()
+    };
     let body_view =
         |b: &bf_worldgen::cave_water::CaveBody| -> Option<(String, [f32; 3], [f32; 3])> {
             let wet: Vec<&((i32, i32), bf_worldgen::cave_water::WaterCell)> =
@@ -503,7 +510,7 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
                     tries.push((e, [cx, b.level, cz]));
                 }
             }
-            let (eye, target) = cave_eye(world, caves, &tries)?;
+            let (eye, target) = cave_eye(world, caves, &dry(tries))?;
             Some((
                 format!(
                     "{} #{} of cave system {} ({}, {}), {:.0} m², {:.1} m deep, zone {}",
@@ -556,7 +563,7 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
                     tries.push((e, mid));
                 }
             }
-            if let Some((eye, target)) = cave_eye(world, caves, &tries) {
+            if let Some((eye, target)) = cave_eye(world, caves, &dry(tries)) {
                 return raw(
                     format!(
                         "{} fall of cave system {} ({}), {:.1} m high, {:.1} m wide, pool {:?}, zone {}",

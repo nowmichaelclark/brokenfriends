@@ -9,6 +9,9 @@ use std::time::Instant;
 
 fn main() {
     let list = std::env::args().any(|a| a == "--list");
+    let near: Option<Vec<f32>> = std::env::var("CW_NEAR")
+        .ok()
+        .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect());
     for arg in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
         let seed: u32 = arg.parse().expect("a seed");
         let g = game_zone(seed);
@@ -17,6 +20,37 @@ fn main() {
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         println!("seed {seed}: {} ({ms:.0} ms)", w.summary());
         println!("  {:?}", w.stats);
+        if let Some(n) = &near {
+            for b in &w.bodies {
+                for (c, cell) in &b.cells {
+                    let (x, z) = (c.0 as f32 * w.cell_m, c.1 as f32 * w.cell_m);
+                    if (x - n[0]).hypot(z - n[2]) < n[3] && (cell.level - n[1]).abs() < 6.0 {
+                        println!(
+                            "  near: body {} {} cell {:?} wet {} level {:.2} floor {:.2}",
+                            b.number,
+                            b.kind.name(),
+                            c,
+                            cell.wet,
+                            cell.level,
+                            cell.floor
+                        );
+                        break;
+                    }
+                }
+            }
+            for f in &w.falls {
+                if (f.top[0] - n[0]).hypot(f.top[2] - n[2]) < n[3] * 2.0 {
+                    println!(
+                        "  near fall {} top {:?} bottom {:?} w {} dir {:?}",
+                        f.source.name(),
+                        f.top,
+                        f.bottom,
+                        f.width_m,
+                        f.dir
+                    );
+                }
+            }
+        }
         if list {
             for b in &w.bodies {
                 let wet = b.cells.iter().filter(|c| c.1.wet).count();

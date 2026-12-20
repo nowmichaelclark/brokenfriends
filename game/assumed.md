@@ -294,10 +294,11 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - One to four mouths per system, often a drop hole 3 to 6 m wide
-    over a big room; no crumbling floors yet (S-172). Mikey: a drop
-    hole falls 130 to 240 m (330 m where the ground is steep, as in
-    seed 3) and tears the legs. Is that fun, or must a pool catch it?
+  - One to eight hillside mouths per system (most have one or two),
+    often a drop hole 3 to 6 m wide over a big room; no crumbling
+    floors yet (S-172). Mikey: a drop hole falls 130 to 240 m (330 m
+    on steep ground, as in seed 3) and tears the legs. Is that fun, or
+    must a pool catch it?
   - Sizes, floors, rough walls and rock forms: `game/systems/caves.md`;
     the weights are in `CaveParams`.
   - The tunnel from the mouth to the hall descends at about 16 degrees.

@@ -212,6 +212,7 @@ look kind, deep colour, clarity in metres (0.2 to 8 m), viscosity
 | Green algae | 0.3 | still ponds |
 | Grey mud | 0.6 | shallow ponds |
 | Black tar | 0.85 | rare, closed basins |
+| Glow (bioluminescent) | 0.05 | some rivers, ponds and lakes (Mikey, 2026-12-19) |
 
 **Waterfall:** number, top point, bottom point, width, height, lip
 direction, flow, the body above, feature fall (yes or no).

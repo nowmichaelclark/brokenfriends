@@ -24,6 +24,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     area is 50 000 m² or more (`wet_min_area_m2`). A river system is a
     tree of wet cells (2 m) that ends at its mouth: a lake, the zone
     border or the end of the bed.
+    - The bed (`highlands.rs`, S-249, 2026-12-19): each river cell cuts
+      a capsule along the line to the next cell, and the bed height goes
+      linearly between the two cells. The nearest river line wins. The
+      flat disc of each cell made a staircase of 2 m steps on a steep bed.
     - The surface of a cell is its bed plus a seeded part (0.4 to 0.8,
       one for each system) of the bed depth. Near the mouth, the river
       gets less deep (`mouth_slope`, 0.05 m for each metre), so it comes
@@ -57,10 +61,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     - The preview tool writes `seed_N_water.png`: rivers are cyan,
       rapids orange and falls red.
   - **Looks.** Each body gets a seeded look: clear spring, silty brown,
-    milky alkaline, rust orange, green algae, grey mud or black tar. The
-    look gives the deep colour, the clarity (0.2 to 8 m), the viscosity
-    and the density. A lake larger than 20 000 m² is never mud or tar.
-    Rivers are mostly silty brown and are never tar.
+    milky alkaline, rust orange, green algae, grey mud, black tar or
+    glow (bioluminescent, 2026-12-19, Mikey: "some that look more
+    bioluminescent"). The look gives the deep colour, the clarity (0.2 to
+    8 m), the viscosity and the density. A lake larger than 20 000 m² is
+    never mud or tar. Rivers are mostly silty brown and are never tar;
+    about one river in eleven glows. Glowing water adds its colour as
+    light in `water.gdshader` and `waterfall.gdshader` (a flag in the
+    vertex data, `GLOW_FLAG`).
     The temperature (0 to 1) is in the data; nothing uses it yet.
   - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
     lakes) and 380 000 to 650 000 m² of water. The water step adds
@@ -81,7 +89,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     ripples bend the normal (`ripple_layers`). A flat view adds opacity
     (Fresnel) and a pale sky colour, because the water has no
     reflections. The sun makes a glint. The water fades out at the
-    shore (`shore_fade_m`). The fog of the smog applies.
+    shore (`shore_fade_m`, 0.5 m since 2026-12-20: at 0.15 m a steep
+    bank showed a sawtooth line). The fog of the smog applies.
   - **The river look** (S-162). The rivers are in the same tiles and use
     the same two materials: they add no draw calls. Each river vertex
     has its level, its flow vector (`UV2`) and its foam (`UV.y`). The
@@ -124,42 +133,85 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **The start point** is never in the water.
   - **Waterfalls** (S-165). `rust/worldgen/src/waterfalls.rs` joins the
     fall steps of the rivers (drops of more than 2.5 m or steeper than
-    45 degrees that follow each other) into one fall: a path, a width, a
-    height, a direction. Each zone has 40 to 55 falls (seeds 1, 7, 42);
-    the tallest are 41 to 80 m, as steep cascades of 20 to 50 m of
-    run. `Water::falls_report` says in the generation line of the log
-    which zone has a tall fall (40 m or more) and a wide fall (30 m or
-    more), or why it has none.
+    45 degrees that follow each other, and steep rapids between them,
+    `fall_join_slope` 0.45) into one fall: a path, a width at each point,
+    a height, a direction. A wide fall also takes in a short flat (8 % of
+    its width, 8 m at most) and the fall below it. A fall that runs into
+    another fall (`joins`) ends at the edge of that fall's sheet.
+    `Water::falls_report` says in the log which zone has a tall fall
+    (40 m or more) and a wide fall (the widest that is 30 m wide and
+    3 m high or more), or why it has none.
+    - **Widths** (2026-12-20, Mikey: "extremely wide like Niagara falls
+      and extremely skinny like a small creek ... and everywhere in
+      between"). `fall_shape.rs` gives each steep reach a seeded class
+      before the beds are cut: creek (bed 1 to 2.5 m), stream (to 9 m),
+      river (to 22 m), broad (to 55 m) or great (to 160 m), and a shape:
+      even, widening (1.4 to 2.4 times at the foot) or narrowing (0.4 to
+      0.75 times). A lake or pond just above the lip makes the wide
+      classes likelier. A width must fit the ground (`wall_m`,
+      `wall_part`, `spill_m`, `spill_part`), else it is cut by steps.
+      Each zone gets one great fall (its limits 1.8 times looser) and one
+      creek where a reach fits. For tall wide falls, the great fall
+      drops 30 m or more where it can (`great_tall_m`), else a broad one
+      drops 40 m or more (`tall_broad_m`). No broad or great fall is within 200 m of
+      the border. Seeds 1, 7, 12 and 42 get great falls of 124 to 147 m.
+    - **The channel.** The bed of a fall is cut as wide as the fall, with
+      the depth of the natural river, so it is wide and shallow. Its sides
+      are steeper than a river bank (a gorge). Above a wide lip the river
+      widens over 1.2 widths (or from a lake), and below the foot it
+      narrows over 1.5 widths (or into a lake). The bed drops in the first
+      part of the reach (`steep_part`, 0.3 to 0.55 of a wide fall, 0.5
+      to 1 of a narrow one) and is flat below it: a cliff, then a pool.
+      A wide fall's cliff is 3 to 1 or steeper (`steep_slope_wide`). A
+      wide channel fills hollows up to 4 m (`fill_per_m`). A lip 22 m wide
+      or more is a seeded horseshoe (`lip_curve_part`).
     `BfWaterfalls` (a child of `BfWater`, `waterfall.rs`,
     `waterfall_mesh.rs`, `waterfall.gdshader`) draws them: each tile
     of the zone has two surfaces, so a fall adds 2 draw calls for each
     tile in view (8 at the most).
-    - **The curtain** is a sheet that follows the ground 0.35 m above it
-      along the path of the fall, with the water mask 0 where the
-      ground is higher than the water. It is opaque with an alpha
-      scissor: a scrolling noise makes streaks and a ragged edge. It
-      has no blending.
-    - **The effects** are blended: a foam square on the pool, 8 to 64
-      splash particles and 3 to 8 mist cards (none for a fall under 6
-      m). The splash and the mist are cards that face the camera and
-      move in the vertex shader: there are no particle nodes. Splash
-      shrinks away beyond 160 m, mist beyond 250 m, and a mist card
-      fades out near the camera, so it never fills the screen.
-    - **Thick water** (viscosity 0.5 or more: mud, tar) falls as a few
-      slow ropes with no mist.
+    - **The curtain** follows the path. Each row is as wide as the fall
+      there; it stops where the ground is 0.5 m above the water
+      (`bank_rise_m`), and its edge goes 0.35 m into the bank and 0.6 m
+      under it, so the terrain gives it a clean edge. Only an edge in the
+      open air fades. Opaque with an alpha scissor, no holes, no blending.
+      The river mesh leaves out every quad under the curtain (its width
+      at each point). Rows are 1 m apart near the lip and the foot and
+      up to 2.5 m apart between them (`row_far_m`).
+    - **Geometry** (2026-12-20). Each column lies on the ground until the
+      ground drops away under it; there it leaves the rock at the lip
+      speed (1.6 to 3 m/s, more for a large river) and falls in an arc
+      until it meets a ledge or a slope. So an uneven lip, a curved cliff,
+      a ledge and a landing on a slope each shape the sheet. Free columns
+      are smoothed across the sheet. A fall 20 m wide or more
+      (`smooth_face_m`) is one smooth face. Each column leaves the rock
+      where the ground under it drops 6 % of the fall's height
+      (`lip_drop_part`) and arcs out to land at the foot, so the sheet
+      hangs clear of the cliff. Rock is a bank only over the top of the
+      fall, so the sheet spans a curved lip. The shader adds a few
+      seeded breaks (`break_m`) and a torn top edge.
+    - **Volume.** The sheet is rounded across (0.2 m plus a little for a
+      wide fall, up to 1.4 m), with seeded ribs along the flow. A back
+      layer 0.35 m under it (`back_gap_m`) is darker, slower and solid.
+      Light and dark bands (`column_m`, 1.3 m) read as columns of water.
+    - **The effects** are blended: one foam patch and ring for each 30 m
+      of the foot, splash particles (none under 2 m, up to 96, more on a
+      wide fall), 3 to 12 mist cards (none under 4 m) and, on a fall of
+      12 m or more, a spray card every 12 m. They are cards that face the
+      camera and move in the vertex shader. Splash shrinks away beyond
+      160 m, mist beyond 250 m, and a mist card fades out near the camera.
+    - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
+      heavy, slow sheet of ropes, darker in the folds, with no mist.
     - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,
-      `fall_push_max_speed` 6 m/s, `fall_thick_part`): in the curtain,
-      the bear gets an acceleration along the fall and down, in the
-      middle of the curtain and weaker at its edge. Events: `fall_in:#<fall>`
-      and `fall_out`.
+      `fall_push_max_speed` 6 m/s, `fall_thick_part`): in the curtain
+      (its width at that place), an acceleration along the fall and down,
+      weaker at its edge. Events: `fall_in:#<fall>` and `fall_out`.
     - **The cuts of the GPU budget** (`demo-2.md`): `--bf-waterfalls-mist=off`,
       then `--bf-waterfalls-splash=off`, then `--bf-waterfalls=off` (also
-      the `mist`, `splash`, `mist_far_m` and `splash_far_m` fields on the
-      node). The Water view has two new views: `tallest_fall` and
-      `widest_fall`, 15 m from the foot of the fall, 2.5 m above the
-      pool. The report writes "waterfalls on" or "waterfalls off".
-    - **Cost.** Not measured (S-165 ran on a busy laptop). Commands for
-      the session are in the summary of the commit.
+      the `mist`, `splash`, `mist_far_m` and `splash_far_m` fields). The
+      Water view has the views `tallest_fall` and `widest_fall`.
+    - **Cost.** Seeds 1, 7, 12 and 42: 25 000 to 48 000 triangles of
+      falls (PR 39 alone: 46 000 to 50 000) [unverified on the laptop's
+      GPU]. Not measured on the Intel GPU.
   - **Debug.** The overlay line `water:` shows the bodies, the meshes
     (and the meshes in view), the triangles and the build time. The dev
     menu has "Water (lakes, ponds): on/off". `--bf-water=off` on the

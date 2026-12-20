@@ -7,7 +7,8 @@
 //              about 63% of the ground)
 //   UV.x       the water depth at the vertex: level minus ground (negative
 //              on dry ground at the shore)
-//   UV.y       foam, 0 to 1 (rapids and falls of the rivers)
+//   UV.y       foam, 0 to 1 (rapids and falls of the rivers), plus 10
+//              for a body that glows (bioluminescent, Look::Glow)
 //   UV2        the flow vector in m/s (0 for still water)
 //
 // Rivers use the flow-map method of Portal 2 (Vlachos 2010): two ripple
@@ -37,7 +38,7 @@ uniform float ripple_speed = 0.03;
 // How much the ripples bend the normal.
 uniform float ripple_strength = 0.18;
 // The water fades out above this depth at the shore, in metres (0: no fade).
-uniform float shore_fade_m = 0.15;
+uniform float shore_fade_m = 0.5;
 // The opacity that the edge of the view adds (Fresnel).
 uniform float fresnel_alpha = 0.45;
 // The least opacity of thin, clear water.
@@ -68,17 +69,22 @@ uniform float flow_ripple_gain = 0.25;
 // The colour of the foam on rapids, and how much the foam shows.
 uniform vec3 foam_colour : source_color = vec3(0.86, 0.84, 0.78);
 uniform float foam_strength = 0.85;
+// A glowing body (bioluminescent) adds its deep colour as light: this
+// much, and more on the ripple crests and the foam.
+uniform float glow_strength = 0.9;
 
 varying vec3 world_pos;
 varying float depth;
 varying vec4 look;
 varying vec2 flow;
 varying float foam;
+varying float glow;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	depth = UV.x;
-	foam = UV.y;
+	glow = UV.y >= 5.0 ? 1.0 : 0.0;
+	foam = UV.y - glow * 10.0;
 	flow = UV2;
 	look = COLOR;
 }
@@ -153,6 +159,12 @@ void fragment() {
 	EMISSION += ambient_light * reflectance;
 	EMISSION += sun_light * specular * pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0));
 #endif
+	if (glow > 0.5) {
+		// Bioluminescent water: it lights itself, a little more where the
+		// water moves and breaks. The fog still covers it far away.
+		float pulse = 0.85 + 0.15 * sin(TIME * 1.3 + world_pos.x * 0.21 + world_pos.z * 0.17);
+		EMISSION += look.rgb * glow_strength * (0.6 + 0.8 * pattern + froth) * pulse;
+	}
 	ROUGHNESS = roughness;
 	SPECULAR = specular;
 	METALLIC = 0.0;

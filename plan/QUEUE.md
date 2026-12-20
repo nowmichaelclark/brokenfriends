@@ -55,7 +55,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | # | Row | Model, effort | Status |
 |---|---|---|---|
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
-| S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | **ready**: first (before S-201) |
+| S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | in review: cloud PR of 2026-12-19 (smooth bed carve, falls rework), waits on Mikey's look at the pictures |
 | S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
 | S-257 | One lost limb still lands differently from run to run | Sonnet 5.5, medium | **ready** (after the cave rework) |

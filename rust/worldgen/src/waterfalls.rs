@@ -23,11 +23,14 @@ use crate::rivers::{RiverCell, RiverStep};
 use crate::water::{Water, WaterKind, WaterParams};
 use std::collections::HashMap;
 
-/// A part of the river bed width that the water of a fall covers.
-const WATER_PART_OF_BED: f32 = 0.8;
+/// The water of a river reaches this far past each side of its bed
+/// width, in metres (`rivers.rs`: half the bed width plus one sample).
+/// A fall is as wide as its water, so no strip of river water shows
+/// beside the curtain (2026-12-19).
+const WET_MARGIN_M: f32 = 1.0;
 
 /// The least width of a fall in metres.
-const MIN_WIDTH_M: f32 = 2.0;
+const MIN_WIDTH_M: f32 = 1.5;
 
 /// A body with at least this viscosity falls as a few ropes (assumed).
 pub const THICK_VISCOSITY: f32 = 0.5;
@@ -66,8 +69,14 @@ pub struct Waterfall {
     /// position (x, y, z) of each river cell, with the water level as y.
     /// At least 2 points.
     pub path: Vec<[f32; 3]>,
-    /// The width of the water in metres.
+    /// The widest width of the water in metres.
     pub width_m: f32,
+    /// The width of the water at each point of `path`, in metres: a fall
+    /// can widen or narrow as it drops (`fall_shape.rs`).
+    pub widths: Vec<f32>,
+    /// The fall that this fall runs into (a fork seen from below): its
+    /// curtain ends at the edge of that fall's curtain.
+    pub joins: Option<u32>,
     /// The drop of the water surface in metres.
     pub height_m: f32,
     /// The horizontal length of the path in metres.
@@ -79,6 +88,8 @@ pub struct Waterfall {
     /// A thick body (mud, tar) falls as a few ropes, slowly, with no
     /// mist.
     pub thick: bool,
+    /// The water glows by itself (`Look::Glow`, bioluminescent).
+    pub glow: bool,
     /// The deep colour of the water (sRGB, 0 to 1).
     pub colour: [f32; 3],
     pub feature: FallFeature,
@@ -93,6 +104,24 @@ impl Waterfall {
     /// The bottom of the fall: the water level of the pool.
     pub fn bottom(&self) -> [f32; 3] {
         self.path[self.path.len() - 1]
+    }
+
+    /// Gives the width of the water at a distance from the top, in
+    /// metres along the horizontal path.
+    pub fn width_at(&self, d: f32) -> f32 {
+        let mut left = d.max(0.0);
+        for (k, w) in self.path.windows(2).enumerate() {
+            let len = (w[1][0] - w[0][0]).hypot(w[1][2] - w[0][2]);
+            if len < 1e-4 {
+                continue;
+            }
+            if left <= len {
+                let t = left / len;
+                return self.widths[k] + (self.widths[k + 1] - self.widths[k]) * t;
+            }
+            left -= len;
+        }
+        self.widths[self.widths.len() - 1]
     }
 
     /// Gives the point of the path at a distance from the top, in
@@ -152,33 +181,111 @@ pub(crate) fn make_falls(
     steps: &[RiverStep],
     p: &WaterParams,
 ) -> Vec<Waterfall> {
-    let falls: Vec<&RiverStep> = steps.iter().filter(|s| s.fall).collect();
-    // The fall step that starts at a cell.
+    // The links of a fall: the fall steps and the steep rapids. A chain
+    // of links that has at least one fall step is one fall, so a steep
+    // reach with short falls and cascades between them gets one curtain.
+    let slope = |s: &RiverStep| {
+        let (a, b) = (&cells[s.from as usize], &cells[s.to as usize]);
+        let run = (a.sample.0 as f32 - b.sample.0 as f32)
+            .hypot(a.sample.1 as f32 - b.sample.1 as f32)
+            * water.spacing;
+        s.drop_m / run.max(1e-3)
+    };
+    let links: Vec<&RiverStep> = steps
+        .iter()
+        .filter(|s| s.fall || slope(s) >= p.fall_join_slope)
+        .collect();
+    // The link that starts at a cell.
     let mut start_at: HashMap<u32, &RiverStep> = HashMap::new();
     let mut is_inner = std::collections::HashSet::new();
-    for s in &falls {
+    for s in &links {
         start_at.insert(s.from, s);
         is_inner.insert(s.to);
     }
-    let mut starts: Vec<&RiverStep> = falls
+    let mut starts: Vec<&RiverStep> = links
         .iter()
         .copied()
         .filter(|s| !is_inner.contains(&s.from))
         .collect();
-    starts.sort_by_key(|s| s.from);
+    // The highest start first. Where two chains meet (a fork seen from
+    // below), the first one keeps the steps below the meeting place and
+    // the other one ends there: two curtains on one path fought.
+    starts.sort_by(|a, b| {
+        cells[b.from as usize]
+            .level
+            .total_cmp(&cells[a.from as usize].level)
+            .then(a.from.cmp(&b.from))
+    });
+    let mut taken = std::collections::HashSet::new();
+    // The fall whose path has a cell (for a fork).
+    let mut fall_of: HashMap<u32, u32> = HashMap::new();
 
     let mut out: Vec<Waterfall> = Vec::new();
     for first in starts {
-        let mut ids = vec![first.from, first.to];
-        let mut at = first.to;
-        while let Some(next) = start_at.get(&at) {
-            // A fall that joins into a loop cannot happen: the levels
-            // never rise. This guard stops a bad cycle.
-            if ids.len() > 64 {
-                break;
+        if taken.contains(&first.from) {
+            continue;
+        }
+        // The cells of the fall, from the lip down. A wide fall also
+        // takes in a short flat stretch and the fall below it (8 % of
+        // its width, 8 m at most): two curtains 100 m wide, one just below
+        // the other, crossed and looked crumpled (2026-12-20, seed 7).
+        let mut ids = vec![first.from];
+        let mut froms: Vec<u32> = Vec::new();
+        let mut total = 0.0f32;
+        let mut any_fall = false;
+        let mut joins = None;
+        let mut step = Some(first);
+        'chain: loop {
+            while let Some(s) = step {
+                if taken.contains(&s.from) && s.from != first.from {
+                    joins = fall_of.get(&s.from).copied();
+                    break 'chain;
+                }
+                // A fall that joins into a loop cannot happen: the
+                // levels never rise. This guard stops a bad cycle.
+                if ids.len() > 200 {
+                    break 'chain;
+                }
+                froms.push(s.from);
+                ids.push(s.to);
+                total += s.drop_m;
+                any_fall |= s.fall;
+                step = start_at.get(&s.to).copied();
             }
-            ids.push(next.to);
-            at = next.to;
+            let last = *ids.last().unwrap();
+            // Only a wide fall, and only a short flat: a long flat drawn
+            // as curtain lay on the pool as a shiny slab.
+            let w = cells[last as usize].width_m;
+            let gap = if w >= 20.0 {
+                ((w * 0.08 / 2.0).ceil() as usize).min(4)
+            } else {
+                0
+            };
+            let mut c = cells[last as usize].next;
+            let mut bridge = Vec::new();
+            while c != u32::MAX && bridge.len() < gap {
+                if let Some(&s) = start_at.get(&c) {
+                    if !taken.contains(&c) {
+                        ids.extend(bridge.iter().copied());
+                        froms.extend(bridge.iter().copied());
+                        step = Some(s);
+                        continue 'chain;
+                    }
+                    break;
+                }
+                bridge.push(c);
+                c = cells[c as usize].next;
+            }
+            break;
+        }
+        // A chain needs a fall step, or a drop of a fall in all: a short
+        // chain of steep rapids stays river water (a cascade).
+        if !any_fall && total < p.fall_drop_m {
+            continue;
+        }
+        taken.extend(froms.iter().copied());
+        for &c in &ids {
+            fall_of.entry(c).or_insert(out.len() as u32);
         }
         let path: Vec<[f32; 3]> = ids
             .iter()
@@ -199,19 +306,28 @@ pub(crate) fn make_falls(
         } else {
             [1.0, 0.0]
         };
-        let bed: f32 =
-            ids.iter().map(|&c| cells[c as usize].width_m).sum::<f32>() / ids.len() as f32;
+        let widths: Vec<f32> = ids
+            .iter()
+            .map(|&c| {
+                let bed = cells[c as usize].width_m;
+                (bed + 2.0 * WET_MARGIN_M.min(bed / 3.0)).max(MIN_WIDTH_M)
+            })
+            .collect();
+        let widest = widths.iter().copied().fold(MIN_WIDTH_M, f32::max);
         let body = &water.bodies[first.body as usize];
         out.push(Waterfall {
             number: out.len() as u32,
             body: first.body,
             path,
-            width_m: (bed * WATER_PART_OF_BED).max(MIN_WIDTH_M),
+            width_m: widest,
+            widths,
+            joins,
             height_m: height,
             length_m: length.max(1.0),
             dir,
             flow_mps: cells[first.from as usize].flow[0].hypot(cells[first.from as usize].flow[1]),
             thick: body.viscosity >= THICK_VISCOSITY,
+            glow: body.look.glows(),
             colour: body.deep_colour,
             feature: FallFeature::Plain,
         });
@@ -235,22 +351,26 @@ fn choose_features(falls: &mut [Waterfall], p: &WaterParams) {
     if let Some(i) = tall.filter(|&i| falls[i].height_m >= p.tall_fall_m) {
         falls[i].feature = FallFeature::Tall;
     }
-    // The wide fall: the best of the other falls by height and water.
+    // The wide fall: the widest of the other falls that is high enough
+    // and at least `wide_fall_m` wide (`fall_shape.rs` cuts its channel).
     let wide = falls
         .iter()
         .enumerate()
         .filter(|(_, f)| {
-            f.feature == FallFeature::Plain && !f.thick && f.height_m >= p.wide_min_height_m
+            f.feature == FallFeature::Plain
+                && !f.thick
+                && f.height_m >= p.wide_min_height_m
+                && f.width_m >= p.wide_fall_m
         })
         .max_by(|(_, a), (_, b)| {
-            (a.height_m * a.width_m)
-                .total_cmp(&(b.height_m * b.width_m))
+            a.width_m
+                .total_cmp(&b.width_m)
+                .then(a.height_m.total_cmp(&b.height_m))
                 .then(b.number.cmp(&a.number))
         })
         .map(|(i, _)| i);
     if let Some(i) = wide {
         falls[i].feature = FallFeature::Wide;
-        falls[i].width_m = falls[i].width_m.max(p.wide_fall_m);
     }
 }
 
@@ -293,12 +413,12 @@ impl Water {
             let Some((d, level, along, dir)) = near else {
                 continue;
             };
+            let half = f.width_at(along) * 0.5;
             // The curtain is near the water level of its place: the bear
             // is in it from a little under to a little over that.
             if d > half || y > level + 2.0 || y < level - 1.5 {
                 continue;
             }
-            let _ = along;
             let strength = (1.0 - d / half.max(0.1)).clamp(0.0, 1.0).sqrt();
             let steep = (f.height_m / f.length_m).clamp(0.3, 3.0);
             let down = (steep / (1.0 + steep)).clamp(0.2, 0.8);
@@ -413,8 +533,8 @@ impl Water {
             text(
                 wide,
                 format!(
-                    "none (no fall is {:.0} m high with normal water)",
-                    p.wide_min_height_m
+                    "none (no fall is {:.0} m high and {:.0} m wide with normal water)",
+                    p.wide_min_height_m, p.wide_fall_m
                 )
             ),
         )
@@ -440,7 +560,7 @@ mod tests {
         for f in &w.falls {
             assert!(f.path.len() >= 2);
             assert!(f.height_m > 0.0, "a fall goes down");
-            assert!(f.width_m >= 2.0);
+            assert!(f.width_m >= 1.5);
             let n = (f.dir[0] * f.dir[0] + f.dir[1] * f.dir[1]).sqrt();
             assert!((n - 1.0).abs() < 1e-3);
             // The path never goes up.
@@ -480,21 +600,30 @@ mod tests {
     #[test]
     #[ignore]
     fn print_falls() {
-        for seed in [1, 7, 42] {
+        for seed in [1, 7, 12, 42] {
             let p = HighlandsParams::default();
             let zone = generate(seed, 2048, 1.0, &p);
             let w = &zone.water;
             let mut heights: Vec<f32> = w.falls.iter().map(|f| f.height_m).collect();
             heights.sort_by(|a, b| b.total_cmp(a));
-            for f in w.falls.iter().filter(|f| f.height_m > 8.0) {
+            for f in w
+                .falls
+                .iter()
+                .filter(|f| f.height_m > 4.0 || f.width_m > 20.0)
+            {
                 println!(
-                    "  fall {} h {:.1} len {:.1} cells {} width {:.1} slope {:.2}",
+                    "  fall {} h {:.1} len {:.1} cells {} width {:.1} -> {:.1} ({}) slope {:.2} at ({:.0}, {:.0}) joins {:?}",
                     f.number,
                     f.height_m,
                     f.length_m,
                     f.path.len(),
-                    f.width_m,
-                    f.height_m / f.length_m
+                    f.widths[0],
+                    f.widths[f.widths.len() - 1],
+                    crate::fall_shape::class_name(f.width_m, &p.falls),
+                    f.height_m / f.length_m,
+                    f.top()[0],
+                    f.top()[2],
+                    f.joins
                 );
             }
             println!(

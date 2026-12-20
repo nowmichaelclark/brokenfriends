@@ -282,11 +282,10 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - One to eight hillside mouths per system (most have one or two),
-    often a drop hole 3 to 6 m wide over a big room; no crumbling
-    floors yet (S-172). Mikey: a drop hole falls 130 to 240 m (330 m
-    on steep ground, as in seed 3) and tears the legs. Is that fun, or
-    must a pool catch it?
+  - One to eight hillside mouths per system, often a drop hole 3 to
+    6 m wide over a big room; no crumbling floors yet (S-172). Mikey: a
+    drop hole falls 130 to 240 m (330 m on steep ground, as in seed 3)
+    and tears the legs. Is that fun, or must a pool catch it?
   - Sizes, floors, rough walls and rock forms: `game/systems/caves.md`;
     the weights are in `CaveParams`.
   - The tunnel from the mouth to the hall descends at about 16 degrees.
@@ -300,8 +299,8 @@ Each line is a choice that a session made because the plans did not answer it. M
     value for all of its air.
   - The caves come from the heights before the obstacles dig their
     pits.
-  - World joins (2026-12-20): streams start at seeps and some mouths,
-    more in a wet world (0 to 10 a zone). Sinks are off.
+  - World joins (2026-12-20): streams from seeps and some mouths, 0 to
+    10 a zone, more when wet. Sinks are off.
 - **Cave light (S-166).** Dim but easy to see (Mikey, Dec 20). Guesses:
   no light on the bear; minerals light only themselves; the haze size.
 - **Walkable caves (S-164).** These are first guesses too:
@@ -352,6 +351,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   Chance of the plus side: rugged 50%, wet 65%, hollow 60%, danger 40%,
   cover 50%, smog 50%. `strange` is 0.25 for each zone number, up to 1.
   The one rule between dials: smog below -0.5 lowers cover to 0.5.
+  Wildness, knob ends, palettes: guesses (`plan/variety.md`).
 - **`LookParams` has its own file** (`looks.rs`), not `recipe.rs`, so
   the rows S-221, S-224 and S-225 change a file of their own.
   `ZoneRecipe::seeded` runs `water::seeded` and `water::fix` on the
@@ -367,6 +367,9 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
   seed 1 with no request, at -8 dB, from the start. The seed, the request
   and the volume are exports. Mikey picks the loop or the mood by ear.
+- **Falls after the playtest** (2026-12-20). A fall under 8 m is a weir
+  on its rock, at most 12 times as wide as its drop; a fall into a lower
+  lake ends on it. Mikey: do low wide falls still read as a fence?
 - **Fall widths** (2026-12-20, `fall_shape.rs`). The class weights
   (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half
   even, a quarter each widening or narrowing), the fit limits and the
@@ -376,3 +379,5 @@ Each line is a choice that a session made because the plans did not answer it. M
   42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.
+- **Cave water** (2026-12-20, `cave-water.md`). Moods, chances, looks, bank rule: guesses. Mikey says by eye and in play.
+- **Rock forms** (2026-12-20): the mix, sizes, colours and places are a first guess (`game/systems/rocks.md`). Mikey: which worlds feel right?

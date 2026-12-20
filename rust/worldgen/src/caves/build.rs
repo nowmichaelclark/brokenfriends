@@ -286,15 +286,18 @@ impl Draft {
         self.nodes.len() - 1
     }
 
-    /// The lowest floor of the draft so far (chambers and joints).
+    /// The lowest air of the draft so far: the floors of the chambers and
+    /// joints, and the bottoms of the potholes and chimneys.
     fn lowest(&self) -> f32 {
-        self.nodes
+        let nodes = self
+            .nodes
             .iter()
             .map(|n| match n.kind {
                 NodeKind::Chamber => n.floor_y,
                 NodeKind::Joint => n.pos[1] - n.radius_m,
             })
-            .fold(f32::INFINITY, f32::min)
+            .fold(f32::INFINITY, f32::min);
+        self.voids.iter().map(|v| v.base[1]).fold(nodes, f32::min)
     }
 
     /// All chamber nodes: the chain and the lobes.
@@ -1080,6 +1083,10 @@ fn build_system(
         add_bridges(ctx, &mut d, rng, ci);
         add_rocks(ctx, &mut d, rng, ci);
     }
+    // The depth rule counts from the highest mouth, so a hillside mouth
+    // above the first one raises the limit for the hollows.
+    let high_mouth = d.mouths.iter().map(|m| m.pos[1]).fold(top_y, f32::max);
+    let deepest = deepest.max(high_mouth - p.depth_max_m + 2.0);
     for ci in d.rooms() {
         add_chimneys(ctx, &mut d, rng, ci);
         add_potholes(ctx, &mut d, rng, ci, deepest, index);

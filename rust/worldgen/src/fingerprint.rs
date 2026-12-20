@@ -380,6 +380,8 @@ pub struct GameZone {
     pub obstacles: Vec<Obstacle>,
     /// The checksum of the heights before the obstacles dug their pits.
     pub heights_before_obstacles: u64,
+    /// The scatter values of the zone (the defaults, or the recipe).
+    pub scatter: crate::scatter::ScatterParams,
 }
 
 /// The obstacle settings of the game: the cave mouths keep the obstacles
@@ -406,6 +408,31 @@ pub fn game_zone(seed: u32) -> GameZone {
         caves,
         obstacles,
         heights_before_obstacles,
+        scatter: crate::scatter::ScatterParams::default(),
+    }
+}
+
+/// Makes the zone of a recipe as the game makes it (the seeded audit,
+/// `plan/variety.md`). With a plain recipe of the defaults it is
+/// `game_zone`.
+pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
+    let mut zone = generate(
+        recipe.zone_seed(),
+        GAME_SIZE,
+        GAME_SPACING,
+        &recipe.highlands,
+    );
+    let heights_before_obstacles = zone.heights.checksum();
+    let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
+    let mut params = recipe.obstacles.clone();
+    params.keep_out = game_obstacle_params(&caves).keep_out;
+    let obstacles = place_obstacles(&mut zone, &params);
+    GameZone {
+        zone,
+        caves,
+        obstacles,
+        heights_before_obstacles,
+        scatter: recipe.scatter.clone(),
     }
 }
 
@@ -438,40 +465,40 @@ mod tests {
         (
             1,
             [
-                0x5832_f5e9_7705_14b3,
-                0xd25d_2f75_66c0_5ba5,
+                0x97da_fe19_8643_5b00,
+                0xa268_034c_1595_c69e,
                 0xf9ac_46ee_8b55_3b09,
-                0x00f8_bc66_c96d_36b3,
-                0x312e_4ce2_88c5_9a94,
-                0xd6de_cdf6_bcc4_e819,
-                0x1548_6fdf_5972_ea5a,
-                0x492f_4a98_698e_d215,
+                0xc8f5_f8bb_8eb4_c4a5,
+                0x8fa0_299b_92e6_23a1,
+                0x9c72_1b91_6dba_b5c1,
+                0x0805_f046_68de_0c65,
+                0xbd84_d2cd_9b72_2814,
             ],
         ),
         (
             7,
             [
-                0xb7d0_d901_2ceb_e8a8,
-                0x6cbb_fea3_74ec_4f77,
+                0x4e2f_00e8_0bec_cda4,
+                0x268a_51de_a2dd_2e85,
                 0x3199_6d09_6f23_1dbe,
-                0xf37c_5b92_d2ea_b481,
-                0x0ad4_6be7_8104_b38f,
+                0x9bbc_977a_8a9f_b381,
+                0x64a1_b819_3ec5_5867,
                 0xa196_740d_44b1_55b7,
-                0xab87_3e29_1865_20ba,
-                0xf0ac_a208_e1a6_8859,
+                0x5caf_bf5d_1b6c_0bf7,
+                0xac4a_41fb_4397_8059,
             ],
         ),
         (
             42,
             [
-                0x2620_c83b_1fae_a95f,
-                0x620b_3f20_e1bc_2871,
+                0x6edc_62a9_cf94_d086,
+                0xc413_5e01_1ae7_f176,
                 0x7521_74a8_eb53_4665,
-                0x11da_6a9a_c920_ff27,
-                0xac4b_309c_860a_6e43,
-                0x2679_7268_c7a0_9f11,
-                0x2231_4ac8_4df2_4fec,
-                0x9e8c_eae5_e14b_1d96,
+                0x0609_5568_36e4_f26d,
+                0xb235_a6d2_5337_7e01,
+                0x7678_5f4d_535d_9fca,
+                0x95be_f297_2d69_1847,
+                0x18e1_029a_d071_8b38,
             ],
         ),
     ];

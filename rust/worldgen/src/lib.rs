@@ -6,6 +6,7 @@
 
 pub mod audit;
 pub mod cave_mesh;
+pub mod cave_water;
 pub mod caves;
 pub mod detmath;
 pub mod drainage;
@@ -21,6 +22,7 @@ pub mod obstacles;
 pub mod props;
 pub mod recipe;
 pub mod rivers;
+pub mod rocks;
 pub mod scatter;
 pub mod smoke;
 pub mod water;

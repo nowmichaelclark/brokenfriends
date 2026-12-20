@@ -64,7 +64,16 @@ uniform float clarity_scale = 8.0;
 // The water has no reflections. At a flat view it gets this pale colour
 // of the smog sky instead, so it reads as water.
 uniform vec3 sky_colour : source_color = vec3(0.82, 0.74, 0.60);
-uniform float sky_reflect = 0.4;
+uniform float sky_reflect = 0.6;
+// The most of the sky mirrored at a flat view.
+uniform float reflect_max = 0.3;
+// The strength of the sharp sun glint.
+uniform float glint = 0.5;
+// The most that the sharp glint adds, before `glint` and the sun light.
+uniform float glint_cap = 0.6;
+// A thin light line where the water meets the ground (`lip_m` wide).
+uniform float lip_strength = 0.55;
+uniform float lip_m = 0.5;
 
 // The sun for the glint of unshaded water (FAKE_GLINT): the direction
 // toward the sun and its colour with the strength.
@@ -88,9 +97,9 @@ uniform float foam_strength = 0.85;
 uniform float glow_strength = 0.9;
 // The water pass (2026-12-20).
 // The colour of shallow water: the deep colour times this.
-uniform float shallow_lift = 1.3;
+uniform float shallow_lift = 1.15;
 // The colour of deep water: the deep colour times this.
-uniform float deep_dark = 0.85;
+uniform float deep_dark = 0.72;
 // The colour goes from shallow to deep over this depth plus 2 clarities,
 // in metres.
 uniform float depth_tint_m = 3.0;
@@ -116,7 +125,7 @@ uniform float slick_strength = 0.3;
 uniform float edge_fade_m = 2.0;
 // Clear water at least this opaque where it is 1 m deep or more, so it
 // keeps its colour over the ground.
-uniform float tint_alpha = 0.55;
+uniform float tint_alpha = 0.62;
 // The opaque quads start at this many clarities (`opaque_clarities`).
 uniform float opaque_from_m = 2.0;
 
@@ -215,7 +224,10 @@ void fragment() {
 	float all_foam = max(foam, rocks);
 	// Foam: white patches that move with the ripples. Little foam shows
 	// only on the ripple crests; foam 1 covers nearly all.
-	float froth = clamp((pattern - 0.5) * 3.0 + all_foam * 2.0 - 1.0, 0.0, 1.0) * foam_strength * step(0.01, all_foam);
+	// Even full foam keeps holes from the noise: the foam of a cascade
+	// filled whole quads, so a red river read as red and white blocks
+	// (seed 7 river #49, playtest 2026-12-20).
+	float froth = clamp((pattern - 0.5) * 4.0 + all_foam * 1.5 - 0.6, 0.0, 1.0) * foam_strength * step(0.01, all_foam);
 	froth = max(froth, smoothstep(0.6, 0.72, pattern) * clamp((speed - 1.0) / 2.0, 0.0, 1.0) * streak_strength);
 	// The wash at the shore: a band of foam that laps in and out, as wide
 	// across the ground as `shore_wash_m` (from the distance to the shore
@@ -236,6 +248,14 @@ void fragment() {
 	// Dark water (tar) has a dim wash.
 	wash *= shore_wash_strength * clamp(dot(look.rgb, vec3(0.3, 0.6, 0.1)) * 6.0 + 0.25, 0.0, 1.0);
 	froth = max(froth, wash);
+	// The lip: a thin, steady light line at the edge of the water, so the
+	// shore shows even where the water has the colour of the ground
+	// (muddy lakes, playtest 2026-12-20). Lakes measure it across the
+	// ground, rivers by the depth.
+	float lip_at = shore_dist < 900.0 ? shore_dist : edge * 4.0;
+	float lip = lip_strength * (1.0 - smoothstep(lip_m * 0.3, lip_m, lip_at + (pattern - 0.5) * 0.3))
+		* smoothstep(0.0, 0.03, depth) * (1.0 - smoothstep(0.6, 1.6, speed));
+	froth = max(froth, lip);
 	// The colour: lighter where it is shallow, darker where it is deep.
 	float murk = smoothstep(0.0, depth_tint_m + 2.0 * clarity, d);
 	vec3 water_colour = look.rgb * mix(shallow_lift, deep_dark, murk);
@@ -259,7 +279,7 @@ void fragment() {
 	// flat ambient light replace them. There are no shadows.
 	// The shaded water also reflects the flat ambient light, more at a
 	// flat view.
-	float reflectance = min(0.04 + 0.96 * pow(1.0 - facing, 5.0), 0.45) * (1.0 - froth);
+	float reflectance = min(0.04 + 0.96 * pow(1.0 - facing, 5.0), reflect_max) * (1.0 - froth);
 	// The light in the water comes from below the surface, so the ripples
 	// change it only a little (full ripple normals gave dark blotches on
 	// bright water, 2026-12-20). The ripples show in the reflection.
@@ -273,11 +293,19 @@ void fragment() {
 	// (`opaque_clarities`), so there is no seam between the two.
 	float solid = opaque_from_m > 0.0 ? smoothstep(0.6, 1.0, d / (opaque_from_m * clarity)) : 0.0;
 	// Clear water still tints the ground under it with its colour.
-	float tint = tint_alpha * smoothstep(0.0, 1.0, d);
-	ALPHA = max(clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, wash);
+	// It starts in thin water too: a tint that only grew at 1 m showed
+	// strong colours (rust) as patches over a shallow bed (playtest).
+	float tint = tint_alpha * smoothstep(0.0, 0.35, d);
+	// The wash and the lip stay where the shore fades the water out.
+	ALPHA = max(clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, max(wash, lip * 0.85));
 #endif
+#ifdef FAKE_GLINT
+	// Unshaded water mirrors the sky below, with a cap (`reflect_max`).
+	EMISSION = vec3(0.0);
+#else
 	// Calm patches mirror a little more of the sky.
 	EMISSION = sky_colour * fresnel * sky_reflect * (1.15 - 0.3 * slick);
+#endif
 #ifdef FAKE_GLINT
 	// Unshaded water has no light, so the sun glint is made here.
 	vec3 to_eye = normalize(CAMERA_POSITION_WORLD - world_pos);
@@ -287,11 +315,20 @@ void fragment() {
 	// ripples show as light and dark (the main sign of water at a flat
 	// view). `sky_reflect` mixes the sky colour into the flat ambient.
 	float up = clamp(mirror.y, 0.0, 1.0);
-	vec3 sky = sky_colour * mix(1.0, 0.8, smoothstep(0.0, 0.6, up));
-	EMISSION += mix(ambient_light, sky, sky_reflect) * reflectance;
+	vec3 sky = sky_colour * mix(1.2, 0.8, smoothstep(0.0, 0.6, up));
+	// The ripples break the mirror into light and dark streaks: the shine
+	// that tells water from mud at a glance (playtest 2026-12-20).
+	float sheen = mix(0.7, 1.3, smoothstep(0.25, 0.75, pattern));
+	// The mirrored sky is lit like the water (0.75), so a strong colour
+	// such as rust is not washed to white at a flat view.
+	EMISSION += mix(ambient_light, sky, sky_reflect) * 0.75 * reflectance * sheen;
 	// A broad, soft sheen around the sun: the smog spreads its light.
 	EMISSION += sun_light * specular * 0.12 * pow(max(dot(mirror, sun_dir), 0.0), 12.0) * (1.0 - froth);
-	EMISSION += sun_light * specular * pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0));
+	// The sharp glint fades out near the camera and is capped: the full
+	// ripples there made white hot spots (playtest, 2026-12-20).
+	float near_fade = smoothstep(4.0, 25.0, cam_dist);
+	float sharp = min(pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0)), glint_cap);
+	EMISSION += sun_light * specular * glint * near_fade * sharp;
 #endif
 	if (glow > 0.5) {
 		// Bioluminescent water: it lights itself, a little more where the
@@ -299,6 +336,14 @@ void fragment() {
 		float pulse = 0.85 + 0.15 * sin(TIME * 1.3 + world_pos.x * 0.21 + world_pos.z * 0.17);
 		EMISSION += look.rgb * glow_strength * (0.6 + 0.8 * pattern + froth) * pulse;
 	}
+#ifdef FAKE_GLINT
+	// Unshaded water shows only its ALBEDO: Godot drops EMISSION there.
+	// So the reflection, the glint and the glow above never showed on the
+	// default (unshaded) water, and the lakes had no shine (playtest
+	// 2026-12-20). They go into the colour here.
+	ALBEDO += EMISSION;
+	EMISSION = vec3(0.0);
+#endif
 	ROUGHNESS = roughness;
 	SPECULAR = specular;
 	METALLIC = 0.0;

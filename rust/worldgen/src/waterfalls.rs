@@ -315,10 +315,17 @@ pub(crate) fn make_falls(
         for &c in &ids {
             fall_of.entry(c).or_insert(out.len() as u32);
         }
-        let path: Vec<[f32; 3]> = ids
+        let mut path: Vec<[f32; 3]> = ids
             .iter()
             .map(|&c| water.river_cell_world(&cells[c as usize]))
             .collect();
+        // A fall into a lake or pond that lies lower than its last river
+        // cell ends on the water: its foot and its foam are on the lake,
+        // not over it (2026-12-20: on seed 1 a glow fall's foot hung as a
+        // cyan slab over lake 18).
+        if let Some(end) = still_below(water, &path) {
+            path.push(end);
+        }
         let top = path[0];
         let bottom = path[path.len() - 1];
         let height = top[1] - bottom[1];
@@ -341,6 +348,10 @@ pub(crate) fn make_falls(
                 (bed + 2.0 * WET_MARGIN_M.min(bed / 3.0)).max(MIN_WIDTH_M)
             })
             .collect();
+        let mut widths = widths;
+        while widths.len() < path.len() {
+            widths.push(*widths.last().unwrap());
+        }
         let widest = widths.iter().copied().fold(MIN_WIDTH_M, f32::max);
         let body = &water.bodies[first.body as usize];
         out.push(Waterfall {
@@ -363,6 +374,31 @@ pub(crate) fn make_falls(
     }
     choose_features(&mut out, p);
     out
+}
+
+/// The point on a lake or pond just past the end of a fall's path, at
+/// the water level, if that water is lower than the path's end.
+fn still_below(water: &Water, path: &[[f32; 3]]) -> Option<[f32; 3]> {
+    let n = path.len();
+    let (a, b) = (path[n.saturating_sub(2)], path[n - 1]);
+    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+    let len = (dx * dx + dz * dz).sqrt();
+    if len < 1e-3 {
+        return None;
+    }
+    let (ux, uz) = (dx / len, dz / len);
+    for step in [1.0f32, 2.0, 3.0, 4.0] {
+        let (x, z) = (b[0] + ux * step, b[2] + uz * step);
+        let (sx, sz) = water.nearest_sample(x, z)?;
+        let Some(body) = water.body_at_sample(sx, sz) else {
+            continue;
+        };
+        if body.kind == WaterKind::River {
+            return None;
+        }
+        return (body.level < b[1] - 0.05).then_some([x, body.level, z]);
+    }
+    None
 }
 
 /// Marks the tall fall and the wide fall of the zone.

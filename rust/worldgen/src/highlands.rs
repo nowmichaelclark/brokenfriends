@@ -16,7 +16,7 @@ use crate::erosion_filter::{erosion_filter, ErosionParams};
 use crate::fall_shape::{shape_falls, FallShapeParams, ShapeInput};
 use crate::heightmap::HeightMap;
 use crate::noise::{fbm, gradient_noise};
-use crate::recipe::{Dials, Draw, Knob};
+use crate::recipe::{value, Dial, Dials, Draw, Knob};
 use crate::rivers::{add_rivers, RiverInput};
 use crate::water::{choose_ponds, lake_part, make_water, Candidate, Water, WaterKind, WaterParams};
 use rayon::prelude::*;
@@ -91,6 +91,10 @@ pub struct HighlandsParams {
     pub bed_spike_m: f32,
     /// The radius of the ring around a riverbed sample for the spire test.
     pub bed_spike_ring_m: f32,
+    /// The start point search looks on a finer, wider grid when the
+    /// first grid has no flat place. The seeded recipe turns it on
+    /// (`plan/variety.md`). Off, the plain zones keep their start.
+    pub fine_start: bool,
 }
 
 impl Default for HighlandsParams {
@@ -131,6 +135,7 @@ impl Default for HighlandsParams {
             falls: FallShapeParams::default(),
             bed_spike_m: 4.0,
             bed_spike_ring_m: 6.0,
+            fine_start: false,
         }
     }
 }
@@ -140,6 +145,9 @@ impl Default for HighlandsParams {
 pub struct Zone {
     /// The seed that made the zone.
     pub seed: u32,
+    /// The start point search also looks on a finer grid when the 20 m
+    /// grid has no flat place (`HighlandsParams::fine_start`).
+    pub fine_start: bool,
     /// The ground heights in metres.
     pub heights: HeightMap,
     /// For each sample: 255 in the bed of a dry river, 0 away from it.
@@ -679,20 +687,29 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             for x in x0..=x1 {
                 let (px, pz) = (x as f32, z as f32);
                 // The nearest point of the reach line: along and across.
-                let mut best: Option<(f32, f32, f32)> = None;
+                let mut best: Option<(f32, f32, f32, bool)> = None;
                 for k in 1..pts.len() {
                     let (a, b) = (pts[k - 1], pts[k]);
                     let (dx, dz) = (b.0 - a.0, b.1 - a.1);
                     let len2 = (dx * dx + dz * dz).max(1e-6);
-                    let t = (((px - a.0) * dx + (pz - a.1) * dz) / len2).clamp(0.0, 1.0);
+                    let t_raw = ((px - a.0) * dx + (pz - a.1) * dz) / len2;
+                    let t = t_raw.clamp(0.0, 1.0);
+                    // Before the lip of the reach.
+                    let outside = k == 1 && t_raw < 0.0;
                     let (qx, qz) = (a.0 + dx * t, a.1 + dz * t);
                     let d2 = (px - qx).powi(2) + (pz - qz).powi(2);
                     let cross = (dx * (pz - a.1) - dz * (px - a.0)) / len2.sqrt();
                     if best.is_none_or(|bb| d2 < bb.0) {
-                        best = Some((d2, run[k - 1] + (run[k] - run[k - 1]) * t, cross));
+                        // Above the lip, the distance is negative.
+                        let tt = if outside { t_raw } else { t };
+                        best = Some((d2, run[k - 1] + (run[k] - run[k - 1]) * tt, cross, outside));
                     }
                 }
-                let Some((d2, along, cross)) = best else {
+                // Above the lip it eases: it flattened half a disc as wide
+                // as the fall there, an 8 m step cut under the river above
+                // the lip (2026-12-20, seed 1, where the bear went under the
+                // ground).
+                let Some((d2, along, cross, above)) = best else {
                     continue;
                 };
                 let o = cross * spacing;
@@ -705,7 +722,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                 }
                 let u = o / half_w;
                 let shifted = along - horseshoe * u * u;
-                heights.data[idx] = profile(shifted);
+                heights.data[idx] = if above {
+                    // Above the lip the ground eases to the lip over
+                    // `lip_ease_m` upstream and 6 m toward the sides, so the
+                    // pass leaves no wall or step.
+                    let h = heights.data[idx];
+                    let ease = ((half_w - o.abs()) / 6.0).clamp(0.0, 1.0)
+                        * (1.0 + along.min(0.0) / params.falls.lip_ease_m).clamp(0.0, 1.0);
+                    h + (profile(shifted) - h) * ease
+                } else {
+                    profile(shifted)
+                };
             }
         }
     }
@@ -749,6 +776,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
 
     Zone {
         seed,
+        fine_start: params.fine_start,
         heights,
         riverbed,
         lakebed,
@@ -938,15 +966,22 @@ impl Zone {
     }
 
     /// Gives the colour of the ground for each sample, as red, green and
-    /// blue from 0 to 255. Flat ground is pale ochre. Steep rock is rust
-    /// with bands of ash. Riverbeds and lake beds are pale.
+    /// blue from 0 to 255, with the palette of today (the plain recipe).
+    /// Flat ground is pale ochre. Steep rock is rust with bands of ash.
+    /// Riverbeds and lake beds are pale.
     pub fn ground_colours(&self) -> Vec<[u8; 3]> {
-        const OCHRE: [f32; 3] = [0.70, 0.56, 0.36];
-        const DUST: [f32; 3] = [0.78, 0.68, 0.50];
-        const RUST: [f32; 3] = [0.50, 0.31, 0.20];
-        const ASH: [f32; 3] = [0.50, 0.42, 0.36];
-        const SAND: [f32; 3] = [0.82, 0.76, 0.62];
-        const LAKE: [f32; 3] = [0.87, 0.83, 0.72];
+        self.ground_colours_in(&crate::looks::LookParams::default().ground)
+    }
+
+    /// Gives the colour of the ground for each sample, with the palette
+    /// of the zone (`looks.rs`).
+    pub fn ground_colours_in(&self, palette: &crate::looks::GroundPalette) -> Vec<[u8; 3]> {
+        let ochre = palette.flat;
+        let dust = palette.flat2;
+        let rust = palette.rock;
+        let ash = palette.band;
+        let sand = palette.sand;
+        let lake = palette.lake;
 
         fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
             [
@@ -967,10 +1002,10 @@ impl Zone {
                 let (wx, wz) = ((x as f32 - half) * spacing, (z as f32 - half) * spacing);
 
                 let patches = fbm(wx / 90.0, wz / 90.0, seed ^ 0x7777_7777, 3, 2.0, 0.5).value;
-                let mut c = mix(OCHRE, DUST, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
-                c = mix(c, mix(RUST, ASH, g.ash), g.rock);
-                c = mix(c, LAKE, g.lake * (1.0 - g.rock));
-                c = mix(c, SAND, g.sand);
+                let mut c = mix(ochre, dust, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
+                c = mix(c, mix(rust, ash, g.ash), g.rock);
+                c = mix(c, lake, g.lake * (1.0 - g.rock));
+                c = mix(c, sand, g.sand);
 
                 *px = [
                     (c[0] * 255.0).round() as u8,
@@ -984,18 +1019,93 @@ impl Zone {
     }
 }
 
-/// The seeded values of the terrain (`plan/recipe.md`, S-218). None
-/// yet. The row of the system fills the table. Its main dial is `rugged`.
-pub const KNOBS: &[Knob] = &[];
+/// The seeded values of the terrain (`plan/recipe.md`, `plan/variety.md`).
+/// The main dial is `rugged`: low round hills at -1, high sharp ranges
+/// at +1. `wet` moves the riverbeds and the basins that keep water. The
+/// ends are a first guess [unverified]; the audit, bot and drop checks
+/// passed at them on the seeds of the PR.
+pub const KNOBS: &[Knob] = &[
+    Knob {
+        name: "terrain.relief_m",
+        lo: 300.0,
+        hi: 560.0,
+        dial: Dial::Rugged,
+        dial_part: 1.0,
+        wobble: 0.25,
+    },
+    Knob {
+        name: "terrain.ridge_sharpness",
+        lo: 0.9,
+        hi: 1.7,
+        dial: Dial::Rugged,
+        dial_part: 0.8,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "terrain.ridge_rounding",
+        lo: 0.18,
+        hi: 0.45,
+        dial: Dial::Rugged,
+        dial_part: -0.8,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "terrain.erosion_strength",
+        lo: 0.10,
+        hi: 0.22,
+        dial: Dial::Rugged,
+        dial_part: 0.6,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "terrain.detail_height_m",
+        lo: 0.25,
+        hi: 0.42,
+        dial: Dial::Rugged,
+        dial_part: 0.5,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "terrain.river_min_area_m2",
+        lo: 16_000.0,
+        hi: 60_000.0,
+        dial: Dial::Wet,
+        dial_part: -0.9,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "terrain.shallow_basin_m",
+        lo: 3.5,
+        hi: 9.0,
+        dial: Dial::Wet,
+        dial_part: -0.6,
+        wobble: 0.3,
+    },
+];
 
 /// Makes the `HighlandsParams` of a zone from the base, the dials and the
-/// draws. For now it gives `base` back.
-pub fn seeded(base: &HighlandsParams, _dials: &Dials, _draw: &Draw) -> HighlandsParams {
-    base.clone()
+/// draws. The water part (`params.water`) is the job of `water::seeded`.
+pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsParams {
+    let v = |i: usize, b: f32| value(&KNOBS[i], b, dials, draw);
+    let mut p = base.clone();
+    p.relief_m = v(0, base.relief_m);
+    p.ridge_sharpness = v(1, base.ridge_sharpness);
+    p.ridge_rounding = v(2, base.ridge_rounding);
+    p.erosion.strength = v(3, base.erosion.strength);
+    p.detail_height_m = v(4, base.detail_height_m);
+    p.river_min_area_m2 = v(5, base.river_min_area_m2);
+    p.shallow_basin_m = v(6, base.shallow_basin_m);
+    p.fine_start = base.fine_start || dials.wobble > 0.0;
+    p
 }
 
 /// Repairs the rules between the values of the terrain, in a fixed
 /// order. It runs after `seeded`. None yet.
+///
+/// The layout values (valley floor, warp, range spacing, massif, floor
+/// hills) are not knobs. A change of them moves each lake and river, and
+/// in the audit of 30 seeds a quarter of those zones went over a gate of
+/// the water or the scatter (`plan/variety.md`).
 pub fn fix(_params: &mut HighlandsParams) {}
 
 #[cfg(test)]
@@ -1009,6 +1119,32 @@ mod recipe_tests {
         let mut fixed = base.clone();
         fix(&mut fixed);
         assert_eq!(fixed, base);
+    }
+
+    #[test]
+    fn the_knob_order_matches_seeded() {
+        // `seeded` reads the knobs by index. Each knob of the table moves
+        // its own field: a full dial and no wobble move only that field.
+        let base = HighlandsParams::default();
+        for (i, k) in KNOBS.iter().enumerate() {
+            let mut d = Dials::plain();
+            d.set(k.dial, 1.0);
+            let p = seeded(&base, &d, &Draw::new(1, 0));
+            assert_ne!(p, base, "knob {i} {} moves nothing", k.name);
+        }
+    }
+
+    #[test]
+    fn rugged_makes_higher_sharper_ranges() {
+        let base = HighlandsParams::default();
+        let mut d = Dials::plain();
+        d.set(Dial::Rugged, 1.0);
+        let hi = seeded(&base, &d, &Draw::new(1, 0));
+        d.set(Dial::Rugged, -1.0);
+        let lo = seeded(&base, &d, &Draw::new(1, 0));
+        assert!(hi.relief_m > base.relief_m && lo.relief_m < base.relief_m);
+        assert!(hi.ridge_sharpness > lo.ridge_sharpness);
+        assert!(hi.ridge_rounding < lo.ridge_rounding);
     }
 }
 

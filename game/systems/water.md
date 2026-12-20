@@ -149,13 +149,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       river (to 22 m), broad (to 55 m) or great (to 160 m), and a shape:
       even, widening (1.4 to 2.4 times at the foot) or narrowing (0.4 to
       0.75 times). A lake or pond just above the lip makes the wide
-      classes likelier. A width must fit the ground (`wall_m`,
-      `wall_part`, `spill_m`, `spill_part`), else it is cut by steps.
+      classes likelier. A width must fit the ground (`wall_m`, `spill_m`
+      and their parts), else it is cut by steps. It is at most 12 times
+      the drop (`width_per_drop`) and at least 0.35 of the river.
       Each zone gets one great fall (its limits 1.8 times looser) and one
       creek where a reach fits. For tall wide falls, the great fall
       drops 30 m or more where it can (`great_tall_m`), else a broad one
-      drops 40 m or more (`tall_broad_m`). No broad or great fall is within 200 m of
-      the border. Seeds 1, 7, 12 and 42 get great falls of 124 to 147 m.
+      drops 40 m or more (`tall_broad_m`). No broad or great fall is
+      within 200 m of the border.
     - **The channel.** The bed of a fall is cut as wide as the fall, with
       the depth of the natural river, so it is wide and shallow. Its sides
       are steeper than a river bank (a gorge). Above a wide lip the river
@@ -183,8 +184,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       speed (1.6 to 3 m/s, more for a large river) and falls in an arc
       until it meets a ledge or a slope. So an uneven lip, a curved cliff,
       a ledge and a landing on a slope each shape the sheet. Free columns
-      are smoothed across the sheet. A fall 20 m wide or more
-      (`smooth_face_m`) is one smooth face. Each column leaves the rock
+      are smoothed across the sheet. A fall 20 m wide and 8 m high or
+      more (`smooth_face_m`, `wide_min_drop_m`) is one smooth face. Each column leaves the rock
       where the ground under it drops 6 % of the fall's height
       (`lip_drop_part`) and arcs out to land at the foot, so the sheet
       hangs clear of the cliff. Rock is a bank only over the top of the

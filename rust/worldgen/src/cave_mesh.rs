@@ -833,6 +833,8 @@ pub struct CaveWorld {
     /// The chunks that hold the ground at a mouth, sorted. The game
     /// always meshes these, so a hole never shows the sky.
     pub rim_chunks: Vec<ChunkKey>,
+    /// The water in the caves (`cave_water.rs`).
+    pub water: crate::cave_water::CaveWater,
 }
 
 impl CaveWorld {
@@ -857,6 +859,11 @@ impl CaveWorld {
         }
         rim_chunks.sort_unstable();
         rim_chunks.dedup();
+        let water = crate::cave_water::CaveWater::generate(
+            &caves,
+            &ground,
+            &crate::cave_water::CaveWaterParams::default(),
+        );
         Self {
             caves,
             ground,
@@ -865,6 +872,7 @@ impl CaveWorld {
             rim,
             wall_chunks,
             rim_chunks,
+            water,
         }
     }
 }

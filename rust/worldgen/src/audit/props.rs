@@ -32,8 +32,8 @@ pub(super) fn run(
 ) -> Vec<(&'static str, Finding)> {
     let zone = &g.zone;
     let h = &zone.heights;
-    let params = ScatterParams::default();
-    let excl = exclusions(zone, &g.obstacles, &params);
+    let params: &ScatterParams = &g.scatter;
+    let excl = exclusions(zone, &g.obstacles, params);
     let half = h.world_size() * 0.5;
 
     let mut jobs = Vec::new();
@@ -49,7 +49,7 @@ pub(super) fn run(
     let total = jobs
         .par_iter()
         .fold(Scatter::new, |mut s, &(class, cx, cz)| {
-            for i in chunk_instances(zone, &params, &excl, class, cx, cz) {
+            for i in chunk_instances(zone, params, &excl, class, cx, cz) {
                 s.props += 1;
                 let [x, y, z] = i.pos;
                 let r = 0.5 * i.scale[0].max(i.scale[2]) * PARAMS.footprint_part;

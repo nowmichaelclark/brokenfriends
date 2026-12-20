@@ -520,6 +520,15 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
 }
 
 /// Makes the zone of a seed as the game makes it and runs all rules.
+/// Audits the seeded zone of a seed (the recipe, `plan/variety.md`).
+pub fn audit_seeded(seed: u32) -> SeedAudit {
+    let t = Instant::now();
+    let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &crate::recipe::Base::default());
+    let g = crate::fingerprint::game_zone_of(&recipe);
+    let zone_s = t.elapsed().as_secs_f32();
+    audit_zone(seed, &g, zone_s)
+}
+
 pub fn audit_seed(seed: u32) -> SeedAudit {
     let t = Instant::now();
     let g = game_zone(seed);

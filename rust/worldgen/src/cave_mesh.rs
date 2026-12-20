@@ -73,6 +73,18 @@ pub struct CaveMeshParams {
     pub mineral_radius_m: f32,
     /// Minerals grow only where the sky visibility is below this value.
     pub mineral_sky_max: f32,
+    /// The minerals grow in patches: a cell of this size (in metres) is
+    /// a glowing patch or not.
+    pub mineral_patch_m: f32,
+    /// The share of the patch cells that glow (0 to 1). Outside them,
+    /// minerals are rare.
+    pub mineral_patch_chance: f32,
+    /// How dark a crack or a corner of the rock gets (0: no shading, 1:
+    /// black): the light that the rock around a vertex hides.
+    pub crevice_dark: f32,
+    /// The colours of the rock layers (linear light). Each layer of rock
+    /// takes one of them, with the same seeded choice for the same layer.
+    pub layer_colours: [[f32; 3]; 4],
 }
 
 impl Default for CaveMeshParams {
@@ -85,8 +97,17 @@ impl Default for CaveMeshParams {
             sky_probe_m: 0.5,
             mineral_cell_m: 4.0,
             mineral_chance: 0.05,
-            mineral_radius_m: 2.0,
+            mineral_radius_m: 1.3,
             mineral_sky_max: 0.5,
+            mineral_patch_m: 48.0,
+            mineral_patch_chance: 0.3,
+            crevice_dark: 0.6,
+            layer_colours: [
+                [0.16, 0.085, 0.05],
+                [0.14, 0.1, 0.075],
+                [0.19, 0.11, 0.065],
+                [0.12, 0.07, 0.048],
+            ],
         }
     }
 }
@@ -427,7 +448,7 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
             pos[1] - nrm[1] * push_m,
             pos[2] - nrm[2] * push_m,
         ];
-        let c = p.rock_colour;
+        let c = rock_look(input.caves, pos, nrm, p);
         remap[i] = out.positions.len() as u32;
         out.positions.push(back);
         out.normals.push(nrm);
@@ -446,6 +467,45 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         }
     }
     out
+}
+
+/// Gives the rock colour of a cave vertex: the colour of its rock layer,
+/// a little darker in the folds of the rough rock, and darker in a crack
+/// or a corner, where the rock around hides the light.
+pub fn rock_look(caves: &Caves, pos: [f32; 3], nrm: [f32; 3], p: &CaveMeshParams) -> [f32; 3] {
+    let (layer, frac, ridge) = caves.rock_layer(pos);
+    let colour_of = |l: i32| {
+        let pick = (cell_hash([l, 0, 0], 11 ^ caves.seed) * 4.0) as usize;
+        if pick == 0 {
+            p.rock_colour
+        } else {
+            p.layer_colours[pick.min(3)]
+        }
+    };
+    // The colours of two layers blend at their border. A floor keeps
+    // mostly the main rock colour, so it does not get flat patches where
+    // its bumps cross the layers.
+    let edge = ((frac - 0.85) / 0.15).clamp(0.0, 1.0);
+    let (a, b) = (colour_of(layer), colour_of(layer + 1));
+    let wall = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * edge);
+    let flat = ((nrm[1] - 0.5) / 0.35).clamp(0.0, 1.0);
+    let base = [0, 1, 2].map(|k| wall[k] + (p.rock_colour[k] - wall[k]) * flat * 0.8);
+    let fold = 0.88 + 0.12 * ridge;
+    // The open air along the normal at 1.5 m and 4 m (1: all open).
+    let open = [1.5_f32, 4.0]
+        .iter()
+        .map(|&d| {
+            let q = [
+                pos[0] + nrm[0] * d,
+                pos[1] + nrm[1] * d,
+                pos[2] + nrm[2] * d,
+            ];
+            (-caves.cave_value(q) / d).clamp(0.0, 1.0)
+        })
+        .sum::<f32>()
+        * 0.5;
+    let shade = 1.0 - p.crevice_dark.clamp(0.0, 1.0) * (1.0 - open);
+    base.map(|v| v * fold * shade)
 }
 
 /// Gives a number from 0 to 1 for a cell of the mineral grid. `salt`
@@ -469,6 +529,18 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     if sky >= p.mineral_sky_max || p.mineral_chance <= 0.0 {
         return [0.0, 0.0];
     }
+    // In a glowing patch the minerals are dense; elsewhere they are rare.
+    let patch = p.mineral_patch_m.max(1.0);
+    let pc = [0, 1, 2].map(|a| (pos[a] / patch).floor() as i32);
+    let chance = if cell_hash(pc, 7) < p.mineral_patch_chance {
+        (p.mineral_chance * 3.0).min(1.0)
+    } else {
+        p.mineral_chance * 0.1
+    };
+    let p = &CaveMeshParams {
+        mineral_chance: chance,
+        ..p.clone()
+    };
     let cell = p.mineral_cell_m.max(0.5);
     let base = [0, 1, 2].map(|a| (pos[a] / cell).floor() as i32);
     let mut best = [0.0, 0.0];
@@ -564,7 +636,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         }
         let t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
         let top = colour_at(pos[0], pos[2]);
-        let c = [0, 1, 2].map(|k| top[k] + (p.rock_colour[k] - top[k]) * t);
+        let rock = if on_ground {
+            p.rock_colour
+        } else {
+            rock_look(input.caves, pos, nrm, p)
+        };
+        let c = [0, 1, 2].map(|k| top[k] + (rock[k] - top[k]) * t);
         remap[i] = out.positions.len() as u32;
         out.positions.push(pos);
         out.normals.push(nrm);
@@ -579,7 +656,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             input.caves.sky_visibility(g, q)
         };
         out.colours.push([c[0], c[1], c[2], sky]);
-        out.uvs.push(mineral(pos, sky, p));
+        // Minerals grow on walls and roofs, not on the floor.
+        out.uvs.push(if nrm[1] > 0.6 {
+            [0.0, 0.0]
+        } else {
+            mineral(pos, sky, p)
+        });
     }
     out.indices.reserve(raw.indices.len());
     for tri in raw.indices.chunks_exact(3) {
@@ -784,6 +866,7 @@ mod zone_tests {
     fn minerals_are_seeded_and_stay_in_the_dark() {
         let p = CaveMeshParams {
             mineral_chance: 1.0,
+            mineral_patch_chance: 1.0,
             ..CaveMeshParams::default()
         };
         let a = mineral([3.0, -20.0, 7.0], 0.0, &p);

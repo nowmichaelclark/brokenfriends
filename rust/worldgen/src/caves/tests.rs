@@ -83,6 +83,14 @@ fn sizes_follow_the_spec() {
                 let c = &sys.nodes[i];
                 let (w, h) = (c.radius_m * 2.0, c.half_height_m * 2.0);
                 widest = widest.max(w);
+                if w < p.chamber_width_min_m && sys.lobes.contains(&i) {
+                    // An alcove: a small room in the wall of a chamber.
+                    assert!(
+                        (p.alcove_width_min_m - 0.01..=p.alcove_width_max_m + 0.01).contains(&w),
+                        "seed {seed}: alcove {w} m wide"
+                    );
+                    continue;
+                }
                 if sys.cavern == Some(i) {
                     assert!(
                         (p.cavern_width_min_m..=p.cavern_width_max_m).contains(&w),
@@ -115,7 +123,11 @@ fn sizes_follow_the_spec() {
                             "seed {seed}: shaft {w} m wide"
                         );
                     } else {
-                        assert!((3.0..=25.0).contains(&w), "seed {seed}: tunnel {w} m wide");
+                        assert!(
+                            (p.squeeze_width_min_m - 0.01..=p.tunnel_width_max_m + 0.01)
+                                .contains(&w),
+                            "seed {seed}: tunnel {w} m wide"
+                        );
                     }
                 }
             }
@@ -431,7 +443,8 @@ fn the_queries_answer_without_a_mesh() {
             })
         );
         let floor = caves.floor_below(ground, inside, 200.0).expect("a floor");
-        let bumps = caves.params.noise_max_m + caves.params.smooth_m;
+        let pr = &caves.params;
+        let bumps = pr.noise_max_m + pr.smooth_m + pr.broken_relief_m + pr.rough_max_m;
         assert!(
             (floor - hall.floor_y).abs() <= bumps,
             "seed {seed}: floor at {floor}, the plan says {}",
@@ -631,7 +644,11 @@ fn floor_under_finds_the_chamber_floor() {
                     n.floor_y
                 );
                 // A point 0.5 m in the rock under the floor goes back up.
+                // (A thin lip of a rock layer can have air under it.)
                 let below = [p[0], floor - 0.5, p[2]];
+                if caves.cave_value(below) <= 0.0 {
+                    continue;
+                }
                 let back = caves.floor_under(g, below, 100.0);
                 assert!(
                     (back - floor).abs() < 0.05,

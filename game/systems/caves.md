@@ -40,6 +40,34 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       lands. The water code does not use them yet.
     - The cave value is never below -12 m (`DEEP_M`), so a rock form
       can stop at its reach with no step in the field.
+  - **The second cave pass** (2026-12-20, Mikey's ask for more dynamic
+    caves). Each choice has a weight or a limit in `CaveParams`.
+    - **Rough rock.** Two more noise values join the wall bumps: ridged
+      fins (`rough_wavelength_m`, `chamber_rough_part`, up to
+      `rough_max_m`) and rock layers (`strata_m` high). Each layer pushes
+      out at its foot (`strata_depth_m`), so walls get ledges and
+      overhangs. A shaft has clean walls, so its hole stays open.
+    - **Floors.** A floor is flat, rolling or broken (`floor_weights`,
+      `rolling_relief_m`, `broken_relief_m`).
+    - **Sizes.** A tunnel is a squeeze (2.2 to 3 m), a normal tunnel or a
+      wide gallery (14 to 28 m, `tunnel_weights`). A chain room is
+      small, medium or a large hall (`room_weights`). Caverns are up to
+      380 m wide and 140 m high. A tunnel that cannot keep its roof gets
+      narrower in its middle.
+    - **New forms.** Mesas and towers: rock blocks with a flat top and
+      steep sides (an upright cylinder in the SDF, `Form::Cyl`). Natural
+      bridges over pit lobes. Terraces: a stair of mesas against the
+      wall up to a side tunnel high on the wall. Stalactite clusters.
+      Each rock form ends in a tip of at least `rock_tip_min_m`, and its
+      bumps follow its thin end, so no part breaks off and floats.
+    - **Hollows** (`CaveSystem::voids`): potholes in the floors (round,
+      steep, up to 14 m deep, with a ledge hook at the rim), chimneys in
+      the roofs (they end in the rock), and alcoves (small rooms, 6 to
+      18 m, in the walls at all heights).
+    - **Light.** `Caves::beams` are the cones of daylight under the
+      sinkholes and drop holes. `beam_light` lights the floor and walls
+      in each cone (in the sky visibility). `BfCaves` draws a soft
+      shaft of light in each cone (`cave_beam.gdshader`).
   - All caves stay 60 m inside the nearest place of the smoke front.
     The rock above a cave is at least 8 m thick, except at mouths.
   - The signed distance field (SDF) is not stored. A grid of 16 m
@@ -124,6 +152,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     work. `--bf-caves=off` on the command line turns the caves (and the
     holes) off for one process.
   - **Cave light** (S-166). The cave is dark and has its own fog.
+    - Second cave pass: `cave_light` (0.4) gives the rock a dim cool
+      light where no sky reaches, so the shapes show. 0 is black. The
+      cave fog is a dim haze a little lighter than far rock. Only near a
+      mouth does the fog take the smog colour. Each vertex gets the
+      colour of its rock layer. Cracks and corners are darker
+      (`crevice_dark`: the open air at 1.5 m and 4 m along the normal).
+      Minerals grow in patches (`mineral_patch_m`), on walls and roofs.
     - Each vertex has the sky visibility (`Caves::sky_visibility`, read
       0.5 m from the wall) in the alpha of its vertex colour. The cave
       shader writes it to `AO` (floor `dark_level`) and sets

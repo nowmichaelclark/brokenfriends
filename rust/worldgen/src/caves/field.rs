@@ -8,8 +8,8 @@
 //! point query, a chunk fill and a brute-force loop over all shapes give
 //! the same bits, and two chunks agree at their shared samples.
 
-use super::noise3::fbm3;
-use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind};
+use super::noise3::{fbm3, noise3};
+use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
 
@@ -18,9 +18,11 @@ use crate::heightmap::HeightMap;
 pub(crate) const FAR_M: f32 = 6.0;
 /// A safe upper limit for the slope of the air value along a ray. The
 /// wall bumps make the field change faster than 1 m for each metre.
-const RAY_LIPSCHITZ: f32 = 2.5;
+const RAY_LIPSCHITZ: f32 = 4.0;
 /// The bumps of a chamber floor, as a part of the bumps of its walls.
 const FLOOR_BUMPS: f32 = 0.3;
+/// The rough bumps of a floor, as a part of the rough bumps of its walls.
+const FLOOR_ROUGH: f32 = 0.3;
 /// The depth below the ground where the hole test looks for cave air.
 const HOLE_PROBE_M: f32 = 0.25;
 /// The cave value is never smaller than minus this, in metres. Deep air
@@ -47,6 +49,37 @@ pub(crate) enum Form {
         ra: f32,
         rb: f32,
     },
+    /// An upright cylinder with flat ends, from `c` (the middle of the
+    /// bottom) up `h` metres. The radius is `r0` at the bottom and `r1`
+    /// at the top.
+    Cyl {
+        c: [f32; 3],
+        h: f32,
+        r0: f32,
+        r1: f32,
+    },
+}
+
+/// The shared noise values at one point: the big wall bumps (`n`), the
+/// ridged rough bumps (`ridge`) and the phase of the rock layers
+/// (`layer`). Each is from -1 to 1 (`layer` from -0.5 to 0.5).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bumps {
+    pub n: f32,
+    pub ridge: f32,
+    pub layer: f32,
+}
+
+impl Bumps {
+    /// No rough bumps and no layers (the coarse far walls).
+    #[inline]
+    fn smooth(self) -> Self {
+        Self {
+            ridge: 0.0,
+            layer: 0.0,
+            ..self
+        }
+    }
 }
 
 /// The part of the graph that a shape comes from.
@@ -64,6 +97,15 @@ pub(crate) struct Shape {
     pub form: Form,
     /// The height of the wall bumps.
     pub noise_m: f32,
+    /// The height of the rough (ridged) bumps of the walls.
+    pub rough_m: f32,
+    /// How far the rock layers push out of the walls.
+    pub layer_m: f32,
+    /// A chamber: the height of the large bumps of its floor.
+    pub relief_m: f32,
+    /// The rough bumps, the layers and the floor bumps together never
+    /// move the value more than this (with `noise_m`: the bound).
+    pub detail_m: f32,
     /// The shape counts at a point only if its base distance is less.
     pub reach_m: f32,
     /// A tube: the Lipschitz constant of its base distance.
@@ -91,6 +133,35 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[inline]
 fn len(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
+}
+
+/// The distance to an upright cylinder with flat ends (see [`Form::Cyl`]).
+#[inline]
+fn cyl_dist(p: [f32; 3], c: [f32; 3], h: f32, r0: f32, r1: f32) -> f32 {
+    let l = (p[0] - c[0]).hypot(p[2] - c[2]);
+    let t = ((p[1] - c[1]) / h.max(1e-3)).clamp(0.0, 1.0);
+    let ex = l - (r0 + (r1 - r0) * t);
+    let ey = (c[1] - p[1]).max(p[1] - c[1] - h);
+    if ex > 0.0 && ey > 0.0 {
+        ex.hypot(ey)
+    } else {
+        ex.max(ey)
+    }
+}
+
+/// The smooth layer curve: from 0.5 at the foot of a layer down to -0.5
+/// near its top, and back to 0.5 at the next foot. `u` is the place in
+/// the layer (0 to 1).
+#[inline]
+pub(crate) fn layer_curve(u: f32) -> f32 {
+    const RISE: f32 = 0.6;
+    if u < RISE {
+        let v = u / RISE;
+        0.5 - v * v
+    } else {
+        let v = (u - RISE) / (1.0 - RISE);
+        -0.5 + v * v * (3.0 - 2.0 * v)
+    }
 }
 
 /// Polynomial smooth maximum: the mirror of [`smin`].
@@ -128,17 +199,26 @@ impl Shape {
     /// can walk on it. The result is never more than `noise_m` from
     /// the base distance.
     #[inline]
-    pub fn value(&self, p: [f32; 3], n: f32) -> f32 {
+    pub fn value(&self, p: [f32; 3], b: Bumps) -> f32 {
         let (wall, floor) = self.parts(p);
-        let a = self.noise_m * n;
-        (wall - a).max(floor - a * FLOOR_BUMPS)
+        let a = self.noise_m * b.n;
+        let rough = self.rough_m * b.ridge;
+        let wall = wall - a + rough + self.layer_m * b.layer;
+        let floor = floor - a * FLOOR_BUMPS + rough * FLOOR_ROUGH - self.relief_m * b.n;
+        wall.max(floor)
     }
 
     /// A rock form: the cave value that it gives (positive in the rock,
-    /// negative in the air around it), with the wall bumps of `n`.
+    /// negative in the air around it), with the bumps of `b`.
     #[inline]
-    pub fn rock_value(&self, p: [f32; 3], n: f32) -> f32 {
-        -self.base(p) - self.noise_m * n
+    pub fn rock_value(&self, p: [f32; 3], b: Bumps) -> f32 {
+        -self.base(p) - self.noise_m * b.n + self.rough_m * b.ridge + self.layer_m * b.layer
+    }
+
+    /// The bound of all bumps of this shape.
+    #[inline]
+    pub fn bumps_m(&self) -> f32 {
+        self.noise_m + self.detail_m
     }
 
     #[inline]
@@ -184,6 +264,7 @@ impl Shape {
                 let d = [ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t];
                 (len(d) - (ra + (rb - ra) * t), f32::NEG_INFINITY)
             }
+            Form::Cyl { c, h, r0, r1 } => (cyl_dist(p, c, h, r0, r1), f32::NEG_INFINITY),
         }
     }
 
@@ -204,7 +285,7 @@ impl Shape {
                 let plane = floor_y - c[1];
                 (lo.max(plane - r), hi.max(plane + r))
             }
-            Form::Tube { .. } => {
+            Form::Tube { .. } | Form::Cyl { .. } => {
                 let b = self.base(c);
                 (b - self.lip * r, b + self.lip * r)
             }
@@ -225,7 +306,7 @@ impl Shape {
     /// is nearest to `p`.
     fn path_at(&self, p: [f32; 3]) -> f32 {
         match self.form {
-            Form::Chamber { .. } => self.path_a,
+            Form::Chamber { .. } | Form::Cyl { .. } => self.path_a,
             Form::Tube {
                 a, ab, inv_len2, ..
             } => {
@@ -239,6 +320,7 @@ impl Shape {
 /// Makes the SDF shapes from the cave graph.
 pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Shape> {
     let k = params.smooth_m;
+    let rough_of = |part: f32, size: f32| (part * size).min(params.rough_max_m).max(0.0);
     let mut shapes = Vec::new();
     for sys in systems {
         for (ni, n) in sys.nodes.iter().enumerate() {
@@ -248,7 +330,10 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
             let (rx, hy) = (n.radius_m, n.half_height_m);
             let ratio = rx / hy;
             let noise = (params.chamber_noise_part * hy).min(params.noise_max_m);
-            let reach = FAR_M + 2.0 * k + noise;
+            let rough = rough_of(params.chamber_rough_part, hy);
+            let layer = params.strata_depth_m;
+            let detail = rough + 0.5 * layer + n.relief_m;
+            let reach = FAR_M + 2.0 * k + noise + detail;
             let c = n.pos;
             let side = rx + reach * ratio;
             shapes.push(Shape {
@@ -260,6 +345,10 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     floor_y: n.floor_y,
                 },
                 noise_m: noise,
+                rough_m: rough,
+                layer_m: layer,
+                relief_m: n.relief_m,
+                detail_m: detail,
                 reach_m: reach,
                 lip: 1.0,
                 lo: [c[0] - side, n.floor_y.max(c[1] - hy) - reach, c[2] - side],
@@ -288,7 +377,18 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 let l2 = dot(ab, ab).max(1e-6);
                 let seg = l2.sqrt();
                 let noise = (params.tunnel_noise_part * ra.max(rb)).min(params.noise_max_m);
-                let reach = FAR_M + 2.0 * k + noise;
+                // A shaft keeps clean walls, so its hole in the ground
+                // stays open.
+                let (rough, layer) = if e.kind == EdgeKind::Shaft {
+                    (rough_of(params.tunnel_rough_part * 0.5, ra.min(rb)), 0.0)
+                } else {
+                    (
+                        rough_of(params.tunnel_rough_part, ra.min(rb)),
+                        params.strata_depth_m * 0.5,
+                    )
+                };
+                let detail = rough + 0.5 * layer;
+                let reach = FAR_M + 2.0 * k + noise + detail;
                 let grow = ra.max(rb) + reach;
                 let path = |s: f32| (da + s * scale).min(db + (e.length_m - s) * scale);
                 shapes.push(Shape {
@@ -300,6 +400,10 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                         rb,
                     },
                     noise_m: noise,
+                    rough_m: rough,
+                    layer_m: layer,
+                    relief_m: 0.0,
+                    detail_m: detail,
                     reach_m: reach,
                     lip: 1.0 + (rb - ra).abs() / seg,
                     lo: [
@@ -320,44 +424,145 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 along += seg;
             }
         }
+        // The hollows: air cylinders that join the chamber air.
+        for v in &sys.voids {
+            let (r0, r1, h) = (v.radius_bottom_m, v.radius_top_m, v.height_m.max(0.5));
+            let noise = (params.tunnel_noise_part * r0.min(r1)).min(params.noise_max_m);
+            let rough = rough_of(params.tunnel_rough_part, r0.min(r1));
+            let layer = params.strata_depth_m * 0.5;
+            let detail = rough + 0.5 * layer;
+            let reach = FAR_M + 2.0 * k + noise + detail;
+            let grow = r0.max(r1) + reach;
+            let c = v.base;
+            let path = sys.nodes[v.node].mouth_path_m;
+            shapes.push(Shape {
+                form: Form::Cyl { c, h, r0, r1 },
+                noise_m: noise,
+                rough_m: rough,
+                layer_m: layer,
+                relief_m: 0.0,
+                detail_m: detail,
+                reach_m: reach,
+                lip: (1.0 + ((r1 - r0) / h).powi(2)).sqrt(),
+                lo: [c[0] - grow, c[1] - reach, c[2] - grow],
+                hi: [c[0] + grow, c[1] + h + reach, c[2] + grow],
+                system: sys.index as u16,
+                owner: Owner::Edge,
+                path_a: path,
+                path_b: path,
+            });
+        }
         for rock in &sys.rocks {
-            for j in 0..rock.path.len().saturating_sub(1) {
-                let (a, b) = (rock.path[j], rock.path[j + 1]);
-                let (ra, rb) = (rock.radii[j], rock.radii[j + 1]);
-                let ab = sub(b, a);
-                let l2 = dot(ab, ab).max(1e-6);
-                let seg = l2.sqrt();
-                let noise = (params.rock_noise_part * ra.max(rb)).min(params.noise_max_m);
+            let rock_shape = |form: Form,
+                              r_small: f32,
+                              r_big: f32,
+                              lip: f32,
+                              lo: [f32; 3],
+                              hi: [f32; 3],
+                              layer: f32| {
+                let noise = (params.rock_noise_part * r_small).min(params.noise_max_m);
+                let rough = rough_of(params.tunnel_rough_part, r_small);
+                let detail = rough + 0.5 * layer;
                 // Past this distance the rock never changes the value
                 // (the value is never below -DEEP_M).
-                let reach = DEEP_M + params.rock_smooth_m + noise;
-                let grow = ra.max(rb) + reach;
-                shapes.push(Shape {
-                    form: Form::Tube {
-                        a,
-                        ab,
-                        inv_len2: 1.0 / l2,
-                        ra,
-                        rb,
-                    },
+                let reach = DEEP_M + params.rock_smooth_m + noise + detail;
+                let _ = r_big;
+                Shape {
+                    form,
                     noise_m: noise,
+                    rough_m: rough,
+                    layer_m: layer,
+                    relief_m: 0.0,
+                    detail_m: detail,
                     reach_m: reach,
-                    lip: 1.0 + (rb - ra).abs() / seg,
-                    lo: [
-                        a[0].min(b[0]) - grow,
-                        a[1].min(b[1]) - grow,
-                        a[2].min(b[2]) - grow,
-                    ],
-                    hi: [
-                        a[0].max(b[0]) + grow,
-                        a[1].max(b[1]) + grow,
-                        a[2].max(b[2]) + grow,
-                    ],
+                    lip,
+                    lo,
+                    hi,
                     system: sys.index as u16,
                     owner: Owner::Rock,
                     path_a: f32::INFINITY,
                     path_b: f32::INFINITY,
-                });
+                }
+            };
+            if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
+                let (a, b) = (rock.path[0], rock.path[rock.path.len() - 1]);
+                let (r0, r1) = (rock.radii[0], rock.radii[rock.radii.len() - 1]);
+                let h = (b[1] - a[1]).max(0.5);
+                let layer = params.strata_depth_m;
+                let mut sh = rock_shape(
+                    Form::Cyl { c: a, h, r0, r1 },
+                    r0.min(r1),
+                    r0.max(r1),
+                    (1.0 + ((r1 - r0) / h).powi(2)).sqrt(),
+                    [0.0; 3],
+                    [0.0; 3],
+                    layer,
+                );
+                // A mesa keeps its steep sides and flat top: small big
+                // bumps. Its box grows with all bumps.
+                sh.noise_m = (0.1 * r0.min(r1)).min(2.5);
+                sh.reach_m = DEEP_M + params.rock_smooth_m + sh.noise_m + sh.detail_m;
+                let grow = r0.max(r1) + sh.reach_m;
+                sh.lo = [a[0] - grow, a[1] - sh.reach_m, a[2] - grow];
+                sh.hi = [a[0] + grow, a[1] + h + sh.reach_m, a[2] + grow];
+                shapes.push(sh);
+                continue;
+            }
+            // A part of a chain changes its radius at most 1.5 times, and
+            // its bumps follow the smaller end, so a thin tip gets small
+            // bumps and does not break up into floating bits.
+            for j in 0..rock.path.len().saturating_sub(1) {
+                let (a0, b0) = (rock.path[j], rock.path[j + 1]);
+                let (ra0, rb0) = (rock.radii[j], rock.radii[j + 1]);
+                let ratio = ra0.max(rb0) / ra0.min(rb0).max(0.1);
+                let parts = if ratio > 1.5 {
+                    ((ratio.ln() / 1.5f32.ln()).ceil() as usize).clamp(1, 6)
+                } else {
+                    1
+                };
+                for q in 0..parts {
+                    let t0 = q as f32 / parts as f32;
+                    let t1 = (q + 1) as f32 / parts as f32;
+                    let lerp = |t: f32| {
+                        [
+                            a0[0] + (b0[0] - a0[0]) * t,
+                            a0[1] + (b0[1] - a0[1]) * t,
+                            a0[2] + (b0[2] - a0[2]) * t,
+                        ]
+                    };
+                    let (a, b) = (lerp(t0), lerp(t1));
+                    let (ra, rb) = (ra0 + (rb0 - ra0) * t0, ra0 + (rb0 - ra0) * t1);
+                    let ab = sub(b, a);
+                    let l2 = dot(ab, ab).max(1e-6);
+                    let seg = l2.sqrt();
+                    let mut sh = rock_shape(
+                        Form::Tube {
+                            a,
+                            ab,
+                            inv_len2: 1.0 / l2,
+                            ra,
+                            rb,
+                        },
+                        ra.min(rb),
+                        ra.max(rb),
+                        1.0 + (rb - ra).abs() / seg,
+                        [0.0; 3],
+                        [0.0; 3],
+                        params.strata_depth_m * 0.3,
+                    );
+                    let grow = ra.max(rb) + sh.reach_m;
+                    sh.lo = [
+                        a[0].min(b[0]) - grow,
+                        a[1].min(b[1]) - grow,
+                        a[2].min(b[2]) - grow,
+                    ];
+                    sh.hi = [
+                        a[0].max(b[0]) + grow,
+                        a[1].max(b[1]) + grow,
+                        a[2].max(b[2]) + grow,
+                    ];
+                    shapes.push(sh);
+                }
             }
         }
     }
@@ -459,19 +664,63 @@ impl Caves {
         fbm3(p[0] * f, p[1] * f, p[2] * f, self.noise_seed, 4)
     }
 
+    /// All shared noise values at a point (see [`Bumps`]).
+    #[inline]
+    pub(crate) fn bumps(&self, p: [f32; 3]) -> Bumps {
+        let n = self.wall_noise(p);
+        let f = 1.0 / self.params.rough_wavelength_m.max(0.5);
+        let s = self.noise_seed ^ 0x0BAD_5EED;
+        let r1 = noise3(p[0] * f, p[1] * f, p[2] * f, s);
+        let g = f * 2.2;
+        let r2 = noise3(p[0] * g, p[1] * g, p[2] * g, s.wrapping_add(0x9E37_79B9));
+        // Ridged: fins of rock where the noise crosses zero. The fold is
+        // rounded, so a fin is never much thinner than a voxel of the mesh.
+        let v = r1 + 0.35 * r2;
+        let ridge = (1.0 - 2.0 * (v * v + 0.05).sqrt() / 1.35).clamp(-1.0, 1.0);
+        // The layers lie flat, with a slow wave from the big bumps.
+        let t = self.params.strata_m.max(0.5);
+        let y = p[1] / t + n * 0.6 + r1 * 0.08;
+        // The layers push out more in some places than in others, so a
+        // column does not look like a stack of discs.
+        let layer = layer_curve(y - y.floor()) * (0.55 + 0.45 * r1);
+        Bumps { n, ridge, layer }
+    }
+
+    /// Gives the number of the rock layer at a point, the place in the
+    /// layer (0 to 1) and the ridged rough value there (-1 to 1), for the
+    /// colours of the cave walls.
+    pub fn rock_layer(&self, p: [f32; 3]) -> (i32, f32, f32) {
+        let b = self.bumps(p);
+        let t = self.params.strata_m.max(0.5);
+        let y = p[1] / t + b.n * 0.6;
+        (y.floor() as i32, y - y.floor(), b.ridge)
+    }
+
     /// The cave value from a sorted list of shapes that holds all shapes
     /// that can count at `p`.
     fn cave_from(&self, p: [f32; 3], ids: &[u32]) -> f32 {
         self.cave_from_with(p, ids, true)
     }
 
+    /// The same as `cave_from_with`, for the coarse far walls: no rock
+    /// forms, no rough bumps and no layers. At 4 m a rough fin would make
+    /// a floating fleck.
+    fn cave_from_far(&self, p: [f32; 3], ids: &[u32]) -> f32 {
+        self.cave_from_mode(p, ids, false, false)
+    }
+
     /// The cave value, with or without the rock forms.
     #[inline]
     fn cave_from_with(&self, p: [f32; 3], ids: &[u32], rocks: bool) -> f32 {
+        self.cave_from_mode(p, ids, rocks, true)
+    }
+
+    #[inline]
+    fn cave_from_mode(&self, p: [f32; 3], ids: &[u32], rocks: bool, detail: bool) -> f32 {
         let k = self.params.smooth_m;
         let mut acc: Option<f32> = None;
         let mut rock: Option<f32> = None;
-        let mut noise: Option<f32> = None;
+        let mut noise: Option<Bumps> = None;
         for &i in ids {
             let s = &self.shapes[i as usize];
             if s.outside_box(p) {
@@ -481,7 +730,14 @@ impl Caves {
             if b >= s.reach_m {
                 continue;
             }
-            let n = *noise.get_or_insert_with(|| self.wall_noise(p));
+            let n = *noise.get_or_insert_with(|| {
+                let b = self.bumps(p);
+                if detail {
+                    b
+                } else {
+                    b.smooth()
+                }
+            });
             if s.is_rock() {
                 if !rocks {
                     continue;
@@ -563,7 +819,11 @@ impl Caves {
                 let y = origin[1] + iy as f32 * step;
                 for ix in 0..dims[0] {
                     let x = origin[0] + ix as f32 * step;
-                    out.push(self.cave_from_with([x, y, z], &ids, rocks));
+                    out.push(if rocks {
+                        self.cave_from_with([x, y, z], &ids, true)
+                    } else {
+                        self.cave_from_far([x, y, z], &ids)
+                    });
                 }
             }
         }
@@ -642,10 +902,10 @@ impl Caves {
                 rock_near = true;
                 continue;
             }
-            if hi + s.noise_m < 0.0 {
+            if hi + s.bumps_m() < 0.0 {
                 all_air = true;
             }
-            lower = lower.min(lo - s.noise_m);
+            lower = lower.min(lo - s.bumps_m());
         }
         if all_air && !rock_near {
             Block::CaveAir
@@ -716,7 +976,7 @@ impl Caves {
     /// Gives the chamber that holds a point in its air, or `None`.
     pub fn chamber_at(&self, p: [f32; 3]) -> Option<ChamberRef> {
         let mut best: Option<(f32, ChamberRef)> = None;
-        let mut noise: Option<f32> = None;
+        let mut noise: Option<Bumps> = None;
         for &i in self.grid.at(p[0], p[2]) {
             let s = &self.shapes[i as usize];
             let Owner::Node(node) = s.owner else {
@@ -726,10 +986,10 @@ impl Caves {
                 continue;
             }
             let b = s.base(p);
-            if b >= s.noise_m {
+            if b >= s.bumps_m() {
                 continue;
             }
-            let n = *noise.get_or_insert_with(|| self.wall_noise(p));
+            let n = *noise.get_or_insert_with(|| self.bumps(p));
             let d = s.value(p, n);
             if d < 0.0 && best.is_none_or(|(bd, _)| d < bd) {
                 let r = ChamberRef {
@@ -754,7 +1014,7 @@ impl Caves {
         if self.cave_from(p, ids) >= 0.0 {
             return 0.0;
         }
-        let n = self.wall_noise(p);
+        let n = self.bumps(p);
         let mut path = f32::INFINITY;
         for &i in ids {
             let s = &self.shapes[i as usize];
@@ -768,11 +1028,38 @@ impl Caves {
             let d = s.value(p, n);
             path = path.min(s.path_at(p) + d.max(0.0));
         }
-        if path.is_finite() {
+        let sky = if path.is_finite() {
             exp(-path / self.params.sky_falloff_m.max(0.1)).clamp(0.0, 1.0)
         } else {
             0.0
+        };
+        sky.max(self.beam_light(p))
+    }
+
+    /// The light of the cones under the holes at a point (0 to 1): a
+    /// bright patch on the floor straight under a sinkhole or a drop
+    /// hole, and on the walls and rocks in the cone. The rock between
+    /// is not checked (the generator keeps the column under a shaft clear).
+    pub fn beam_light(&self, p: [f32; 3]) -> f32 {
+        let pr = &self.params;
+        let mut best = 0.0_f32;
+        for b in &self.beams {
+            let below = b.top[1] - p[1];
+            if below < -1.0 || p[1] < b.floor_y - 3.0 {
+                continue;
+            }
+            let below = below.max(0.0);
+            let cone = b.radius_m + below * pr.beam_spread;
+            let d = (p[0] - b.top[0]).hypot(p[2] - b.top[2]);
+            if d >= cone * 1.6 {
+                continue;
+            }
+            let t = ((d - cone * 0.6) / cone).clamp(0.0, 1.0);
+            let edge = 1.0 - t * t * (3.0 - 2.0 * t);
+            let fade = pr.beam_half_m / (pr.beam_half_m + below);
+            best = best.max(pr.beam_light * edge * fade);
         }
+        best
     }
 
     /// Gives the hole mask for the Terrain3D control map, one byte for
@@ -798,6 +1085,13 @@ impl Caves {
                         mask[z as usize * size + x as usize] = 2;
                     }
                 }
+            }
+            // A narrow hole can fall between the samples: the sample
+            // nearest to the middle of an open mouth is a hole then.
+            let (x, z) = (index(m.pos[0]), index(m.pos[2]));
+            let h = ground.sample_world(m.pos[0], m.pos[2]);
+            if self.cave_value([m.pos[0], h - HOLE_PROBE_M, m.pos[2]]) < 0.0 {
+                mask[z as usize * size + x as usize] = 2;
             }
         }
         if band_cells > 0 {

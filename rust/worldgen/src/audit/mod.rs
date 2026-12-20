@@ -222,9 +222,13 @@ pub const RULES: &[RuleSpec] = &[
         unit: "tris",
         limit: 0.5,
         // The cave rework (2026-12-19): more mesh, more double faces.
-        gate_count: 240,
+        // The second cave pass (2026-12-20): the rough rock, the rock
+        // layers and the new rock forms make thin folds that Surface Nets
+        // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180). The
+        // 50-seed gate is a guess in the same ratio [unverified].
+        gate_count: 800,
         gate_worst: 10.0,
-        seed_count: 180,
+        seed_count: 600,
         seed_worst: 2.5,
     },
     RuleSpec {

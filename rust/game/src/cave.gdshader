@@ -16,9 +16,18 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
 // The light of a cave with no sky (AO), so the bear is not in the dark.
 uniform float dark_level : hint_range(0.0, 1.0) = 0.35;
+// The darkness of the caves (the second cave pass): a dim light of the
+// rock itself, so the shapes show where no sun or sky reaches. 0 is
+// black; BfCaves `cave_light`.
+uniform vec3 cave_ambient : source_color = vec3(0.62, 0.62, 0.64);
+uniform float cave_light : hint_range(0.0, 2.0) = 0.4;
+// The daylight that comes down a shaft: a warm light on the patch under
+// a hole (the sky visibility of the cones in `Caves::beam_light`).
+uniform vec3 sky_light : source_color = vec3(1.0, 0.9, 0.75);
+uniform float sky_light_strength : hint_range(0.0, 2.0) = 0.5;
 // The fog of a cave with no sky: the colour and the density (1 / metre).
-uniform vec3 cave_fog_colour : source_color = vec3(0.025, 0.028, 0.035);
-uniform float cave_fog_density = 0.012;
+uniform vec3 cave_fog_colour : source_color = vec3(0.095, 0.09, 0.088);
+uniform float cave_fog_density = 0.009;
 // BfCaves makes the cave fog thinner in a big chamber (the cave rework).
 uniform float cave_fog_scale = 1.0;
 // The fog near the sky (the same as the smog fog outside).
@@ -58,9 +67,18 @@ void fragment() {
 	float glow = UV.x * UV.x;
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
 	vec3 emission = mineral * (glow * mineral_strength + UV.x * 0.4);
+	// The dim light of the rock, less near the sky (the sun lights it
+	// there), and the daylight of a shaft.
+	// The shaft light is for the dim patches under the holes, not for
+	// the open ground at a mouth, which the sun lights.
+	float shaft = sky * (1.0 - smoothstep(0.6, 0.9, sky));
+	emission += albedo * (cave_ambient * cave_light * (1.0 - sky) + sky_light * sky_light_strength * shaft);
 	// The fog: the density and the colour follow the sky visibility.
-	float fog = 1.0 - exp(-length(VERTEX) * mix(cave_fog_density * cave_fog_scale, smog_fog_density, sky));
-	vec3 fog_colour = mix(cave_fog_colour, smog_fog_colour, sky);
+	// Only near a mouth does the fog take the smog colour; the dim sky
+	// deep in a cave keeps the cave haze.
+	float near_sky = smoothstep(0.15, 0.7, sky);
+	float fog = 1.0 - exp(-length(VERTEX) * mix(cave_fog_density * cave_fog_scale, smog_fog_density, near_sky));
+	vec3 fog_colour = mix(cave_fog_colour, smog_fog_colour, near_sky);
 	ALBEDO = albedo * (1.0 - fog);
 	EMISSION = emission * (1.0 - fog) + fog_colour * fog;
 }

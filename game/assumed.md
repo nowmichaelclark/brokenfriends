@@ -299,9 +299,15 @@ Each line is a choice that a session made because the plans did not answer it. M
     and pits (cliffs of 6 to 28 m), and rock forms (columns,
     stalagmites, stalactites, arches, boulders). The weights are in
     `CaveParams`.
-  - Chamber floors are flat, with small bumps (30% of the wall bumps),
-    so that the bear can walk on them. Chamber walls and roofs are
-    round with bumps of up to 8 m.
+  - Second cave pass (2026-12-20): a floor is flat, rolling (bumps up
+    to 2.5 m) or broken (up to 5 m). The walls have rough fins and rock
+    layers that make ledges. Mesas and towers (5 to 22 m), bridges over
+    pits, terraces up to high tunnels, alcoves, chimneys and potholes
+    (up to 14 m deep) are in `CaveParams`.
+  - Mikey has not said how dark a cave is. For now it is dim but easy to
+    see (`BfCaves.cave_light` 0.4), with a soft shaft of daylight under
+    each hole and glowing minerals in about a third of the places. Is
+    that right, or must the deep parts be black with only the glow?
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the

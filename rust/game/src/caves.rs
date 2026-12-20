@@ -33,8 +33,8 @@ use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::rendering_server::GlobalShaderParameterType;
 use godot::classes::{
-    ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, INode3D, MeshInstance3D, Node3D,
-    Os, RenderingServer, Shader, ShaderMaterial, StaticBody3D, Time,
+    ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, INode3D,
+    MeshInstance3D, Node3D, Os, RenderingServer, Shader, ShaderMaterial, StaticBody3D, Time,
 };
 use godot::prelude::*;
 use std::collections::HashMap;
@@ -47,6 +47,8 @@ pub const CAVES_GROUP: &str = "bf_caves";
 
 /// The shader of the cave walls.
 const CAVE_SHADER: &str = include_str!("cave.gdshader");
+/// The soft shafts of light under the holes (the second cave pass).
+const BEAM_SHADER: &str = include_str!("cave_beam.gdshader");
 
 /// The name of the global shader uniform with the sky visibility at the
 /// bear (0 to 1). The fur shader reads it (`global uniform float`).
@@ -228,15 +230,50 @@ pub struct BfCaves {
     #[init(val = 0.35)]
     dark_level: f32,
 
-    /// The colour of the cave fog with no sky (sRGB).
+    /// The colour of the cave fog with no sky (sRGB). A dim haze, a
+    /// little lighter than the rock far away, so the far shapes show
+    /// against it (the second cave pass).
     #[export]
-    #[init(val = Color::from_rgb(0.025, 0.028, 0.035))]
+    #[init(val = Color::from_rgb(0.095, 0.09, 0.088))]
     cave_fog_colour: Color,
 
     /// The density of the cave fog with no sky, for each metre.
     #[export]
-    #[init(val = 0.012)]
+    #[init(val = 0.009)]
     cave_fog_density: f32,
+
+    /// How dark the caves are (the second cave pass): the dim light of
+    /// the rock where no sky reaches. 0 is black; about 0.3 is dim but
+    /// easy to see; 1 is bright.
+    #[export]
+    #[init(val = 0.4)]
+    cave_light: f32,
+
+    /// The colour of the dim light of the rock (sRGB, a neutral grey).
+    #[export]
+    #[init(val = Color::from_rgb(0.62, 0.62, 0.64))]
+    cave_ambient: Color,
+
+    /// The daylight on the patch under a sinkhole or a drop hole.
+    #[export]
+    #[init(val = 0.5)]
+    sky_light_strength: f32,
+
+    /// How dark a crack or a corner of the cave rock gets (0 to 1).
+    #[export]
+    #[init(val = CaveMeshParams::default().crevice_dark)]
+    crevice_dark: f32,
+
+    /// The shafts of light under the sinkholes and the drop holes: how
+    /// strong they show (0: none).
+    #[export]
+    #[init(val = 0.05)]
+    beam_strength: f32,
+
+    /// The colour of the shafts of light (sRGB).
+    #[export]
+    #[init(val = Color::from_rgb(1.0, 0.86, 0.62))]
+    beam_colour: Color,
 
     /// The fog colour of the cave walls near the sky. It matches the
     /// smog outside (sRGB).
@@ -325,8 +362,10 @@ pub struct BfCaves {
     far_radius_m: f32,
 
     /// The far walls are this far behind the near walls, in metres.
+    /// They have no rough bumps, so they sit far enough back that the
+    /// rough near walls hide them.
     #[export]
-    #[init(val = 1.5)]
+    #[init(val = 3.0)]
     far_push_m: f32,
 
     /// In a big chamber the cave fog is thinner, so the far walls show:
@@ -353,6 +392,8 @@ pub struct BfCaves {
     jobs: usize,
     material: Option<Gd<ShaderMaterial>>,
     far_material: Option<Gd<ShaderMaterial>>,
+    /// The shafts of light of the zone.
+    beams: Vec<Gd<MeshInstance3D>>,
     terrain: Option<Gd<BfTerrain>>,
     /// The chunks under the ground show now (not only the rim chunks).
     inside_shown: bool,
@@ -459,6 +500,7 @@ impl BfCaves {
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
         }
+        self.make_beams(&world);
         for &key in &world.rim_chunks {
             self.chunks.entry(key).or_default().rim = true;
         }
@@ -670,6 +712,7 @@ impl BfCaves {
             mineral_chance: self.mineral_chance.clamp(0.0, 1.0),
             mineral_radius_m: self.mineral_radius_m.max(0.1),
             mineral_sky_max: self.mineral_sky_max.clamp(0.01, 1.0),
+            crevice_dark: self.crevice_dark.clamp(0.0, 1.0),
             ..CaveMeshParams::default()
         }
     }
@@ -1045,6 +1088,12 @@ impl BfCaves {
             &self.cave_fog_density.max(0.0).to_variant(),
         );
         material.set_shader_parameter("smog_fog_colour", &linear(self.smog_fog_colour));
+        material.set_shader_parameter("cave_ambient", &linear(self.cave_ambient));
+        material.set_shader_parameter("cave_light", &self.cave_light.max(0.0).to_variant());
+        material.set_shader_parameter(
+            "sky_light_strength",
+            &self.sky_light_strength.max(0.0).to_variant(),
+        );
         material.set_shader_parameter(
             "smog_fog_density",
             &self.smog_fog_density.max(0.0).to_variant(),
@@ -1159,7 +1208,48 @@ impl BfCaves {
         true
     }
 
+    /// Makes a soft cone of light under each sinkhole and drop hole, from
+    /// the hole down to the floor.
+    fn make_beams(&mut self, world: &CaveWorld) {
+        if self.beam_strength <= 0.0 {
+            return;
+        }
+        let spread = world.caves.params.beam_spread;
+        let mut shader = Shader::new_gd();
+        shader.set_code(BEAM_SHADER);
+        let mut material = ShaderMaterial::new_gd();
+        material.set_shader(&shader);
+        let c = self.beam_colour;
+        material.set_shader_parameter("colour", &Vector3::new(c.r, c.g, c.b).to_variant());
+        material.set_shader_parameter("strength", &self.beam_strength.to_variant());
+        for (i, b) in world.caves.beams.iter().enumerate() {
+            let h = b.top[1] - b.floor_y;
+            if h < 4.0 {
+                continue;
+            }
+            let mut mesh = CylinderMesh::new_gd();
+            mesh.set_top_radius(b.radius_m * 0.9);
+            mesh.set_bottom_radius(b.radius_m * 0.9 + h * spread);
+            mesh.set_height(h);
+            mesh.set_radial_segments(16);
+            mesh.set_rings(1);
+            mesh.set_cap_top(false);
+            mesh.set_cap_bottom(false);
+            mesh.surface_set_material(0, &material);
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name(&format!("CaveBeam_{i}"));
+            node.set_mesh(&mesh);
+            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            node.set_position(Vector3::new(b.top[0], b.floor_y + h * 0.5, b.top[2]));
+            self.base_mut().add_child(&node);
+            self.beams.push(node);
+        }
+    }
+
     fn free_nodes(&mut self) {
+        for mut b in self.beams.drain(..) {
+            b.queue_free();
+        }
         for chunk in self.far.values_mut() {
             if let Some(mut m) = chunk.mesh.take() {
                 m.queue_free();

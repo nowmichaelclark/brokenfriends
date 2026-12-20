@@ -237,6 +237,96 @@ pub struct CaveParams {
     pub ledge_exit_chance: f32,
     /// A water hook is made only where the water falls at least this far.
     pub hook_fall_min_m: f32,
+
+    // The second cave pass (2026-12-20): rough rock, sizes and inner
+    // structures.
+    /// The weights of the size of a tunnel: a squeeze
+    /// (`squeeze_width_min_m` to `tunnel_width_min_m`), a normal tunnel,
+    /// a wide gallery (`gallery_width_min_m` to `tunnel_width_max_m`).
+    pub tunnel_weights: [f32; 3],
+    /// The smallest width of a squeeze.
+    pub squeeze_width_min_m: f32,
+    /// The smallest width of a wide gallery.
+    pub gallery_width_min_m: f32,
+    /// The weights of the size of a chamber of the chain: a small room
+    /// (up to `room_small_max_m` wide), a medium room, a large hall
+    /// (`room_large_min_m` or more).
+    pub room_weights: [f32; 3],
+    /// A small room is at most this wide.
+    pub room_small_max_m: f32,
+    /// A large hall is at least this wide.
+    pub room_large_min_m: f32,
+    /// The size of the rough bumps of the rock (ridged noise).
+    pub rough_wavelength_m: f32,
+    /// The height of the rough bumps of a chamber wall, as a part of its
+    /// half height.
+    pub chamber_rough_part: f32,
+    /// The height of the rough bumps of a tunnel wall, as a part of its
+    /// radius.
+    pub tunnel_rough_part: f32,
+    /// The rough bumps are never higher than this.
+    pub rough_max_m: f32,
+    /// The rough bumps of a floor, as a part of the rough bumps of its
+    /// walls.
+    pub floor_rough_part: f32,
+    /// The rock layers: the height of one layer. Each layer pushes out
+    /// a little at its foot, so the walls get ledges and overhangs.
+    pub strata_m: f32,
+    /// How far the rock layers push out of a chamber wall.
+    pub strata_depth_m: f32,
+    /// The weights of the floor of a chamber: flat, rolling, broken.
+    pub floor_weights: [f32; 3],
+    /// The highest bumps of a rolling floor.
+    pub rolling_relief_m: f32,
+    /// The highest bumps of a broken floor.
+    pub broken_relief_m: f32,
+    /// The mesas (flat-topped rock blocks with steep sides, a raised
+    /// floor that makes cliffs) in each 10 000 m² of a chamber floor
+    /// 120 m wide or more.
+    pub mesa_density: f32,
+    /// The lowest mesa.
+    pub mesa_height_min_m: f32,
+    /// The highest mesa.
+    pub mesa_height_max_m: f32,
+    /// The smallest radius of a mesa.
+    pub mesa_radius_min_m: f32,
+    /// The largest radius of a mesa.
+    pub mesa_radius_max_m: f32,
+    /// The chance (0 to 1) that a pit lobe gets a natural bridge over it,
+    /// at the height of the chamber floor.
+    pub bridge_chance: f32,
+    /// The chance (0 to 1) that a high side tunnel of a chamber gets a
+    /// ledge path along the wall from the floor up to it.
+    pub ledge_path_chance: f32,
+    /// The steepest part of a ledge path.
+    pub ledge_path_slope: f32,
+    /// The most alcoves (small rooms in the wall) of a chamber.
+    pub alcoves_max: u32,
+    /// The smallest width of an alcove.
+    pub alcove_width_min_m: f32,
+    /// The largest width of an alcove.
+    pub alcove_width_max_m: f32,
+    /// The most chimneys (narrow shafts up from the roof that end in the
+    /// rock) of a chamber.
+    pub chimneys_max: u32,
+    /// The most potholes (round holes with steep walls in a floor) of a
+    /// chamber.
+    pub potholes_max: u32,
+    /// The deepest pothole.
+    pub pothole_depth_max_m: f32,
+    /// The chance (0 to 1) that a stalactite is a cluster of thin ones.
+    pub cluster_chance: f32,
+    /// A rock form ends in a tip at least this wide (a radius), so no
+    /// part of it breaks off and floats.
+    pub rock_tip_min_m: f32,
+    /// The light from a sinkhole or a drop hole: the cone of light grows
+    /// this much wider for each metre that it falls.
+    pub beam_spread: f32,
+    /// The light of the bright patch under a hole (0 to 1, as the sky
+    /// visibility).
+    pub beam_light: f32,
+    /// The light of the patch falls to half at this depth below the hole.
+    pub beam_half_m: f32,
 }
 
 impl Default for CaveParams {
@@ -260,7 +350,7 @@ impl Default for CaveParams {
             chamber_flat_max: 0.6,
             floor_cut: 0.6,
             tunnel_width_min_m: 3.0,
-            tunnel_width_max_m: 25.0,
+            tunnel_width_max_m: 28.0,
             mouth_width_min_m: 4.0,
             mouth_width_max_m: 10.0,
             shaft_width_min_m: 6.0,
@@ -290,15 +380,15 @@ impl Default for CaveParams {
             shaft_light_scale: 0.35,
             cavern_chance: 0.85,
             cavern_width_min_m: 200.0,
-            cavern_width_max_m: 340.0,
+            cavern_width_max_m: 380.0,
             cavern_height_min_m: 60.0,
-            cavern_height_max_m: 120.0,
-            lobes_max: 3,
+            cavern_height_max_m: 140.0,
+            lobes_max: 4,
             lobe_weights: [0.3, 0.25, 0.45],
             tier_min_m: 6.0,
-            tier_max_m: 28.0,
+            tier_max_m: 34.0,
             rock_density: 2.5,
-            rocks_max: 16,
+            rocks_max: 24,
             rock_weights: [0.25, 0.3, 0.2, 0.1, 0.15],
             rock_radius_min_m: 1.5,
             rock_radius_max_m: 7.0,
@@ -325,6 +415,41 @@ impl Default for CaveParams {
             links_max: 2,
             ledge_exit_chance: 0.4,
             hook_fall_min_m: 4.0,
+            tunnel_weights: [0.15, 0.65, 0.2],
+            squeeze_width_min_m: 2.2,
+            gallery_width_min_m: 14.0,
+            room_weights: [0.3, 0.45, 0.25],
+            room_small_max_m: 60.0,
+            room_large_min_m: 140.0,
+            rough_wavelength_m: 9.0,
+            chamber_rough_part: 0.06,
+            tunnel_rough_part: 0.18,
+            rough_max_m: 2.2,
+            floor_rough_part: 0.3,
+            strata_m: 5.5,
+            strata_depth_m: 1.6,
+            floor_weights: [0.25, 0.5, 0.25],
+            rolling_relief_m: 2.5,
+            broken_relief_m: 5.0,
+            mesa_density: 0.5,
+            mesa_height_min_m: 5.0,
+            mesa_height_max_m: 22.0,
+            mesa_radius_min_m: 5.0,
+            mesa_radius_max_m: 22.0,
+            bridge_chance: 0.6,
+            ledge_path_chance: 0.6,
+            ledge_path_slope: 0.45,
+            alcoves_max: 4,
+            alcove_width_min_m: 6.0,
+            alcove_width_max_m: 18.0,
+            chimneys_max: 2,
+            potholes_max: 2,
+            pothole_depth_max_m: 14.0,
+            cluster_chance: 0.4,
+            rock_tip_min_m: 1.3,
+            beam_spread: 0.18,
+            beam_light: 0.6,
+            beam_half_m: 60.0,
         }
     }
 }
@@ -349,6 +474,9 @@ pub struct CaveNode {
     pub half_height_m: f32,
     /// A chamber: the height (y) of its flat floor. A joint: its centre.
     pub floor_y: f32,
+    /// A chamber: the height of the large bumps of its floor (0 is a
+    /// flat floor). A joint: 0.
+    pub relief_m: f32,
     /// The kind of the node.
     pub kind: NodeKind,
     /// The distance along the tunnels to the nearest mouth, for the sky
@@ -434,6 +562,52 @@ pub enum RockKind {
     Arch,
     /// A large round rock on the floor.
     Boulder,
+    /// A rock block with a flat top and steep sides: a raised floor in a
+    /// chamber, with a cliff all around. A tall thin one is a tower.
+    /// `path` has the foot and the top, `radii` the radius at each.
+    Mesa,
+    /// A natural bridge over a pit, with its top near the chamber floor.
+    Bridge,
+    /// A ledge path along a chamber wall, from the floor up to a high
+    /// side tunnel.
+    Ledge,
+}
+
+/// The kind of a hollow in the rock of a chamber.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoidKind {
+    /// A round hole with steep walls in the floor.
+    Pothole,
+    /// A narrow shaft up from the roof that ends in the rock.
+    Chimney,
+}
+
+/// A hollow of a chamber: an upright cylinder of air with flat ends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaveVoid {
+    /// The kind of the hollow.
+    pub kind: VoidKind,
+    /// The chamber node that holds it.
+    pub node: usize,
+    /// The middle of the bottom end.
+    pub base: [f32; 3],
+    /// The height from the bottom to the top.
+    pub height_m: f32,
+    /// The radius at the bottom.
+    pub radius_bottom_m: f32,
+    /// The radius at the top.
+    pub radius_top_m: f32,
+}
+
+/// A cone of light under a sinkhole or a drop hole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    /// The middle of the hole at the lower end of the shaft.
+    pub top: [f32; 3],
+    /// The radius of the shaft.
+    pub radius_m: f32,
+    /// The height of the floor under the hole.
+    pub floor_y: f32,
 }
 
 /// A rock form in a chamber: a chain of capsules with a changing
@@ -510,6 +684,8 @@ pub struct CaveSystem {
     pub mouths: Vec<Mouth>,
     /// The rock forms in the chambers.
     pub rocks: Vec<CaveRock>,
+    /// The potholes and chimneys of the chambers.
+    pub voids: Vec<CaveVoid>,
     /// The chamber nodes that are lobes of another chamber (also in
     /// `nodes`).
     pub lobes: Vec<usize>,
@@ -568,6 +744,8 @@ pub struct Caves {
     pub roof_faults: usize,
     /// The places for waterfalls at the caves.
     pub hooks: Vec<WaterHook>,
+    /// The cones of light under the sinkholes and the drop holes.
+    pub beams: Vec<Beam>,
     shapes: Vec<field::Shape>,
     grid: field::Grid,
     noise_seed: u32,
@@ -602,6 +780,7 @@ impl Caves {
             systems,
             roof_faults,
             hooks: Vec::new(),
+            beams: Vec::new(),
             shapes,
             grid,
             noise_seed,
@@ -610,7 +789,42 @@ impl Caves {
             .iter()
             .filter_map(|h| caves.check_hook(&zone.heights, h))
             .collect();
+        caves.beams = caves.find_beams(&zone.heights);
         caves
+    }
+
+    /// Finds the cone of light under each sinkhole and drop hole: the
+    /// lower end of its shaft and the floor below it.
+    fn find_beams(&self, ground: &HeightMap) -> Vec<Beam> {
+        let mut beams = Vec::new();
+        for sys in &self.systems {
+            for m in &sys.mouths {
+                if m.kind != MouthKind::Sinkhole {
+                    continue;
+                }
+                let Some(e) = sys
+                    .edges
+                    .iter()
+                    .find(|e| e.kind == EdgeKind::Shaft && (e.a == m.node || e.b == m.node))
+                else {
+                    continue;
+                };
+                let low = if e.a == m.node {
+                    e.path[e.path.len() - 1]
+                } else {
+                    e.path[0]
+                };
+                let Some(floor_y) = self.floor_below(ground, low, 600.0) else {
+                    continue;
+                };
+                beams.push(Beam {
+                    top: low,
+                    radius_m: m.radius_m,
+                    floor_y,
+                });
+            }
+        }
+        beams
     }
 
     /// Checks a water hook against the cave field and finds where the
@@ -750,6 +964,7 @@ impl Caves {
                 put(n.radius_m.to_bits());
                 put(n.half_height_m.to_bits());
                 put(n.floor_y.to_bits());
+                put(n.relief_m.to_bits());
                 put(n.kind as u32);
                 put(n.mouth_path_m.to_bits());
             }
@@ -764,6 +979,24 @@ impl Caves {
                     }
                     put(r.to_bits());
                 }
+            }
+            for r in &s.rocks {
+                put(r.kind as u32);
+                for (q, rr) in r.path.iter().zip(&r.radii) {
+                    for v in q {
+                        put(v.to_bits());
+                    }
+                    put(rr.to_bits());
+                }
+            }
+            for v in &s.voids {
+                put(v.kind as u32);
+                for x in v.base {
+                    put(x.to_bits());
+                }
+                put(v.height_m.to_bits());
+                put(v.radius_bottom_m.to_bits());
+                put(v.radius_top_m.to_bits());
             }
             for m in &s.mouths {
                 for v in m.pos {

@@ -842,3 +842,104 @@ fn caverns_drop_holes_and_more_ways_in() {
     }
     assert!(rocks.len() >= 4, "too few kinds of rock forms: {rocks:?}");
 }
+
+/// Each hillside mouth leads to a room: a chain of tunnels from the mouth
+/// node to a chamber, open (the tunnel middle is cave air at three of four
+/// points; a rock form or a narrow bend can fill the rest) and never
+/// steeper than 1.25 times `steep_slope` over 8 m, so the bear can walk in
+/// and out.
+#[test]
+fn each_hillside_mouth_leads_to_a_room() {
+    for seed in SEEDS {
+        let (_, caves) = zone(seed);
+        let p = &caves.params;
+        let mut mouths = 0;
+        let mut worst = 0.0f32;
+        for sys in &caves.systems {
+            let rooms: Vec<usize> = sys.chambers().collect();
+            for m in sys.mouths.iter().filter(|m| m.kind == MouthKind::Hillside) {
+                mouths += 1;
+                // Breadth first from the mouth node over tunnel edges.
+                let mut from = vec![usize::MAX; sys.nodes.len()];
+                let mut queue = std::collections::VecDeque::from([m.node]);
+                from[m.node] = m.node;
+                let mut reached = None;
+                while let Some(n) = queue.pop_front() {
+                    if rooms.contains(&n) {
+                        reached = Some(n);
+                        break;
+                    }
+                    for (ei, e) in sys.edges.iter().enumerate() {
+                        if e.kind == EdgeKind::Shaft {
+                            continue;
+                        }
+                        let o = if e.a == n {
+                            e.b
+                        } else if e.b == n {
+                            e.a
+                        } else {
+                            continue;
+                        };
+                        if from[o] == usize::MAX {
+                            from[o] = ei;
+                            queue.push_back(o);
+                        }
+                    }
+                }
+                let Some(room) = reached else {
+                    panic!(
+                        "seed {seed}: a hillside mouth of system {} reaches no room",
+                        sys.index
+                    );
+                };
+                // Walk the chain back and check each tunnel.
+                let mut n = room;
+                while n != m.node {
+                    let e = &sys.edges[from[n]];
+                    if e.kind == EdgeKind::Tunnel {
+                        // The slope over about 8 m of walk, as the bear
+                        // feels it (one bend of the path can be steeper).
+                        for i in 0..e.path.len() {
+                            let a = e.path[i];
+                            let Some(b) = e.path[i..]
+                                .iter()
+                                .find(|q| (q[0] - a[0]).hypot(q[2] - a[2]) >= 8.0)
+                            else {
+                                break;
+                            };
+                            let run = (b[0] - a[0]).hypot(b[2] - a[2]);
+                            let slope = (b[1] - a[1]).abs() / run;
+                            worst = worst.max(slope);
+                            assert!(
+                                slope <= p.steep_slope * 1.25,
+                                "seed {seed}: system {} mouth {:?} tunnel {}-{} ({} points) slope {slope:.2} at {a:?} {b:?}",
+                                sys.index,
+                                sys.mouths.iter().position(|q| q == m),
+                                e.a,
+                                e.b,
+                                e.path.len()
+                            );
+                        }
+                        let open = e
+                            .path
+                            .iter()
+                            .filter(|q| caves.cave_value(**q) < 0.0)
+                            .count();
+                        assert!(
+                            open * 4 >= e.path.len() * 3,
+                            "seed {seed}: system {} tunnel {}-{} is open at {open} of {} points",
+                            sys.index,
+                            e.a,
+                            e.b,
+                            e.path.len()
+                        );
+                    }
+                    n = if e.a == n { e.b } else { e.a };
+                }
+            }
+        }
+        println!(
+            "seed {seed}: {mouths} hillside mouths, each leads to a room; steepest {worst:.2}"
+        );
+    }
+}

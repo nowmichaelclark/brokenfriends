@@ -252,8 +252,59 @@ pub fn surface(field: &[f32], origin: [f32; 3]) -> RawMesh {
     surface_step(field, origin, VOXEL_M)
 }
 
-/// The grid that the mesh vertices snap to: 256 steps in a metre.
-const SNAP_PER_M: f32 = 256.0;
+/// The corners of a cell (x, y, z), in the order of Surface Nets.
+const CORNERS: [[usize; 3]; 8] = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [0, 1, 1],
+    [1, 1, 1],
+];
+
+/// The 12 edges of a cell, as pairs of corners.
+const EDGES: [[usize; 2]; 12] = [
+    [0, 1],
+    [0, 2],
+    [0, 4],
+    [1, 3],
+    [1, 5],
+    [2, 3],
+    [2, 6],
+    [3, 7],
+    [4, 5],
+    [4, 6],
+    [5, 7],
+    [6, 7],
+];
+
+/// The mean of the points where the field crosses zero on the edges of
+/// the cell with its first corner at `cell`, in the cell (0 to 1). It
+/// reads only the 8 corner values, so two chunks get the same bits.
+fn crossing_centroid(field: &[f32], n: usize, cell: [u32; 3]) -> [f32; 3] {
+    let at = |c: [usize; 3]| {
+        let [x, y, z] = [0, 1, 2].map(|k| cell[k] as usize + c[k]);
+        field[x + n * (y + n * z)]
+    };
+    let d = CORNERS.map(at);
+    let mut sum = [0.0f32; 3];
+    let mut count = 0.0f32;
+    for [a, b] in EDGES {
+        if (d[a] < 0.0) != (d[b] < 0.0) {
+            let t = d[a] / (d[a] - d[b]);
+            for k in 0..3 {
+                sum[k] += (1.0 - t) * CORNERS[a][k] as f32 + t * CORNERS[b][k] as f32;
+            }
+            count += 1.0;
+        }
+    }
+    if count == 0.0 {
+        return [0.5; 3];
+    }
+    sum.map(|v| v / count)
+}
 
 /// The same as [`surface`], with samples `step` m apart.
 pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
@@ -294,19 +345,19 @@ pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     let mut buffer = SurfaceNetsBuffer::default();
     surface_nets(field, &shape, [0; 3], [SAMPLES - 1; 3], &mut buffer);
     // Two chunks at a seam give a seam vertex from different sample
-    // numbers (32.37 in one, 0.37 in the other), so its world position
-    // differs in the last bits. A snap to a grid of 1/256 m gives both
-    // chunks the same bits, so the edges meet.
-    let snap = |v: f32| (v * SNAP_PER_M).round() / SNAP_PER_M;
+    // numbers (32.37 in one, 0.37 in the other), so a position from
+    // Surface Nets differs in the last bits. Each position is made again
+    // here from the global number of its cell and the centroid of the
+    // edge crossings in it (the same sums as Surface Nets), so both
+    // chunks give the same bits and the edges meet.
+    let base = origin.map(|o| (o / step).round());
+    let n = SAMPLES as usize;
     out.positions = buffer
-        .positions
+        .surface_points
         .iter()
-        .map(|p| {
-            [
-                snap(origin[0] + p[0] * step),
-                snap(origin[1] + p[1] * step),
-                snap(origin[2] + p[2] * step),
-            ]
+        .map(|cell| {
+            let c = crossing_centroid(field, n, *cell);
+            [0, 1, 2].map(|k| (base[k] + cell[k] as f32 + c[k]) * step)
         })
         .collect();
     out.normals = buffer
@@ -325,7 +376,7 @@ pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     // clockwise front faces, so swap two corners of each triangle.
     out.indices.reserve(buffer.indices.len());
     for tri in buffer.indices.chunks_exact(3) {
-        // A triangle that the snap folded to a line or a point goes.
+        // A triangle folded to a line or a point goes.
         let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| out.positions[i as usize]);
         if a == b || b == c || c == a {
             continue;

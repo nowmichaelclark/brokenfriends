@@ -973,8 +973,34 @@ impl Caves {
     }
 
     /// The bound check: tells how the cube with corner `min` and side
-    /// `size` meets the caves, without sampling it.
+    /// `size` meets the caves, without sampling it. A cube that the
+    /// first check finds mixed is checked again as eight cubes of half
+    /// the size (a smaller ball around each, so a tighter bound): if all
+    /// eight have no cave, or all have only cave air, so has the cube.
     pub fn classify_block(&self, min: [f32; 3], size: f32) -> Block {
+        let first = self.classify_one(min, size);
+        if first != Block::Mixed || size < 8.0 {
+            return first;
+        }
+        let h = size * 0.5;
+        let mut seen = None;
+        for i in 0..8 {
+            let m = [
+                min[0] + h * (i & 1) as f32,
+                min[1] + h * ((i >> 1) & 1) as f32,
+                min[2] + h * ((i >> 2) & 1) as f32,
+            ];
+            let b = self.classify_one(m, h);
+            if b == Block::Mixed || seen.is_some_and(|s| s != b) {
+                return Block::Mixed;
+            }
+            seen = Some(b);
+        }
+        seen.unwrap_or(Block::Mixed)
+    }
+
+    /// One bound check of a cube, with the ball around it.
+    fn classify_one(&self, min: [f32; 3], size: f32) -> Block {
         let h = size * 0.5;
         let c = [min[0] + h, min[1] + h, min[2] + h];
         let r = h * 3f32.sqrt();

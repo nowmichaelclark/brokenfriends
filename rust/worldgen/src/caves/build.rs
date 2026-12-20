@@ -1410,8 +1410,10 @@ fn add_extra_mouth(
         if length < 20.0 {
             continue;
         }
+        // The bends of the tunnel make parts of it steeper than its
+        // ends, so an extra mouth keeps room for them.
         let slope = ((inner[1] - r0) - (door[1] - rt)).abs() / length;
-        if slope > p.steep_slope || ctx.line_lowering(inner, door, rt.max(r0)) > 25.0 {
+        if slope > p.steep_slope * 0.7 || ctx.line_lowering(inner, door, rt.max(r0)) > 10.0 {
             continue;
         }
         used[si] = true;

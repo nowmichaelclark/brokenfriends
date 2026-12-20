@@ -218,7 +218,10 @@ pub const RULES: &[RuleSpec] = &[
         // 2026-12-20, the caves on main: the mesh drops ground surface on
         // steep cliffs, and seam vertices snap to 1/256 m, so both chunks
         // give the same bits. Seeds 1, 7 and 42 give 94 to 100.
-        seed_count: 150,
+        // 2026-12-20, more cave mouths: each seam vertex is made again
+        // from the global cell and its corner values, so both chunks
+        // give the same bits. Seeds 1, 7 and 42 give 16 to 28.
+        seed_count: 50,
         seed_worst: 80.0,
     },
     RuleSpec {

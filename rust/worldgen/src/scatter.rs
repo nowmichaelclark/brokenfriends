@@ -99,6 +99,12 @@ pub struct ScatterParams {
     /// No rock and no shrub stands nearer to the start point than this,
     /// in metres.
     pub clear_start_m: f32,
+    /// Leave out a prop that does not fit the ground: its top is below
+    /// the ground at its centre (a cliff foot), or a shrub stands more
+    /// than 0.2 m above the lowest ground under it. The seeded recipe
+    /// turns it on (`plan/variety.md`). Off, the plain zones keep their
+    /// props.
+    pub drop_bad_fit: bool,
 }
 
 impl Default for ScatterParams {
@@ -127,6 +133,7 @@ impl Default for ScatterParams {
             },
             density: 1.0,
             clear_start_m: 6.0,
+            drop_bad_fit: false,
         }
     }
 }
@@ -401,6 +408,26 @@ pub fn chunk_instances(
                 _ => size * 0.8 * sy,
             };
             y -= sink_part(class) * height;
+            if params.drop_bad_fit {
+                let top = y + match class {
+                    Class::Shrub => size,
+                    _ => size * sy,
+                };
+                if top < ground_h(x, z) {
+                    continue;
+                }
+                if class == Class::Shrub {
+                    let r = 0.5 * size * sx.max(sz);
+                    let lo = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)]
+                        .iter()
+                        .fold(ground_h(x, z), |m, (dx, dz)| {
+                            m.min(ground_h(x + dx, z + dz))
+                        });
+                    if y - lo > 0.2 {
+                        continue;
+                    }
+                }
+            }
 
             let lean = match class {
                 Class::Rock => 0.12,
@@ -473,6 +500,7 @@ pub fn seeded(base: &ScatterParams, dials: &Dials, draw: &Draw) -> ScatterParams
     p.rock.chance = v(0, base.rock.chance);
     p.shrub.chance = v(1, base.shrub.chance);
     p.rock.size_max_m = v(2, base.rock.size_max_m);
+    p.drop_bad_fit = base.drop_bad_fit || dials.wobble > 0.0;
     p
 }
 

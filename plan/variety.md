@@ -81,46 +81,21 @@ river. In the seeded audit of 30 seeds, 13 zones then went over a gate.
 ## The audit of seeded worlds
 
 Any change of the terrain moves the places of the old faults (lakes that
-hang, rocks under the ground). The plain zones of seeds 1 to 30 have
-one zone over a gate (seed 20, `water_hangs`). The seeded zones of this
-build have five (seeds 1, 6, 11, 16 and 27), in the same rules:
-`water_hangs` and `scatter_buried`. No new kind of fault. No limit was
-changed. Seeds 1, 7 and 42 keep their own tight gates in the seeded audit
-too. These gates come from their plain zones.
+hang, rocks under the ground). Two fixes run in seeded worlds only, so
+the plain zones keep their props:
 
-Next for this: the tries of `recipe.md` ("Promises and tries"), or a fix
-of the two rules at their cause (a Fix session).
+- `drop_bad_fit` (`scatter.rs`): a rock whose top is under the ground,
+  or a shrub more than 0.2 m above the ground under it, is left out.
+- `fine_start` (`obstacles.rs`): the start point search goes on a finer
+  grid when the 20 m grid has no flat place.
 
-## Not in this build
+The result on seeds 1 to 30 (2026-12-20): the plain zones have one zone
+over a gate (seed 20, `water_hangs`). The seeded zones have two (seeds 6
+and 11, `water_hangs`, a lake mesh fault). No limit was changed. Seeds
+1, 7 and 42 keep their own tight gates in the seeded audit too.
 
-These dials have no knobs yet, so a world whose hero is one of them
-looks calm: `hollow` (caves) and `danger` (obstacles). Other threads
-own the caves, the cave entrances, the cave water and the rock
-structures now. They can read `recipe.dials` and `recipe.looks`:
-
-- Caves: `hollow` for the count and size of systems, and the depth
-  (the map thread: no cave is less than 40 m under the ground).
-- Obstacles: `danger` for the density and the hard distance.
-- Water looks: the lake colours can lean on the palette.
-- Rock structures above ground: `cover` and `rugged` for the count,
-  `strange` for odd shapes.
-- Props: the rock props keep their own tan colour.
-- Traits (S-226): one named big thing, for the extraordinary worlds.
-
-## Tools
-
-- `cargo run --release -p bf-worldgen --example recipes -- --count 60`:
-  one line for each seed (class, palette, relief, smog, dials).
-  `--table 10000`: the share of each class and palette.
-- `--example audit -- --seeded`: the world audit on the seeded zones.
-- `--example preview -- --seeded --maps-only --seed N`: relief and
-  water maps with the palette of the world.
-- `tools/look-tour.sh --recipe seeded`: the look tour of seeded worlds.
-- In the game: seeded is the default for play. `--bf-recipe=plain`, or
-  the Recipe line of the dev menu, gives the plain zone. A test
-  (`--bf-test=`) and the bot use the plain zone unless they name
-  `--bf-recipe=seeded`. A tape stores the recipe, so a replay makes the
-  same zone.
+Next: a fix of `water_hangs` at its cause (the water threads), or the
+tries of `recipe.md` ("Promises and tries").
 
 ## Questions for Mikey (taste)
 

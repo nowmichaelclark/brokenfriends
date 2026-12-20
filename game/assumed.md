@@ -134,7 +134,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   the river, so a basin with a riverbed stays filled.
 - **Water meshes are tiles, not one mesh for each lake** (S-160). This
   keeps the water at 16 draw calls or fewer. `demo-2.md` asks for one
-  mesh for each lake; a tile holds all water in 1024 m × 1024 m (512 m before S-180).
+  mesh for each lake; a tile holds all water in 1024 m × 1024 m.
 - **The swim** (S-163). The numbers are the first guesses of `demo-2.md`:
   wade at 60%, swim from 0.25 m, float line 0.18 m (0.26 m when soaked),
   paddle 0.8 m/s (jog 1.3 m/s), 25% of the speed in the thickest water, a
@@ -169,27 +169,15 @@ Each line is a choice that a session made because the plans did not answer it. M
   the rain in this zone. Mikey: are short, steep streams enough, or
   should the zone have longer rivers (more full lakes, or less steep
   valleys)?
-- **The falls carve their channel and cliff** (S-165, 2026-12-20).
-  Since 2026-12-20 `fall_shape.rs` cuts each fall's channel as wide as
-  the fall, drops the bed in the first part of the reach (a cliff) and
-  leaves a flat pool below. The tall fall is the highest fall if it is
-  40 m or more. The wide fall is the widest fall that is 30 m wide and
-  3 m high or more. A cliff is steep, not vertical, and has no overhang
-  (the ground is a height map); the water arcs off the lip instead.
-  Since 2026-12-20 a wide fall's cliff is at least 3 to 1 and its sheet
-  arcs out to land at the foot, so it hangs free of the rock. Mikey: do
-  the cliffs look steep enough?
+- **Fall cliffs are steep, not vertical** (S-165). The ground is a
+  height map, so a cliff has no overhang; a wide fall's is 3 to 1 and
+  its sheet arcs free of it (`systems/water.md`). Mikey: steep enough?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake
   is a fall of the river that leaves it. A lake that spills over a
   small step has no curtain.
 - **The push of a fall is a push, not a hold** (S-165). The bear in the
   curtain gets 16 m/s² along the fall (at most 6 m/s), and it can walk
   out. It does not fall or tumble by itself.
-- **Rivers are numbered after the lakes and ponds** (S-162). Thus the
-  numbers of the lakes stay the same as in S-160.
-- **A riverbed now runs out of each full lake** (S-162). The wet flow
-  passes the water of a full lake on, so the bed below its spill cell
-  is wider. This changes the ground below full lakes a little.
 - **Things under water** (S-160). Obstacles and rocks can be under the
   water now. Dead shrubs are not. S-172 moves the obstacles out of the
   water.

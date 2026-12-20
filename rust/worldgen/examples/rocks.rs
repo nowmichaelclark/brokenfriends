@@ -230,7 +230,7 @@ fn pick_views(
                 eye = eye.max((top - target[1] * t) / (1.0 - t));
             }
             let eye_h = eye - ground;
-            if eye_h > 60.0 {
+            if eye_h > 30.0 {
                 continue;
             }
             let clear = -eye_h;
@@ -243,6 +243,11 @@ fn pick_views(
             let yaw = (-vx).atan2(-vz).to_degrees();
             let horiz = (vx * vx + vz * vz).sqrt();
             let pitch = (target[1] - eye).atan2(horiz).to_degrees();
+            // A steep look down shows mostly ground; a steep look up
+            // shows mostly sky.
+            if !(-30.0..=20.0).contains(&pitch) {
+                continue;
+            }
             let spec = format!(
                 "{} {} {}: {},{:.0},{:.0},{:.0},{:.0},{:.1}",
                 f.kind.name().replace(' ', "_"),

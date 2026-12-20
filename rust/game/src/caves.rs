@@ -1361,6 +1361,12 @@ impl BfCaves {
         m
     }
 
+    /// The material of the near rock, for the water in the caves (it
+    /// copies the light and the haze from it).
+    pub fn cave_material(&mut self) -> Gd<ShaderMaterial> {
+        self.material()
+    }
+
     /// The material of the far walls: the same shader, which shows
     /// nothing nearer than `near_cut_m` (the near walls are there).
     fn far_material(&mut self) -> Gd<ShaderMaterial> {

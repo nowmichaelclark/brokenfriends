@@ -1,0 +1,98 @@
+//! Prints the water of the caves of some seeds: the mood, the pools,
+//! the streams and the falls, and the time to make them.
+//!
+//! `cargo run --release -p bf-worldgen --example cave_water -- 1 3 7 12 42 99`
+
+use bf_worldgen::cave_water::{CaveWater, CaveWaterParams};
+use bf_worldgen::fingerprint::game_zone;
+use std::time::Instant;
+
+fn main() {
+    let list = std::env::args().any(|a| a == "--list");
+    let near: Option<Vec<f32>> = std::env::var("CW_NEAR")
+        .ok()
+        .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect());
+    for arg in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
+        let seed: u32 = arg.parse().expect("a seed");
+        let g = game_zone(seed);
+        let t = Instant::now();
+        let w = CaveWater::generate(&g.caves, &g.zone.heights, &CaveWaterParams::default());
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        let tris: usize = w.meshes().iter().map(|m| m.indices.len() / 3).sum();
+        println!(
+            "seed {seed}: {} ({ms:.0} ms, {tris} triangles)",
+            w.summary()
+        );
+        println!("  {:?}", w.stats);
+        if let Some(n) = &near {
+            for b in &w.bodies {
+                for (c, cell) in &b.cells {
+                    let (x, z) = (c.0 as f32 * w.cell_m, c.1 as f32 * w.cell_m);
+                    if (x - n[0]).hypot(z - n[2]) < n[3] && (cell.level - n[1]).abs() < 6.0 {
+                        println!(
+                            "  near: body {} {} cell {:?} wet {} level {:.2} floor {:.2}",
+                            b.number,
+                            b.kind.name(),
+                            c,
+                            cell.wet,
+                            cell.level,
+                            cell.floor
+                        );
+                        break;
+                    }
+                }
+            }
+            for f in &w.falls {
+                if (f.top[0] - n[0]).hypot(f.top[2] - n[2]) < n[3] * 2.0 {
+                    println!(
+                        "  near fall {} top {:?} bottom {:?} w {} dir {:?}",
+                        f.source.name(),
+                        f.top,
+                        f.bottom,
+                        f.width_m,
+                        f.dir
+                    );
+                }
+            }
+        }
+        if list {
+            for b in &w.bodies {
+                let wet = b.cells.iter().filter(|c| c.1.wet).count();
+                let c = b
+                    .cells
+                    .iter()
+                    .find(|c| c.1.wet)
+                    .map(|c| c.0)
+                    .unwrap_or((0, 0));
+                println!(
+                    "  #{} {} sys {} {} level {:.1} area {:.0} deep {:.1} cells {} at ({}, {}) {}",
+                    b.number,
+                    b.kind.name(),
+                    b.system,
+                    b.look.name(),
+                    b.level,
+                    b.area_m2,
+                    b.max_depth_m,
+                    wet,
+                    c.0,
+                    c.1,
+                    b.note
+                );
+            }
+            for f in &w.falls {
+                println!(
+                    "  fall {} sys {} {} h {:.1} w {:.1} top ({:.0},{:.0},{:.0}) pool {:?}",
+                    f.source.name(),
+                    f.system,
+                    f.look.name(),
+                    f.height_m(),
+                    f.width_m,
+                    f.top[0],
+                    f.top[1],
+                    f.top[2],
+                    f.pool
+                );
+            }
+        }
+    }
+}

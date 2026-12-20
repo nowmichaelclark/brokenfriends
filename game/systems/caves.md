@@ -122,6 +122,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   marked as riverbed (sand and pebbles). **Sinks** are off
   (`sink_chance` 0). `cargo test -p bf-worldgen print_joins --
   --ignored --nocapture` lists them with look-tour views.
+- **Cave water** (2026-12-20): pools, streams and falls in the caves. See `cave-water.md`.
 - **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
   `cave.gdshader`; the chunk mesh code `cave_mesh.rs` is in
   `rust/worldgen/src` since S-214 and `rust/game/src/cave_mesh.rs`

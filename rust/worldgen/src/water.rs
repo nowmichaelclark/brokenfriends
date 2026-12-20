@@ -842,7 +842,7 @@ impl Water {
 
     /// Gives the nearest sample (x, z) of a world position, if it is in
     /// the zone.
-    fn nearest_sample(&self, wx: f32, wz: f32) -> Option<(usize, usize)> {
+    pub fn nearest_sample(&self, wx: f32, wz: f32) -> Option<(usize, usize)> {
         let half = self.size as f32 * 0.5;
         let index = |w: f32| (w / self.spacing + half).round();
         let (x, z) = (index(wx), index(wz));

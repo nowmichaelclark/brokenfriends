@@ -408,6 +408,20 @@ pub fn chunk_instances(
                 _ => size * 0.8 * sy,
             };
             y -= sink_part(class) * height;
+            // Not on the brink of a drop: where the ground under the foot
+            // falls away more than the prop can cover, a pebble floated
+            // over it and a rock sat in the slope (2026-12-20: the steep
+            // cliffs of the wide falls and the lake ends of falls).
+            if class != Class::Shrub {
+                let mid = ground_h(x, z);
+                let mut lo = mid;
+                for (dx, dz) in [(foot, 0.0), (-foot, 0.0), (0.0, foot), (0.0, -foot)] {
+                    lo = lo.min(ground_h(x + dx, z + dz));
+                }
+                if y - lo > 0.4 || mid - (y + height) > 0.0 {
+                    continue;
+                }
+            }
             if params.drop_bad_fit {
                 let top = y + match class {
                     Class::Shrub => size,

@@ -47,6 +47,14 @@ pub struct FallShapeParams {
     pub steep_slope: f32,
     /// A steep reach that drops less than this is a rapid, not a fall.
     pub min_drop_m: f32,
+    /// A fall is at most this many times as wide as it is high (a creek
+    /// or stream fall may be wider than that).
+    pub width_per_drop: f32,
+    /// A fall is at least this part of its river's natural width.
+    pub narrow_part: f32,
+    /// Above a wide lip, the curved-lip pass eases the ground to the lip
+    /// over this distance upstream.
+    pub lip_ease_m: f32,
     /// The width ranges of the classes: creek, stream, river, broad,
     /// great.
     pub class_widths: [(f32, f32); 5],
@@ -104,6 +112,9 @@ impl Default for FallShapeParams {
         Self {
             steep_slope: 0.45,
             min_drop_m: 2.5,
+            width_per_drop: 12.0,
+            narrow_part: 0.35,
+            lip_ease_m: 60.0,
             class_widths: [
                 (1.0, 2.5),
                 (2.5, 9.0),
@@ -365,7 +376,14 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
     for cells in reaches {
         let lip = cells[0] as usize;
         let key = lip as u32;
-        let drop = inp.surface[lip] - inp.surface[*cells.last().unwrap() as usize];
+        // The drop that shows: to the first lake or pond cell of the
+        // reach, as its water covers the rest (2026-12-20: seed 42's
+        // great fall dropped 48 m into a lake that left 4 m of it).
+        let foot = cells
+            .iter()
+            .find(|&&c| inp.still[c as usize])
+            .unwrap_or(cells.last().unwrap());
+        let drop = inp.surface[lip] - inp.surface[*foot as usize];
         let natural = inp.natural[lip];
         let lake = lake_above(lip);
         let mut weights = p.class_weights;
@@ -390,7 +408,15 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
         }
         let class = pick(&weights, rand(key, seed, 60));
         let (lo, hi) = p.class_widths[class];
-        let want = lo + (hi - lo) * rand(key, seed, 61);
+        // A fall is at most `width_per_drop` times as wide as it is high
+        // (2026-12-20: a 147 m wide fall 4 m high read as a pier, and a
+        // row of them as a fence along a lake shore).
+        let cap = (drop * p.width_per_drop).max(p.class_widths[1].1);
+        // And never much narrower than its river: a 2 m creek fall on a
+        // 6 m river met the river below it as a box (2026-12-20).
+        let want = (lo + (hi - lo) * rand(key, seed, 61))
+            .min(cap)
+            .max(natural * p.narrow_part);
         let shape = pick(&p.shape_weights, rand(key, seed, 62));
         let ratio = match shape {
             1 => 1.4 + 1.0 * rand(key, seed, 63),
@@ -401,7 +427,7 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
         let fit_great = if edge < p.border_m {
             0.0
         } else {
-            best_fit_with(&cells, p.class_widths[4].1, 1.0, p.guarantee_loose)
+            best_fit_with(&cells, p.class_widths[4].1, 1.0, p.guarantee_loose).min(cap)
         };
         if std::env::var("BF_FALL_DEBUG").is_ok() {
             let (x, z) = world(lip);
@@ -410,7 +436,7 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
         let fit_broad = if edge < p.border_m {
             0.0
         } else {
-            best_fit_with(&cells, p.class_widths[3].1, 1.0, p.guarantee_loose)
+            best_fit_with(&cells, p.class_widths[3].1, 1.0, p.guarantee_loose).min(cap)
         };
         plans.push(Plan {
             class,
@@ -496,7 +522,8 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
             })
         {
             pl.class = 0;
-            pl.top = p.class_widths[0].0 + (p.class_widths[0].1 - p.class_widths[0].0) * 0.5;
+            pl.top = (p.class_widths[0].0 + (p.class_widths[0].1 - p.class_widths[0].0) * 0.5)
+                .max(inp.natural[pl.cells[0] as usize] * p.narrow_part);
             pl.bottom = pl.top;
         }
     }

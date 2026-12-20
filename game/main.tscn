@@ -10,6 +10,8 @@
 
 [node name="Caves" type="BfCaves" parent="."]
 
+[node name="CaveWater" type="BfCaveWater" parent="."]
+
 [node name="SmokeEdge" type="BfSmokeEdge" parent="."]
 
 [node name="FlyCamera" type="BfFlyCamera" parent="."]
@@ -19,6 +21,8 @@ far = 3000.0
 [node name="Obstacles" type="BfObstacles" parent="."]
 
 [node name="Scatter" type="BfScatter" parent="."]
+
+[node name="Rocks" type="BfRocks" parent="."]
 
 [node name="Bear" type="BfBear" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 600, 0)
@@ -54,6 +58,8 @@ mouse_filter = 2
 [node name="DropCheck" type="BfDropCheck" parent="."]
 
 [node name="CaveCameraCheck" type="BfCaveCameraCheck" parent="."]
+
+[node name="RockCheck" type="BfRockCheck" parent="."]
 
 [node name="Autoplay" type="BfAutoplay" parent="."]
 

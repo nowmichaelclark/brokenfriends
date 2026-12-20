@@ -6,6 +6,7 @@
 //! fog, a procedural sky and one particle system.
 
 use crate::bear::BEAR_GROUP;
+use bf_worldgen::looks::{LookParams, Rgb};
 use godot::builtin::{Aabb, Color, Vector2, Vector3};
 use godot::classes::directional_light_3d::ShadowMode;
 use godot::classes::environment::{AmbientSource, BgMode, FogMode, ReflectionSource, ToneMapper};
@@ -245,7 +246,21 @@ pub struct BfAtmosphere {
     time_to_refresh: f64,
     /// How much of the smoke at the edge the bear is in, 0 to 1.
     smoke_amount: f32,
+    /// The looks of the zone (the recipe, `looks.rs`). `None` or plain
+    /// looks: the exports as they are.
+    zone_looks: Option<LookParams>,
     base: Base<Node3D>,
+}
+
+/// The export colour, moved by the ratio of the zone colour to the colour
+/// of today. Thus a tuned export still counts (R10).
+fn zone_colour(export: Color, zone: Rgb, today: Rgb) -> Color {
+    let ch = |e: f32, z: f32, t: f32| (e * z / t.max(0.01)).clamp(0.0, 1.0);
+    Color::from_rgb(
+        ch(export.r, zone[0], today[0]),
+        ch(export.g, zone[1], today[1]),
+        ch(export.b, zone[2], today[2]),
+    )
 }
 
 #[godot_api]
@@ -276,6 +291,19 @@ impl BfAtmosphere {
         self.apply_environment();
         self.apply_sun();
         self.apply_dust();
+    }
+
+    /// The smog density of the zone: the export, times the scale of the
+    /// zone looks. `BfViewDistance` reads it.
+    #[func]
+    pub fn zone_fog_density(&self) -> f32 {
+        self.fog_density * self.looks().map_or(1.0, |l| l.fog_scale)
+    }
+
+    /// The name of the palette of the zone, for the report.
+    #[func]
+    pub fn zone_palette(&self) -> GString {
+        GString::from(self.looks().map_or("ochre desert", |l| l.palette_name()))
     }
 
     /// Turns the sun shadows off (`true`) or on (`false`). The deep-cave
@@ -365,22 +393,70 @@ impl BfAtmosphere {
 
     /// Gives the fog colour and density to the environment. The smoke
     /// of the zone edge changes both.
+    /// Sets the looks of a new zone and applies them.
+    pub fn set_zone_looks(&mut self, looks: LookParams) {
+        self.zone_looks = Some(looks);
+        self.apply();
+    }
+
+    /// The zone looks, if they are not the looks of today.
+    fn looks(&self) -> Option<&LookParams> {
+        self.zone_looks.as_ref().filter(|l| !l.is_plain())
+    }
+
+    fn fog_colour_now(&self) -> Color {
+        let today = LookParams::default();
+        match self.looks() {
+            Some(l) => zone_colour(self.fog_color, l.haze, today.haze),
+            None => self.fog_color,
+        }
+    }
+
+    fn sky_top_now(&self) -> Color {
+        let today = LookParams::default();
+        match self.looks() {
+            Some(l) => zone_colour(self.sky_top_color, l.sky_top, today.sky_top),
+            None => self.sky_top_color,
+        }
+    }
+
+    fn sky_horizon_now(&self) -> Color {
+        let today = LookParams::default();
+        match self.looks() {
+            Some(l) => zone_colour(self.sky_horizon_color, l.haze, today.haze),
+            None => self.sky_horizon_color,
+        }
+    }
+
+    fn sun_elevation_now(&self) -> f32 {
+        let shift = self.looks().map_or(0.0, |l| l.sun_shift_deg);
+        (self.sun_elevation_degrees + shift).clamp(12.0, 80.0)
+    }
+
     fn apply_fog(&mut self) {
+        if self.environment.is_none() {
+            return;
+        }
+        let amount = self.smoke_amount;
+        let fog = self.fog_colour_now();
+        let colour = Color::from_rgb(
+            fog.r + (self.smoke_fog_color.r - fog.r) * amount,
+            fog.g + (self.smoke_fog_color.g - fog.g) * amount,
+            fog.b + (self.smoke_fog_color.b - fog.b) * amount,
+        );
+        let density = self.zone_fog_density() + self.smoke_fog_density * amount;
         let Some(env) = &mut self.environment else {
             return;
         };
-        let amount = self.smoke_amount;
-        let colour = Color::from_rgb(
-            self.fog_color.r + (self.smoke_fog_color.r - self.fog_color.r) * amount,
-            self.fog_color.g + (self.smoke_fog_color.g - self.fog_color.g) * amount,
-            self.fog_color.b + (self.smoke_fog_color.b - self.fog_color.b) * amount,
-        );
         env.set_fog_light_color(colour);
-        env.set_fog_density(self.fog_density + self.smoke_fog_density * amount);
+        env.set_fog_density(density);
     }
 
     fn apply_environment(&mut self) {
         self.apply_fog();
+        let fog_colour = self.fog_colour_now();
+        let sky_top = self.sky_top_now();
+        let sky_horizon = self.sky_horizon_now();
         let Some(env) = &mut self.environment else {
             return;
         };
@@ -397,7 +473,7 @@ impl BfAtmosphere {
             env.set_reflection_source(ReflectionSource::BG);
         } else {
             env.set_ambient_source(AmbientSource::COLOR);
-            env.set_ambient_light_color(flat_ambient(self.sky_top_color, self.sky_horizon_color));
+            env.set_ambient_light_color(flat_ambient(sky_top, sky_horizon));
             env.set_reflection_source(ReflectionSource::DISABLED);
         }
         env.set_ambient_light_energy(self.ambient_energy);
@@ -410,15 +486,15 @@ impl BfAtmosphere {
         // the refresh each 0.5 s, that cost about 3 ms of GPU time in each
         // frame on Intel UHD Graphics (S-139).
         if let Some(sky) = &mut self.sky_material {
-            let ground_bottom = self.fog_color.darkened(0.25);
-            if sky.get_sky_top_color() != self.sky_top_color {
-                sky.set_sky_top_color(self.sky_top_color);
+            let ground_bottom = fog_colour.darkened(0.25);
+            if sky.get_sky_top_color() != sky_top {
+                sky.set_sky_top_color(sky_top);
             }
-            if sky.get_sky_horizon_color() != self.sky_horizon_color {
-                sky.set_sky_horizon_color(self.sky_horizon_color);
+            if sky.get_sky_horizon_color() != sky_horizon {
+                sky.set_sky_horizon_color(sky_horizon);
             }
-            if sky.get_ground_horizon_color() != self.sky_horizon_color {
-                sky.set_ground_horizon_color(self.sky_horizon_color);
+            if sky.get_ground_horizon_color() != sky_horizon {
+                sky.set_ground_horizon_color(sky_horizon);
             }
             if sky.get_ground_bottom_color() != ground_bottom {
                 sky.set_ground_bottom_color(ground_bottom);
@@ -430,6 +506,7 @@ impl BfAtmosphere {
     }
 
     fn apply_sun(&mut self) {
+        let elevation_degrees = self.sun_elevation_now();
         let Some(sun) = &mut self.sun else {
             return;
         };
@@ -470,7 +547,7 @@ impl BfAtmosphere {
         // The light shines along -Z of the node. Turn the node so that
         // -Z points from the sun to the ground.
         let azimuth = self.sun_azimuth_degrees.to_radians();
-        let elevation = self.sun_elevation_degrees.to_radians();
+        let elevation = elevation_degrees.to_radians();
         let rotation = Vector3::new(-elevation, azimuth, 0.0);
         if (sun.get_rotation() - rotation).length() > 1e-5 {
             sun.set_rotation(rotation);

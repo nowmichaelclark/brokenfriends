@@ -682,7 +682,9 @@ fn under_curtain(
     water
         .falls
         .iter()
-        .filter(|f| f.body as usize == body)
+        // A stream at a cave (`joins.rs`) only touches its river at the
+        // bank: the river water stays.
+        .filter(|f| f.body as usize == body && f.feature.of_river())
         .any(|f| {
             // The half width at each point, as the curtain draws it.
             let reach_at = |k: usize| {
@@ -690,6 +692,14 @@ fn under_curtain(
                 f.widths[k] * 0.5 + margin_m
             };
             let top = f.top();
+            // Above the lip (more than `upstream_m` up the river) the
+            // curtain covers nothing. The round joints of a wide fall's
+            // path reached half its width up the river and cut a hole of
+            // 60 m in it (seed 3 river #69, playtest 2026-12-20).
+            let along = (x - top[0]) * f.dir[0] + (z - top[2]) * f.dir[1];
+            if along < -(upstream_m + margin_m) {
+                return false;
+            }
             let up = [
                 top[0] - f.dir[0] * upstream_m,
                 top[1],
@@ -1230,6 +1240,7 @@ mod tests {
             glow: false,
             colour: [0.3, 0.3, 0.3],
             feature: FallFeature::Plain,
+            hole: None,
         });
         let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
         assert!(all.len() < 23 * 7 + 40);

@@ -158,8 +158,37 @@ pub struct BfWater {
 
     /// How much of `sky_colour` a flat view shows, 0 to 1.
     #[export]
-    #[init(val = 0.4)]
+    #[init(val = 0.6)]
     sky_reflect: f32,
+
+    /// The most of the sky that the water mirrors, at a flat view, 0 to 1.
+    /// The unshaded water showed no reflection at all before 2026-12-20
+    /// (see the end of `water.gdshader`).
+    #[export]
+    #[init(val = 0.3)]
+    reflect_max: f32,
+
+    /// The strength of the sharp sun glint on unshaded water, 0 to 1.
+    #[export]
+    #[init(val = 0.5)]
+    glint: f32,
+
+    /// The most that the sharp glint adds at one pixel, before `glint`
+    /// and the sun light. It also fades out near the camera.
+    #[export]
+    #[init(val = 0.6)]
+    glint_cap: f32,
+
+    /// A thin light line where the water meets the ground, so the shore
+    /// shows when the water has the colour of the ground, 0 to 1.
+    #[export]
+    #[init(val = 0.55)]
+    lip_strength: f32,
+
+    /// The width of that line across the ground, in metres.
+    #[export]
+    #[init(val = 0.5)]
+    lip_m: f32,
 
     /// A large quad near the shore is cut into four: when a corner is
     /// dry or less deep than this, in metres.
@@ -213,12 +242,12 @@ pub struct BfWater {
     /// The colour of shallow water: the deep colour times this (lit silt
     /// and sand under thin water).
     #[export]
-    #[init(val = 1.3)]
+    #[init(val = 1.15)]
     shallow_lift: f32,
 
     /// The colour of deep water: the deep colour times this.
     #[export]
-    #[init(val = 0.85)]
+    #[init(val = 0.72)]
     deep_dark: f32,
 
     /// The colour goes from shallow to deep over this depth plus two
@@ -268,7 +297,7 @@ pub struct BfWater {
     /// Clear water is at least this opaque where it is 1 m deep or more,
     /// so it keeps its colour over the ground, 0 to 1.
     #[export]
-    #[init(val = 0.55)]
+    #[init(val = 0.62)]
     tint_alpha: f32,
 
     /// Still water has calm and rough patches of about 40 m: how much they
@@ -740,7 +769,7 @@ impl BfWater {
         } else {
             self.sun_values()
         };
-        let values: [(&str, Variant); 33] = [
+        let values: [(&str, Variant); 38] = [
             ("sky_colour", self.sky_colour.to_variant()),
             ("sky_reflect", self.sky_reflect.to_variant()),
             ("ripple_layers", self.ripple_layers.clamp(0, 2).to_variant()),
@@ -775,6 +804,11 @@ impl BfWater {
             ("flow_stretch", self.flow_stretch.to_variant()),
             ("slick_strength", self.slick_strength.to_variant()),
             ("tint_alpha", self.tint_alpha.to_variant()),
+            ("reflect_max", self.reflect_max.clamp(0.0, 1.0).to_variant()),
+            ("lip_strength", self.lip_strength.to_variant()),
+            ("lip_m", self.lip_m.max(0.01).to_variant()),
+            ("glint", self.glint.max(0.0).to_variant()),
+            ("glint_cap", self.glint_cap.max(0.0).to_variant()),
             ("opaque_from_m", self.opaque_clarities.to_variant()),
             (
                 "edge_fade_m",
@@ -876,7 +910,7 @@ fn set_surface_materials(
 
 /// Makes the ripple texture: a normal map from the repeating noise of
 /// `bf-worldgen`. Red and green are the slope in x and z (0.5 is flat).
-fn ripple_texture() -> Option<Gd<ImageTexture>> {
+pub(crate) fn ripple_texture() -> Option<Gd<ImageTexture>> {
     let n = RIPPLE_SIZE;
     // Two noise images, the second at twice the frequency, so the ripples
     // have small detail too (2026-12-20: one soft layer gave a surface

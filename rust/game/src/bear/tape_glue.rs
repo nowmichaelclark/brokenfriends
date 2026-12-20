@@ -40,13 +40,26 @@ impl BfBear {
         if self.playback.is_some() {
             return;
         }
-        let args: Vec<String> = godot::classes::Os::singleton()
+        let all: Vec<String> = godot::classes::Os::singleton()
             .get_cmdline_user_args()
             .as_slice()
             .iter()
             .map(|a| a.to_string())
-            .filter(|a| crate::playtest::tape::is_world_arg(a))
             .collect();
+        let mut args: Vec<String> = all
+            .iter()
+            .filter(|a| crate::playtest::tape::is_world_arg(a))
+            .cloned()
+            .collect();
+        // The recipe of the run, also when it is the default, so that a
+        // replay makes the same zone (`plan/variety.md`).
+        if !args.iter().any(|a| a.starts_with("--bf-recipe=")) {
+            let seeded = crate::terrain::default_recipe_seeded(&all);
+            args.push(format!(
+                "--bf-recipe={}",
+                if seeded { "seeded" } else { "plain" }
+            ));
+        }
         let writer = TapeWriter::new(&crate::recorder::build_id(), &args);
         // A new empty file: a second recording does not add to an old one.
         if std::fs::write(&path, "").is_err() {

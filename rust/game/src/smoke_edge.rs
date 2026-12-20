@@ -441,6 +441,12 @@ impl BfSmokeEdge {
         self.dose.danger(self.max_seconds, self.max_depth_m)
     }
 
+    /// Sets the smoke time back to none (for the tests).
+    #[func]
+    pub fn reset_dose(&mut self) {
+        self.dose.reset();
+    }
+
     /// Gives the radius of the front of the wall at an angle (radians) at
     /// the time now, in metres. It gives 0 if there is no wall yet.
     #[func]
@@ -529,7 +535,9 @@ impl BfSmokeEdge {
         let index = ((angle.rem_euclid(TAU) / TAU * SAMPLES as f32).round() as usize) % SAMPLES;
         let ground = self.ground_y.get(index).copied().unwrap_or(0.0);
         self.above_wall = depth > 0.0 && pos.y > ground + sample.height_m;
-        if self.above_wall || (depth > 0.0 && self.in_cave(pos)) {
+        // The bear's place is at its feet, on the cave floor, where the
+        // rock starts: the test is 1 m higher, in the air of the cave.
+        if self.above_wall || (depth > 0.0 && self.in_cave(pos + Vector3::UP)) {
             // Over the wall, or in a cave under it: there is no smoke
             // under the ground (Mikey, 2026-12-20).
             depth = -1.0;

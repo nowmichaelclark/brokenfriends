@@ -350,6 +350,70 @@ pub struct CaveParams {
     /// thickness as parts of its radius.
     pub slab_width_part: f32,
     pub slab_thick_part: f32,
+
+    // The world joins (2026-12-20): the caves meet the water and the
+    // hills (`crate::joins`).
+    /// How much a hillside site with a river below it is preferred for a
+    /// mouth: its order key is divided by `1 + weight`. 0 turns it off.
+    pub spring_site_weight: f32,
+    /// How much a steep hillside site (a cliff) is preferred, at the
+    /// steepest slope (`hill_slope_max`). 0 turns it off.
+    pub cliff_site_weight: f32,
+    /// How much a sinkhole place with a river above it is preferred:
+    /// the sinkhole takes the best of its tries. 0: the first try that fits.
+    pub sink_site_weight: f32,
+    /// A spring walks at most this far from its mouth to find water; a
+    /// hillside site with a calm river this near below it (0.45 of it) is
+    /// preferred.
+    pub spring_reach_m: f32,
+    /// The chance (0 to 1) that a hillside mouth with water below it gets
+    /// a spring stream: each zone draws its own between these two, so in
+    /// some worlds most mouths run and in others nearly all stay dry.
+    pub mouth_spring_chance_min: f32,
+    pub mouth_spring_chance_max: f32,
+    /// The width of a spring stream: a part of the mouth width, from
+    /// `stream_width_min_m` to `stream_width_max_m`.
+    pub spring_width_part: f32,
+    /// A river cell this near a sinkhole, and higher, can send a stream
+    /// into it.
+    pub sink_reach_m: f32,
+    /// The chance (0 to 1) that a sinkhole with a river above it gets a
+    /// stream. Off for now (2026-12-20): the one sink that passes the
+    /// rules (seed 7) is a short slab at the bank, and no picture shows
+    /// it pour into its hole.
+    pub sink_chance: f32,
+    /// The narrowest stream at a cave.
+    pub stream_width_min_m: f32,
+    /// The widest stream at a cave.
+    pub stream_width_max_m: f32,
+    /// A sink stream falls this far into the shaft before it ends.
+    pub sink_plunge_m: f32,
+    /// A spring widens by this much for each metre that it runs (it
+    /// gathers water), from `stream_width_min_m`.
+    pub spring_widen_per_m: f32,
+    /// A spring fans out over its last metres where it meets the water.
+    pub spring_fan_m: f32,
+    /// The width at the very end of the fan, as a part of the width before it.
+    pub spring_fan_part: f32,
+    /// The most streams that start on open ground (seeps and high
+    /// springs) in the wettest zone. A zone draws its wetness from 0 to 1.
+    pub seeps_max: u32,
+    /// The fewest and the most streams of all kinds in a zone (driest and
+    /// wettest).
+    pub streams_min: u32,
+    pub streams_max: u32,
+    /// The spacing of the grid on which seep places are looked for.
+    pub seep_grid_m: f32,
+    /// A seep place is this much lower than the ring 12 m around it (a
+    /// hollow where water gathers).
+    pub seep_hollow_min_m: f32,
+    /// How much high ground is preferred for a seep (a spring on a high
+    /// shoulder), against how hollow the place is.
+    pub seep_high_weight: f32,
+    /// The width of a seep where it starts: a trickle.
+    pub seep_width_start_m: f32,
+    /// Two streams start at least this far apart.
+    pub source_spacing_m: f32,
 }
 
 impl Default for CaveParams {
@@ -482,6 +546,29 @@ impl Default for CaveParams {
             bridge_rough_part: 0.3,
             slab_width_part: 1.5,
             slab_thick_part: 0.6,
+            spring_site_weight: 3.0,
+            cliff_site_weight: 0.5,
+            sink_site_weight: 1.0,
+            spring_reach_m: 200.0,
+            mouth_spring_chance_min: 0.15,
+            mouth_spring_chance_max: 0.6,
+            spring_width_part: 0.5,
+            sink_reach_m: 70.0,
+            sink_chance: 0.0,
+            stream_width_min_m: 1.5,
+            stream_width_max_m: 4.0,
+            sink_plunge_m: 14.0,
+            spring_widen_per_m: 0.04,
+            spring_fan_m: 8.0,
+            spring_fan_part: 2.2,
+            seeps_max: 6,
+            streams_min: 3,
+            streams_max: 10,
+            seep_grid_m: 24.0,
+            seep_hollow_min_m: 0.6,
+            seep_high_weight: 0.8,
+            seep_width_start_m: 0.6,
+            source_spacing_m: 120.0,
         }
     }
 }

@@ -50,6 +50,15 @@ pub enum FallFeature {
     Tall,
     /// The wide fall of the zone: drawn 30 m wide or more.
     Wide,
+    /// A stream from a cave mouth down to a river (`joins.rs`): the
+    /// river comes out of the cave.
+    Spring,
+    /// A stream from a river into a sinkhole (`joins.rs`): it pours
+    /// into the shaft.
+    Sink,
+    /// A stream that starts on open ground (`joins.rs`): a seep in a
+    /// hillside hollow or a spring on high ground.
+    Seep,
 }
 
 impl FallFeature {
@@ -58,7 +67,18 @@ impl FallFeature {
             FallFeature::Plain => "plain",
             FallFeature::Tall => "tall",
             FallFeature::Wide => "wide",
+            FallFeature::Spring => "spring",
+            FallFeature::Sink => "sink",
+            FallFeature::Seep => "seep",
         }
+    }
+
+    /// `true` for a fall of a river step (not a stream at a cave).
+    pub fn of_river(self) -> bool {
+        matches!(
+            self,
+            FallFeature::Plain | FallFeature::Tall | FallFeature::Wide
+        )
     }
 }
 
@@ -98,6 +118,9 @@ pub struct Waterfall {
     /// The deep colour of the water (sRGB, 0 to 1).
     pub colour: [f32; 3],
     pub feature: FallFeature,
+    /// A sink stream: the hole that it pours into (x, z, radius). Over
+    /// the hole there is no ground, so the sheet falls free into it.
+    pub hole: Option<[f32; 3]>,
 }
 
 impl Waterfall {
@@ -335,6 +358,7 @@ pub(crate) fn make_falls(
             glow: body.look.glows(),
             colour: body.deep_colour,
             feature: FallFeature::Plain,
+            hole: None,
         });
     }
     choose_features(&mut out, p);
@@ -482,7 +506,7 @@ impl Water {
             .falls
             .iter()
             .filter(inside)
-            .filter(|f| f.length_m < 80.0)
+            .filter(|f| f.feature.of_river() && f.length_m < 80.0)
             .max_by(|a, b| {
                 let key = |f: &Waterfall| {
                     if tallest {
@@ -569,9 +593,9 @@ impl Water {
 
     /// The falls of rivers, for the test code.
     pub fn river_falls(&self) -> impl Iterator<Item = &Waterfall> {
-        self.falls
-            .iter()
-            .filter(|f| self.bodies[f.body as usize].kind == WaterKind::River)
+        self.falls.iter().filter(|f| {
+            f.feature.of_river() && self.bodies[f.body as usize].kind == WaterKind::River
+        })
     }
 }
 

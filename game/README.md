@@ -17,6 +17,7 @@ Read only the files that your row touches.
 | The bear | `systems/bear.md` | `BfBear`, climbing, wading and swimming, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
 | Debug and test tools | `systems/debug-tools.md` | `BfDevMenu`, `BfTestRunner`, `BfAutoplay`, `BfDebugOverlay`, `BfFlyCamera`, `BfRecorder` |
+| Replay | `systems/replay.md` | The replay tape of the bear and `BfReplay` (S-124) |
 
 When you add a new part, give it a file in `systems/` and a line here.
 The choices that Mikey can change are in `assumed.md`.

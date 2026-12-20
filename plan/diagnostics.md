@@ -3,7 +3,7 @@
 Status: the recorder is built (S-123, `rust/game/src/recorder.rs`,
 `game/systems/debug-tools.md`). The dev menu with "Save playtest" and the "Tests"
 page is built too (S-113, `dev_menu.rs`, `test_runner.rs`). Autoplay
-is built (S-133, `autoplay.rs`). Not built yet: replay (S-124). A hitch must also be 2 times
+is built (S-133, `autoplay.rs`). Replay is built (S-124, `game/systems/replay.md`). A hitch must also be 2 times
 longer than the average frame of the last second (see
 wiki: `Broken Friends/Playtest recorder and autoplay`). Spec from 2026-11-14. Mikey's rule (R22): Claude must not ask Mikey
 technical questions about a play session. The game records what
@@ -214,10 +214,10 @@ probe or the view that finds this kind of bug the next time.
 fault in a picture. A fault that shows for one frame needs a probe,
 not a picture. No tool can say that a thing looks good.
 
-## Later: replay
+## Replay
 
-The game can record the input of each physics tick. With the seed, a
-cloud session can replay the exact play session headless and see the
-same problem. Physics with Jolt may not repeat exactly, so the
-recording also stores the bear's position each second, to check.
-This is row S-124.
+Each playtest zip has `replay.tape`: the input of each physics tick,
+the camera look, the teleports and dev actions, and the bear's position
+each second. `tools/replay.sh` plays a zip or a bot tape back with the
+same seeds, headless or in a window, and reports how far the replay
+drifts. The bot's runs replay exact to the bit (`game/systems/replay.md`).

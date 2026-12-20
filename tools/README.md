@@ -5,20 +5,19 @@ something without Mikey (R29).
 
 ## Rules
 
-1. **Look here first.** Before you check a thing by hand, look for a
-   tool in this list.
+1. **Look here first**, before you check a thing by hand.
 2. **Make a tool when you do a thing the second time**, or when a
-   check by hand is slow or easy to get wrong. If the tool needs less
-   than about one hour, make it in your row. If it needs more, add a
-   row (Builder table with "–" in the "Play" column, or Fix table).
-3. **Add the tool to this list** in the same commit: what it is for,
-   how to run it, and its limits.
-4. **Write each fault of a tool in its "Limits" cell** when you find
-   it. Fix it now if it is small. If not, add a row.
+   check by hand is slow or easy to get wrong. If it needs less than
+   about one hour, make it in your row. Else add a row (Builder table,
+   "–" in "Play", or Fix table).
+3. **Add the tool to this list** in the same commit: its use, how to
+   run it, its limits.
+4. **Write each fault of a tool in its "Limits" cell.** Fix it now
+   if it is small, else add a row.
 5. **Write a wish** in "Wishes" when you needed a tool that does not
-   exist. One line. The Hygiene session makes rows from the wishes.
-6. A tool for the game is in Rust ("Rust first"). A script in `tools/`
-   only starts things and reads results.
+   exist, in one line. Hygiene makes rows from the wishes.
+6. A tool for the game is in Rust ("Rust first"). A `tools/` script
+   only starts it and reads results.
 7. **Tools for Mikey too.** If Mikey can use a tool, add it to "Tools
    you can run" in `plan/sessions/play.md`, with the exact command.
 
@@ -45,6 +44,7 @@ something without Mikey (R29).
 | Swim check | Drop the bear in a lake, a thick body and a river: float, wet fur, exit, drying, current | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. Fixed push, no gamepad. No fall within 16 m of a river place. Exit 1 on a fault. |
 | Mouth check | Test the dev line "nearest cave mouth" | `godot --headless --path game --fixed-fps 60 -- --bf-test=mouth-check` | ~1 min. |
 | Autoplay | Bot play: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (options at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. The tour does not swim or go into caves (S-171). |
+| Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `--example preview -- --fingerprint --seed N`, store `EXPECTED`, say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` (options in the file) | Data only. |
 | World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
@@ -59,7 +59,6 @@ Details: `game/systems/debug-tools.md`.
 | Water sweep (one table of GPU ms for many settings) | S-182 |
 | Recipe audit (ranges, promises and corners on many seeds) | S-227 |
 | Corner recipes and cost numbers (the speed of the worst recipe) | S-228 |
-| Playtest replay | S-124 |
 
 ## Wishes
 

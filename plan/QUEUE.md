@@ -4,8 +4,8 @@ Updated: 2026-11-30 (Build: the game uses one recipe, S-219: the caves, the obst
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are done: the fingerprint test (S-217), the core `recipe.rs` (S-218) and the one recipe for the game (S-219, `--bf-recipe=plain|seeded`). The knob tables are empty, so `seeded` still makes the plain zone.
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
-- **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-124, S-171 and S-251. A Fix session for S-212, S-247, S-250, S-253 and S-134 can run at any time.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-255. A worker numbers its new rows from the range in its brief.
+- **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-171 and S-251. A Fix session for S-212, S-247, S-250, S-253 and S-134 can run at any time.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-256. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -28,10 +28,10 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
-| S-124 | Playtest replay (a tool) | – | Opus 5.5, high | **ready** |
 | S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | **ready** |
 | S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | **ready** |
 | S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
+| S-255 | Replay the next playtest of Mikey and write its drift (a tool check) | – | Sonnet 5.5, low | waiting on a playtest zip from S-137 or S-167 |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
 | S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | **ready** |
 | S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | **ready** |

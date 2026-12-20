@@ -10,6 +10,7 @@ use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
 use crate::lost_limb::{self, BfLostLimb, LostLimbSpec, BEAR_PARTS_LAYER, LOST_LIMB_GROUP};
 use crate::motion::{angle_difference, approach, jump_speed, JumpTimers};
+use crate::playtest::tape;
 use crate::ragdoll::Ragdoll;
 use crate::swim::{self, StuckTimer, SwimParams, WaterState};
 use crate::tear::{Change, Seams, Stage, TearParams};
@@ -39,6 +40,7 @@ pub const GRIP_META: &str = "bf_grip";
 pub const SOFT_META: &str = "bf_soft";
 
 mod swim_glue;
+mod tape_glue;
 
 /// What the bear does now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -718,6 +720,10 @@ pub struct BfBear {
     mantle_len: f32,
     /// The test input: it replaces the keys and the gamepad (`set_test_input`).
     test_input: Option<(Vector2, bool)>,
+    /// The replay tape that the bear records now (S-124, `tape_glue.rs`).
+    recording: Option<tape_glue::Recording>,
+    /// The replay that gives the input now (S-124, `BfReplay`).
+    playback: Option<tape_glue::Playback>,
     /// The splash at the feet.
     splash: Option<Gd<CpuParticles3D>>,
     /// The time until the bear looks again if it is in a cave, in seconds.
@@ -786,9 +792,14 @@ impl ICharacterBody3D for BfBear {
         // When a new zone shows, go to its start point.
         let tree = self.base().get_tree();
         if let Some(mut terrain) = tree.get_first_node_in_group(TERRAIN_GROUP) {
-            let on_zone = self.base().callable("go_to_start");
+            let on_zone = self.base().callable("on_zone_changed");
             terrain.connect("zone_changed", &on_zone);
         }
+        self.tape_from_command_line();
+    }
+
+    fn exit_tree(&mut self) {
+        self.flush_tape();
     }
 
     fn physics_process(&mut self, delta: f64) {
@@ -798,7 +809,7 @@ impl ICharacterBody3D for BfBear {
             jog,
             jump: jump_down,
             let_go: let_go_down,
-        } = self.read_input();
+        } = self.tick_controls();
         let jump_pressed = jump_down && !self.jump_was_down;
         self.jump_was_down = jump_down;
         let let_go_pressed = let_go_down && !self.let_go_was_down;
@@ -818,6 +829,7 @@ impl ICharacterBody3D for BfBear {
             self.after_move(delta);
         }
         self.update_wet(delta);
+        self.tape_end_tick();
     }
 
     fn input(&mut self, event: Gd<InputEvent>) {
@@ -859,6 +871,15 @@ impl ICharacterBody3D for BfBear {
 impl BfBear {
     /// Puts the bear on the start point of the zone: the flattest place
     /// near the centre.
+    /// A new zone shows: a new segment of the replay tape, then the
+    /// start point.
+    #[func]
+    pub fn on_zone_changed(&mut self) {
+        self.tape_zone_changed();
+        self.go_to_start();
+        self.replay_due_actions();
+    }
+
     #[func]
     pub fn go_to_start(&mut self) {
         let tree = self.base().get_tree();
@@ -948,6 +969,7 @@ impl BfBear {
         if self.mode == Mode::Tumble {
             return;
         }
+        self.tape_action(tape::Action::Tumble { hard });
         let forward = Vector3::new(self.yaw.sin(), 0.0, self.yaw.cos());
         let (velocity, cause) = if hard {
             (forward * 4.0 + Vector3::new(0.0, -13.0, 0.0), "dev_hard")
@@ -1078,6 +1100,14 @@ impl BfBear {
     /// Puts the bear at a place on the ground (a dev tool).
     #[func]
     pub fn go_to(&mut self, position: Vector3) {
+        self.tape_action(tape::Action::GoTo {
+            pos: [position.x, position.y, position.z],
+            look: [0.0, 0.0],
+        });
+        self.go_to_inner(position);
+    }
+
+    fn go_to_inner(&mut self, position: Vector3) {
         self.end_tumble();
         self.base_mut().set_global_position(position);
         self.base_mut().set_velocity(Vector3::ZERO);
@@ -1094,7 +1124,11 @@ impl BfBear {
     /// (x, z) (a dev tool: the dev menu "go to the nearest cave mouth").
     #[func]
     pub fn go_to_facing(&mut self, position: Vector3, look: Vector2) {
-        self.go_to(position);
+        self.tape_action(tape::Action::GoTo {
+            pos: [position.x, position.y, position.z],
+            look: [look.x, look.y],
+        });
+        self.go_to_inner(position);
         if look.length() > 0.01 {
             self.yaw = look.x.atan2(look.y);
         }
@@ -1860,6 +1894,10 @@ impl BfBear {
 
     /// Sets the health of a seam (a dev key, the dev menu, a restart).
     fn set_seam(&mut self, limb: usize, health: f32) {
+        self.tape_action(tape::Action::Seam {
+            limb: limb as u8,
+            health,
+        });
         if let Some(change) = self.seams.set(limb, health) {
             self.seam_changed(change);
         }

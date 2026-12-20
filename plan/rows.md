@@ -4,12 +4,6 @@
 of each row. A session reads its row here. At the end, it deletes the
 row here and in `QUEUE.md`.
 
-## S-124
-
-**Build: playtest replay** (`diagnostics.md`, "Later: replay"). Record the input of each physics tick in the playtest. A headless command replays a playtest with its seed and compares the bear's path with the recorded positions.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
 ## S-126
 
 **Build: tune the walk animation from the playtest.** Read Mikey's notes and `anim_us` in `samples.jsonl` of the playtest. Change the defaults on `BfBearModel` (stride, bounce, waddle, springs) and keep `AnimParams::default()` in `anim.rs` the same. Fix what looks wrong at the marks.
@@ -331,3 +325,9 @@ Where: Claude Code (local). Model: Sonnet 5.5, low.
 **Speed: the cost of the swim splash and the wet fur** (S-163). The splash has up to 20 particles. The wet fur reads 8 part transforms each step near water. A swim that pushes on a bank uses 1 to 2 ray casts. Run the Water view with the bear in a lake on the Intel GPU, once with `splash_amount` 20 and once with 0. Also compare the cave tour before and after 1d129ec (S-186, the cave fog colour). Done when the numbers are in `play-notes.md`.
 
 Where: Claude Code (local). Model: Sonnet 5.5, low.
+
+## S-255
+
+**Check: the replay of a real playtest** (S-124, `game/systems/replay.md`). The bot's runs replay exact in the cloud. A play on Mikey's laptop is not measured yet. Run `tools/replay.sh ZIP --out replay.md` in the cloud on the first playtest zip that has `replay.tape`. If the build of the tape is not `main`, use the commit of `BUILD.txt`. Done when the drift of each zone is in `game/systems/replay.md`, "How exact it is", with the cause of the first check that is off.
+
+Where: Claude Code. Model: Sonnet 5.5, low.

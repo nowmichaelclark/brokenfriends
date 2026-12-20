@@ -238,6 +238,7 @@ impl BfSmokeCaveCheck {
     /// Puts the bear in the next place, or goes to the next seed.
     fn start_spot(&mut self, bear: &mut Gd<Node>, smoke: &mut Gd<Node>) {
         let caves_node = self.node(crate::caves::CAVES_GROUP);
+        let terrain_node = self.node(TERRAIN_GROUP);
         let Some(a) = &mut self.active else {
             return;
         };
@@ -255,7 +256,16 @@ impl BfSmokeCaveCheck {
             let cave = caves_node
                 .and_then(|n| n.try_cast::<crate::caves::BfCaves>().ok())
                 .map(|c| c.bind().is_in_cave(s.pos));
-            godot_print!("BfSmokeCaveCheck: go to {} in cave {cave:?}", s.pos);
+            let ground = terrain_node
+                .map(|mut t| {
+                    t.call("height_at", &[s.pos.x.to_variant(), s.pos.z.to_variant()])
+                        .to::<f32>()
+                })
+                .unwrap_or(f32::NAN);
+            godot_print!(
+                "BfSmokeCaveCheck: go to {} in cave {cave:?}, ground {ground:.1}",
+                s.pos
+            );
         }
         bear.call("restore_limbs", &[]);
         bear.call("go_to", &[s.pos.to_variant()]);

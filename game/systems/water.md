@@ -151,17 +151,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       classes likelier. A width must fit the ground (`wall_m`,
       `wall_part`, `spill_m`, `spill_part`), else it is cut by steps.
       Each zone gets one great fall (its limits 1.8 times looser) and one
-      creek where a reach fits. No broad or great fall is within 200 m of
+      creek where a reach fits. For tall wide falls, the great fall
+      drops 30 m or more where it can (`great_tall_m`), else a broad one
+      drops 40 m or more (`tall_broad_m`). No broad or great fall is within 200 m of
       the border. Seeds 1, 7, 12 and 42 get great falls of 124 to 147 m.
     - **The channel.** The bed of a fall is cut as wide as the fall, with
       the depth of the natural river, so it is wide and shallow. Its sides
       are steeper than a river bank (a gorge). Above a wide lip the river
       widens over 1.2 widths (or from a lake), and below the foot it
       narrows over 1.5 widths (or into a lake). The bed drops in the first
-      part of the reach (`steep_part`, 0.3 to 0.55 of a wide fall, 0.5 to
-      1 of a narrow one) and is flat below it: a cliff, then a pool. A
-      wide channel fills hollows up to 4 m (`fill_per_m`), so its lip is
-      a straight edge.
+      part of the reach (`steep_part`, 0.3 to 0.55 of a wide fall, 0.5
+      to 1 of a narrow one) and is flat below it: a cliff, then a pool.
+      A wide fall's cliff is 3 to 1 or steeper (`steep_slope_wide`). A
+      wide channel fills hollows up to 4 m (`fill_per_m`). A lip 22 m wide
+      or more is a seeded horseshoe (`lip_curve_part`).
     `BfWaterfalls` (a child of `BfWater`, `waterfall.rs`,
     `waterfall_mesh.rs`, `waterfall.gdshader`) draws them: each tile
     of the zone has two surfaces, so a fall adds 2 draw calls for each
@@ -180,11 +183,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       until it meets a ledge or a slope. So an uneven lip, a curved cliff,
       a ledge and a landing on a slope each shape the sheet. Free columns
       are smoothed across the sheet. A fall 20 m wide or more
-      (`smooth_face_m`) is one smooth face: the water level of the row or
-      its arc off the lip, 0.9 m over the rock only where the rock is
-      higher. The rows of a wide fall stay nearly parallel.
+      (`smooth_face_m`) is one smooth face. Each column leaves the rock
+      where the ground under it drops 6 % of the fall's height
+      (`lip_drop_part`) and arcs out to land at the foot, so the sheet
+      hangs clear of the cliff. Rock is a bank only over the top of the
+      fall, so the sheet spans a curved lip. The shader adds a few
+      seeded breaks (`break_m`) and a torn top edge.
     - **Volume.** The sheet is rounded across (0.2 m plus a little for a
-      wide fall, up to 0.7 m), with seeded ribs along the flow. A back
+      wide fall, up to 1.4 m), with seeded ribs along the flow. A back
       layer 0.35 m under it (`back_gap_m`) is darker, slower and solid.
       Light and dark bands (`column_m`, 1.3 m) read as columns of water.
     - **The effects** are blended: one foam patch and ring for each 30 m

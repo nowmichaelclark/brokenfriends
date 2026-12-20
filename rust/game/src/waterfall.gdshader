@@ -50,6 +50,8 @@ uniform vec2 streak_m = vec2(1.6, 7.0);
 uniform float foot_foam_m = 4.0;
 // A glowing fall: how much brighter than the light it is.
 uniform float glow_gain = 1.6;
+// The width of the curtains of a wide fall (the gaps between them), in metres.
+uniform float break_m = 18.0;
 // The width of one rounded column of water across the sheet, in metres.
 uniform float column_m = 1.3;
 // How dark the back layer is, as a part of the front.
@@ -64,13 +66,16 @@ varying float thick;
 varying float glow;
 varying float fall_len;
 varying float back;
+varying float wide;
 
 void vertex() {
 	tint = COLOR.rgb;
 	mask = COLOR.a;
 	st = UV;
-	glow = UV2.x >= 50.0 ? 1.0 : 0.0;
-	speed = UV2.x - glow * 100.0;
+	float flags = floor(UV2.x / 100.0);
+	glow = mod(flags, 2.0);
+	wide = flags >= 1.5 ? 1.0 : 0.0;
+	speed = UV2.x - flags * 100.0;
 	back = UV2.y >= 4000.0 ? 1.0 : 0.0;
 	float rest = UV2.y - back * 5000.0;
 	thick = rest >= 500.0 ? 1.0 : 0.0;
@@ -91,6 +96,19 @@ void fragment() {
 	// layer behind them is solid.
 	cover -= (1.0 - back) * smoothstep(0.24, 0.12, n) * 0.9;
 	float rope = 1.0;
+	if (wide > 0.5) {
+		// A wide fall breaks into several curtains: slow, seeded gaps
+		// across the sheet where the rock shows, from a little under the
+		// lip to above the foot (2026-12-20: one flat panel looked like a
+		// dam gate). The gaps wander slowly down the fall.
+		float g = texture(noise, vec2(st.x / break_m + 0.19, st.y * 0.006 + 0.61)).r;
+		float g2 = texture(noise, vec2(st.x / (break_m * 0.45) + 0.53, st.y * 0.02 - TIME * 0.01)).r;
+		float gap = smoothstep(0.7, 0.76, g) * smoothstep(0.35, 0.6, g2);
+		float span = smoothstep(1.0, 4.0, st.y) * (1.0 - smoothstep(fall_len - 6.0, fall_len - 1.0, st.y));
+		cover -= gap * span * 1.6;
+		// Torn, uneven top edge on the lip.
+		cover -= (1.0 - smoothstep(-0.5, 1.5, st.y)) * smoothstep(0.45, 0.75, e) * 0.8;
+	}
 	if (thick > 0.5) {
 		// A heavy, slow sheet of thick ropes that run together. Only a
 		// few narrow splits show between them (2026-12-20: two strips

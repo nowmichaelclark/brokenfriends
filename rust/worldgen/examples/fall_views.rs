@@ -121,6 +121,14 @@ fn main() {
                     .max_by(|a, b| a.width_m.total_cmp(&b.width_m)),
             ),
             (
+                "tallwide",
+                falls
+                    .iter()
+                    .copied()
+                    .filter(|f| f.width_m >= 30.0)
+                    .max_by(|a, b| a.height_m.total_cmp(&b.height_m)),
+            ),
+            (
                 "creek",
                 falls
                     .iter()

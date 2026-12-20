@@ -1757,7 +1757,10 @@ fn add_rocks(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
                 let q = (y - c.pos[1]) / c.half_height_m;
                 let xw = c.radius_m * (1.0 - q * q).max(0.0).sqrt();
                 let half = (p.arch_span_max_m * 0.5).min(xw * 0.9);
-                let side = (xw * xw - half * half).max(0.0).sqrt() * rng.range(0.0, 0.9);
+                // The chord at `side` from the middle is no longer than
+                // `arch_span_max_m`: it is past the chord of that length.
+                let s0 = (xw * xw - half * half).max(0.0).sqrt();
+                let side = s0 + (xw - s0) * rng.range(0.0, 0.6);
                 let along = (xw * xw - side * side).max(0.0).sqrt() + embed;
                 let perp = [-dir[1], dir[0]];
                 let mid = [c.pos[0] + perp[0] * side, c.pos[2] + perp[1] * side];
@@ -1896,6 +1899,17 @@ fn push_mesa(
     foot: f32,
     top: f32,
 ) {
+    if kind == RockKind::Ledge {
+        // A terrace step is one block with near upright sides, so its
+        // edge reads as a step and not as a lump.
+        d.rocks.push(CaveRock {
+            kind,
+            node: ci,
+            path: vec![[x, foot, z], [x, top, z]],
+            radii: vec![r * rng.range(1.04, 1.12), r * rng.range(0.95, 1.0)],
+        });
+        return;
+    }
     d.rocks.push(CaveRock {
         kind,
         node: ci,

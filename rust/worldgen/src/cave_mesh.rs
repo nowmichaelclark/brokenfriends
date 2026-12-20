@@ -97,7 +97,7 @@ impl Default for CaveMeshParams {
             sky_probe_m: 0.5,
             mineral_cell_m: 4.0,
             mineral_chance: 0.05,
-            mineral_radius_m: 1.3,
+            mineral_radius_m: 2.0,
             mineral_sky_max: 0.5,
             mineral_patch_m: 48.0,
             mineral_patch_chance: 0.3,

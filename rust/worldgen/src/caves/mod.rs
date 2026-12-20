@@ -346,6 +346,10 @@ pub struct CaveParams {
     /// How rough a natural bridge is, as a part of its radius. Above about
     /// 0.4 a thin span can break into floating bits.
     pub bridge_rough_part: f32,
+    /// A bridge or an arch is a flat deck: its half width and its half
+    /// thickness as parts of its radius.
+    pub slab_width_part: f32,
+    pub slab_thick_part: f32,
 }
 
 impl Default for CaveParams {
@@ -476,6 +480,8 @@ impl Default for CaveParams {
             high_bridge_chance: 0.6,
             bridge_span_max_m: 70.0,
             bridge_rough_part: 0.3,
+            slab_width_part: 1.5,
+            slab_thick_part: 0.6,
         }
     }
 }

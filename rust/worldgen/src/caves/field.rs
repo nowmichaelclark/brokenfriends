@@ -58,6 +58,41 @@ pub(crate) enum Form {
         r0: f32,
         r1: f32,
     },
+    /// A flat slab of rock along a part of a path: a box with rounded
+    /// edges, `len` long from `a` along `e`, `w` wide each side of it
+    /// (along `s`) and `t` thick each side of it (along `u`, near up).
+    /// Bridges and arches are chains of slabs, so they are flat decks
+    /// and not round logs.
+    Slab {
+        a: [f32; 3],
+        e: [f32; 3],
+        s: [f32; 3],
+        u: [f32; 3],
+        len: f32,
+        w: f32,
+        t: f32,
+    },
+}
+
+/// The distance to a slab (see [`Form::Slab`]). Each end reaches half a
+/// thickness past `len`, so the slabs of a chain overlap at the bends.
+/// `size` is the length, the half width and the half thickness.
+fn slab_dist(
+    p: [f32; 3],
+    a: [f32; 3],
+    e: [f32; 3],
+    s: [f32; 3],
+    u: [f32; 3],
+    size: [f32; 3],
+) -> f32 {
+    let [l, w, t] = size;
+    let ap = sub(p, a);
+    let k = 0.35 * t;
+    let qx = (dot(ap, e) - l * 0.5).abs() - (l * 0.5 + t * 0.5) + k;
+    let qy = dot(ap, u).abs() - t + k;
+    let qz = dot(ap, s).abs() - w + k;
+    let out = len([qx.max(0.0), qy.max(0.0), qz.max(0.0)]);
+    out + qx.max(qy).max(qz).min(0.0) - k
 }
 
 /// The shared noise values at one point: the big wall bumps (`n`), the
@@ -265,6 +300,15 @@ impl Shape {
                 (len(d) - (ra + (rb - ra) * t), f32::NEG_INFINITY)
             }
             Form::Cyl { c, h, r0, r1 } => (cyl_dist(p, c, h, r0, r1), f32::NEG_INFINITY),
+            Form::Slab {
+                a,
+                e,
+                s,
+                u,
+                len,
+                w,
+                t,
+            } => (slab_dist(p, a, e, s, u, [len, w, t]), f32::NEG_INFINITY),
         }
     }
 
@@ -285,7 +329,7 @@ impl Shape {
                 let plane = floor_y - c[1];
                 (lo.max(plane - r), hi.max(plane + r))
             }
-            Form::Tube { .. } | Form::Cyl { .. } => {
+            Form::Tube { .. } | Form::Cyl { .. } | Form::Slab { .. } => {
                 let b = self.base(c);
                 (b - self.lip * r, b + self.lip * r)
             }
@@ -306,7 +350,7 @@ impl Shape {
     /// is nearest to `p`.
     fn path_at(&self, p: [f32; 3]) -> f32 {
         match self.form {
-            Form::Chamber { .. } | Form::Cyl { .. } => self.path_a,
+            Form::Chamber { .. } | Form::Cyl { .. } | Form::Slab { .. } => self.path_a,
             Form::Tube {
                 a, ab, inv_len2, ..
             } => {
@@ -492,7 +536,12 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 let (r0, r1) = (rock.radii[0], rock.radii[rock.radii.len() - 1]);
                 let h = (b[1] - a[1]).max(0.5);
                 // Half layers: bands on the cliffs, not a stack of discs.
-                let layer = params.strata_depth_m * 0.5;
+                // A terrace step gets a quarter, so its edge stays sharp.
+                let ledge = rock.kind == RockKind::Ledge;
+                // A tall thin tower gets few layers too: on a thin block
+                // they look like a stack of discs.
+                let tower = (b[1] - a[1]) > 2.5 * rock.radii[rock.radii.len() - 1];
+                let layer = params.strata_depth_m * if ledge || tower { 0.2 } else { 0.5 };
                 let mut sh = rock_shape(
                     Form::Cyl { c: a, h, r0, r1 },
                     r0.min(r1),
@@ -504,7 +553,11 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 );
                 // A mesa keeps its steep sides and flat top: small big
                 // bumps. Its box grows with all bumps.
-                sh.noise_m = (0.2 * r0.min(r1)).min(3.5);
+                sh.noise_m = if ledge {
+                    (0.08 * r0.min(r1)).min(1.2)
+                } else {
+                    (0.2 * r0.min(r1)).min(3.5)
+                };
                 sh.reach_m = DEEP_M + params.rock_smooth_m + sh.noise_m + sh.detail_m;
                 let grow = r0.max(r1) + sh.reach_m;
                 sh.lo = [a[0] - grow, a[1] - sh.reach_m, a[2] - grow];
@@ -539,30 +592,63 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     let ab = sub(b, a);
                     let l2 = dot(ab, ab).max(1e-6);
                     let seg = l2.sqrt();
-                    let mut sh = rock_shape(
+                    let flat = matches!(rock.kind, RockKind::Bridge | RockKind::Arch);
+                    let r_mid = (ra + rb) * 0.5;
+                    let form = if flat {
+                        // A flat deck: wider than thick, with its top
+                        // where the top of the round span was.
+                        let e = [ab[0] / seg, ab[1] / seg, ab[2] / seg];
+                        let up = [-e[0] * e[1], 1.0 - e[1] * e[1], -e[2] * e[1]];
+                        let ul = len(up).max(1e-3);
+                        let u = [up[0] / ul, up[1] / ul, up[2] / ul];
+                        let s = [
+                            e[1] * u[2] - e[2] * u[1],
+                            e[2] * u[0] - e[0] * u[2],
+                            e[0] * u[1] - e[1] * u[0],
+                        ];
+                        let t = r_mid * params.slab_thick_part;
+                        let lift = r_mid - t;
+                        Form::Slab {
+                            a: [a[0] + u[0] * lift, a[1] + u[1] * lift, a[2] + u[2] * lift],
+                            e,
+                            s,
+                            u,
+                            len: seg,
+                            w: r_mid * params.slab_width_part,
+                            t,
+                        }
+                    } else {
                         Form::Tube {
                             a,
                             ab,
                             inv_len2: 1.0 / l2,
                             ra,
                             rb,
-                        },
+                        }
+                    };
+                    let lip = if flat {
+                        1.0
+                    } else {
+                        1.0 + (rb - ra).abs() / seg
+                    };
+                    let mut sh = rock_shape(
+                        form,
                         ra.min(rb),
                         ra.max(rb),
-                        1.0 + (rb - ra).abs() / seg,
+                        lip,
                         [0.0; 3],
                         [0.0; 3],
                         // No layers on columns, spikes and arches: they
                         // made rings like a stack of discs.
                         0.0,
                     );
-                    if rock.kind == RockKind::Bridge {
-                        // A bridge is rough rock, not a smooth log.
+                    if flat {
+                        // A deck is rough rock, not a smooth log.
                         sh.rough_m = rough_of(params.bridge_rough_part, ra.min(rb));
                         sh.detail_m = sh.rough_m;
                         sh.reach_m = DEEP_M + params.rock_smooth_m + sh.noise_m + sh.detail_m;
                     }
-                    let grow = ra.max(rb) + sh.reach_m;
+                    let grow = ra.max(rb) * params.slab_width_part.max(1.0) + sh.reach_m;
                     sh.lo = [
                         a[0].min(b[0]) - grow,
                         a[1].min(b[1]) - grow,

@@ -380,6 +380,8 @@ pub struct GameZone {
     pub obstacles: Vec<Obstacle>,
     /// The checksum of the heights before the obstacles dug their pits.
     pub heights_before_obstacles: u64,
+    /// The scatter values of the zone (the defaults, or the recipe).
+    pub scatter: crate::scatter::ScatterParams,
 }
 
 /// The obstacle settings of the game: the cave mouths keep the obstacles
@@ -406,6 +408,31 @@ pub fn game_zone(seed: u32) -> GameZone {
         caves,
         obstacles,
         heights_before_obstacles,
+        scatter: crate::scatter::ScatterParams::default(),
+    }
+}
+
+/// Makes the zone of a recipe as the game makes it (the seeded audit,
+/// `plan/variety.md`). With a plain recipe of the defaults it is
+/// `game_zone`.
+pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
+    let mut zone = generate(
+        recipe.zone_seed(),
+        GAME_SIZE,
+        GAME_SPACING,
+        &recipe.highlands,
+    );
+    let heights_before_obstacles = zone.heights.checksum();
+    let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
+    let mut params = recipe.obstacles.clone();
+    params.keep_out = game_obstacle_params(&caves).keep_out;
+    let obstacles = place_obstacles(&mut zone, &params);
+    GameZone {
+        zone,
+        caves,
+        obstacles,
+        heights_before_obstacles,
+        scatter: recipe.scatter.clone(),
     }
 }
 

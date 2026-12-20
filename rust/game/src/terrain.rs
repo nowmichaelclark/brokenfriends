@@ -107,6 +107,16 @@ struct World {
     cave_seconds: f32,
 }
 
+/// True if a run with these command line args makes seeded zones when it
+/// names no `--bf-recipe`. Play does. A test (`--bf-test=`) and the bot
+/// (`--bf-autoplay`) use the plain zone, so their numbers stay valid
+/// (`plan/recipe.md`, "The plain recipe").
+pub fn default_recipe_seeded(args: &[String]) -> bool {
+    !args
+        .iter()
+        .any(|a| a.starts_with("--bf-test=") || a.starts_with("--bf-autoplay"))
+}
+
 /// Makes the zone, the caves and the obstacles from one recipe (S-219).
 /// All values come from the recipe: nothing here calls `XParams::default()`.
 /// `pad_cells` is the band and the ring of the cave mouths, in samples.
@@ -303,10 +313,11 @@ pub struct BfTerrain {
     /// If this is on, the seed chooses the character of the zone (the
     /// recipe, S-219): dials and knobs. If it is off, the zone is the
     /// plain one. `--bf-recipe=plain` or `--bf-recipe=seeded` on the
-    /// command line sets it for one process. The default is off, until
-    /// Mikey agrees (`plan/recipe.md`, question 4).
+    /// command line sets it for one process. The default is on for play
+    /// (`plan/variety.md`). Tests, tours and the bot use the plain zone
+    /// unless they ask for seeded (`default_recipe_seeded`).
     #[export]
-    #[init(val = false)]
+    #[init(val = true)]
     recipe_seeded: bool,
 
     /// The band of hole cells around each cave mouth, in samples. The
@@ -366,6 +377,16 @@ pub struct BfTerrain {
 impl INode3D for BfTerrain {
     fn ready(&mut self) {
         self.base_mut().add_to_group(TERRAIN_GROUP);
+        let all: Vec<String> = godot::classes::Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        // A test or the bot makes plain zones; `--bf-recipe=` wins.
+        if !default_recipe_seeded(&all) {
+            self.recipe_seeded = false;
+        }
         for arg in godot::classes::Os::singleton()
             .get_cmdline_user_args()
             .as_slice()
@@ -449,7 +470,7 @@ impl BfTerrain {
                 caves,
                 mut cave_seconds,
             } = make_world(&recipe, size, spacing, caves_on, band + ring as usize);
-            let colours = zone.ground_colours();
+            let colours = zone.ground_colours_in(&recipe.looks.ground);
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
@@ -817,6 +838,19 @@ impl BfTerrain {
     }
 
     /// Makes the recipe of the next zone from the base and the mode.
+    /// Gives the looks of the zone to `BfAtmosphere` (sky, smog, sun).
+    fn send_looks(&self, looks: &bf_worldgen::looks::LookParams) {
+        if !self.base().is_inside_tree() {
+            return;
+        }
+        let tree = self.base().get_tree();
+        if let Some(node) = tree.get_first_node_in_group(crate::atmosphere::ATMOSPHERE_GROUP) {
+            if let Ok(mut atmosphere) = node.try_cast::<crate::atmosphere::BfAtmosphere>() {
+                atmosphere.bind_mut().set_zone_looks(looks.clone());
+            }
+        }
+    }
+
     fn make_recipe(&self, seed: u32) -> ZoneRecipe {
         let base = self.recipe_base();
         if self.recipe_seeded {
@@ -1036,6 +1070,7 @@ impl BfTerrain {
         self.obstacles = obstacles;
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
+        self.send_looks(&recipe.looks);
         let start = Instant::now();
         let map = &zone.heights;
         let size = map.size as i32;

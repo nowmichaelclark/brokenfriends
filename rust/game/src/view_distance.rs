@@ -180,7 +180,8 @@ impl BfViewDistance {
     #[func]
     pub fn smog_distance_m(&self) -> f32 {
         let density = self
-            .atmosphere_value("fog_density")
+            .atmosphere_zone_fog_density()
+            .or_else(|| self.atmosphere_value("fog_density"))
             .unwrap_or(0.006)
             .max(0.0);
         smog_distance(
@@ -260,6 +261,21 @@ impl BfViewDistance {
 }
 
 impl BfViewDistance {
+    /// The smog density of the zone (the export times the zone looks).
+    fn atmosphere_zone_fog_density(&self) -> Option<f32> {
+        if !self.base().is_inside_tree() {
+            return None;
+        }
+        let mut node = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(ATMOSPHERE_GROUP)?;
+        if !node.has_method("zone_fog_density") {
+            return None;
+        }
+        node.call("zone_fog_density", &[]).try_to::<f32>().ok()
+    }
+
     fn atmosphere_value(&self, name: &str) -> Option<f32> {
         if !self.base().is_inside_tree() {
             return None;

@@ -363,6 +363,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   Chance of the plus side: rugged 50%, wet 65%, hollow 60%, danger 40%,
   cover 50%, smog 50%. `strange` is 0.25 for each zone number, up to 1.
   The one rule between dials: smog below -0.5 lowers cover to 0.5.
+  Wildness, knob ends, palettes: guesses (`plan/variety.md`).
 - **`LookParams` has its own file** (`looks.rs`), not `recipe.rs`, so
   the rows S-221, S-224 and S-225 change a file of their own.
   `ZoneRecipe::seeded` runs `water::seeded` and `water::fix` on the

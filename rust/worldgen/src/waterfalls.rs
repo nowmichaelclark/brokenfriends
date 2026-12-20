@@ -29,6 +29,11 @@ use std::collections::HashMap;
 /// beside the curtain (2026-12-19).
 const WET_MARGIN_M: f32 = 1.0;
 
+/// The push of a fall reaches this far past its lip and past its foot,
+/// along the path, in metres: about the overlap of the drawn curtain
+/// (`lip_overlap_m`, `foot_overlap_m` in the game).
+pub const FALL_END_MARGIN_M: f32 = 1.5;
+
 /// The least width of a fall in metres.
 const MIN_WIDTH_M: f32 = 1.5;
 
@@ -426,10 +431,17 @@ impl Water {
             if y > t[1] + 2.0 || y < b[1] - 1.0 {
                 continue;
             }
-            // The nearest place on the path.
-            let mut near: Option<(f32, f32, f32, [f32; 2])> = None;
+            // The nearest place on the path. The curtain starts at the lip
+            // and ends at the foot (`FALL_END_MARGIN_M` past each): a place
+            // beyond the ends is not in it, even if it is nearer to an end
+            // than the half width. Before 2026-12-20 the test was a disk of
+            // the half width around each end, so a wide fall (127 m wide,
+            // 11 m long) pushed a bear 60 m away on flat ground (Mikey's
+            // play, seed 1, fall #4).
+            let segments = f.path.len() - 1;
+            let mut near: Option<(f32, f32, f32, [f32; 2], bool)> = None;
             let mut run = 0.0;
-            for w in f.path.windows(2) {
+            for (k, w) in f.path.windows(2).enumerate() {
                 let (a, c) = (w[0], w[1]);
                 let (dx, dz) = (c[0] - a[0], c[2] - a[2]);
                 let len2 = dx * dx + dz * dz;
@@ -437,18 +449,33 @@ impl Water {
                     continue;
                 }
                 let len = len2.sqrt();
-                let u = (((x - a[0]) * dx + (z - a[2]) * dz) / len2).clamp(0.0, 1.0);
+                let raw = ((x - a[0]) * dx + (z - a[2]) * dz) / len2;
+                let lo = if k == 0 {
+                    -FALL_END_MARGIN_M / len
+                } else {
+                    0.0
+                };
+                let hi = if k + 1 == segments {
+                    1.0 + FALL_END_MARGIN_M / len
+                } else {
+                    1.0
+                };
+                let beyond = raw < lo || raw > hi;
+                let u = raw.clamp(lo, hi);
                 let (px, pz) = (a[0] + dx * u, a[2] + dz * u);
                 let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
-                let level = a[1] + (c[1] - a[1]) * u;
+                let level = a[1] + (c[1] - a[1]) * u.clamp(0.0, 1.0);
                 if near.is_none_or(|n| d < n.0) {
-                    near = Some((d, level, run + len * u, [dx / len, dz / len]));
+                    near = Some((d, level, run + len * u, [dx / len, dz / len], beyond));
                 }
                 run += len;
             }
-            let Some((d, level, along, dir)) = near else {
+            let Some((d, level, along, dir, beyond)) = near else {
                 continue;
             };
+            if beyond {
+                continue;
+            }
             let half = f.width_at(along) * 0.5;
             // The curtain is near the water level of its place: the bear
             // is in it from a little under to a little over that.
@@ -628,6 +655,52 @@ mod tests {
             // Far away there is no push.
             assert!(w.fall_push_at(pos[0] + 500.0, pos[1], pos[2]).is_none());
             return;
+        }
+    }
+
+    /// A fall pushes only in its curtain: not on the ground past its foot
+    /// or before its lip, however wide it is (Mikey's play of 2026-12-20:
+    /// seed 1, the wide fall #4 pushed the bear 60 m from it).
+    #[test]
+    fn no_push_past_the_ends_of_a_fall() {
+        use super::FALL_END_MARGIN_M;
+        let p = HighlandsParams::default();
+        for seed in [1, 7, 42] {
+            let zone = generate(seed, 2048, 1.0, &p);
+            let w = &zone.water;
+            for f in &w.falls {
+                let (t, b) = (f.top(), f.bottom());
+                let n = f.path.len();
+                let end_dir = |a: [f32; 3], c: [f32; 3]| {
+                    let (dx, dz) = (c[0] - a[0], c[2] - a[2]);
+                    let l = (dx * dx + dz * dz).sqrt().max(1e-4);
+                    [dx / l, dz / l]
+                };
+                let down = end_dir(f.path[n - 2], b);
+                let up = end_dir(f.path[0], f.path[1]);
+                for k in [3.0f32, 10.0, 30.0] {
+                    let s = FALL_END_MARGIN_M + k;
+                    let past = [b[0] + down[0] * s, b[1] + 0.2, b[2] + down[1] * s];
+                    let before = [t[0] - up[0] * s, t[1] + 0.2, t[2] - up[1] * s];
+                    for (name, q) in [("past the foot", past), ("before the lip", before)] {
+                        let push = w.fall_push_at(q[0], q[1], q[2]);
+                        assert!(
+                            push.is_none_or(|h| h.fall != f.number),
+                            "seed {seed}: fall #{} ({:.0} m wide) pushes {k} m {name}",
+                            f.number,
+                            f.width_m
+                        );
+                    }
+                }
+            }
+            if seed == 1 {
+                // The places of the play: the pool and the river below
+                // the wide fall #4.
+                for q in [[257.2f32, 143.9, 131.5], [293.5, 143.3, 181.4]] {
+                    let push = w.fall_push_at(q[0], q[1], q[2]);
+                    assert!(push.is_none_or(|h| h.fall != 4), "{q:?}: {push:?}");
+                }
+            }
         }
     }
 

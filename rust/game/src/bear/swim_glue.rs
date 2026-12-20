@@ -55,6 +55,18 @@ impl BfBear {
         }
     }
 
+    /// Puts the feet of the bear at the float line of the water, if they
+    /// are lower, and stops it there (after a tumble or a teleport into
+    /// water). The next step starts the swim.
+    pub(super) fn float_to_surface(&mut self, level: f32, density: f32) {
+        let line = swim::float_line(self.wet.mean(), density, &self.swim_params());
+        let mut at = self.base().get_global_position();
+        at.y = swim::surface_feet_y(at.y, level, line);
+        self.base_mut().set_global_position(at);
+        self.base_mut().set_velocity(Vector3::ZERO);
+        self.read_water();
+    }
+
     /// Reads the water at the feet.
     pub(super) fn read_water(&mut self) {
         let feet = self.base().get_global_position();

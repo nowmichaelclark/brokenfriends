@@ -916,10 +916,14 @@ fn build_system(
                 .cmp(&(Some(a) == d.cavern))
                 .then(d.nodes[b].radius_m.total_cmp(&d.nodes[a].radius_m))
         });
-        for r in rooms.into_iter().take(4) {
-            add_drop(ctx, &mut d, rng, r, index);
-            if d.drop.is_some() {
-                break;
+        // A system under high, steep ground gets a longer fall when no
+        // short one fits (a second try with the far limits).
+        'drop: for far in [false, true] {
+            for &r in rooms.iter().take(4) {
+                add_drop(ctx, &mut d, rng, r, index, far);
+                if d.drop.is_some() {
+                    break 'drop;
+                }
             }
         }
     }
@@ -947,13 +951,12 @@ fn build_system(
             _ => p.broken_relief_m * rng.range(0.6, 1.0) * size,
         };
     }
-    for (ci, door, rt) in d.high_doors.clone() {
-        if rng.f() < p.ledge_path_chance {
-            add_terraces(ctx, &mut d, rng, ci, door, rt);
-        }
+    for ci in d.rooms() {
+        add_stairs(ctx, &mut d, rng, ci);
     }
     for ci in d.rooms() {
         add_mesas(ctx, &mut d, rng, ci);
+        add_high_bridges(ctx, &mut d, rng, ci);
         add_bridges(ctx, &mut d, rng, ci);
         add_rocks(ctx, &mut d, rng, ci);
     }
@@ -1008,9 +1011,6 @@ fn build_system(
                 }
             }
             let (f, path, radii) = best.expect("one try");
-            if f > 0 && std::env::var("BF_DEBUG_ROOF").is_ok() {
-                eprintln!("ROOF fault {f} plan {ei} a {} b {} opt {} ra {} rb {} kinds {:?} {:?} path {:?}", plan.a, plan.b, plan.optional, plan.ra, plan.rb, d.nodes[plan.a].kind, d.nodes[plan.b].kind, path);
-            }
             if f > 0 && plan.optional {
                 continue;
             }
@@ -1460,8 +1460,13 @@ fn add_shaft(
 /// Adds the drop hole: a small hole high above the cavern floor, with a
 /// shaft into the cavern roof. The bear falls through the shaft and on
 /// through the open cavern.
-fn add_drop(ctx: &mut Ctx, d: &mut Draft, rng: &mut Rng, cav: usize, index: usize) {
+fn add_drop(ctx: &mut Ctx, d: &mut Draft, rng: &mut Rng, cav: usize, index: usize, far: bool) {
     let p = ctx.p;
+    let (slope_max, shaft_max, fall_max) = if far {
+        (p.drop_far_slope, p.drop_far_shaft_m, p.drop_far_fall_m)
+    } else {
+        (0.9, p.drop_shaft_max_m, p.drop_fall_max_m)
+    };
     let c = d.nodes[cav];
     // Of the places that fit, the one with the shortest fall: the
     // lowest ground over the cavern.
@@ -1477,13 +1482,13 @@ fn add_drop(ctx: &mut Ctx, d: &mut Draft, rng: &mut Rng, cav: usize, index: usiz
         let (floor, ceiling) = room_span(&c, t);
         let ok = dist2([x, z], ctx.start) >= p.start_clear_m
             && ctx.safe_at(x, z, rs + 10.0)
-            && slope < 0.9
+            && slope < slope_max
             && ctx.mouth_free(x, z, rs, 30.0)
             && !ctx.land.wet(x, z, rs)
             && h - ceiling >= p.roof_min_m
-            && h - ceiling <= p.drop_shaft_max_m
+            && h - ceiling <= shaft_max
             && h - floor >= p.drop_fall_min_m
-            && h - floor <= p.drop_fall_max_m
+            && h - floor <= fall_max
             && h - d.lowest().min(floor) <= p.depth_max_m - 5.0;
         if ok && best.is_none_or(|b| h - floor < b.0) {
             best = Some((h - floor, x, z, rs));
@@ -1875,6 +1880,44 @@ fn toward(c: &CaveNode, x: f32, z: f32) -> [f32; 2] {
     }
 }
 
+/// Puts a mesa (or a terrace step) of radius `r` with its top at `top` in
+/// the chamber `ci`: a main block with a wider foot, and one to three
+/// smaller blocks beside it with lower tops, so the outline is lobed and
+/// the top has steps. `kind` is `Mesa` or `Ledge`.
+#[allow(clippy::too_many_arguments)]
+fn push_mesa(
+    d: &mut Draft,
+    rng: &mut Rng,
+    ci: usize,
+    kind: RockKind,
+    x: f32,
+    z: f32,
+    r: f32,
+    foot: f32,
+    top: f32,
+) {
+    d.rocks.push(CaveRock {
+        kind,
+        node: ci,
+        path: vec![[x, foot, z], [x, top, z]],
+        radii: vec![r * rng.range(1.15, 1.35), r * rng.range(0.8, 1.0)],
+    });
+    let extra = 1 + rng.below(3);
+    for _ in 0..extra {
+        let dir = rotate([1.0, 0.0], rng.range(0.0, std::f32::consts::TAU));
+        let off = r * rng.range(0.45, 0.85);
+        let rr = r * rng.range(0.45, 0.75);
+        let h = (top - foot) * rng.range(0.55, 0.95);
+        let (sx, sz) = (x + dir[0] * off, z + dir[1] * off);
+        d.rocks.push(CaveRock {
+            kind,
+            node: ci,
+            path: vec![[sx, foot, sz], [sx, foot + h, sz]],
+            radii: vec![rr * rng.range(1.15, 1.35), rr * rng.range(0.8, 1.0)],
+        });
+    }
+}
+
 /// Adds the mesas of a large chamber: rock blocks with a flat top and
 /// steep sides that stand on the floor. A few are tall and thin (towers).
 fn add_mesas(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
@@ -1920,61 +1963,194 @@ fn add_mesas(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
         if h < p.mesa_height_min_m || r < 3.0 {
             continue;
         }
-        let r0 = r * rng.range(1.0, 1.2);
-        let r1 = r * rng.range(0.8, 1.1);
+        // The foot and the side blocks reach out to about 1.8 radii.
+        let r0 = r * 1.8;
         if !clear_of(&keep, x, z, r0, 6.0)
             || !clear_of_rocks(d, ci, x, z, r0, 4.0)
             || !ctx.safe_at(x, z, r0 + 6.0)
         {
             continue;
         }
-        d.rocks.push(CaveRock {
-            kind: RockKind::Mesa,
-            node: ci,
-            path: vec![[x, floor - c.relief_m - 4.0, z], [x, floor + h, z]],
-            radii: vec![r0, r1],
-        });
+        push_mesa(
+            d,
+            rng,
+            ci,
+            RockKind::Mesa,
+            x,
+            z,
+            r,
+            floor - c.relief_m - 4.0,
+            floor + h,
+        );
         made += 1;
     }
 }
 
 /// Adds a stair of terraces (mesas against the wall) from the floor of
-/// the chamber `ci` up to a side tunnel that leaves its wall high up.
-fn add_terraces(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize, door: [f32; 3], rt: f32) {
+/// the chamber `ci` up to the height `top`, toward the wall in the
+/// direction `to` (a unit vector on the ground plane). The places in
+/// `skip` (a door that the stair leads to) need not be kept clear. Gives
+/// true if the whole stair fits; else nothing is added.
+fn add_stair(
+    ctx: &Ctx,
+    d: &mut Draft,
+    rng: &mut Rng,
+    ci: usize,
+    to: [f32; 2],
+    top: f32,
+    skip: Option<[f32; 3]>,
+) -> bool {
     let c = d.nodes[ci];
-    let top = door[1] - rt - 0.5;
     let rise = top - c.floor_y;
     if rise < 6.0 {
-        return;
+        return false;
     }
-    let steps = ((rise / 7.0).ceil() as usize).clamp(1, 6);
-    let to_door = toward(&c, door[0], door[2]);
-    let side = if rng.f() < 0.5 { 1.0 } else { -1.0 };
+    let steps = ((rise / 7.0).ceil() as usize).clamp(1, 7);
+    // The far ends of tunnels (out past the wall) and the door that the
+    // stair leads to do not count.
     let keep: Vec<_> = keep_list(d, &c)
         .into_iter()
-        .filter(|(q, _, _)| dist2([q[0], q[2]], [door[0], door[2]]) > 1.0)
+        .filter(|(q, _, _)| {
+            let inside = dist2([q[0], q[2]], [c.pos[0], c.pos[2]]) < 0.9 * c.radius_m;
+            let target = skip.is_some_and(|s| dist2([q[0], q[2]], [s[0], s[2]]) < 25.0);
+            inside && !target
+        })
         .collect();
-    let mut angle = 0.0;
-    // From the top step (at the door) down to the lowest one.
-    for i in (0..steps).rev() {
-        let y_top = c.floor_y + rise * (i + 1) as f32 / steps as f32;
-        let ri = rng.range(7.0, 12.0);
-        let ring = wall_radius(&c, y_top).clamp(0.45 * c.radius_m, c.radius_m);
-        let dir = rotate(to_door, angle);
-        let (x, z) = (c.pos[0] + dir[0] * ring, c.pos[2] + dir[1] * ring);
-        // The next step down is a little more than one radius around the wall.
-        angle += side * ri * 1.3 / ring.max(1.0);
-        let (low, _) = others_at(d, ci, x, z);
-        if low < c.floor_y - 1.0 || !ctx.safe_at(x, z, ri + 6.0) || !clear_of(&keep, x, z, ri, 4.0)
-        {
-            return;
+    let first = if rng.f() < 0.5 { 1.0 } else { -1.0 };
+    for side in [first, -first] {
+        let mut made = Vec::with_capacity(steps);
+        let mut angle = 0.0;
+        // From the top step down to the lowest one.
+        for i in (0..steps).rev() {
+            let y_top = c.floor_y + rise * (i + 1) as f32 / steps as f32;
+            let ri = rng.range(8.0, 14.0);
+            // The step sits a little into the wall, so it grows out of it.
+            let ring = (wall_radius(&c, y_top) + ri * 0.3).clamp(0.45 * c.radius_m, c.radius_m);
+            let dir = rotate(to, angle);
+            let (x, z) = (c.pos[0] + dir[0] * ring, c.pos[2] + dir[1] * ring);
+            // The next step down is a little more than one radius around
+            // the wall.
+            angle += side * ri * 1.3 / ring.max(1.0);
+            let (low, _) = others_at(d, ci, x, z);
+            if low < c.floor_y - 1.0
+                || !ctx.safe_at(x, z, ri + 6.0)
+                || !clear_of(&keep, x, z, ri, 4.0)
+            {
+                made.clear();
+                break;
+            }
+            made.push((x, z, ri, y_top));
         }
-        d.rocks.push(CaveRock {
-            kind: RockKind::Ledge,
-            node: ci,
-            path: vec![[x, c.floor_y - c.relief_m - 4.0, z], [x, y_top, z]],
-            radii: vec![ri * 1.1, ri],
-        });
+        if made.len() == steps {
+            for (x, z, ri, y_top) in made {
+                push_mesa(
+                    d,
+                    rng,
+                    ci,
+                    RockKind::Ledge,
+                    x,
+                    z,
+                    ri,
+                    c.floor_y - c.relief_m - 4.0,
+                    y_top,
+                );
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// Adds the stairs of the chamber `ci`: up to each side tunnel high on
+/// its wall, up to its shelf lobes, and in a large chamber up to a
+/// lookout high on the wall.
+fn add_stairs(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
+    let p = ctx.p;
+    let c = d.nodes[ci];
+    let mut made = 0;
+    let doors: Vec<_> = d.high_doors.iter().filter(|h| h.0 == ci).copied().collect();
+    for (_, door, rt) in doors {
+        if rng.f() < p.ledge_path_chance {
+            let to = toward(&c, door[0], door[2]);
+            made += add_stair(ctx, d, rng, ci, to, door[1] - rt - 0.5, Some(door)) as u32;
+        }
+    }
+    let shelves: Vec<usize> = d
+        .lobes
+        .iter()
+        .filter(|l| l.1 == ci && d.nodes[l.0].floor_y > c.floor_y + 6.0)
+        .map(|l| l.0)
+        .collect();
+    for s in shelves {
+        if rng.f() < p.stair_chance {
+            let q = d.nodes[s];
+            let to = toward(&c, q.pos[0], q.pos[2]);
+            made += add_stair(ctx, d, rng, ci, to, q.floor_y - 0.5, None) as u32;
+        }
+    }
+    if made == 0 && c.radius_m * 2.0 >= 120.0 && rng.f() < p.stair_chance {
+        let to = rotate([1.0, 0.0], rng.range(0.0, std::f32::consts::TAU));
+        let (floor, roof) = room_span(&c, 0.8);
+        let top = floor + (roof - floor) * rng.range(0.3, 0.5);
+        add_stair(ctx, d, rng, ci, to, top, None);
+    }
+}
+
+/// Adds high natural bridges between the tops of two mesas of the chamber
+/// `ci` that stand near each other at about the same height.
+fn add_high_bridges(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
+    let p = ctx.p;
+    let mesas: Vec<([f32; 3], f32)> = d
+        .rocks
+        .iter()
+        .filter(|r| r.node == ci && matches!(r.kind, RockKind::Mesa | RockKind::Ledge))
+        .map(|r| (r.path[1], r.radii[1]))
+        .collect();
+    let mut used = vec![false; mesas.len()];
+    for i in 0..mesas.len() {
+        for j in i + 1..mesas.len() {
+            if used[i] || used[j] {
+                continue;
+            }
+            let ((a, ra), (b, rb)) = (mesas[i], mesas[j]);
+            let gap = dist2([a[0], a[2]], [b[0], b[2]]) - ra - rb;
+            if !(8.0..=45.0).contains(&gap) || (a[1] - b[1]).abs() > 4.0 {
+                continue;
+            }
+            if rng.f() >= p.high_bridge_chance {
+                continue;
+            }
+            let v = [b[0] - a[0], b[2] - a[2]];
+            let l = v[0].hypot(v[1]).max(1e-3);
+            let dir = [v[0] / l, v[1] / l];
+            let r = rng.range(2.2, 3.5);
+            let y = a[1].min(b[1]) + 0.3 - r;
+            let e0 = [a[0] + dir[0] * ra * 0.6, a[2] + dir[1] * ra * 0.6];
+            let e1 = [b[0] - dir[0] * rb * 0.6, b[2] - dir[1] * rb * 0.6];
+            let perp = [-dir[1], dir[0]];
+            let mut path = Vec::with_capacity(7);
+            let mut radii = Vec::with_capacity(7);
+            for k in 0..7 {
+                let s = k as f32 / 6.0 * 2.0 - 1.0;
+                let u = (s + 1.0) * 0.5;
+                let wob = rng.range(-0.3, 0.3) * r;
+                path.push([
+                    e0[0] + (e1[0] - e0[0]) * u + perp[0] * wob,
+                    // The ends sink into the tops, so they are not knobs.
+                    y - r * 0.3 * (1.0 - s * s) - r * 0.9 * s * s,
+                    e0[1] + (e1[1] - e0[1]) * u + perp[1] * wob,
+                ]);
+                radii.push(r * (1.0 + 0.25 * s * s) * rng.range(0.9, 1.1));
+            }
+            used[i] = true;
+            used[j] = true;
+            d.rocks.push(CaveRock {
+                kind: RockKind::Bridge,
+                node: ci,
+                path,
+                radii,
+            });
+        }
     }
 }
 
@@ -1986,7 +2162,8 @@ fn add_bridges(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
     let pits: Vec<usize> = d
         .lobes
         .iter()
-        .filter(|l| l.1 == ci && d.nodes[l.0].floor_y < c.floor_y - 4.0)
+        // A shallow pit leaves no air under the span: it reads as a lip.
+        .filter(|l| l.1 == ci && d.nodes[l.0].floor_y < c.floor_y - 10.0)
         .map(|l| l.0)
         .collect();
     for pit in pits {
@@ -1996,9 +2173,14 @@ fn add_bridges(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
         let q = d.nodes[pit];
         let out = toward(&c, q.pos[0], q.pos[2]);
         let perp = [-out[1], out[0]];
-        let half = q.radius_m * 1.05 + 6.0;
-        let e0 = [q.pos[0] - perp[0] * half, q.pos[2] - perp[1] * half];
-        let e1 = [q.pos[0] + perp[0] * half, q.pos[2] + perp[1] * half];
+        // A wide pit gets its bridge across a chord near its inner edge,
+        // so no span is longer than `bridge_span_max_m`.
+        let reach = q.radius_m * 1.05 + 6.0;
+        let half = reach.min(p.bridge_span_max_m * 0.5);
+        let shift = (reach * reach - half * half).max(0.0).sqrt();
+        let mid = [q.pos[0] - out[0] * shift, q.pos[2] - out[1] * shift];
+        let e0 = [mid[0] - perp[0] * half, mid[1] - perp[1] * half];
+        let e1 = [mid[0] + perp[0] * half, mid[1] + perp[1] * half];
         let inside = |e: [f32; 2]| dist2(e, [c.pos[0], c.pos[2]]) <= 0.85 * c.radius_m;
         if !inside(e0) || !inside(e1) {
             continue;
@@ -2013,10 +2195,12 @@ fn add_bridges(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
             let wob = rng.range(-0.3, 0.3);
             path.push([
                 e0[0] + (e1[0] - e0[0]) * u + out[0] * wob * rb,
-                y - rb * 0.25 * (1.0 - s * s) - rb * 0.6 * s * s,
+                // The ends sink into the floor, so they do not sit on
+                // it like knobs.
+                y - rb * 0.25 * (1.0 - s * s) - rb * 1.2 * s * s,
                 e0[1] + (e1[1] - e0[1]) * u + out[1] * wob * rb,
             ]);
-            radii.push(rb * (1.0 + 0.6 * s * s) * rng.range(0.9, 1.1));
+            radii.push(rb * (1.0 + 0.25 * s * s) * rng.range(0.9, 1.1));
         }
         if !path.iter().all(|q| ctx.safe_at(q[0], q[2], rb * 2.0 + 4.0)) {
             continue;

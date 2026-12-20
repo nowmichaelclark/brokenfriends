@@ -304,9 +304,12 @@ Each line is a choice that a session made because the plans did not answer it. M
     layers that make ledges. Mesas and towers (5 to 22 m), bridges over
     pits, terraces up to high tunnels, alcoves, chimneys and potholes
     (up to 14 m deep) are in `CaveParams`.
+  - Cave shape pass (2026-12-20): when the slopes are too steep for a
+    normal drop hole, a zone gets a deeper one (seed 3). Its fall is up
+    to 330 m. Mikey: is so long a fall fun?
   - Mikey chose "dim but easy to see" (Dec 20, `BfCaves.cave_light`).
-    Some brown haze is fine where it saves GPU time (far walls stop at
-    the haze end). Is the haze end (120 m, 340 m in a cavern) right?
+    Some brown haze is fine where it saves GPU time. He wants the haze
+    farther away only in large caverns, by size (Dec 20).
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the

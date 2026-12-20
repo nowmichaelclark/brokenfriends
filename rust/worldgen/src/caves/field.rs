@@ -332,7 +332,10 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
             let noise = (params.chamber_noise_part * hy).min(params.noise_max_m);
             let rough = rough_of(params.chamber_rough_part, hy);
             let layer = params.strata_depth_m;
-            let detail = rough + 0.5 * layer + n.relief_m;
+            // The walls move by the rough bumps and half the layers; the
+            // floor by its own part of the bumps and its relief.
+            let detail = (rough + 0.5 * layer)
+                .max(n.relief_m + FLOOR_ROUGH * rough - (1.0 - FLOOR_BUMPS) * noise);
             let reach = FAR_M + 2.0 * k + noise + detail;
             let c = n.pos;
             let side = rx + reach * ratio;
@@ -488,7 +491,8 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 let (a, b) = (rock.path[0], rock.path[rock.path.len() - 1]);
                 let (r0, r1) = (rock.radii[0], rock.radii[rock.radii.len() - 1]);
                 let h = (b[1] - a[1]).max(0.5);
-                let layer = params.strata_depth_m;
+                // Half layers: bands on the cliffs, not a stack of discs.
+                let layer = params.strata_depth_m * 0.5;
                 let mut sh = rock_shape(
                     Form::Cyl { c: a, h, r0, r1 },
                     r0.min(r1),
@@ -500,7 +504,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 );
                 // A mesa keeps its steep sides and flat top: small big
                 // bumps. Its box grows with all bumps.
-                sh.noise_m = (0.1 * r0.min(r1)).min(2.5);
+                sh.noise_m = (0.2 * r0.min(r1)).min(3.5);
                 sh.reach_m = DEEP_M + params.rock_smooth_m + sh.noise_m + sh.detail_m;
                 let grow = r0.max(r1) + sh.reach_m;
                 sh.lo = [a[0] - grow, a[1] - sh.reach_m, a[2] - grow];
@@ -548,8 +552,16 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                         1.0 + (rb - ra).abs() / seg,
                         [0.0; 3],
                         [0.0; 3],
-                        params.strata_depth_m * 0.3,
+                        // No layers on columns, spikes and arches: they
+                        // made rings like a stack of discs.
+                        0.0,
                     );
+                    if rock.kind == RockKind::Bridge {
+                        // A bridge is rough rock, not a smooth log.
+                        sh.rough_m = rough_of(params.bridge_rough_part, ra.min(rb));
+                        sh.detail_m = sh.rough_m;
+                        sh.reach_m = DEEP_M + params.rock_smooth_m + sh.noise_m + sh.detail_m;
+                    }
                     let grow = ra.max(rb) + sh.reach_m;
                     sh.lo = [
                         a[0].min(b[0]) - grow,
@@ -884,8 +896,12 @@ impl Caves {
             .grid
             .in_rect(min[0], min[2], min[0] + size, min[2] + size);
         let mut lower = FAR_M;
-        let mut all_air = false;
-        let mut rock_near = false;
+        // The highest air value in the block that some one shape gives
+        // (the smooth joins only make it lower).
+        let mut air_max = f32::INFINITY;
+        // The highest value that a rock form near the block gives.
+        let mut rock_max = f32::NEG_INFINITY;
+        let mut inside_rock = false;
         for i in ids {
             let s = &self.shapes[i as usize];
             let apart = (0..3).any(|a| min[a] > s.hi[a] || min[a] + size < s.lo[a]);
@@ -899,15 +915,23 @@ impl Caves {
             if s.is_rock() {
                 // A rock form only adds rock: it cannot make a block of
                 // rock into air, but it can put a wall into a block of air.
-                rock_near = true;
+                // A block deep in a rock form (a mesa) is all rock.
+                if hi + s.bumps_m() < 0.0 {
+                    inside_rock = true;
+                }
+                rock_max = rock_max.max(-lo + s.bumps_m());
                 continue;
             }
-            if hi + s.bumps_m() < 0.0 {
-                all_air = true;
-            }
+            air_max = air_max.min(hi + s.bumps_m());
             lower = lower.min(lo - s.bumps_m());
         }
-        if all_air && !rock_near {
+        // The smooth maximum of the air and the rock forms is never more
+        // than a quarter of its size above the larger of the two.
+        let join = self.params.rock_smooth_m * 0.25;
+        let all_air = air_max < 0.0;
+        if inside_rock {
+            Block::NoCave
+        } else if air_max.max(rock_max) + join < 0.0 {
             Block::CaveAir
         } else if !all_air && lower - self.params.smooth_m > 0.0 {
             Block::NoCave

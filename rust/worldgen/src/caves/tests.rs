@@ -627,7 +627,8 @@ fn floor_under_finds_the_chamber_floor() {
             for c in sys.chambers() {
                 let n = sys.nodes[c];
                 let p = [n.pos[0], n.floor_y + 2.0, n.pos[2]];
-                if !caves.in_cave(g, p) {
+                // An alcove is small and can sit over a pothole or a pit.
+                if !caves.in_cave(g, p) || n.radius_m * 2.0 < caves.params.chamber_width_min_m {
                     continue;
                 }
                 let floor = caves.floor_under(g, p, 100.0);

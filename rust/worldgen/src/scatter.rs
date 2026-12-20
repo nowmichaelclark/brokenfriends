@@ -28,7 +28,7 @@ use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01};
 use crate::obstacles::{Kind, Obstacle};
 use crate::props::{PEBBLE_VARIANTS, ROCK_VARIANTS, SHRUB_VARIANTS};
-use crate::recipe::{Dials, Draw, Knob};
+use crate::recipe::{value, Dial, Dials, Draw, Knob};
 
 /// The classes of props.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -434,14 +434,46 @@ pub fn chunk_instances(
     out
 }
 
-/// The seeded values of the scatter (`plan/recipe.md`, S-218). None
-/// yet. The row of the system fills the table. Its main dial is `cover`.
-pub const KNOBS: &[Knob] = &[];
+/// The seeded values of the scatter (`plan/recipe.md`, `plan/variety.md`).
+/// The main dial is `cover`: bare ground at -1, many rocks and shrubs at
+/// +1. The ends are a first guess [unverified]; more props cost GPU
+/// time, so the high ends stay near the default.
+pub const KNOBS: &[Knob] = &[
+    Knob {
+        name: "scatter.rock_chance",
+        lo: 0.12,
+        hi: 0.45,
+        dial: Dial::Cover,
+        dial_part: 1.0,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "scatter.shrub_chance",
+        lo: 0.04,
+        hi: 0.4,
+        dial: Dial::Cover,
+        dial_part: 1.0,
+        wobble: 0.4,
+    },
+    Knob {
+        name: "scatter.rock_size_max_m",
+        lo: 2.2,
+        hi: 3.4,
+        dial: Dial::Cover,
+        dial_part: 0.3,
+        wobble: 0.6,
+    },
+];
 
 /// Makes the `ScatterParams` of a zone from the base, the dials and the
-/// draws. For now it gives `base` back.
-pub fn seeded(base: &ScatterParams, _dials: &Dials, _draw: &Draw) -> ScatterParams {
-    base.clone()
+/// draws.
+pub fn seeded(base: &ScatterParams, dials: &Dials, draw: &Draw) -> ScatterParams {
+    let v = |i: usize, b: f32| value(&KNOBS[i], b, dials, draw);
+    let mut p = base.clone();
+    p.rock.chance = v(0, base.rock.chance);
+    p.shrub.chance = v(1, base.shrub.chance);
+    p.rock.size_max_m = v(2, base.rock.size_max_m);
+    p
 }
 
 /// Repairs the rules between the values of the scatter, in a fixed

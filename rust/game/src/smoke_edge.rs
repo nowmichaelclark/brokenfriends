@@ -301,6 +301,8 @@ pub struct BfSmokeEdge {
     cards: Option<Gd<MultiMeshInstance3D>>,
     materials: Vec<Gd<ShaderMaterial>>,
     data_texture: Option<Gd<ImageTexture>>,
+    /// The haze colour of the zone looks, if they are not plain.
+    zone_haze: Option<[f32; 3]>,
     base: Base<Node3D>,
 }
 
@@ -376,6 +378,15 @@ impl BfSmokeEdge {
             .ok()
             .and_then(|t| t.bind().recipe().map(|r| r.smoke))
             .unwrap_or_else(|| self.params());
+        // The haze of the zone looks (`looks.rs`): the far wall fades to
+        // the smog colour of this zone.
+        self.zone_haze = terrain
+            .clone()
+            .try_cast::<BfTerrain>()
+            .ok()
+            .and_then(|t| t.bind().recipe().map(|r| r.looks.clone()))
+            .filter(|l| !l.is_plain())
+            .map(|l| l.haze);
         let edge = SmokeEdge::new(seed, half, params);
         // The ground height for each angle: the highest of 5 places
         // along the range that the front can reach.
@@ -636,7 +647,20 @@ impl BfSmokeEdge {
     /// Gives the look values to the materials.
     fn apply_look(&mut self) {
         let (smoke, scroll, fade) = (self.smoke_color, self.scroll_speed, self.fade_distance_m);
-        let (haze, haze_density) = (self.haze_color, self.haze_density);
+        let haze = match self.zone_haze {
+            Some(z) => {
+                let t = bf_worldgen::looks::LookParams::default().haze;
+                let ch = |e: f32, z: f32, t: f32| (e * z / t.max(0.01)).clamp(0.0, 1.0);
+                let e = self.haze_color;
+                Color::from_rgb(
+                    ch(e.r, z[0], t[0]),
+                    ch(e.g, z[1], t[1]),
+                    ch(e.b, z[2], t[2]),
+                )
+            }
+            None => self.haze_color,
+        };
+        let haze_density = self.haze_density;
         let (wall, card, size) = (self.wall_opacity, self.card_opacity, self.card_size_m);
         for (i, material) in self.materials.iter_mut().enumerate() {
             material.set_shader_parameter("smoke_color", &smoke.to_variant());

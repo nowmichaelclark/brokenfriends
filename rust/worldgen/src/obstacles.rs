@@ -329,6 +329,36 @@ impl Zone {
                 }
             }
         }
+        // A rugged seeded zone (`plan/variety.md`) can have no flat place
+        // on the 20 m grid. Then a finer, wider search uses the slope of
+        // the audit (both sides, 4 m). Plain zones do not do this.
+        let slope = |x: f32, z: f32| {
+            ((h(x + 2.0, z) - h(x - 2.0, z)).abs() / 4.0)
+                .max((h(x, z + 2.0) - h(x, z - 2.0)).abs() / 4.0)
+        };
+        if self.fine_start && slope(best.1, best.2) > 0.3 {
+            let mut fine = (slope(best.1, best.2), best.1, best.2);
+            for iz in -35..=35 {
+                for ix in -35..=35 {
+                    let (x, z) = (ix as f32 * 10.0, iz as f32 * 10.0);
+                    // The audit looks for water 3 m around the start.
+                    let wet = (-2..=2).any(|a| {
+                        (-2..=2).any(|b| {
+                            let (dx, dz) = (a as f32 * 1.5, b as f32 * 1.5);
+                            self.water.body_at(x + dx, z + dz).is_some()
+                        })
+                    });
+                    if wet {
+                        continue;
+                    }
+                    let score = slope(x, z) + (x.abs() + z.abs()) * 0.0002;
+                    if score < fine.0 {
+                        fine = (score, x, z);
+                    }
+                }
+            }
+            return (fine.1, fine.2);
+        }
         (best.1, best.2)
     }
 }
@@ -1035,6 +1065,7 @@ mod tests {
         let heights = HeightMap::from_fn(size, 1.0, |x, z| f(x as f32 - half, z as f32 - half));
         Zone {
             seed: 3,
+            fine_start: false,
             heights,
             riverbed: vec![0; size * size],
             lakebed: vec![0; size * size],

@@ -443,7 +443,7 @@ impl BfTerrain {
                 caves,
                 mut cave_seconds,
             } = make_world(&recipe, size, spacing, caves_on, band + ring as usize);
-            let colours = zone.ground_colours();
+            let colours = zone.ground_colours_in(&recipe.looks.ground);
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
@@ -811,6 +811,19 @@ impl BfTerrain {
     }
 
     /// Makes the recipe of the next zone from the base and the mode.
+    /// Gives the looks of the zone to `BfAtmosphere` (sky, smog, sun).
+    fn send_looks(&self, looks: &bf_worldgen::looks::LookParams) {
+        if !self.base().is_inside_tree() {
+            return;
+        }
+        let tree = self.base().get_tree();
+        if let Some(node) = tree.get_first_node_in_group(crate::atmosphere::ATMOSPHERE_GROUP) {
+            if let Ok(mut atmosphere) = node.try_cast::<crate::atmosphere::BfAtmosphere>() {
+                atmosphere.bind_mut().set_zone_looks(looks.clone());
+            }
+        }
+    }
+
     fn make_recipe(&self, seed: u32) -> ZoneRecipe {
         let base = self.recipe_base();
         if self.recipe_seeded {
@@ -1000,6 +1013,7 @@ impl BfTerrain {
         self.obstacles = obstacles;
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
+        self.send_looks(&recipe.looks);
         let start = Instant::now();
         let map = &zone.heights;
         let size = map.size as i32;

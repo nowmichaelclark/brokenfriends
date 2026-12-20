@@ -15,7 +15,7 @@
 use crate::drainage::{fill_basins, Basin};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
-use crate::recipe::{Dials, Draw, Knob};
+use crate::recipe::{value, Dial, Dials, Draw, Knob};
 pub use crate::rivers::{RiverCell, RiverStep};
 use std::collections::VecDeque;
 
@@ -1014,14 +1014,55 @@ impl Water {
     }
 }
 
-/// The seeded values of the water (`plan/recipe.md`, S-218). None
-/// yet. The row of the system fills the table. Its main dial is `wet`.
-pub const KNOBS: &[Knob] = &[];
+/// The seeded values of the water (`plan/recipe.md`, `plan/variety.md`).
+/// The main dial is `wet`: a few low lakes at -1, full lakes, many ponds
+/// and many wet rivers at +1. Only the amounts; the looks of the water
+/// stay with the water thread. The ends are a first guess [unverified].
+pub const KNOBS: &[Knob] = &[
+    Knob {
+        name: "water.full_lake_chance",
+        lo: 0.05,
+        hi: 0.7,
+        dial: Dial::Wet,
+        dial_part: 1.0,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.lake_part_min",
+        lo: 0.12,
+        hi: 0.6,
+        dial: Dial::Wet,
+        dial_part: 0.8,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.pond_part",
+        lo: 0.08,
+        hi: 0.7,
+        dial: Dial::Wet,
+        dial_part: 1.0,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.wet_min_area_m2",
+        lo: 20_000.0,
+        hi: 160_000.0,
+        dial: Dial::Wet,
+        dial_part: -1.0,
+        wobble: 0.3,
+    },
+];
 
 /// Makes the `WaterParams` of a zone from the base, the dials and the
-/// draws. For now it gives `base` back.
-pub fn seeded(base: &WaterParams, _dials: &Dials, _draw: &Draw) -> WaterParams {
-    base.clone()
+/// draws.
+pub fn seeded(base: &WaterParams, dials: &Dials, draw: &Draw) -> WaterParams {
+    let v = |i: usize, b: f32| value(&KNOBS[i], b, dials, draw);
+    let mut p = base.clone();
+    p.full_lake_chance = v(0, base.full_lake_chance);
+    p.lake_part_min = v(1, base.lake_part_min);
+    p.pond_part = v(2, base.pond_part);
+    p.wet_min_area_m2 = v(3, base.wet_min_area_m2);
+    p
 }
 
 /// Repairs the rules between the values of the water, in a fixed

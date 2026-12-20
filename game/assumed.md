@@ -303,17 +303,11 @@ Each line is a choice that a session made because the plans did not answer it. M
     and pits (cliffs of 6 to 28 m), and rock forms (columns,
     stalagmites, stalactites, arches, boulders). The weights are in
     `CaveParams`.
-  - Second cave pass (2026-12-20): a floor is flat, rolling (bumps up
-    to 2.5 m) or broken (up to 5 m). The walls have rough fins and rock
-    layers that make ledges. Mesas and towers (5 to 22 m), bridges over
-    pits, terraces up to high tunnels, alcoves, chimneys and potholes
-    (up to 14 m deep) are in `CaveParams`.
+  - Floors, rough walls and the rock forms of the cave passes: see
+    `game/systems/caves.md`; the weights are in `CaveParams`.
   - Cave shape pass (2026-12-20): when the slopes are too steep for a
     normal drop hole, a zone gets a deeper one (seed 3). Its fall is up
     to 330 m. Mikey: is so long a fall fun?
-  - Mikey chose "dim but easy to see" (Dec 20, `BfCaves.cave_light`).
-    Some brown haze is fine where it saves GPU time. He wants the haze
-    farther away only in large caverns, by size (Dec 20).
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the
@@ -325,17 +319,10 @@ Each line is a choice that a session made because the plans did not answer it. M
     value for all of its air.
   - The caves come from the heights before the obstacles dig their
     pits.
-- **Cave light (S-166).** These are first guesses. Mikey: how dark
-  should a deep cave be?
-  - A cave with no sky is dim, not black (the rock light), so the bear
-    can see the walls. There is no light on the bear.
-  - Glowing minerals are the only light source, until Mikey selects
-    others. They are cyan and amber, and they make no light on other
-    things.
-  - The deep-cave cut is on in the normal game. It is a saving, not a
-    need.
+- **Cave light (S-166).** Dim but easy to see (Mikey, Dec 20). Guesses:
+  no light on the bear; minerals light only themselves; the haze size.
 - **Walkable caves (S-164).** These are first guesses too:
-  - The cave rock is a warm brown (`rock_colour`). Near a mouth, the
+  - The rock takes 3 of 6 colour families per zone. Near a mouth, the
     walls have the colour of the ground above them.
   - The cave walls have the grip 0.85. Mikey: are the cave walls easy
     enough to climb?

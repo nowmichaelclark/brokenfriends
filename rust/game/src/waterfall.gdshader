@@ -130,7 +130,7 @@ void fragment() {
 	// Clumps of white water across a wide sheet, slower than the streaks.
 	float clump = texture(noise, vec2(xw / 22.0 + 0.61, (st.y - scroll * 0.5) / 30.0)).r;
 	float white = clamp(froth * 0.55 + 0.08 + lip * 0.35 + foot * 0.5
-		+ wide * smoothstep(0.45, 0.75, clump) * 0.35, 0.0, 1.0);
+		+ wide * (smoothstep(0.45, 0.75, clump) * 0.35 + foot * 0.35), 0.0, 1.0);
 	white *= 1.0 - 0.7 * back;
 	vec3 water = tint * 1.5 + vec3(0.08);
 	vec3 col = mix(water, foam_colour, white);

@@ -39,7 +39,15 @@ pub struct BfOrb {
     last_bear: Option<Vector3>,
     state: State,
     rest: Vector3,
+    /// The frames left of the shader warm-up: the orb shows small in
+    /// front of the camera, so its material and light compile at the
+    /// start and not when it first shows (2026-12-20: an 816 ms freeze
+    /// on seed 2 when it showed in a cavern).
+    warm_frames: u32,
 }
+
+/// The frames of the warm-up.
+const WARM_FRAMES: u32 = 3;
 
 /// The bear counts as landed below this speed in metres a second.
 const STILL_SPEED: f32 = 1.0;
@@ -68,6 +76,7 @@ impl INode3D for BfOrb {
             last_bear: None,
             state: State::Waiting,
             rest: Vector3::ZERO,
+            warm_frames: WARM_FRAMES,
         }
     }
 
@@ -92,6 +101,10 @@ impl INode3D for BfOrb {
     }
 
     fn process(&mut self, delta: f64) {
+        if self.warm_frames > 0 && self.state == State::Waiting {
+            self.warm_up();
+            return;
+        }
         self.time += delta as f32;
         let Some(bear) = self.bear() else {
             return;
@@ -135,6 +148,26 @@ impl INode3D for BfOrb {
 }
 
 impl BfOrb {
+    /// One frame of the warm-up: the orb, at a tenth of its size, just in
+    /// front of the camera. The last frame hides it again.
+    fn warm_up(&mut self) {
+        let camera = self.base().get_viewport().and_then(|v| v.get_camera_3d());
+        let Some(camera) = camera else {
+            return;
+        };
+        self.warm_frames -= 1;
+        if self.warm_frames == 0 {
+            self.base_mut().set_scale(Vector3::ONE);
+            self.base_mut().set_visible(false);
+            return;
+        }
+        let t = camera.get_global_transform();
+        let at = t.origin - t.basis.col_c() * (camera.get_near() + 0.05);
+        self.base_mut().set_global_position(at);
+        self.base_mut().set_scale(Vector3::splat(0.1));
+        self.base_mut().set_visible(true);
+    }
+
     fn bear(&self) -> Option<Gd<Node3D>> {
         self.base()
             .get_tree()

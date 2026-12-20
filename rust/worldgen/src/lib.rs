@@ -6,6 +6,7 @@
 
 pub mod audit;
 pub mod cave_mesh;
+pub mod cave_water;
 pub mod caves;
 pub mod detmath;
 pub mod drainage;

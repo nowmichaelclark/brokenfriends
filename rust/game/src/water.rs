@@ -876,7 +876,7 @@ fn set_surface_materials(
 
 /// Makes the ripple texture: a normal map from the repeating noise of
 /// `bf-worldgen`. Red and green are the slope in x and z (0.5 is flat).
-fn ripple_texture() -> Option<Gd<ImageTexture>> {
+pub(crate) fn ripple_texture() -> Option<Gd<ImageTexture>> {
     let n = RIPPLE_SIZE;
     // Two noise images, the second at twice the frequency, so the ripples
     // have small detail too (2026-12-20: one soft layer gave a surface

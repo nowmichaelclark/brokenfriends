@@ -14,6 +14,7 @@ mod bear_shape;
 mod camera_probe;
 mod cave_camera_check;
 mod cave_mesh;
+mod cave_water;
 mod caves;
 mod climb;
 mod cutscene;

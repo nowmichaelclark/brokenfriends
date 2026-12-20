@@ -23,7 +23,7 @@
 //   water darker, so a lake shows its shape. No extra texture read.
 // - The shore edge is broken by the ripple noise (the blue channel of
 //   the ripple texture is its height), so it does not follow the quads.
-// - A thin band of wash foam laps at the shore.
+// - A band of wash foam laps at the shore of lakes and ponds.
 // - Rivers: the first ripple layer is stretched along the flow, so fast
 //   water shows streaks; fast, shallow water foams (rocks, banks).
 // - Still water has slow calm and rough patches (`slick`), made in the
@@ -64,7 +64,7 @@ uniform float clarity_scale = 8.0;
 // The water has no reflections. At a flat view it gets this pale colour
 // of the smog sky instead, so it reads as water.
 uniform vec3 sky_colour : source_color = vec3(0.82, 0.74, 0.60);
-uniform float sky_reflect = 0.75;
+uniform float sky_reflect = 0.4;
 
 // The sun for the glint of unshaded water (FAKE_GLINT): the direction
 // toward the sun and its colour with the strength.
@@ -88,9 +88,9 @@ uniform float foam_strength = 0.85;
 uniform float glow_strength = 0.9;
 // The water pass (2026-12-20).
 // The colour of shallow water: the deep colour times this.
-uniform float shallow_lift = 1.45;
+uniform float shallow_lift = 1.3;
 // The colour of deep water: the deep colour times this.
-uniform float deep_dark = 0.6;
+uniform float deep_dark = 0.85;
 // The colour goes from shallow to deep over this depth plus 2 clarities,
 // in metres.
 uniform float depth_tint_m = 3.0;
@@ -103,7 +103,7 @@ uniform float shore_wash_strength = 0.8;
 // How fast the wash laps, in radians each second.
 uniform float wash_speed = 0.8;
 // Fast water foams where it is shallow: how much (0: never).
-uniform float rock_foam = 0.8;
+uniform float rock_foam = 0.6;
 // Fast rivers show white streaks along the flow: how much.
 uniform float streak_strength = 0.4;
 // The ripples of a river are this many times longer along the flow.
@@ -122,7 +122,7 @@ varying float foam;
 varying float glow;
 varying float slick;
 // The distance to the shore across the ground, in metres (lakes and
-// ponds); 1000 for a river, whose wash uses the depth and its slope.
+// ponds); 1000 for a river, which has no wash.
 varying float shore_dist;
 // The distance from the camera, in metres.
 varying float cam_dist;
@@ -205,29 +205,28 @@ void fragment() {
 	// Fast, shallow water breaks white (rocks, the banks of a rapid), and
 	// fast water shows streaks along the flow.
 	float fast = clamp((speed - 0.6) / 1.8, 0.0, 1.0);
-	float rocks = fast * (1.0 - smoothstep(0.08, 0.5, d)) * rock_foam;
+	float rocks = fast * (1.0 - smoothstep(0.08, 0.5, d)) * rock_foam * smoothstep(0.42, 0.68, pattern);
 	float all_foam = max(foam, rocks);
 	// Foam: white patches that move with the ripples. Little foam shows
 	// only on the ripple crests; foam 1 covers nearly all.
 	float froth = clamp((pattern - 0.5) * 3.0 + all_foam * 2.0 - 1.0, 0.0, 1.0) * foam_strength * step(0.01, all_foam);
 	froth = max(froth, smoothstep(0.6, 0.72, pattern) * clamp((speed - 1.0) / 2.0, 0.0, 1.0) * streak_strength);
-	// The wash at the shore: a band of foam that laps in and out. Its
-	// width is in metres across the ground (the depth over the slope of
-	// the bed), so a steep bank gets a thin line and a flat beach a wide
-	// band. The depth is linear in a triangle, so the slope is cheap.
-	float slope = length(vec2(dFdx(depth), dFdy(depth)))
-		/ max(length(vec2(length(dFdx(world_pos.xz)), length(dFdy(world_pos.xz)))), 0.0005);
-	float across_m = shore_dist < 900.0
-		? shore_dist + (pattern - 0.5) * 1.2
-		: edge / max(slope, 0.03);
+	// The wash at the shore: a band of foam that laps in and out, as wide
+	// across the ground as `shore_wash_m` (from the distance to the shore
+	// in the mesh).
+	float across_m = shore_dist + (pattern - 0.5) * 1.2;
 	float lap = shore_wash_m * (0.55 + 0.45 * sin(TIME * wash_speed + slick * 6.283 + pattern * 2.0));
 	// Lines of foam run in toward the shore inside the band.
 	float lines = 0.5 + 0.5 * sin(across_m * 4.0 - TIME * 1.4 + pattern * 4.0);
-	float wash = shore_wash_m > 0.0
+	// Only lakes and ponds get the wash: along a river it drew two
+	// straight white lines (2026-12-20). A river's banks foam where the
+	// water is fast (`rock_foam`).
+	float wash = shore_wash_m > 0.0 && shore_dist < 900.0
 		? (1.0 - smoothstep(lap * 0.35, lap, across_m)) * step(0.0, edge)
 			* mix(1.0, lines, 0.55) * smoothstep(0.28, 0.52, pattern)
 			* (1.0 - smoothstep(0.8, 1.6, edge))
 		: 0.0;
+	wash *= smoothstep(0.02, 0.12, depth);
 	// Dark water (tar) has a dim wash.
 	wash *= shore_wash_strength * clamp(dot(look.rgb, vec3(0.3, 0.6, 0.1)) * 6.0 + 0.25, 0.0, 1.0);
 	froth = max(froth, wash);
@@ -238,13 +237,17 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_normal, 0.0)).xyz);
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float fresnel = pow(1.0 - facing, 5.0);
-	float shore = shore_fade_m > 0.0 ? smoothstep(0.0, shore_fade_m, edge) : step(0.0, depth);
+	// The noise moves the edge only inward: where the mesh ends (a river
+	// vertex on dry ground has depth 0), the water is always gone, so the
+	// straight edge of the mesh never shows.
+	float at_mesh_edge = smoothstep(0.0, 0.08, depth);
+	float shore = shore_fade_m > 0.0 ? smoothstep(0.0, shore_fade_m, edge) * at_mesh_edge : step(0.0, depth);
 #ifdef FAKE_GLINT
 	// Unshaded water has no lights: a Lambert term of the sun and the
 	// flat ambient light replace them. There are no shadows.
 	// The shaded water also reflects the flat ambient light, more at a
 	// flat view.
-	float reflectance = min(0.04 + 0.96 * pow(1.0 - facing, 3.0), 0.7) * (1.0 - froth);
+	float reflectance = min(0.04 + 0.96 * pow(1.0 - facing, 5.0), 0.45) * (1.0 - froth);
 	// The light in the water comes from below the surface, so the ripples
 	// change it only a little (full ripple normals gave dark blotches on
 	// bright water, 2026-12-20). The ripples show in the reflection.

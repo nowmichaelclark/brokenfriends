@@ -24,7 +24,7 @@
 
 use crate::heightmap::HeightMap;
 use crate::water::{
-    look_from_weights, look_values, rand, Look, Water, WaterBody, WaterKind, WaterParams,
+    look_from_weights, look_values, rand, Water, WaterBody, WaterKind, WaterParams,
 };
 
 /// The weights of the looks of a river, in the order of
@@ -587,120 +587,7 @@ pub fn add_rivers(
         })
         .collect();
     water.river_cells = cells;
-    match_looks(water, p);
     water.falls = crate::waterfalls::make_falls(water, &water.river_cells, &water.river_steps, p);
-}
-
-/// Gives each body the look of the water that feeds it (2026-12-20, the
-/// water pass): a river that leaves a lake or a pond carries the water of
-/// that body, and a lake or a pond smaller than `feeder_look_area_m2` takes
-/// the look of its largest feeder river. Thus a fall and the pool under it
-/// have the same water. A larger lake keeps its own look; its mesh mixes
-/// the colour of each feeder in near the mouth (`water_mesh.rs`).
-///
-/// The bodies go from the highest to the lowest, so a chain of lakes and
-/// rivers takes the look of its highest body. A river never becomes tar.
-pub(crate) fn match_looks(water: &mut Water, p: &WaterParams) {
-    let size = water.size;
-    if water.owner.is_empty() || water.bodies.is_empty() {
-        return;
-    }
-    let reach = p.look_match_reach_samples as isize;
-    // The lake or pond near a sample whose level is within `within_m` of
-    // `level` (any level if None).
-    let lake_near =
-        |w: &Water, x: u32, z: u32, level: Option<f32>, within_m: f32| -> Option<usize> {
-            let mut best: Option<(usize, f32)> = None;
-            for dz in -reach..=reach {
-                for dx in -reach..=reach {
-                    let (xx, zz) = (x as isize + dx, z as isize + dz);
-                    if xx < 0 || zz < 0 || xx as usize >= size || zz as usize >= size {
-                        continue;
-                    }
-                    let id = w.owner[zz as usize * size + xx as usize];
-                    if id == 0 {
-                        continue;
-                    }
-                    let b = id as usize - 1;
-                    if w.bodies[b].kind == WaterKind::River {
-                        continue;
-                    }
-                    let off = level.map_or(0.0, |l| (w.bodies[b].level - l).abs());
-                    if off > within_m {
-                        continue;
-                    }
-                    let d = (dx * dx + dz * dz) as f32;
-                    if best.is_none_or(|(_, bd)| d < bd) {
-                        best = Some((b, d));
-                    }
-                }
-            }
-            best.map(|(b, _)| b)
-        };
-    // The lake at the mouth of each river, and the lake that each river
-    // leaves: a lake beside a river cell at about the level of that cell
-    // (the river starts at the lake level). The largest such lake wins.
-    let mut mouth_lake: Vec<Option<usize>> = vec![None; water.bodies.len()];
-    for (r, b) in water.bodies.iter().enumerate() {
-        if b.kind == WaterKind::River {
-            mouth_lake[r] = lake_near(water, b.spill_sample.0, b.spill_sample.1, None, 0.0);
-        }
-    }
-    let mut leaves: Vec<Option<usize>> = vec![None; water.bodies.len()];
-    for c in &water.river_cells {
-        let r = c.body as usize;
-        let Some(lake) = lake_near(water, c.sample.0, c.sample.1, Some(c.level), 0.6) else {
-            continue;
-        };
-        if Some(lake) == mouth_lake[r] {
-            continue;
-        }
-        let area = |l: usize| water.bodies[l].area_m2;
-        if leaves[r].is_none_or(|old| area(lake) > area(old)) {
-            leaves[r] = Some(lake);
-        }
-    }
-    // The rivers that end in each lake: (river, area).
-    let mut feeders: Vec<Vec<(usize, f32)>> = vec![Vec::new(); water.bodies.len()];
-    for (r, b) in water.bodies.iter().enumerate() {
-        if let Some(lake) = mouth_lake[r] {
-            if Some(lake) != leaves[r] {
-                feeders[lake].push((r, b.area_m2));
-            }
-        }
-    }
-    // From the highest body to the lowest. A lake comes before the river
-    // that leaves it (the river starts at the lake level).
-    let key = |b: &WaterBody| match b.kind {
-        WaterKind::River => b.spill - 0.05,
-        _ => b.level,
-    };
-    let mut order: Vec<usize> = (0..water.bodies.len()).collect();
-    order.sort_by(|&a, &b| {
-        key(&water.bodies[b])
-            .total_cmp(&key(&water.bodies[a]))
-            .then(a.cmp(&b))
-    });
-    for i in order {
-        let from = match water.bodies[i].kind {
-            WaterKind::River => leaves[i].filter(|&l| water.bodies[l].look != Look::BlackTar),
-            _ if water.bodies[i].area_m2 < p.feeder_look_area_m2 => feeders[i]
-                .iter()
-                .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-                .map(|&(r, _)| r),
-            _ => None,
-        };
-        if let Some(f) = from {
-            let src = water.bodies[f].clone();
-            let b = &mut water.bodies[i];
-            b.look = src.look;
-            b.deep_colour = src.deep_colour;
-            b.clarity_m = src.clarity_m;
-            b.viscosity = src.viscosity;
-            b.density = src.density;
-            b.temperature = src.temperature;
-        }
-    }
 }
 
 /// The Water view test prefers a rapid with a drop up to this, in metres.

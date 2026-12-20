@@ -158,7 +158,7 @@ pub struct BfWater {
 
     /// How much of `sky_colour` a flat view shows, 0 to 1.
     #[export]
-    #[init(val = 0.75)]
+    #[init(val = 0.4)]
     sky_reflect: f32,
 
     /// A large quad near the shore is cut into four: when a corner is
@@ -213,12 +213,12 @@ pub struct BfWater {
     /// The colour of shallow water: the deep colour times this (lit silt
     /// and sand under thin water).
     #[export]
-    #[init(val = 1.45)]
+    #[init(val = 1.3)]
     shallow_lift: f32,
 
     /// The colour of deep water: the deep colour times this.
     #[export]
-    #[init(val = 0.6)]
+    #[init(val = 0.85)]
     deep_dark: f32,
 
     /// The colour goes from shallow to deep over this depth plus two
@@ -252,7 +252,7 @@ pub struct BfWater {
     /// Fast water foams where it is shallow (rocks, the banks of a rapid):
     /// how much, 0 to 1.
     #[export]
-    #[init(val = 0.8)]
+    #[init(val = 0.6)]
     rock_foam: f32,
 
     /// Fast rivers show white streaks along the flow: how much, 0 to 1.

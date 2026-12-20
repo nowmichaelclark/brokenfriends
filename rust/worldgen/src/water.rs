@@ -97,11 +97,6 @@ pub struct WaterParams {
     pub flow_max_mps: f32,
     /// A river with fewer coarse cells than this is left out.
     pub river_min_cells: u32,
-    /// A lake or pond smaller than this takes the look of its largest
-    /// feeder river, in square metres (`rivers::match_looks`).
-    pub feeder_look_area_m2: f32,
-    /// A river mouth or source touches a lake within this many samples.
-    pub look_match_reach_samples: u32,
 }
 
 impl Default for WaterParams {
@@ -135,8 +130,6 @@ impl Default for WaterParams {
             flow_slope_k: 6.0,
             flow_max_mps: 3.5,
             river_min_cells: 6,
-            feeder_look_area_m2: 20_000.0,
-            look_match_reach_samples: 8,
         }
     }
 }

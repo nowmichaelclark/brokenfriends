@@ -383,4 +383,4 @@ Each line is a choice that a session made because the plans did not answer it. M
   cliff parts are guesses. Each zone gets one great fall and one creek
   where the ground lets it. Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
-- **One water down a river** (2026-12-20, `water-look.md`). A river out of a lake has the lake's look; a lake under 20 000 m² takes its main feeder's look. The size limit and the wash and depth colours are guesses. Mikey says by eye if lakes now look too alike.
+- **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.

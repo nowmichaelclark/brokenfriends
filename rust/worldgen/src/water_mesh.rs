@@ -180,6 +180,9 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
 struct Landing {
     a: [f32; 2],
     b: [f32; 2],
+    /// The water level at the foot. Only water near this level (the pool)
+    /// gets the foam, not a cascade beside the fall.
+    level: f32,
     reach_m: f32,
     strength: f32,
 }
@@ -200,6 +203,7 @@ fn landings(water: &Water, p: &MeshParams) -> Vec<Landing> {
             let c = [foot[0] + dx * reach * 0.25, foot[2] + dz * reach * 0.25];
             let h = (w * 0.5 - reach * 0.3).max(0.0);
             Landing {
+                level: foot[1],
                 a: [c[0] - sx * h, c[1] - sz * h],
                 b: [c[0] + sx * h, c[1] + sz * h],
                 reach_m: reach,
@@ -209,10 +213,15 @@ fn landings(water: &Water, p: &MeshParams) -> Vec<Landing> {
         .collect()
 }
 
-/// The foam of the landings at (x, z), 0 to 1: full at the foot line,
-/// none at the reach, with a soft edge.
-fn landing_foam(landings: &[Landing], x: f32, z: f32) -> f32 {
+/// The foam of the landings at (x, y, z), 0 to 1: full at the foot line,
+/// none at the reach, with a soft edge. Water more than
+/// `LANDING_LEVEL_M` above or below the foot gets none (2026-12-20: a
+/// steep cascade beside a fall turned into a white slab).
+fn landing_foam(landings: &[Landing], x: f32, y: f32, z: f32) -> f32 {
     landings.iter().fold(0.0f32, |acc, l| {
+        if (y - l.level).abs() > LANDING_LEVEL_M {
+            return acc;
+        }
         let (ex, ez) = (l.b[0] - l.a[0], l.b[1] - l.a[1]);
         let len2 = ex * ex + ez * ez;
         let t = if len2 > 1e-6 {
@@ -226,6 +235,10 @@ fn landing_foam(landings: &[Landing], x: f32, z: f32) -> f32 {
         acc.max(k * k * (3.0 - 2.0 * k) * l.strength)
     })
 }
+
+/// Only water within this height of the foot of a fall gets its landing
+/// foam, in metres.
+const LANDING_LEVEL_M: f32 = 1.5;
 
 /// The mouth of a river in a lake of another look: where (x, z), its
 /// reach in metres, and the colour and clarity of the river water (as in
@@ -469,8 +482,10 @@ fn add_body(
                 let (wx, wz) = (world(cx), world(cz));
                 mesh.positions.push([wx, body.level, wz]);
                 mesh.colours.push(plume_colour(&plume, colour, wx, wz));
-                mesh.uvs
-                    .push([body.level - ground, landing_foam(&landing, wx, wz) + glow]);
+                mesh.uvs.push([
+                    body.level - ground,
+                    landing_foam(&landing, wx, body.level, wz) + glow,
+                ]);
                 mesh.flows.push([0.0, STILL_FLAG + shore.at(cx, cz)]);
                 mesh.positions.len() as i32 - 1
             })
@@ -779,7 +794,7 @@ fn add_river(
                 let ground = heights.get(cx as isize, cz as isize);
                 mesh.positions.push([world(cx), v.level, world(cz)]);
                 mesh.colours.push(colour);
-                let land = landing_foam(&landing, world(cx), world(cz));
+                let land = landing_foam(&landing, world(cx), v.level, world(cz));
                 mesh.uvs.push([v.level - ground, v.foam.max(land) + glow]);
                 mesh.flows.push(v.flow);
                 mesh.positions.len() as i32 - 1

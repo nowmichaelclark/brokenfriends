@@ -634,10 +634,12 @@ impl BfTerrain {
         self.seed
     }
 
-    /// Tells if a new zone is in work.
+    /// Tells if a new zone is in work: its data, or its water meshes.
     #[func]
     pub fn is_generating(&self) -> bool {
-        self.pending.is_some()
+        // The water meshes of a new zone come from a worker thread a few
+        // frames after the zone shows (`BfWater::rebuild`).
+        self.pending.is_some() || crate::water::water_building()
     }
 
     /// Gives the height of the water surface at a place, or NaN if the

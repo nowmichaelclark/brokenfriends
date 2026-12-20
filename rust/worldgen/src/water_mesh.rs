@@ -26,6 +26,12 @@ use std::collections::HashMap;
 /// (`Look::Glow`): the shader takes it off and adds the glow.
 pub const GLOW_FLAG: f32 = 10.0;
 
+/// `UV2.y` of a vertex of a lake or a pond (still water, no flow) is this
+/// plus its distance to the shore in metres (negative on dry ground), so
+/// the shader can draw the wash at the shore across the ground. The
+/// shader takes it off. A river vertex has its flow in `UV2`.
+pub const STILL_FLAG: f32 = 1000.0;
+
 /// The settings of the water meshes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshParams {
@@ -64,6 +70,22 @@ pub struct MeshParams {
     /// all its corners are deeper than this many clarities. At 2, the
     /// water hides 86% of the ground. 0 turns the opaque quads off.
     pub opaque_clarities: f32,
+    /// The pool under a fall gets foam along the foot, out to this reach
+    /// downstream at least, in metres, strongest at the foot.
+    pub landing_min_m: f32,
+    /// A tall fall throws its foam farther: this many metres of reach for
+    /// each metre of drop.
+    pub landing_per_height: f32,
+    /// The longest reach of the foam of a landing, in metres.
+    pub landing_max_m: f32,
+    /// A fall this high or more gives full foam at its foot; a lower fall
+    /// less (a weir of 3 m about half), in metres.
+    pub landing_full_height_m: f32,
+    /// The water of a river mixes into a lake of another look this far
+    /// from the mouth: this many river widths, and at least `plume_min_m`.
+    pub plume_widths: f32,
+    /// The least reach of the colour of a river in a lake, in metres.
+    pub plume_min_m: f32,
 }
 
 impl Default for MeshParams {
@@ -81,6 +103,12 @@ impl Default for MeshParams {
             river_smooth_samples: 2,
             clarity_scale: 8.0,
             opaque_clarities: 2.0,
+            landing_min_m: 3.0,
+            landing_per_height: 0.25,
+            landing_max_m: 22.0,
+            landing_full_height_m: 20.0,
+            plume_widths: 3.0,
+            plume_min_m: 14.0,
         }
     }
 }
@@ -147,6 +175,245 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
     out
 }
 
+/// The foot of a fall: a line across the pool (from `a` to `b`), the
+/// reach of its foam downstream in metres and how strong it is.
+struct Landing {
+    a: [f32; 2],
+    b: [f32; 2],
+    reach_m: f32,
+    strength: f32,
+}
+
+/// Gives the landing of each fall: a line as wide as the foot, a little
+/// down the pool. A tall fall throws its foam farther and whiter; a low
+/// weir gives a narrow band of foam along its foot.
+fn landings(water: &Water, p: &MeshParams) -> Vec<Landing> {
+    water
+        .falls
+        .iter()
+        .map(|f| {
+            let foot = f.bottom();
+            let w = f.widths.last().copied().unwrap_or(f.width_m);
+            let reach = (p.landing_min_m + f.height_m * p.landing_per_height).min(p.landing_max_m);
+            let (dx, dz) = (f.dir[0], f.dir[1]);
+            let (sx, sz) = (-dz, dx);
+            let c = [foot[0] + dx * reach * 0.25, foot[2] + dz * reach * 0.25];
+            let h = (w * 0.5 - reach * 0.3).max(0.0);
+            Landing {
+                a: [c[0] - sx * h, c[1] - sz * h],
+                b: [c[0] + sx * h, c[1] + sz * h],
+                reach_m: reach,
+                strength: (0.45 + f.height_m / p.landing_full_height_m).min(1.0),
+            }
+        })
+        .collect()
+}
+
+/// The foam of the landings at (x, z), 0 to 1: full at the foot line,
+/// none at the reach, with a soft edge.
+fn landing_foam(landings: &[Landing], x: f32, z: f32) -> f32 {
+    landings.iter().fold(0.0f32, |acc, l| {
+        let (ex, ez) = (l.b[0] - l.a[0], l.b[1] - l.a[1]);
+        let len2 = ex * ex + ez * ez;
+        let t = if len2 > 1e-6 {
+            (((x - l.a[0]) * ex + (z - l.a[1]) * ez) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (px, pz) = (l.a[0] + ex * t, l.a[1] + ez * t);
+        let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
+        let k = (1.0 - d / l.reach_m).clamp(0.0, 1.0);
+        acc.max(k * k * (3.0 - 2.0 * k) * l.strength)
+    })
+}
+
+/// The mouth of a river in a lake of another look: where (x, z), its
+/// reach in metres, and the colour and clarity of the river water (as in
+/// the vertex data).
+struct Plume {
+    at: [f32; 2],
+    reach_m: f32,
+    colour: [f32; 4],
+}
+
+/// Gives the plume of each river that ends in `body` and has another
+/// look. The mouth is the river cell nearest to the mouth sample.
+fn plumes(water: &Water, p: &MeshParams, body: usize) -> Vec<Plume> {
+    let size = water.size;
+    let half = size as f32 * 0.5;
+    let world = |s: u32| (s as f32 - half) * water.spacing;
+    let me = &water.bodies[body];
+    let id = body as u16 + 1;
+    let reach = 8u32;
+    water
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.kind == WaterKind::River && b.look != me.look)
+        .filter_map(|(r, b)| {
+            let (mx, mz) = b.spill_sample;
+            let touches = (mz.saturating_sub(reach)..=(mz + reach).min(size as u32 - 1)).any(|z| {
+                (mx.saturating_sub(reach)..=(mx + reach).min(size as u32 - 1))
+                    .any(|x| water.owner[z as usize * size + x as usize] == id)
+            });
+            if !touches {
+                return None;
+            }
+            let width = water
+                .river_cells
+                .iter()
+                .filter(|c| c.body as usize == r)
+                .min_by_key(|c| {
+                    (c.sample.0 as i64 - mx as i64).pow(2) + (c.sample.1 as i64 - mz as i64).pow(2)
+                })
+                .map_or(2.0, |c| c.width_m.max(1.0));
+            Some(Plume {
+                at: [world(mx), world(mz)],
+                reach_m: (width * p.plume_widths).max(p.plume_min_m),
+                colour: body_colour(b, p),
+            })
+        })
+        .collect()
+}
+
+/// The deep colour (linear) and the clarity / `clarity_scale` of a body.
+fn body_colour(body: &WaterBody, p: &MeshParams) -> [f32; 4] {
+    [
+        linear(body.deep_colour[0]),
+        linear(body.deep_colour[1]),
+        linear(body.deep_colour[2]),
+        (body.clarity_m / p.clarity_scale.max(0.01)).clamp(0.0, 1.0),
+    ]
+}
+
+/// The colour of a lake vertex at (x, z): the colour of the lake, with
+/// the water of each plume mixed in near its mouth.
+fn plume_colour(plumes: &[Plume], base: [f32; 4], x: f32, z: f32) -> [f32; 4] {
+    let mut c = base;
+    for pl in plumes {
+        let d = ((x - pl.at[0]).powi(2) + (z - pl.at[1]).powi(2)).sqrt();
+        let t = (1.0 - d / pl.reach_m).clamp(0.0, 1.0);
+        let w = t * t * (3.0 - 2.0 * t) * 0.85;
+        for (ck, pk) in c.iter_mut().zip(pl.colour) {
+            *ck += (pk - *ck) * w;
+        }
+    }
+    c
+}
+
+/// The signed distance to the shore of one body, on its samples and a
+/// margin around them, in metres: positive on wet samples (to the nearest
+/// dry sample), negative on dry ones (to the nearest wet sample).
+struct ShoreDistance {
+    x0: usize,
+    z0: usize,
+    w: usize,
+    h: usize,
+    metres: Vec<f32>,
+}
+
+impl ShoreDistance {
+    fn at(&self, x: usize, z: usize) -> f32 {
+        if x < self.x0 || z < self.z0 || x >= self.x0 + self.w || z >= self.z0 + self.h {
+            return -SHORE_FAR_M;
+        }
+        self.metres[(z - self.z0) * self.w + (x - self.x0)]
+    }
+}
+
+/// The distance to the shore is cut at this, in metres.
+const SHORE_FAR_M: f32 = 50.0;
+
+/// Makes the distance to the shore of a body with a chamfer transform
+/// (two passes, steps of 1 and 1.4 samples).
+fn shore_distance(water: &Water, body: &WaterBody, id: u16) -> ShoreDistance {
+    let size = water.size;
+    let margin = 4;
+    let x0 = (body.min.0 as usize).saturating_sub(margin);
+    let z0 = (body.min.1 as usize).saturating_sub(margin);
+    let x1 = (body.max.0 as usize + margin).min(size - 1);
+    let z1 = (body.max.1 as usize + margin).min(size - 1);
+    let (w, h) = (x1 - x0 + 1, z1 - z0 + 1);
+    let wet: Vec<bool> = (0..w * h)
+        .map(|i| water.owner[(z0 + i / w) * size + x0 + i % w] == id)
+        .collect();
+    let far = SHORE_FAR_M / water.spacing;
+    // The distance (in samples) from each sample to the nearest sample of
+    // the other kind.
+    let mut d: Vec<f32> = vec![far; w * h];
+    for z in 0..h {
+        for x in 0..w {
+            let i = z * w + x;
+            let edge = [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|&(dx, dz)| {
+                    let (xx, zz) = (x as isize + dx, z as isize + dz);
+                    xx >= 0
+                        && zz >= 0
+                        && (xx as usize) < w
+                        && (zz as usize) < h
+                        && wet[zz as usize * w + xx as usize] != wet[i]
+                });
+            if edge {
+                d[i] = 0.5;
+            }
+        }
+    }
+    let steps = [
+        (1isize, 0isize, 1.0f32),
+        (0, 1, 1.0),
+        (1, 1, 1.414),
+        (-1, 1, 1.414),
+    ];
+    for pass in 0..2 {
+        let zs: Vec<usize> = if pass == 0 {
+            (0..h).collect()
+        } else {
+            (0..h).rev().collect()
+        };
+        let xs: Vec<usize> = if pass == 0 {
+            (0..w).collect()
+        } else {
+            (0..w).rev().collect()
+        };
+        let sign = if pass == 0 { -1isize } else { 1 };
+        for &z in &zs {
+            for &x in &xs {
+                let i = z * w + x;
+                for &(dx, dz, cost) in &steps {
+                    let (xx, zz) = (x as isize + dx * sign, z as isize + dz * sign);
+                    if xx < 0 || zz < 0 || xx as usize >= w || zz as usize >= h {
+                        continue;
+                    }
+                    let j = zz as usize * w + xx as usize;
+                    if wet[j] == wet[i] && d[j] + cost < d[i] {
+                        d[i] = d[j] + cost;
+                    }
+                }
+            }
+        }
+    }
+    let metres = d
+        .iter()
+        .zip(&wet)
+        .map(|(&v, &is_wet)| {
+            let m = (v * water.spacing).min(SHORE_FAR_M);
+            if is_wet {
+                m
+            } else {
+                -m
+            }
+        })
+        .collect();
+    ShoreDistance {
+        x0,
+        z0,
+        w,
+        h,
+        metres,
+    }
+}
+
 fn add_body(
     tiles: &mut HashMap<(i32, i32), TileMesh>,
     water: &Water,
@@ -176,14 +443,12 @@ fn add_body(
         (body.max.1 as usize + 1).min(size - 1),
     );
     let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
-    let colour = [
-        linear(body.deep_colour[0]),
-        linear(body.deep_colour[1]),
-        linear(body.deep_colour[2]),
-        (body.clarity_m / p.clarity_scale.max(0.01)).clamp(0.0, 1.0),
-    ];
+    let colour = body_colour(body, p);
+    let landing = landings(water, p);
+    let plume = plumes(water, p, index);
     let half = size as f32 * 0.5;
     let world = |s: usize| (s as f32 - half) * spacing;
+    let shore = shore_distance(water, body, id);
     // One vertex for each lattice corner and tile.
     let mut vertex_of: HashMap<((i32, i32), usize, usize), i32> = HashMap::new();
 
@@ -201,10 +466,12 @@ fn add_body(
         let mut corner = |cx: usize, cz: usize| -> i32 {
             *vertex_of.entry((tile, cx, cz)).or_insert_with(|| {
                 let ground = heights.get(cx as isize, cz as isize);
-                mesh.positions.push([world(cx), body.level, world(cz)]);
-                mesh.colours.push(colour);
-                mesh.uvs.push([body.level - ground, glow]);
-                mesh.flows.push([0.0, 0.0]);
+                let (wx, wz) = (world(cx), world(cz));
+                mesh.positions.push([wx, body.level, wz]);
+                mesh.colours.push(plume_colour(&plume, colour, wx, wz));
+                mesh.uvs
+                    .push([body.level - ground, landing_foam(&landing, wx, wz) + glow]);
+                mesh.flows.push([0.0, STILL_FLAG + shore.at(cx, cz)]);
                 mesh.positions.len() as i32 - 1
             })
         };
@@ -367,12 +634,8 @@ fn add_river(
     let k = ((p.river_cell_m / spacing).round() as usize).max(1);
     let r = p.river_smooth_samples;
     let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
-    let colour = [
-        linear(body.deep_colour[0]),
-        linear(body.deep_colour[1]),
-        linear(body.deep_colour[2]),
-        (body.clarity_m / p.clarity_scale.max(0.01)).clamp(0.0, 1.0),
-    ];
+    let colour = body_colour(body, p);
+    let landing = landings(water, p);
     let half = size as f32 * 0.5;
     let world = |s: usize| (s as f32 - half) * spacing;
 
@@ -516,7 +779,8 @@ fn add_river(
                 let ground = heights.get(cx as isize, cz as isize);
                 mesh.positions.push([world(cx), v.level, world(cz)]);
                 mesh.colours.push(colour);
-                mesh.uvs.push([v.level - ground, v.foam + glow]);
+                let land = landing_foam(&landing, world(cx), world(cz));
+                mesh.uvs.push([v.level - ground, v.foam.max(land) + glow]);
                 mesh.flows.push(v.flow);
                 mesh.positions.len() as i32 - 1
             });
@@ -693,7 +957,7 @@ mod tests {
         let flowing = meshes
             .iter()
             .flat_map(|m| &m.flows)
-            .filter(|f| f[0] != 0.0 || f[1] != 0.0)
+            .filter(|f| f[1] < STILL_FLAG * 0.5 && (f[0] != 0.0 || f[1] != 0.0))
             .count();
         assert!(flowing > 100, "flowing vertices {flowing}");
         // Each river vertex is within the levels of the river samples. A
@@ -706,7 +970,7 @@ mod tests {
             .fold(f32::MIN, f32::max);
         for m in &meshes {
             for ((v, f), uv) in m.positions.iter().zip(&m.flows).zip(&m.uvs) {
-                if f[0] != 0.0 || f[1] != 0.0 {
+                if f[1] < STILL_FLAG * 0.5 && (f[0] != 0.0 || f[1] != 0.0) {
                     assert!((v[1] >= lo || uv[0] <= 0.0) && v[1] <= hi);
                 }
             }

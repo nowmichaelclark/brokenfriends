@@ -70,6 +70,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     light in `water.gdshader` and `waterfall.gdshader` (a flag in the
     vertex data, `GLOW_FLAG`).
     The temperature (0 to 1) is in the data; nothing uses it yet.
+    Since 2026-12-20 a river or a small lake takes the look of the body
+    that feeds it, and the surface has a new look (`water-look.md`).
   - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
     lakes) and 380 000 to 650 000 m² of water. The water step adds
     about 0.22 s to a zone (2.52 s to 2.74 s, release build).

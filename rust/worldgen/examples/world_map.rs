@@ -11,6 +11,7 @@
 //! - `--seeds A,B,C` or `--seed N` (repeat it): the seeds. Default 1.
 //! - `--px M`: metres for each pixel (default 2, so 1024 pixels).
 //! - `--out DIR`: the output folder (default `world-maps`).
+//! - `--seeded`: the seeded zones (the recipe, `plan/variety.md`).
 //!
 //! For each seed it writes three files. The images have no text; the
 //! script `tools/world_map_sheet.py` adds the symbols, the legend and the
@@ -129,6 +130,7 @@ fn main() {
     let mut seeds: Vec<u32> = Vec::new();
     let mut px = 2.0f32;
     let mut out = PathBuf::from("world-maps");
+    let mut seeded = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
@@ -141,6 +143,7 @@ fn main() {
             "--seed" => seeds.push(value().parse().expect("a seed is a number")),
             "--px" => px = value().parse().expect("--px is a number"),
             "--out" => out = PathBuf::from(value()),
+            "--seeded" => seeded = true,
             other => panic!("unknown option {other}"),
         }
     }
@@ -150,7 +153,14 @@ fn main() {
     std::fs::create_dir_all(&out).expect("could not make the output folder");
     for seed in seeds {
         let start = Instant::now();
-        let g = game_zone(seed);
+        let g = if seeded {
+            let base = bf_worldgen::recipe::Base::default();
+            let recipe = bf_worldgen::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
+            println!("{}", recipe.describe());
+            bf_worldgen::fingerprint::game_zone_of(&recipe)
+        } else {
+            game_zone(seed)
+        };
         let made = start.elapsed().as_secs_f32();
         let world = g.zone.heights.world_size();
         let n = (world / px).round() as usize;

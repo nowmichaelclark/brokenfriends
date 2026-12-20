@@ -331,6 +331,19 @@ const FLOW_INERTIA_M: f32 = 0.35;
 /// turns, in radians, on a seeded wave along its length.
 const MEANDER_RAD: f32 = 0.6;
 
+/// A stream step whose ground drops more than this (in one step of
+/// `FLOW_STEP_M`) is a cliff, and the stream is not made.
+const CLIFF_STEP_M: f32 = 4.0;
+
+/// A stream that comes back near a point more than this many steps
+/// behind it loops, and is not made.
+const LOOP_STEPS: usize = 6;
+
+/// A stream that drops less than `FLAT_DROP_M` over `FLAT_STEPS` steps
+/// wanders on flat ground, and is not made.
+const FLAT_STEPS: usize = 15;
+const FLAT_DROP_M: f32 = 0.3;
+
 /// The wavelength of the meander along a spring, in metres.
 const MEANDER_WAVE_M: f32 = 40.0;
 
@@ -398,6 +411,24 @@ fn flow_walk(
         len += FLOW_STEP_M;
         let g = h.sample_world(x, z);
         if len > free_m && g > y + rise_max {
+            return None;
+        }
+        // A stream does not go over a cliff (that is a fall: its sheet
+        // tore on the ribbed rock, seed 3).
+        if len > free_m && y - g > CLIFF_STEP_M {
+            return None;
+        }
+        // Nor does it wander on flat ground: it loops back to where it
+        // was, or it barely drops over a long run (right angles round a
+        // flat, seed 3).
+        let back = pts.len().saturating_sub(LOOP_STEPS);
+        if pts[..back]
+            .iter()
+            .any(|q| (q[0] - x).hypot(q[2] - z) < FLOW_STEP_M * 1.5)
+        {
+            return None;
+        }
+        if pts.len() > FLAT_STEPS && pts[pts.len() - FLAT_STEPS][1] - y.min(g) < FLAT_DROP_M {
             return None;
         }
         if let Some(w) = water.at(h, x, z) {

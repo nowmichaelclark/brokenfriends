@@ -99,7 +99,7 @@ uniform float shore_noise_m = 0.3;
 // The band of wash foam at the shore is this wide across the ground, in
 // metres (0: no wash), and how much it shows.
 uniform float shore_wash_m = 1.6;
-uniform float shore_wash_strength = 0.8;
+uniform float shore_wash_strength = 0.6;
 // How fast the wash laps, in radians each second.
 uniform float wash_speed = 0.8;
 // Fast water foams where it is shallow: how much (0: never).
@@ -111,6 +111,12 @@ uniform float flow_stretch = 2.5;
 // Still water has calm and rough patches: how much they change the
 // ripples (0: none).
 uniform float slick_strength = 0.3;
+// A lake or a pond fades out over this distance from its edge, across the
+// ground, in metres (`MeshParams::edge_fade_m`).
+uniform float edge_fade_m = 2.0;
+// Clear water at least this opaque where it is 1 m deep or more, so it
+// keeps its colour over the ground.
+uniform float tint_alpha = 0.55;
 // The opaque quads start at this many clarities (`opaque_clarities`).
 uniform float opaque_from_m = 2.0;
 
@@ -242,6 +248,12 @@ void fragment() {
 	// straight edge of the mesh never shows.
 	float at_mesh_edge = smoothstep(0.0, 0.08, depth);
 	float shore = shore_fade_m > 0.0 ? smoothstep(0.0, shore_fade_m, edge) * at_mesh_edge : step(0.0, depth);
+	// A lake or a pond also fades out across the ground near its edge,
+	// where it meets a river (the water is deep there, so the depth fade
+	// does not hide the straight edge of the mesh).
+	if (shore_dist < 900.0) {
+		shore *= smoothstep(-0.2, edge_fade_m, shore_dist + (pattern - 0.5) * 1.0);
+	}
 #ifdef FAKE_GLINT
 	// Unshaded water has no lights: a Lambert term of the sun and the
 	// flat ambient light replace them. There are no shadows.
@@ -260,7 +272,9 @@ void fragment() {
 	// The blended water reaches full opacity where the opaque quads start
 	// (`opaque_clarities`), so there is no seam between the two.
 	float solid = opaque_from_m > 0.0 ? smoothstep(0.6, 1.0, d / (opaque_from_m * clarity)) : 0.0;
-	ALPHA = max(clamp(max(max(opacity, froth), min_alpha) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, wash);
+	// Clear water still tints the ground under it with its colour.
+	float tint = tint_alpha * smoothstep(0.0, 1.0, d);
+	ALPHA = max(clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, wash);
 #endif
 	// Calm patches mirror a little more of the sky.
 	EMISSION = sky_colour * fresnel * sky_reflect * (1.15 - 0.3 * slick);

@@ -86,6 +86,10 @@ pub struct MeshParams {
     pub plume_widths: f32,
     /// The least reach of the colour of a river in a lake, in metres.
     pub plume_min_m: f32,
+    /// A lake or pond fades out over this distance from its edge, across
+    /// the ground, in metres (the shader's `edge_fade_m`). Its quads that
+    /// near the edge are never opaque.
+    pub edge_fade_m: f32,
 }
 
 impl Default for MeshParams {
@@ -109,6 +113,7 @@ impl Default for MeshParams {
             landing_full_height_m: 20.0,
             plume_widths: 3.0,
             plume_min_m: 14.0,
+            edge_fade_m: 2.0,
         }
     }
 }
@@ -146,6 +151,15 @@ fn linear(c: f32) -> f32 {
         c / 12.92
     } else {
         ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Changes a linear colour part (0 to 1) back to sRGB.
+fn srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -299,6 +313,12 @@ fn body_colour(body: &WaterBody, p: &MeshParams) -> [f32; 4] {
     ]
 }
 
+/// A lake vertex deeper than this reads a smoothed depth, in metres.
+const SMOOTH_DEPTH_FROM_M: f32 = 0.4;
+
+/// At the mouth, the river colour is this part of the mix.
+const PLUME_MOUTH_PART: f32 = 0.25;
+
 /// The colour of a lake vertex at (x, z): the colour of the lake, with
 /// the water of each plume mixed in near its mouth.
 fn plume_colour(plumes: &[Plume], base: [f32; 4], x: f32, z: f32) -> [f32; 4] {
@@ -306,9 +326,14 @@ fn plume_colour(plumes: &[Plume], base: [f32; 4], x: f32, z: f32) -> [f32; 4] {
     for pl in plumes {
         let d = ((x - pl.at[0]).powi(2) + (z - pl.at[1]).powi(2)).sqrt();
         let t = (1.0 - d / pl.reach_m).clamp(0.0, 1.0);
-        let w = t * t * (3.0 - 2.0 * t) * 0.85;
-        for (ck, pk) in c.iter_mut().zip(pl.colour) {
-            *ck += (pk - *ck) * w;
+        let w = t * t * (3.0 - 2.0 * t) * PLUME_MOUTH_PART;
+        // Only the colour: the clarity stays the lake's, so the opaque
+        // quads (from the lake's clarity) and the shader agree. A plume
+        // clarity let blotches of sand show through (seed 7). The mix is
+        // in sRGB, so a strong colour (rust) does not take over the lake.
+        for (ck, pk) in c.iter_mut().zip(pl.colour).take(3) {
+            let (a, b) = (srgb(*ck), srgb(pk));
+            *ck = linear(a + (b - a) * w);
         }
     }
     c
@@ -462,6 +487,60 @@ fn add_body(
     let half = size as f32 * 0.5;
     let world = |s: usize| (s as f32 - half) * spacing;
     let shore = shore_distance(water, body, id);
+    let ground_depth = |x: usize, z: usize| body.level - heights.get(x as isize, z as isize);
+    // The large quads at the shore that become four smaller quads.
+    let split_at = |x: usize, z: usize| {
+        let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
+        k >= 2
+            && [(x, z), (xe, z), (x, ze), (xe, ze)]
+                .iter()
+                .any(|&(cx, cz)| ground_depth(cx, cz) < p.shore_detail_m)
+    };
+    // A small quad has a corner in the middle of an edge of its large
+    // quad. Where the large quad on the other side of that edge is not
+    // split, it draws the edge from its two corners only. So that corner
+    // gets the mean depth of the two ends of the edge: else the depth
+    // (and the opacity) jumps along the edge, which drew a stepped,
+    // straight-edged border between deep and shallow water (seed 7,
+    // 2026-12-20).
+    let mut edge_depth: HashMap<(usize, usize), f32> = HashMap::new();
+    if k >= 2 {
+        let h = k / 2;
+        let mut z = z0;
+        while z <= z1 {
+            let mut x = x0;
+            while x <= x1 {
+                if split_at(x, z) {
+                    let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
+                    let (xi, zi, ki) = (x as isize, z as isize, k as isize);
+                    // (the middle corner, one end, the other end, the
+                    // large quad across the edge)
+                    let edges = [
+                        ((x + h, z), (x, z), (xe, z), (xi, zi - ki)),
+                        ((x + h, ze), (x, ze), (xe, ze), (xi, zi + ki)),
+                        ((x, z + h), (x, z), (x, ze), (xi - ki, zi)),
+                        ((xe, z + h), (xe, z), (xe, ze), (xi + ki, zi)),
+                    ];
+                    for (mid, a, b, (nx, nz)) in edges {
+                        let other_split = nx >= 0
+                            && nz >= 0
+                            && (nx as usize) < size
+                            && (nz as usize) < size
+                            && split_at(nx as usize, nz as usize);
+                        // Only where both ends are under water: at a dry
+                        // end the mean would hide water the data has (the
+                        // world audit's short water edge, seed 7).
+                        let (da, db) = (ground_depth(a.0, a.1), ground_depth(b.0, b.1));
+                        if !other_split && da > 0.0 && db > 0.0 {
+                            edge_depth.insert(mid, 0.5 * (da + db));
+                        }
+                    }
+                }
+                x += k;
+            }
+            z += k;
+        }
+    }
     // One vertex for each lattice corner and tile.
     let mut vertex_of: HashMap<((i32, i32), usize, usize), i32> = HashMap::new();
 
@@ -482,10 +561,44 @@ fn add_body(
                 let (wx, wz) = (world(cx), world(cz));
                 mesh.positions.push([wx, body.level, wz]);
                 mesh.colours.push(plume_colour(&plume, colour, wx, wz));
-                mesh.uvs.push([
-                    body.level - ground,
-                    landing_foam(&landing, wx, body.level, wz) + glow,
-                ]);
+                let raw = edge_depth
+                    .get(&(cx, cz))
+                    .copied()
+                    .unwrap_or(body.level - ground);
+                // Away from the shore, the depth is the mean of the wet
+                // samples in the 5 x 5 square around the vertex: the opacity and the colour
+                // follow a smooth bed, not the steps of a terraced bed
+                // (a stepped border of solid and clear water, seed 7). At
+                // the shore the depth stays as it is, so the fade there is
+                // unchanged.
+                let d = if raw > SMOOTH_DEPTH_FROM_M {
+                    // Only the wet samples of this body: a dry bank in the
+                    // square would make the water near a steep shore look
+                    // shallow (seed 1 lost its green there).
+                    let (mut sum, mut n) = (0.0, 0.0f32);
+                    for dz in -2isize..=2 {
+                        for dx in -2isize..=2 {
+                            let (sx, sz) = (cx as isize + dx, cz as isize + dz);
+                            if sx >= 0 && sz >= 0 && wet(sx as usize, sz as usize) {
+                                sum += heights.get(sx, sz);
+                                n += 1.0;
+                            }
+                        }
+                    }
+                    // With a dry sample in the square the vertex is near
+                    // the shore: the raw depth keeps the water edge where
+                    // the data has it (the world audit's short water edge,
+                    // seed 7).
+                    if n >= 25.0 {
+                        (body.level - sum / n).max(SMOOTH_DEPTH_FROM_M)
+                    } else {
+                        raw
+                    }
+                } else {
+                    raw
+                };
+                mesh.uvs
+                    .push([d, landing_foam(&landing, wx, body.level, wz) + glow]);
                 mesh.flows.push([0.0, STILL_FLAG + shore.at(cx, cz)]);
                 mesh.positions.len() as i32 - 1
             })
@@ -497,10 +610,15 @@ fn add_body(
         // Clockwise when seen from above: Godot draws clockwise
         // triangles as front faces.
         let deep_from = body.clarity_m * p.opaque_clarities;
+        // A quad near the edge of the body stays blended, so the shader can
+        // fade it out across the ground: where a lake meets a river, the
+        // water is deep at the edge, and an opaque quad drew a stepped
+        // edge (seed 7, 2026-12-20).
         let deep = p.opaque_clarities > 0.0
-            && [a, b, c, d]
-                .iter()
-                .all(|&i| mesh.uvs[i as usize][0] > deep_from);
+            && [a, b, c, d].iter().all(|&i| {
+                mesh.uvs[i as usize][0] > deep_from
+                    && mesh.flows[i as usize][1] - STILL_FLAG > p.edge_fade_m
+            });
         let list = if deep {
             &mut mesh.deep_indices
         } else {
@@ -508,22 +626,15 @@ fn add_body(
         };
         list.extend([a, b, c, b, d, c]);
     };
-    let depth = |x: usize, z: usize| body.level - heights.get(x as isize, z as isize);
-
     let mut z = z0;
     while z <= z1 {
         let mut x = x0;
         while x <= x1 {
-            let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
             // A large quad at the shore becomes four smaller quads, so
             // the fade at the shore follows the ground better. The small
             // corners are on the edges of the large quads: the surface
             // is flat, so this leaves no gaps.
-            let shore = k >= 2
-                && [(x, z), (xe, z), (x, ze), (xe, ze)]
-                    .iter()
-                    .any(|&(cx, cz)| depth(cx, cz) < p.shore_detail_m);
-            if shore {
+            if split_at(x, z) {
                 let h = k / 2;
                 for (dx, dz) in [(0, 0), (h, 0), (0, h), (h, h)] {
                     quad(x + dx, z + dz, h);

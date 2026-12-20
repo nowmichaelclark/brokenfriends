@@ -241,7 +241,7 @@ pub struct BfWater {
 
     /// How much the wash foam at the shore shows, 0 to 1.
     #[export]
-    #[init(val = 0.8)]
+    #[init(val = 0.6)]
     shore_wash_strength: f32,
 
     /// How fast the wash at the shore laps, in radians each second.
@@ -264,6 +264,12 @@ pub struct BfWater {
     #[export]
     #[init(val = 2.5)]
     flow_stretch: f32,
+
+    /// Clear water is at least this opaque where it is 1 m deep or more,
+    /// so it keeps its colour over the ground, 0 to 1.
+    #[export]
+    #[init(val = 0.55)]
+    tint_alpha: f32,
 
     /// Still water has calm and rough patches of about 40 m: how much they
     /// change the ripples, 0 to 1.
@@ -734,7 +740,7 @@ impl BfWater {
         } else {
             self.sun_values()
         };
-        let values: [(&str, Variant); 31] = [
+        let values: [(&str, Variant); 33] = [
             ("sky_colour", self.sky_colour.to_variant()),
             ("sky_reflect", self.sky_reflect.to_variant()),
             ("ripple_layers", self.ripple_layers.clamp(0, 2).to_variant()),
@@ -768,7 +774,12 @@ impl BfWater {
             ("streak_strength", self.streak_strength.to_variant()),
             ("flow_stretch", self.flow_stretch.to_variant()),
             ("slick_strength", self.slick_strength.to_variant()),
+            ("tint_alpha", self.tint_alpha.to_variant()),
             ("opaque_from_m", self.opaque_clarities.to_variant()),
+            (
+                "edge_fade_m",
+                MeshParams::default().edge_fade_m.to_variant(),
+            ),
         ];
         for (name, value) in values {
             if material.get_shader_parameter(name) != value {

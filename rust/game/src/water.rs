@@ -122,7 +122,7 @@ pub struct BfWater {
     /// The water fades out at the shore above this depth, in metres.
     /// 0 turns the fade off (the second cut of the GPU budget).
     #[export]
-    #[init(val = 0.15)]
+    #[init(val = 0.5)]
     shore_fade_m: f32,
 
     /// The opacity that a flat view adds (Fresnel), 0 to 1.

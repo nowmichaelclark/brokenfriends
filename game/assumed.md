@@ -17,7 +17,10 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Jog.** The bear walks at 1.4 m/s. It jogs at 3.2 m/s while Shift
   is down. The jump is 0.55 m high.
 - **Camera.** Third person, 1.8 m behind the bear. The camera avoids
-  the terrain only. It does not avoid other objects yet.
+  the terrain and the bodies of the world: rocks, crusts, sand and
+  stepping stones (S-247). With no room, it goes up to 85 degrees,
+  then turns around the bear to the open side (on a climb). Mikey:
+  does that turn feel right?
 - **Start point.** The flattest place within 200 m of the centre. This
   can be a hilltop.
 - **The walk is a small run** (S-120). The legs are 14 cm long, and
@@ -166,15 +169,16 @@ Each line is a choice that a session made because the plans did not answer it. M
   the rain in this zone. Mikey: are short, steep streams enough, or
   should the zone have longer rivers (more full lakes, or less steep
   valleys)?
-- **The falls are natural; the zone carves no cliff** (S-165).
-  `demo-2.md` says to carve a flat lip at the best candidate. The rivers
-  already make steep cascades of 40 to 80 m on seeds 1, 7 and 42, so the
-  tall fall is the highest natural fall if it is 40 m or more. The wide
-  fall is the best natural fall (height times width) that is 8 m high or
-  more: it is drawn 30 m wide, but only where the ground is below its
-  water, so it is as wide as its valley allows. A river step has the
-  slope of a cascade (45 to 60 degrees), not a vertical drop. Mikey: do
-  you want true cliffs (a carved, near-vertical drop with an overhang)?
+- **The falls carve their channel and cliff** (S-165, 2026-12-20).
+  Since 2026-12-20 `fall_shape.rs` cuts each fall's channel as wide as
+  the fall, drops the bed in the first part of the reach (a cliff) and
+  leaves a flat pool below. The tall fall is the highest fall if it is
+  40 m or more. The wide fall is the widest fall that is 30 m wide and
+  3 m high or more. A cliff is steep, not vertical, and has no overhang
+  (the ground is a height map); the water arcs off the lip instead.
+  Since 2026-12-20 a wide fall's cliff is at least 3 to 1 and its sheet
+  arcs out to land at the foot, so it hangs free of the rock. Mikey: do
+  the cliffs look steep enough?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake
   is a fall of the river that leaves it. A lake that spills over a
   small step has no curtain.
@@ -277,7 +281,7 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **A hitch is "outside the game code"** if the draw, the present and
   the idle part together are longer than the physics, the scripts and
   the rest. Then the cause is the driver, the desktop or the operating
-  system (`plan/research/freezes.md`).
+  system (wiki: `Broken Friends/Desktop freezes`).
 - **Hitches during a zone load do not count.** From the start until
   1.5 s after a new zone shows, hitches are "loading." The report
   counts them but does not list them as the worst hitches.
@@ -358,7 +362,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   needs about 12 to 13.4 ms of GPU time for each frame in the
   Benchmark, with the scatter (63 to 71 fps on a 144 Hz screen). The sun shadows cost about 4.6 ms, the fog
   about 0.9 ms, and the dust, the bear and the obstacles about 0.5 to
-  1.3 ms each. See `plan/research/gpu-speed.md`.
+  1.3 ms each. See the wiki page `Broken Friends/Integrated GPU speed`.
 - **The terrain normals are per vertex.** The light terrain shader
   makes the normal in the vertex shader, on the 1 m grid near the
   camera. Thus the ground near the camera shows the grid a little more
@@ -393,3 +397,11 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
   seed 1 with no request, at -8 dB, from the start. The seed, the request
   and the volume are exports. Mikey picks the loop or the mood by ear.
+- **Fall widths** (2026-12-20, `fall_shape.rs`). The class weights
+  (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half
+  even, a quarter each widening or narrowing), the fit limits and the
+  cliff parts are guesses. Each zone gets one great fall and one creek
+  where the ground lets it, and a tall wide fall (a great fall 30 m or
+  more, or a broad fall 40 m or more) where a reach can take one; seed
+  42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
+  or too common, and if a fall should drop more over a cliff.

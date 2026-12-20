@@ -270,6 +270,14 @@ pub struct BfScatter {
     #[init(val = 1.5)]
     build_budget_ms: f32,
 
+    /// With `--fixed-fps` (the autoplay, the tests), the number of chunks
+    /// made in one frame, in place of `build_budget_ms`. There, game time
+    /// does not follow real time, and a budget in milliseconds gave other
+    /// rock bodies on a slower computer (S-250).
+    #[export]
+    #[init(val = 4)]
+    fixed_fps_chunks: i32,
+
     terrain: Option<Gd<BfTerrain>>,
     /// The settings that the chunks were made with.
     built_params: Option<ScatterParams>,
@@ -293,6 +301,8 @@ pub struct BfScatter {
     max_build_ms: f32,
     /// Tells if the buffer layout was checked.
     layout_checked: bool,
+    /// The game runs with `--fixed-fps`: count the chunks, not the time.
+    fixed_fps: bool,
     base: Base<Node3D>,
 }
 
@@ -300,6 +310,11 @@ pub struct BfScatter {
 impl INode3D for BfScatter {
     fn ready(&mut self) {
         self.base_mut().add_to_group(SCATTER_GROUP);
+        self.fixed_fps = godot::classes::Os::singleton()
+            .get_cmdline_args()
+            .as_slice()
+            .iter()
+            .any(|a| a.to_string().starts_with("--fixed-fps"));
         self.make_meshes();
         let tree = self.base().get_tree();
         if let Some(node) = tree.get_first_node_in_group(TERRAIN_GROUP) {
@@ -351,6 +366,11 @@ impl BfScatter {
     fn on_zone_changed(&mut self) {
         self.clear_all();
         self.zone_ready = false;
+        // The timers start with the zone. Before, their phase came from
+        // the frames since the start of the game, so a rock body came in
+        // another frame on a slower computer (S-250).
+        self.since_refresh = REFRESH_SECONDS;
+        self.since_bodies = BODY_SECONDS;
         let Some(terrain) = self.terrain.clone() else {
             return;
         };
@@ -554,15 +574,24 @@ impl BfScatter {
     }
 
     /// Makes chunks from the queue until the budget is used.
+    /// With `--fixed-fps`, it makes `fixed_fps_chunks` chunks, so that
+    /// the same frame has the same chunks on each computer (S-250).
     fn build_pending(&mut self) {
         let start = Instant::now();
         let budget = self.build_budget_ms.max(0.1) / 1000.0;
+        let mut left = self.fixed_fps_chunks.max(1);
         while let Some((class_index, cx, cz, _)) = self.pending.pop() {
             let t0 = Instant::now();
             self.build_chunk(Class::ALL[class_index], cx, cz);
             self.last_build_ms = t0.elapsed().as_secs_f32() * 1000.0;
             self.max_build_ms = self.max_build_ms.max(self.last_build_ms);
-            if start.elapsed().as_secs_f32() >= budget {
+            left -= 1;
+            let done = if self.fixed_fps {
+                left <= 0
+            } else {
+                start.elapsed().as_secs_f32() >= budget
+            };
+            if done {
                 break;
             }
         }
@@ -739,12 +768,15 @@ impl BfScatter {
         let wanted_set: HashSet<RockKey> = wanted.iter().copied().collect();
 
         // Free the bodies of rocks that are not wanted now.
-        let gone: Vec<RockKey> = self
+        // In a fixed order: the order of the physics calls changes the
+        // physics, and a `HashMap` gives another order on each run (S-250).
+        let mut gone: Vec<RockKey> = self
             .assigned
             .keys()
             .filter(|k| !wanted_set.contains(k))
             .copied()
             .collect();
+        gone.sort_unstable();
         for key in gone {
             if let Some(slot) = self.assigned.remove(&key) {
                 self.pool[slot].key = None;

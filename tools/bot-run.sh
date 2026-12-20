@@ -10,7 +10,8 @@
 # builds the debug library. The report has "Stuck spots and broken
 # physics" (physics_check.rs) and the camera clips of each seed. The
 # exit code is 1 if a run failed (a fall through the ground, NaN, a
-# crash, or an error line in the log).
+# crash, or an error line in the log). The tape of each seed goes to
+# bot-tapes/ next to the report: tools/replay.sh plays it back (S-124).
 set -euo pipefail
 
 GODOT_VERSION="4.7.1"
@@ -60,7 +61,8 @@ run_one() {
   set +e
   timeout 3600 "${godot_bin}" --headless --path "${root}/game" --fixed-fps 60 -- \
     --bf-autoplay="${mode}" --bf-autoplay-seeds="${seed}" --bf-autoplay-minutes="${minutes}" \
-    --bf-autoplay-out="${work}/${seed}.md" >"${work}/${seed}.log" 2>&1
+    --bf-autoplay-out="${work}/${seed}.md" --bf-tape="${work}/${seed}.tape" \
+    >"${work}/${seed}.log" 2>&1
   echo $? >"${work}/${seed}.code"
   set -e
   echo "seed ${seed}: exit code $(cat "${work}/${seed}.code")"
@@ -104,5 +106,10 @@ failed=0
   done
 } >"${out}"
 
-echo "The report is in ${out}."
+tapes="$(dirname "${out}")/bot-tapes"
+mkdir -p "${tapes}"
+for seed in ${seeds//,/ }; do
+  [[ -s "${work}/${seed}.tape" ]] && cp "${work}/${seed}.tape" "${tapes}/seed-${seed}.tape"
+done
+echo "The report is in ${out}. Tapes: ${tapes}/seed-<seed>.tape (tools/replay.sh)."
 exit "${failed}"

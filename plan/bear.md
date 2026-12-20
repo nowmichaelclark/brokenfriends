@@ -50,7 +50,7 @@ We do not use a downloaded model, for these reasons:
 
 ## Procedural animation (R18)
 
-The method comes from the research in `research/bear-animation.md`.
+The method comes from the research in the wiki page `Broken Friends/The bear`.
 In short:
 
 - **No skeleton and no animation clips.** Rust poses each part mesh

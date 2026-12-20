@@ -16,6 +16,7 @@ pub mod menu;
 pub mod physics_check;
 pub mod report;
 pub mod stats;
+pub mod tape;
 
 use serde::{Deserialize, Serialize};
 use stats::FrameSummary;

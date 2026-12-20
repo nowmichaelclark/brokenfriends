@@ -28,9 +28,10 @@ use crate::water::{
 };
 
 /// The weights of the looks of a river, in the order of
-/// `crate::water::LOOKS`: clear, silty, milky, rust, algae, mud, tar.
-/// Most rivers are silty brown (assumed, `demo-2.md`, "Look kinds").
-pub(crate) const RIVER_LOOK_WEIGHTS: [f32; 7] = [1.5, 3.0, 0.8, 1.5, 0.5, 0.3, 0.0];
+/// `crate::water::LOOKS`: clear, silty, milky, rust, algae, mud, tar,
+/// glow. Most rivers are silty brown (assumed, `demo-2.md`, "Look kinds").
+/// About one river in eleven glows, so most zones have a glowing fall.
+pub(crate) const RIVER_LOOK_WEIGHTS: [f32; 8] = [1.5, 3.0, 0.8, 1.5, 0.5, 0.3, 0.0, 0.8];
 
 /// One coarse cell of a river with water.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,8 +84,13 @@ pub struct RiverInput<'a> {
     /// For each cell, the number of cells that drain through it (the wet
     /// flow).
     pub area_cells: &'a [f32],
-    /// The width of the riverbed of each cell in metres (0: no bed).
+    /// The width of the riverbed of each cell in metres (0: no bed). A
+    /// waterfall can make it wider or narrower than the river
+    /// (`fall_shape.rs`).
     pub width: &'a [f32],
+    /// The width of the river itself, from its water: it gives the
+    /// depth of the bed.
+    pub natural_width: &'a [f32],
     /// The height of the riverbed of each cell.
     pub bed: &'a [f32],
     /// The depth of a riverbed, as a part of its width.
@@ -225,7 +231,7 @@ pub fn add_rivers(
         } else {
             f32::INFINITY
         };
-        let full = part[sys[i] as usize] * inp.width[i] * inp.depth_ratio;
+        let full = part[sys[i] as usize] * inp.natural_width[i] * inp.depth_ratio;
         let flat = full
             .min(p.river_min_depth_m + p.mouth_slope * to_mouth[i])
             .max(p.river_min_depth_m);
@@ -249,7 +255,10 @@ pub fn add_rivers(
         );
         let flen = (fx * fx + fz * fz).sqrt();
         let w = inp.width[i];
-        let ring = (w * 0.5 + w * 0.9 + 3.0 * spacing) / spacing;
+        // The bed stamp reaches this far (`highlands.rs`, `band`).
+        let w0 = inp.natural_width[i];
+        let band = (w * 0.9).min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0));
+        let ring = (w * 0.5 + band + 3.0 * spacing) / spacing;
         let mut bank = f32::INFINITY;
         for (dx, dz) in DIRS {
             // Only the sides: the ground up and down the river is not a bank.
@@ -420,7 +429,9 @@ pub fn add_rivers(
             return Some(level[c]);
         };
         let width = inp.width[a] + (inp.width[b] - inp.width[a]) * t;
-        let reach = width * 0.5 / spacing + 1.0;
+        // A thin creek (a fall narrowed below the least river width) has
+        // a thinner wet margin, so it stays thin.
+        let reach = width * 0.5 / spacing + (width / 3.0).min(1.0);
         if d2 > reach * reach {
             return None;
         }

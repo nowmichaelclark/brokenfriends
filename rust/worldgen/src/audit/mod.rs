@@ -212,6 +212,9 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 80.0,
         // The cave rework (2026-12-19) makes about 2.5 times the cave
         // mesh and 3 times the mouths; the seams grow with them.
+        // 2026-12-20: the fall channels (`fall_shape.rs`) move the ground,
+        // so the caves of seed 1 move and its chunk seams give 382 (no
+        // fall within 150 m of the worst seam).
         seed_count: 420,
         seed_worst: 80.0,
     },

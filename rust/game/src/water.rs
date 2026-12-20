@@ -18,15 +18,31 @@ use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::image::Format;
 use godot::classes::light_3d::Param as LightParam;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::node::ProcessMode;
 use godot::classes::{
     ArrayMesh, Camera3D, DirectionalLight3D, INode3D, Image, ImageTexture, Material,
     MeshInstance3D, Os, Shader, ShaderMaterial, Texture2D,
 };
 use godot::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Instant;
 
 /// The group that holds the `BfWater` node.
 pub const WATER_GROUP: &str = "bf_water";
+
+/// True while a worker thread makes the water meshes of a new zone.
+/// `BfTerrain::is_generating` reads it, so the tests and the tools that
+/// wait for a zone also wait for its water (2026-12-20).
+static WATER_BUILDING: AtomicBool = AtomicBool::new(false);
+
+/// Tells if the water meshes of the zone are still in work.
+pub fn water_building() -> bool {
+    WATER_BUILDING.load(Ordering::Acquire)
+}
+
+/// The meshes that a worker made, and its time in milliseconds.
+type Built = (Vec<TileMesh>, f32);
 
 /// The water shader. `/*EXTRA_MODES*/` gets the render modes of the
 /// exported switches.
@@ -319,8 +335,14 @@ pub struct BfWater {
     /// The material of the opaque deep quads.
     deep_material: Option<Gd<ShaderMaterial>>,
     tiles: Vec<(Gd<MeshInstance3D>, TileMesh)>,
-    /// The time to make the meshes of the zone, in milliseconds.
+    /// The meshes that a worker thread makes now.
+    pending: Option<Receiver<Built>>,
+    /// The time to make the meshes of the zone on the worker, in
+    /// milliseconds.
     build_ms: f32,
+    /// The time that the main thread used for the meshes of the zone (the
+    /// copy of the data and the mesh nodes), in milliseconds.
+    main_ms: f32,
     triangles: usize,
     bodies: usize,
     rivers: usize,
@@ -353,9 +375,18 @@ impl INode3D for BfWater {
             let on_zone = self.base().callable("on_zone_changed");
             terrain.connect("zone_changed", &on_zone);
         }
+        // The autoplay pauses the tree while a zone loads: the meshes of
+        // the worker must still arrive.
+        self.base_mut().set_process_mode(ProcessMode::ALWAYS);
+    }
+
+    fn exit_tree(&mut self) {
+        self.pending = None;
+        WATER_BUILDING.store(false, Ordering::Release);
     }
 
     fn process(&mut self, _delta: f64) {
+        self.receive();
         let shown = self.show_water;
         if self.base().is_visible() != shown {
             self.base_mut().set_visible(shown);
@@ -375,6 +406,11 @@ impl BfWater {
     }
 
     /// Makes the meshes again (after a change of the mesh settings).
+    ///
+    /// A worker thread makes the meshes from a copy of the water and the
+    /// heights; `process` adds the mesh nodes when they arrive. On the
+    /// main thread the meshes took 95 to 110 ms of the frame that shows a
+    /// new zone (2026-12-20, the zone-load freeze).
     #[func]
     pub fn rebuild(&mut self) {
         for (mut node, _) in self.tiles.drain(..) {
@@ -382,7 +418,7 @@ impl BfWater {
         }
         let start = Instant::now();
         let params = self.mesh_params();
-        let meshes = {
+        let (water, heights) = {
             let Some(terrain) = self.terrain() else {
                 return;
             };
@@ -397,8 +433,40 @@ impl BfWater {
                 .iter()
                 .filter(|b| b.kind == WaterKind::River)
                 .count();
-            build_meshes(&zone.water, &zone.heights, &params)
+            (zone.water.clone(), zone.heights.clone())
         };
+        let (sender, receiver) = channel::<Built>();
+        // A new rebuild drops the receiver of the old one: its result is
+        // thrown away.
+        self.pending = Some(receiver);
+        WATER_BUILDING.store(true, Ordering::Release);
+        std::thread::spawn(move || {
+            let t = Instant::now();
+            let meshes = build_meshes(&water, &heights, &params);
+            // If the game stopped or a new rebuild started, nobody receives
+            // it. That is not an error.
+            let _ = sender.send((meshes, t.elapsed().as_secs_f32() * 1000.0));
+        });
+        self.main_ms = start.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Adds the mesh nodes when the worker has made them.
+    fn receive(&mut self) {
+        let Some(receiver) = &self.pending else {
+            return;
+        };
+        let (meshes, build_ms) = match receiver.try_recv() {
+            Ok(built) => built,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.pending = None;
+                WATER_BUILDING.store(false, Ordering::Release);
+                godot_error!("BfWater: the mesh thread stopped with an error.");
+                return;
+            }
+        };
+        self.pending = None;
+        let start = Instant::now();
         let (material, deep_material) = self.materials();
         self.triangles = meshes.iter().map(TileMesh::triangles).sum();
         for tile in meshes {
@@ -411,9 +479,11 @@ impl BfWater {
             self.base_mut().add_child(&node);
             self.tiles.push((node, tile));
         }
-        self.build_ms = start.elapsed().as_secs_f32() * 1000.0;
+        self.build_ms = build_ms;
+        self.main_ms += start.elapsed().as_secs_f32() * 1000.0;
+        WATER_BUILDING.store(false, Ordering::Release);
         godot_print!(
-            "BfWater: {} bodies ({} rivers), {} meshes, {} triangles ({} opaque), {:.0} ms",
+            "BfWater: {} bodies ({} rivers), {} meshes, {} triangles ({} opaque), {:.0} ms on a worker, {:.0} ms on the main thread",
             self.bodies,
             self.rivers,
             self.tiles.len(),
@@ -422,7 +492,8 @@ impl BfWater {
                 .iter()
                 .map(|(_, t)| t.deep_indices.len() / 3)
                 .sum::<usize>(),
-            self.build_ms
+            self.build_ms,
+            self.main_ms
         );
     }
 
@@ -468,7 +539,7 @@ impl BfWater {
             .as_ref()
             .map_or(GString::new(), |f| f.bind().debug_text());
         GString::from(&format!(
-            "{} bodies ({} rivers), {} meshes ({} draws in view), {} triangles, built in {:.0} ms; falls: {falls}",
+            "{} bodies ({} rivers), {} meshes ({} draws in view), {} triangles, built in {:.0} ms on a worker; falls: {falls}",
             self.bodies,
             self.rivers,
             self.tiles.len(),

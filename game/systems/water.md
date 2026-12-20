@@ -191,10 +191,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       hangs clear of the cliff. Rock is a bank only over the top of the
       fall, so the sheet spans a curved lip. The shader adds a few
       seeded breaks (`break_m`) and a torn top edge.
-    - **Volume.** The sheet is rounded across (0.2 m plus a little for a
-      wide fall, up to 1.4 m), with seeded ribs along the flow. A back
-      layer 0.35 m under it (`back_gap_m`) is darker, slower and solid.
-      Light and dark bands (`column_m`, 1.3 m) read as columns of water.
+    - **Volume.** The sheet is rounded across (up to 1.4 m) over a dark
+      back layer (`back_gap_m`). A wide sheet rolls over its lip
+      (`roll_m`), bows out up to 14 m, thickens, tears at its sides and
+      sprays at its foot. A light from above (`shape_up`) shades it.
     - **The effects** are blended: one foam patch and ring for each 30 m
       of the foot, splash particles (none under 2 m, up to 96, more on a
       wide fall), 3 to 12 mist cards (none under 4 m) and, on a fall of

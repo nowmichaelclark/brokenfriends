@@ -294,20 +294,12 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - Each system has one to four mouths (cave rework, 2026-12-19):
-    hillside mouths 3 to 24 m wide, sinkholes 3 to 36 m wide, and often
-    a drop hole 3 to 6 m wide over a big room. No crumbling floors yet
-    (S-172). Mikey: the fall through a drop hole is 130 to 240 m and
-    tears the legs. Is that fun, or must a pool catch the bear?
-  - A system can have a cavern (200 to 340 m wide), lobes with shelves
-    and pits (cliffs of 6 to 28 m), and rock forms (columns,
-    stalagmites, stalactites, arches, boulders). The weights are in
-    `CaveParams`.
-  - Floors, rough walls and the rock forms of the cave passes: see
-    `game/systems/caves.md`; the weights are in `CaveParams`.
-  - Cave shape pass (2026-12-20): when the slopes are too steep for a
-    normal drop hole, a zone gets a deeper one (seed 3). Its fall is up
-    to 330 m. Mikey: is so long a fall fun?
+  - One to four mouths per system, often a drop hole 3 to 6 m wide
+    over a big room; no crumbling floors yet (S-172). Mikey: a drop
+    hole falls 130 to 240 m (330 m where the ground is steep, as in
+    seed 3) and tears the legs. Is that fun, or must a pool catch it?
+  - Sizes, floors, rough walls and rock forms: `game/systems/caves.md`;
+    the weights are in `CaveParams`.
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the

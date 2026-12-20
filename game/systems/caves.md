@@ -26,9 +26,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       their air away with a smooth maximum. They keep clear of the
       tunnel doors and of the floor under a shaft.
     - **More ways in.** A hillside mouth is a small crack, a normal
-      mouth or a huge arch (`mouth_weights`). A system can get up to 2
-      more hillside mouths and up to 2 sinkholes (small, medium or a
-      wide pit). Side tunnels can leave a wall high above the floor,
+      mouth or a huge arch (`mouth_weights`). The number of hillside
+      mouths of a system comes from `entrance_weights` (one to eight):
+      most systems have one or two, a few have many. Each extra mouth
+      digs a tunnel from a slope to a room. A system also gets up to 2
+      sinkholes (small, medium or a wide pit). Side tunnels can leave a wall high above the floor,
       and up to 2 extra tunnels make loops.
     - A **drop hole** (3 to 6 m) opens on the lowest ground over the
       cavern, or over another room 120 m wide or more. The fall to the

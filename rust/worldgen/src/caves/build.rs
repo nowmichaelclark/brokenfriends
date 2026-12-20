@@ -900,9 +900,15 @@ fn build_system(
             add_link(ctx, &mut d, rng);
         }
     }
-    let extra = rng.below(p.extra_mouths_max + 1);
-    for _ in 0..extra {
-        add_extra_mouth(ctx, &mut d, rng, sites, used, bottom, index);
+    // The first mouth is made; the weights give the rest. A try that
+    // finds no free site is tried again, a few times.
+    let extra = rng.pick(&p.entrance_weights) as u32;
+    let mut made = 0;
+    for _ in 0..extra * 3 {
+        if made >= extra {
+            break;
+        }
+        made += add_extra_mouth(ctx, &mut d, rng, sites, used, bottom, index) as u32;
     }
     if rng.f() < p.drop_chance {
         // The cavern first, then the other big rooms, widest first.
@@ -1349,7 +1355,7 @@ fn add_extra_mouth(
     used: &mut [bool],
     bottom: f32,
     index: usize,
-) {
+) -> bool {
     let p = ctx.p;
     let rooms = d.rooms();
     let near_room = |x: f32, z: f32, d: &Draft| {
@@ -1368,7 +1374,7 @@ fn add_extra_mouth(
         })
         .collect();
     if candidates.is_empty() {
-        return;
+        return false;
     }
     let skip = rng.below(candidates.len() as u32) as usize;
     candidates.rotate_left(skip);
@@ -1386,7 +1392,7 @@ fn add_extra_mouth(
             continue;
         }
         let Some((_, ri)) = near_room(inner[0], inner[2], d) else {
-            return;
+            return false;
         };
         let c = d.nodes[ri];
         let v = [inner[0] - c.pos[0], inner[2] - c.pos[2]];
@@ -1413,8 +1419,9 @@ fn add_extra_mouth(
         let jd = d.joint(door, rt);
         d.link_optional(entry, jd, r0, rt);
         d.link(jd, ri, rt, rt, EdgeKind::Inside);
-        return;
+        return true;
     }
+    false
 }
 
 /// Adds a vertical shaft from the ground (x, z) down into the roof of

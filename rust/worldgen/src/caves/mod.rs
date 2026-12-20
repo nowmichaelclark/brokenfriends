@@ -224,8 +224,10 @@ pub struct CaveParams {
     pub huge_mouth_width_min_m: f32,
     /// The largest width of a huge hillside mouth.
     pub huge_mouth_width_max_m: f32,
-    /// The most extra hillside mouths of a system (after the first one).
-    pub extra_mouths_max: u32,
+    /// The weights of how many hillside mouths a system has: one, two,
+    /// and so on up to eight. Many systems have one or two, a few have
+    /// many. A sinkhole or a drop hole comes on top of these.
+    pub entrance_weights: [f32; 8],
     /// An extra hillside mouth is at most this far from a chamber of its
     /// system, on the ground plane.
     pub extra_mouth_reach_m: f32,
@@ -433,7 +435,7 @@ impl Default for CaveParams {
             crack_width_min_m: 3.0,
             huge_mouth_width_min_m: 12.0,
             huge_mouth_width_max_m: 18.0,
-            extra_mouths_max: 2,
+            entrance_weights: [0.3, 0.24, 0.17, 0.11, 0.07, 0.05, 0.035, 0.025],
             extra_mouth_reach_m: 320.0,
             links_max: 2,
             ledge_exit_chance: 0.4,

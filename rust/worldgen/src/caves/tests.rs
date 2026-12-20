@@ -645,6 +645,14 @@ fn floor_under_finds_the_chamber_floor() {
                     .filter(|o| (o.pos[0] - p[0]).hypot(o.pos[2] - p[2]) < o.radius_m + 12.0)
                     .map(|o| o.floor_y)
                     .fold(n.floor_y, f32::min);
+                // So can a pothole in the floor of a pit lobe.
+                let lowest = sys
+                    .voids
+                    .iter()
+                    .filter(|v| v.kind == VoidKind::Pothole)
+                    .filter(|v| (v.base[0] - p[0]).hypot(v.base[2] - p[2]) < v.radius_top_m + 3.0)
+                    .map(|v| v.base[1])
+                    .fold(lowest, f32::min);
                 assert!(
                     floor < n.floor_y + 3.0 && floor > lowest - 3.0,
                     "seed {seed}: floor {floor} for a chamber floor at {} (lowest {lowest})",
@@ -804,7 +812,9 @@ fn caverns_drop_holes_and_more_ways_in() {
                 m.radius_m * 2.0,
             );
             assert!(
-                (p.drop_fall_min_m - 5.0..=p.drop_fall_max_m + 5.0).contains(&fall),
+                // Steep ground gets the far limits (`drop_far_fall_m`).
+                (p.drop_fall_min_m - 5.0..=p.drop_fall_max_m.max(p.drop_far_fall_m) + 5.0)
+                    .contains(&fall),
                 "seed {seed}: the fall is {fall} m"
             );
             assert!(

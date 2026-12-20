@@ -39,9 +39,10 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The group that holds the `BfCaves` node.
 pub const CAVES_GROUP: &str = "bf_caves";
@@ -158,6 +159,22 @@ pub fn haze_range(
         .max(min_start)
         .min(end - 1.0);
     (start, end)
+}
+
+/// Counts one running chunk job, from its start to its end.
+struct JobGuard(Arc<AtomicUsize>);
+
+impl JobGuard {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count.clone())
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Gives a colour in linear light from sRGB.
@@ -623,6 +640,10 @@ pub struct BfCaves {
     generation: u64,
     chunks: HashMap<ChunkKey, Chunk>,
     sender: Option<Sender<Built>>,
+    /// The chunk jobs that run on the worker threads now. The game waits
+    /// for them when it quits: a job that still runs when Godot unloads
+    /// the library crashes the process.
+    running: Arc<AtomicUsize>,
     receiver: Option<Receiver<Built>>,
     /// Jobs of all zones that did not finish yet.
     jobs: usize,
@@ -709,9 +730,17 @@ impl INode3D for BfCaves {
     }
 
     fn exit_tree(&mut self) {
-        // The jobs hold only `Arc`s and a sender. They end by themselves.
+        // The jobs hold only `Arc`s and a sender. They end by themselves,
+        // but the game waits for them (at most 5 s), so none still runs
+        // when Godot unloads the library at the end.
         self.receiver = None;
         self.sender = None;
+        let start = Instant::now();
+        while self.running.load(Ordering::Acquire) > 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // A worker thread spins a little in its pool before it sleeps.
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -1367,7 +1396,9 @@ impl BfCaves {
         let params = self.params.clone();
         let generation = self.generation;
         let push = self.far_push_m.max(0.0);
+        let guard = JobGuard::new(&self.running);
         rayon::spawn(move || {
+            let _guard = guard;
             let start = Instant::now();
             let input = ChunkInput {
                 caves: &world.caves,
@@ -1399,7 +1430,9 @@ impl BfCaves {
         let world = world.clone();
         let params = self.params.clone();
         let generation = self.generation;
+        let guard = JobGuard::new(&self.running);
         rayon::spawn(move || {
+            let _guard = guard;
             let start = Instant::now();
             let input = ChunkInput {
                 caves: &world.caves,

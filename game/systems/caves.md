@@ -72,7 +72,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       blocks (`high_bridge_chance`). A pit bridge needs a pit 10 m deep,
       spans at most `bridge_span_max_m` and is rough
       (`bridge_rough_part`). Columns, spikes and arches have no layers,
-      so they have no rings. A zone with steep ground gets a deeper drop
+      so they have no rings.
+    - **Shape pass 2** (2026-12-20). Bridges and arches are chains of
+      flat slabs (`Form::Slab`, `slab_width_part`, `slab_thick_part`):
+      decks wider than thick, not round logs. An arch spans at most
+      `arch_span_max_m` (it could reach wall to wall before). A terrace
+      step is one block with near upright sides and small bumps. Tall
+      thin towers get few layers, so no rings. A zone with steep ground gets a deeper drop
       hole on a second try (`drop_far_slope`, `drop_far_shaft_m`,
       `drop_far_fall_m`).
     - **Light.** `Caves::beams` are the cones of daylight under the

@@ -455,8 +455,14 @@ fn the_queries_answer_without_a_mesh() {
             hall.pos[1] + hall.half_height_m + 30.0,
             hall.pos[2],
         ];
-        if rock[1] < ground.sample_world(rock[0], rock[2]) {
-            assert!(!caves.in_cave(ground, rock));
+        // A chimney of the hall can go up through that point.
+        let chimney = sys.voids.iter().any(|v| {
+            v.node == hall_i
+                && (v.base[0] - rock[0]).hypot(v.base[2] - rock[2])
+                    < v.radius_bottom_m.max(v.radius_top_m) + 12.0
+        });
+        if rock[1] < ground.sample_world(rock[0], rock[2]) && !chimney {
+            assert!(!caves.in_cave(ground, rock), "seed {seed}");
             assert_eq!(caves.sky_visibility(ground, rock), 0.0);
             assert_eq!(caves.floor_below(ground, rock, 10.0), None);
         }

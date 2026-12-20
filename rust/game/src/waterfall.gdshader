@@ -9,7 +9,7 @@
 //            are light and dark bands of foam that scroll down. Only an
 //            edge in the open air (cover 0) and the start on the river
 //            get an uneven edge; the terrain cuts the sheet at the banks.
-//            A thick fall is a few slow ropes. A glowing fall lights
+//            A thick fall is a heavy, slow sheet of ropes. A glowing fall lights
 //            itself. A back layer (UV2.y + 5000) lies just behind the
 //            front: it is darker, slower and solid, and it shows in the
 //            narrow gaps between the front streaks, so the water has
@@ -90,10 +90,13 @@ void fragment() {
 	// The front layer has narrow gaps between its streaks; the back
 	// layer behind them is solid.
 	cover -= (1.0 - back) * smoothstep(0.24, 0.12, n) * 0.9;
+	float rope = 1.0;
 	if (thick > 0.5) {
-		// A few ropes: columns that stay in place and fall slowly.
-		float rope = texture(noise, vec2(st.x * 0.22 + 0.13, 0.5)).r;
-		cover = mask * smoothstep(0.5, 0.58, rope) + (n - 0.5) * 0.4 - 0.2;
+		// A heavy, slow sheet of thick ropes that run together. Only a
+		// few narrow splits show between them (2026-12-20: two strips
+		// with a wide gap did not read as one muddy fall).
+		rope = texture(noise, vec2(st.x * 0.22 + 0.13, st.y * 0.01 + 0.5)).r;
+		cover = mask * 1.2 + (e - 0.5) * 0.4 - 0.1 - (1.0 - smoothstep(0.18, 0.3, rope)) * 0.9 * (1.0 - back);
 	}
 	ALPHA = cover;
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
@@ -112,6 +115,10 @@ void fragment() {
 	float columns = 0.5 + 0.5 * cos(6.2832 * (st.x / column_m + wander));
 	col *= mix(0.8, 1.08, columns);
 	col *= mix(1.0, back_shade, back);
+	// The ropes of a thick fall: darker in the folds between them.
+	if (thick > 0.5) {
+		col *= mix(0.75, 1.05, smoothstep(0.2, 0.7, rope));
+	}
 	if (glow > 0.5) {
 		// Bioluminescent water: the colour of the water lights the
 		// foam, and the sheet is brighter than the light around it.

@@ -82,7 +82,8 @@ pub struct WaterParams {
     pub fall_join_slope: f32,
     /// The tall fall of a zone is at least this high, in metres (S-165).
     pub tall_fall_m: f32,
-    /// The wide fall of a zone is drawn at least this wide, in metres.
+    /// The wide fall of a zone is at least this wide, in metres: the
+    /// widest fall of the zone (`fall_shape.rs` gives each fall a width).
     pub wide_fall_m: f32,
     /// The wide fall is the best fall that is at least this high, in
     /// metres.
@@ -124,7 +125,7 @@ impl Default for WaterParams {
             fall_join_slope: 0.45,
             tall_fall_m: 40.0,
             wide_fall_m: 30.0,
-            wide_min_height_m: 8.0,
+            wide_min_height_m: 3.0,
             flow_min_mps: 0.3,
             flow_slope_k: 6.0,
             flow_max_mps: 3.5,

@@ -54,8 +54,13 @@ pub const GLOW_KIND_FLAG: f32 = 10.0;
 pub struct FallParams {
     /// The size of one tile (as for the water meshes), in metres.
     pub tile_m: f32,
-    /// The distance between two rows of the curtain, in metres.
+    /// The distance between two rows of the curtain near the lip and
+    /// the foot, in metres.
     pub row_m: f32,
+    /// The rows grow to this distance in the middle of a long fall.
+    pub row_far_m: f32,
+    /// The most inner columns of one curtain (a fall 160 m wide).
+    pub max_columns: usize,
     /// The distance between two columns of the curtain, in metres.
     pub column_m: f32,
     /// The curtain reaches this far upstream of the lip, in metres.
@@ -85,6 +90,19 @@ pub struct FallParams {
     /// that falls with this speed forward, in m/s, so it curls over the
     /// edge in an arc and stands off the rock before it lands on it.
     pub lip_speed_mps: f32,
+    /// The lip speed of a large river is higher, up to this.
+    pub lip_speed_max_mps: f32,
+    /// The front layer is this much higher in the middle of the sheet
+    /// than at its sides, in metres, plus a little for a wide fall, up
+    /// to `bulge_max_m`: the water is rounded, not a flat film.
+    pub bulge_m: f32,
+    pub bulge_max_m: f32,
+    /// A fall at least this wide is drawn as one smooth face over the
+    /// rock, not lying on each ledge.
+    pub smooth_face_m: f32,
+    /// A smooth face lies at least this far over the highest ground near
+    /// each vertex, so the far terrain does not poke through it.
+    pub wide_offset_m: f32,
     /// The back layer of the curtain lies this far under the front
     /// layer, in metres (never closer than 0.1 m to the ground).
     pub back_gap_m: f32,
@@ -104,19 +122,26 @@ impl Default for FallParams {
         Self {
             tile_m: 1024.0,
             row_m: 1.0,
+            row_far_m: 2.5,
+            max_columns: 40,
             column_m: 1.5,
             lip_overlap_m: 1.5,
             ground_offset_m: 0.5,
             bank_rise_m: 0.5,
-            bank_reach_m: 1.0,
-            bank_dive_m: 0.4,
-            lip_speed_mps: 2.5,
+            bank_reach_m: 0.35,
+            bank_dive_m: 0.6,
+            lip_speed_mps: 1.6,
+            lip_speed_max_mps: 3.0,
+            bulge_m: 0.2,
+            bulge_max_m: 0.7,
+            smooth_face_m: 20.0,
+            wide_offset_m: 0.9,
             back_gap_m: 0.35,
-            lip_width_part: 0.7,
+            lip_width_part: 0.9,
             foot_overlap_m: 1.5,
             foot_depth_m: 0.15,
-            mist_max: 8,
-            splash_max: 64,
+            mist_max: 12,
+            splash_max: 96,
             splash_min: 32,
             effect_reach_m: 24.0,
         }
@@ -222,7 +247,8 @@ pub fn splash_count(f: &Waterfall, p: &FallParams) -> usize {
     if f.height_m < 2.0 {
         return 0;
     }
-    let n = (12.0 + 2.0 * f.height_m).round() as usize;
+    let foot_w = f.widths[f.widths.len() - 1];
+    let n = (12.0 + 2.0 * f.height_m + 0.4 * foot_w).round() as usize;
     // A tall or wide fall has the full count.
     let n = if f.feature == FallFeature::Plain {
         n
@@ -232,13 +258,14 @@ pub fn splash_count(f: &Waterfall, p: &FallParams) -> usize {
     n.min(p.splash_max)
 }
 
-/// The number of mist cards of a fall: 3 to 8. A thick fall and a low
+/// The number of mist cards of a fall: 3 to `mist_max` (more on a wide fall). A thick fall and a low
 /// fall have none.
 pub fn mist_count(f: &Waterfall, p: &FallParams) -> usize {
     if f.thick || f.height_m < 4.0 {
         return 0;
     }
-    ((2.0 + f.height_m / 6.0).round() as usize).clamp(3, p.mist_max.max(3))
+    let foot_w = f.widths[f.widths.len() - 1];
+    ((2.0 + f.height_m / 6.0 + foot_w / 15.0).round() as usize).clamp(3, p.mist_max.max(3))
 }
 
 /// Makes the meshes of all falls, one for each tile that has a fall.
@@ -255,7 +282,7 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
             tile,
             ..TileFalls::default()
         });
-        add_curtain(t, f, heights, p);
+        add_curtain(t, f, &water.falls, heights, p);
         add_effects(t, f, p);
         t.falls += 1;
     }
@@ -279,203 +306,371 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
     out
 }
 
+/// The number of inner columns of the curtain at a width.
+fn inner_columns(width_m: f32, p: &FallParams) -> usize {
+    ((width_m / p.column_m.max(0.25)).ceil() as usize + 1).clamp(3, p.max_columns.max(3))
+}
+
+/// The distances along a fall of the rows of its curtain, from
+/// `lip_overlap_m` upstream of the lip to `end` past it. The rows are
+/// `row_m` apart near the lip and the foot, where the sheet bends, and
+/// up to `row_far_m` apart between them (2026-12-20: 1 m rows on every
+/// fall gave seed 1 50 000 triangles).
+fn row_distances(
+    start: f32,
+    lip_rows_m: f32,
+    foot_from: f32,
+    end: f32,
+    p: &FallParams,
+) -> Vec<f32> {
+    let near = p.row_m.max(0.25);
+    let far = p.row_far_m.max(near);
+    let mut out = vec![start];
+    let mut d = start;
+    while d < end - 1e-3 {
+        // Near the lip or the foot: fine rows. Between them, the rows grow
+        // to `far` and shrink again before the foot.
+        let from_lip = d - lip_rows_m;
+        let to_foot = foot_from - d;
+        let step = if from_lip <= 0.0 || to_foot <= 0.0 {
+            near
+        } else {
+            (near + 0.25 * from_lip.min(to_foot)).min(far)
+        };
+        d = (d + step).min(end);
+        out.push(d);
+    }
+    out
+}
+
 /// Adds the curtain of a fall. It goes from `lip_overlap_m` upstream of
 /// the lip to `foot_overlap_m` past the foot.
 ///
-/// Each row lies across the path. It reaches out on each side until the
-/// ground is `bank_rise_m` higher than the water there (a bank), or to
-/// the half width of the fall. A side that ends at a bank gets one more
+/// Each row lies across the path, as wide as the fall at that place (a
+/// fall can widen or narrow as it drops). It reaches out on each side
+/// until the ground is `bank_rise_m` higher than the water there (a
+/// bank), or to the half width. A side that ends at a bank gets one more
 /// vertex `bank_reach_m` further out and `bank_dive_m` under the ground:
 /// the terrain cuts the sheet along the bank, so the edge is clean. A
-/// side that ends in the open air fades out (cover 0 at the last
-/// vertex), so the shader gives it a soft, uneven edge.
+/// side that ends in the open air fades out (cover 0 at the last vertex).
 ///
-/// A vertex lies `ground_offset_m` above the ground, but not above the
-/// water level of its row where the ground is lower. It is never above the
-/// level of the lip, never below the level of the pool, and never
-/// higher than the vertex above it. The sheet starts `lip_overlap_m`
-/// upstream of the lip, where the river water ends (the water mesh
-/// leaves out the quads under the curtain); past the foot the sheet goes
-/// a little under the pool (S-248). The sides taper: the
-/// sheet is `lip_width_part` of its width at the lip.
-fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallParams) {
+/// **Each column falls by itself** (2026-12-20). A column lies on the
+/// ground (`ground_offset_m` over it, not above the water of its row)
+/// until the ground drops away under it. There it leaves the rock with
+/// the speed of the water (`lip_speed`) and falls in an arc
+/// (y = g d² / 2v²) until it meets the ground again, on a ledge or a
+/// slope, and lies on it. So a lip that is not straight, a curved cliff,
+/// a ledge and a landing on a slope each give a sheet that follows them,
+/// with the water standing off the rock where it falls free.
+///
+/// **Volume.** Across the sheet the front layer is rounded (a bulge of
+/// `bulge_m` in the middle, more on a wide fall), and each column has a
+/// seeded rise, so the sheet has ribs of water along the flow. A back
+/// layer `back_gap_m` behind it is drawn darker.
+///
+/// A fall that runs into another fall (`joins`) ends at the edge of that
+/// fall's sheet and fades out there, so two sheets never cross.
+fn add_curtain(
+    t: &mut TileFalls,
+    f: &Waterfall,
+    all: &[Waterfall],
+    heights: &HeightMap,
+    p: &FallParams,
+) {
     let top = f.top();
     let bottom = f.bottom();
     let colour = {
         let c = f.colour;
         [linear(c[0]), linear(c[1]), linear(c[2])]
     };
-    let half = f.width_m * 0.5;
-    // The inner columns, and one edge column on each side.
-    let inner = ((f.width_m / p.column_m.max(0.25)).ceil() as usize + 1).clamp(3, 32);
+    let inner = inner_columns(f.width_m, p);
     let columns = inner + 2;
-    let span = p.lip_overlap_m + f.length_m + p.foot_overlap_m;
-    let rows = ((span / p.row_m.max(0.25)).ceil() as usize + 1).max(2);
+    // Where the sheet ends: past the foot, or at the edge of the fall
+    // that this one runs into.
+    let mut end = f.length_m + p.foot_overlap_m;
+    let mut joined = false;
+    if let Some(main) = f.joins.and_then(|m| all.iter().find(|g| g.number == m)) {
+        let mut d = f.length_m;
+        while d > 0.0 {
+            let (pos, _) = f.at_distance(d);
+            if !inside_sheet(main, pos[0], pos[2], 0.3) {
+                break;
+            }
+            d -= 0.5;
+        }
+        end = (d + 0.5).clamp(1.0, f.length_m);
+        joined = true;
+    }
+    let foot_from = (f.length_m - 3.0).max(0.0);
+    let ds = row_distances(-p.lip_overlap_m, 6.0, foot_from, end, p);
+    let rows = ds.len();
     let speed = fall_speed(f) + if f.glow { GLOW_SPEED_FLAG } else { 0.0 };
     let flag = if f.thick { THICK_FLAG } else { 0.0 };
     let base = t.curtain.positions.len() as i32;
-    // The lowest y so far of each column: the curtain never goes up.
-    let mut floor = vec![top[1]; columns];
+    // The speed of the water at the lip: a large river throws its water
+    // further out.
+    let v = (p.lip_speed_mps + 0.02 * f.width_m.min(60.0) + 0.2 * f.flow_mps)
+        .clamp(1.0, p.lip_speed_max_mps.max(1.0));
+    let g2v2 = 9.81 / (2.0 * v * v);
+    let wide = f.width_m >= p.smooth_face_m;
+    // The state of each column: its y in the last row, and where it left
+    // the rock (distance, y) while it falls free.
+    let mut prev_y = vec![top[1]; columns];
+    // The last y of each column with its volume, so that never goes up
+    // the fall either.
+    let mut prev_out = vec![f32::MAX; columns];
+    let mut prev_d = vec![ds[0]; columns];
+    let mut air: Vec<Option<(f32, f32)>> = vec![None; columns];
     let ground_at = |x: f32, z: f32| heights.sample_world(x, z);
-    // Two passes: the first finds how far each row reaches, the second
-    // makes the vertices. A row reaches at least as far as the rows
-    // before and after it, so one low sample on a bank does not cut a
-    // notch into the edge (the edge goes into the bank, so a longer row
-    // is hidden there).
+    // The ribs: a seeded rise for each inner column, 0 to 1.
+    let ribs: Vec<f32> = (0..columns).map(|c| rand(f.number, c as u32, 21)).collect();
+    // A row reaches at least as far as the rows before and after it, so
+    // one low sample on a bank does not cut a notch into the edge.
     let mut extents: Vec<(f32, bool, f32, bool)> = Vec::with_capacity(rows);
-    // The ground under each vertex of the front layer.
+    let mut frames: Vec<([f32; 3], [f32; 2], f32, f32)> = Vec::with_capacity(rows);
     let mut grounds: Vec<f32> = Vec::with_capacity(rows * columns);
-    for pass in 0..2 {
-        for row in 0..rows {
-            let d = -p.lip_overlap_m + span * row as f32 / (rows - 1) as f32;
-            let past = d - f.length_m;
-            let (pos, dir) = if d < 0.0 {
-                // Upstream of the lip: go back along the first segment.
-                let (a, dir) = f.at_distance(0.0);
-                ([a[0] + dir[0] * d, a[1], a[2] + dir[1] * d], dir)
-            } else if past > 0.0 {
-                // Past the foot: go on along the last segment.
-                let n = f.path.len();
-                let (a, b) = (f.path[n - 2], f.path[n - 1]);
-                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-                let len = (dx * dx + dz * dz).sqrt().max(1e-4);
-                let dir = [dx / len, dz / len];
-                ([b[0] + dir[0] * past, b[1], b[2] + dir[1] * past], dir)
+    for &d in &ds {
+        let past = d - f.length_m;
+        let (pos, dir) = if d < 0.0 {
+            let (a, dir) = f.at_distance(0.0);
+            ([a[0] + dir[0] * d, a[1], a[2] + dir[1] * d], dir)
+        } else if past > 0.0 {
+            let n = f.path.len();
+            let (a, b) = (f.path[n - 2], f.path[n - 1]);
+            let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+            let len = (dx * dx + dz * dz).sqrt().max(1e-4);
+            let dir = [dx / len, dz / len];
+            ([b[0] + dir[0] * past, b[1], b[2] + dir[1] * past], dir)
+        } else {
+            // The direction is smoothed over 3 m of the path (more on a
+            // wide fall), so the rows turn gently at a bend.
+            let s = (1.5 + f.width_at(d) * 0.1).min(8.0);
+            let (here, _) = f.at_distance(d);
+            let (a, _) = f.at_distance((d - s).max(0.0));
+            let (b, _) = f.at_distance((d + s).min(f.length_m));
+            let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+            let len = (dx * dx + dz * dz).sqrt();
+            let local = if len > 1e-3 {
+                [dx / len, dz / len]
             } else {
-                // Along the fall: the direction is smoothed over 3 m of
-                // the path, so the rows turn gently at a bend. (The path
-                // turns by 45 degrees at a river cell, and rows that
-                // turned at once made a sawtooth edge and creases.)
-                let (here, _) = f.at_distance(d);
-                let (a, _) = f.at_distance((d - 1.5).max(0.0));
-                let (b, _) = f.at_distance((d + 1.5).min(f.length_m));
-                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-                let len = (dx * dx + dz * dz).sqrt();
-                let dir = if len > 1e-3 {
-                    [dx / len, dz / len]
-                } else {
-                    f.at_distance(d).1
-                };
-                (here, dir)
+                f.at_distance(d).1
             };
-            let side = [-dir[1], dir[0]];
-            let level = pos[1].clamp(bottom[1], top[1]);
-            // The taper of the sides.
-            let along = (d / f.length_m.max(0.1)).clamp(0.0, 1.0);
-            let taper =
-                p.lip_width_part + (1.0 - p.lip_width_part) * along * along * (3.0 - 2.0 * along);
-            let row_half = (half * taper).max(0.5);
-            // The highest ground within 0.75 m across the fall and 0.5 m
-            // along it: the sheet clears small bumps and the coarse triangles
-            // of the far terrain. (Further along a steep fall, the ground up
-            // the slope would lift it into the air.)
-            let ground_near = |x: f32, z: f32| {
-                [
-                    (0.0f32, 0.0f32),
-                    (0.75, 0.0),
-                    (-0.75, 0.0),
-                    (0.0, 0.5),
-                    (0.0, -0.5),
-                ]
-                .iter()
-                .map(|&(a, b)| {
-                    ground_at(x + side[0] * a + dir[0] * b, z + side[1] * a + dir[1] * b)
-                })
-                .fold(f32::MIN, f32::max)
-            };
-            // How far the row reaches on each side, and if it ends at a bank:
-            // ground that is `bank_rise_m` higher than the water.
-            let reach = |sign: f32| -> (f32, bool) {
-                let step = 0.5f32;
-                let mut e = 0.0f32;
-                while e < row_half {
-                    let next = (e + step).min(row_half);
-                    let (x, z) = (
-                        pos[0] + side[0] * sign * next,
-                        pos[2] + side[1] * sign * next,
-                    );
-                    if ground_at(x, z) > level + p.bank_rise_m {
-                        return (e.max(0.5), true);
-                    }
-                    e = next;
+            // A wide fall keeps its rows nearly parallel: rows 100 m long
+            // that turned with a bend of the path crossed each other and
+            // crumpled the sheet (2026-12-20, seed 7).
+            let keep = (f.width_m / 40.0).clamp(0.0, 0.9);
+            let (bx, bz) = (
+                local[0] * (1.0 - keep) + f.dir[0] * keep,
+                local[1] * (1.0 - keep) + f.dir[1] * keep,
+            );
+            let bl = (bx * bx + bz * bz).sqrt();
+            let dir = if bl > 1e-3 { [bx / bl, bz / bl] } else { local };
+            (here, dir)
+        };
+        let side = [-dir[1], dir[0]];
+        let level = pos[1].clamp(bottom[1], top[1]);
+        let along = (d / f.length_m.max(0.1)).clamp(0.0, 1.0);
+        let taper =
+            p.lip_width_part + (1.0 - p.lip_width_part) * along * along * (3.0 - 2.0 * along);
+        let row_half = (f.width_at(d.clamp(0.0, f.length_m)) * 0.5 * taper).max(0.5);
+        let reach = |sign: f32| -> (f32, bool) {
+            let step = 0.5f32.max(row_half / 40.0);
+            let mut e = 0.0f32;
+            while e < row_half {
+                let next = (e + step).min(row_half);
+                let (x, z) = (
+                    pos[0] + side[0] * sign * next,
+                    pos[2] + side[1] * sign * next,
+                );
+                if ground_at(x, z) > level + p.bank_rise_m {
+                    return (e.max(0.5), true);
                 }
-                (row_half, false)
+                e = next;
+            }
+            (row_half, false)
+        };
+        let (left, left_bank) = reach(-1.0);
+        let (right, right_bank) = reach(1.0);
+        extents.push((left, left_bank, right, right_bank));
+        frames.push((pos, dir, level, row_half));
+    }
+    for (row, &d) in ds.iter().enumerate() {
+        let (pos, dir, level, row_half) = frames[row];
+        let side = [-dir[1], dir[0]];
+        let past = d - f.length_m;
+        let near_rows = row.saturating_sub(1)..=(row + 1).min(rows - 1);
+        let (_, left_bank, _, right_bank) = extents[row];
+        let left = near_rows
+            .clone()
+            .map(|r| extents[r].0)
+            .fold(0.0f32, f32::max)
+            .min(row_half);
+        let right = near_rows
+            .map(|r| extents[r].2)
+            .fold(0.0f32, f32::max)
+            .min(row_half);
+        // The highest ground near a place: the sheet clears small bumps
+        // and the coarse triangles of the far terrain.
+        let ground_near = |x: f32, z: f32| {
+            [
+                (0.0f32, 0.0f32),
+                (0.75, 0.0),
+                (-0.75, 0.0),
+                (0.0, 0.5),
+                (0.0, -0.5),
+            ]
+            .iter()
+            .map(|&(a, b)| ground_at(x + side[0] * a + dir[0] * b, z + side[1] * a + dir[1] * b))
+            .fold(f32::MIN, f32::max)
+        };
+        // The bulge across the sheet: more water in the middle.
+        let bulge =
+            (p.bulge_m + f.width_m * 0.006).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 };
+        // The end of a joined fall fades into the other sheet.
+        let fade_end = if joined && row + 1 == rows { 0.0 } else { 1.0 };
+        // The vertices of this row: first all of them, then the free
+        // columns are smoothed across the sheet, so columns that leave
+        // the rock at slightly different places do not crumple it.
+        let mut row_v: Vec<([f32; 3], f32, f32, bool, f32, f32)> = Vec::with_capacity(columns);
+        let last_y = prev_y.clone();
+        for c in 0..columns {
+            let (offset, edge, bank) = if c == 0 {
+                (-(left + p.bank_reach_m), true, left_bank)
+            } else if c == columns - 1 {
+                (right + p.bank_reach_m, true, right_bank)
+            } else {
+                let u = (c - 1) as f32 / (inner - 1) as f32;
+                (-left + (left + right) * u, false, false)
             };
-            if pass == 0 {
-                let (left, left_bank) = reach(-1.0);
-                let (right, right_bank) = reach(1.0);
-                extents.push((left, left_bank, right, right_bank));
+            let (x, z) = (pos[0] + side[0] * offset, pos[2] + side[1] * offset);
+            let ground = ground_at(x, z);
+            let near = ground_near(x, z);
+            // On the ground, as the water of a river: never above the
+            // water level, unless the ground itself is higher there.
+            let lying = if past > 0.0 {
+                bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
+            } else {
+                (near + p.ground_offset_m)
+                    .min(level.max(near + 0.05))
+                    .clamp(bottom[1], top[1] + 0.1)
+            };
+            let mut y = lying;
+            if wide && past <= 0.0 {
+                // A wide fall is one smooth face: the water surface of
+                // the row (or its arc off the lip), over the ground only
+                // where the rock is higher. Lying on the rock, a 100 m
+                // sheet showed every ledge and looked crumpled.
+                let arc = if d > 0.0 {
+                    top[1] + 0.1 - g2v2 * d * d
+                } else {
+                    top[1]
+                };
+                // The highest ground over a wider patch (the rows are up
+                // to 2.5 m apart, and a steep wall bulged through the
+                // sheet between them).
+                let mut high = near;
+                for (a, b) in [
+                    (1.5f32, 0.0f32),
+                    (-1.5, 0.0),
+                    (0.0, 1.25),
+                    (0.0, -1.25),
+                    (1.0, 1.0),
+                    (-1.0, 1.0),
+                    (1.0, -1.0),
+                    (-1.0, -1.0),
+                ] {
+                    high = high.max(ground_at(
+                        x + side[0] * a + dir[0] * b,
+                        z + side[1] * a + dir[1] * b,
+                    ));
+                }
+                y = level.max(arc).max(high + p.wide_offset_m).min(top[1] + 0.1);
+            } else if !edge && d > 0.0 && past <= 0.0 {
+                // The column falls free where the ground drops away from
+                // under it faster than the water would fall.
+                match air[c] {
+                    Some((d0, y0)) => {
+                        let run = d - d0;
+                        let arc = y0 - g2v2 * run * run;
+                        if arc > lying {
+                            y = arc;
+                        } else {
+                            air[c] = None;
+                        }
+                    }
+                    None => {
+                        let run = (d - prev_d[c]).max(0.05);
+                        let fall_free = g2v2 * run * run;
+                        if prev_y[c] - lying > fall_free + 0.05 {
+                            let arc = prev_y[c] - fall_free;
+                            air[c] = Some((prev_d[c], prev_y[c]));
+                            y = arc.max(lying);
+                        }
+                    }
+                }
+            }
+            let mut cover = fade_end;
+            if edge {
+                if bank {
+                    y = y.min(ground - p.bank_dive_m);
+                } else {
+                    cover = 0.0;
+                }
+            }
+            if !(edge && bank) {
+                y = y.min(prev_y[c]);
+                prev_y[c] = y;
+                prev_d[c] = d;
+            }
+            // The volume: the bulge and the rib of this column, on the
+            // front layer only (the back layer is drawn from these with
+            // the gap under them, so it keeps the shape).
+            // It grows over the first 2 m past the lip and goes away in
+            // the last 2 m before the foot, so the river above and the
+            // pool below stay flat.
+            let rise = if edge || past > 0.0 || d <= 0.0 {
+                0.0
+            } else {
+                let u = offset / row_half.max(0.5);
+                let round = (1.0 - u * u).max(0.0);
+                let grow = (d / 2.0).min((f.length_m - d) / 2.0).clamp(0.0, 1.0);
+                bulge * round * (0.7 + 0.6 * ribs[c]) * grow
+            };
+            row_v.push(([x, y, z], rise, lying, edge && bank, cover, offset));
+            let _ = ground;
+        }
+        // Smooth the free columns across the sheet (never under the
+        // ground that they lie on, never above the column's last y).
+        let ys: Vec<f32> = row_v.iter().map(|v| v.0[1]).collect();
+        for c in 1..columns - 1 {
+            if air[c].is_none() {
                 continue;
             }
-            let near_rows = row.saturating_sub(1)..=(row + 1).min(rows - 1);
-            let (_, left_bank, _, right_bank) = extents[row];
-            let left = near_rows
-                .clone()
-                .map(|r| extents[r].0)
-                .fold(0.0f32, f32::max)
-                .min(row_half);
-            let right = near_rows
-                .map(|r| extents[r].2)
-                .fold(0.0f32, f32::max)
-                .min(row_half);
-            for (c, floor_y) in floor.iter_mut().enumerate() {
-                // -1 is the left edge column, `inner` the right edge column.
-                let (offset, edge, bank) = if c == 0 {
-                    (-(left + p.bank_reach_m), true, left_bank)
-                } else if c == columns - 1 {
-                    (right + p.bank_reach_m, true, right_bank)
-                } else {
-                    let u = (c - 1) as f32 / (inner - 1) as f32;
-                    (-left + (left + right) * u, false, false)
-                };
-                let (x, z) = (pos[0] + side[0] * offset, pos[2] + side[1] * offset);
-                let ground = ground_at(x, z);
-                // On the ground, as the water of a river: never above the
-                // water level, unless the ground itself is higher there.
-                let near = ground_near(x, z);
-                let mut y = if past > 0.0 {
-                    bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
-                } else {
-                    (near + p.ground_offset_m)
-                        .min(level.max(near + 0.05))
-                        .clamp(bottom[1], top[1])
-                };
-                // The rounded lip: the water leaves the lip forward and
-                // falls in an arc (y = g d² / 2v²), so it curls over the
-                // edge and stands off the rock until it meets it.
-                if d > 0.0 && past <= 0.0 && !edge {
-                    let v = p.lip_speed_mps.max(0.5);
-                    let arc = top[1] + 0.1 - 9.81 * d * d / (2.0 * v * v);
-                    y = y.max(arc.max(bottom[1])).min(top[1] + 0.1);
-                }
-                let mut cover = 1.0;
-                if edge {
-                    if bank {
-                        // Into the bank, under the ground.
-                        y = y.min(ground - p.bank_dive_m);
-                    } else {
-                        // The open air: the edge fades out.
-                        cover = 0.0;
-                    }
-                }
-                let y = if edge && bank { y } else { y.min(*floor_y) };
-                if !(edge && bank) {
-                    *floor_y = y;
-                }
-                t.curtain.positions.push([x, y, z]);
-                t.curtain
-                    .colours
-                    .push([colour[0], colour[1], colour[2], cover]);
-                t.curtain.uvs.push([offset, d]);
-                t.curtain.uvs2.push([speed, f.length_m + flag]);
-                grounds.push(ground);
+            let near = (ys[c - 1] + 2.0 * ys[c] + ys[c + 1]) * 0.25;
+            let lying = row_v[c].2;
+            row_v[c].0[1] = near.max(lying).min(last_y[c].max(lying));
+        }
+        for (c, v) in row_v.into_iter().enumerate() {
+            let ([x, y, z], rise, _, banked, cover, offset) = v;
+            if !banked {
+                prev_y[c] = y;
             }
+            let mut out_y = y + rise;
+            if !banked {
+                out_y = out_y.min(prev_out[c]);
+                prev_out[c] = out_y;
+            }
+            t.curtain.positions.push([x, out_y, z]);
+            t.curtain
+                .colours
+                .push([colour[0], colour[1], colour[2], cover]);
+            t.curtain.uvs.push([offset, d]);
+            t.curtain.uvs2.push([speed, f.length_m + flag]);
+            grounds.push(ground_at(x, z));
         }
     }
     // The back layer: the same grid, `back_gap_m` lower (but over the
-    // ground), drawn darker and solid. Through the gaps between the
-    // streaks of the front layer it shows water, not rock, so the fall
-    // has some depth.
+    // ground), drawn darker and solid.
     let front = t.curtain.positions.len() - base as usize;
     for (k, &ground) in grounds.iter().enumerate().take(front) {
         let i = base as usize + k;
@@ -496,8 +691,7 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
     }
     for layer in 0..2 {
         let start = base + (layer * front) as i32;
-        // The back layer has no edge strips: they folded over a bank and
-        // showed as a row of teeth beside the front layer.
+        // The back layer has no edge strips.
         let (c0, c1) = if layer == 0 {
             (0, columns - 1)
         } else {
@@ -511,6 +705,29 @@ fn add_curtain(t: &mut TileFalls, f: &Waterfall, heights: &HeightMap, p: &FallPa
             }
         }
     }
+}
+
+/// Gives true if (x, z) is on the sheet of a fall: within its half width
+/// plus `margin_m` of its path.
+fn inside_sheet(f: &Waterfall, x: f32, z: f32, margin_m: f32) -> bool {
+    let mut run = 0.0;
+    for w in f.path.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+        let len2 = dx * dx + dz * dz;
+        if len2 < 1e-6 {
+            continue;
+        }
+        let len = len2.sqrt();
+        let u = (((x - a[0]) * dx + (z - a[2]) * dz) / len2).clamp(0.0, 1.0);
+        let (px, pz) = (a[0] + dx * u, a[2] + dz * u);
+        let half = f.width_at(run + len * u) * 0.5 + margin_m;
+        if (x - px).powi(2) + (z - pz).powi(2) <= half * half {
+            return true;
+        }
+        run += len;
+    }
+    false
 }
 
 /// Adds the foam, the splash and the mist of a fall at its foot.
@@ -529,36 +746,43 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
     };
     let n = f.number;
     let glow = if f.glow { GLOW_KIND_FLAG } else { 0.0 };
-    // The foam: a round patch on the pool, a little over the water. It
-    // is about as wide as the river, so it does not lie over the banks
-    // (S-248: it was a flat square 12 m wide on a river of 5 m).
-    let half = (f.width_m * 0.6 + f.height_m * 0.03).clamp(1.5, 28.0);
-    let centre = [
-        bottom[0] + dir[0] * half * 0.35,
-        bottom[1] + 0.04,
-        bottom[2] + dir[1] * half * 0.35,
-    ];
-    t.effects
-        .flat_quad(centre, tint, half, KIND_FOAM + glow, rand(n, 0, 1));
-    // A wider, thinner ring of foam that drifts down the pool.
-    let ring = [
-        bottom[0] + dir[0] * half * 0.9,
-        bottom[1] + 0.03,
-        bottom[2] + dir[1] * half * 0.9,
-    ];
-    t.effects.flat_quad(
-        ring,
-        tint,
-        (half * 1.6).min(32.0),
-        KIND_FOAM + glow,
-        rand(n, 0, 8),
-    );
+    // The width of the fall at its foot.
+    let foot_w = f.widths[f.widths.len() - 1];
+    // The foam: round patches on the pool, a little over the water, one
+    // for each 30 m of the foot. Each is about as wide as its part of the
+    // river, so it does not lie over the banks (S-248).
+    let patches = ((foot_w / 30.0).ceil() as usize).clamp(1, 6);
+    let part = foot_w / patches as f32;
+    let half = (part * 0.6 + f.height_m * 0.03).clamp(1.5, 28.0);
+    for k in 0..patches {
+        let across = ((k as f32 + 0.5) / patches as f32 - 0.5) * foot_w;
+        let centre = [
+            bottom[0] + side[0] * across + dir[0] * half * 0.35,
+            bottom[1] + 0.04,
+            bottom[2] + side[1] * across + dir[1] * half * 0.35,
+        ];
+        t.effects
+            .flat_quad(centre, tint, half, KIND_FOAM + glow, rand(n, k as u32, 1));
+        // A wider, thinner ring of foam that drifts down the pool.
+        let ring = [
+            bottom[0] + side[0] * across + dir[0] * half * 0.9,
+            bottom[1] + 0.03,
+            bottom[2] + side[1] * across + dir[1] * half * 0.9,
+        ];
+        t.effects.flat_quad(
+            ring,
+            tint,
+            (half * 1.6).min(32.0),
+            KIND_FOAM + glow,
+            rand(n, k as u32, 8),
+        );
+    }
 
     // The splash: small cards at the foot that jump and fall.
     let splash = splash_count(f, p);
     let splash_size = (0.15 + f.height_m * 0.006).clamp(0.15, 0.4);
     for i in 0..splash {
-        let across = (rand(n, i as u32, 2) - 0.5) * f.width_m * 0.9;
+        let across = (rand(n, i as u32, 2) - 0.5) * foot_w * 0.9;
         let along = 0.3 + rand(n, i as u32, 3) * 1.5;
         let pos = [
             bottom[0] + side[0] * across + dir[0] * along,
@@ -577,9 +801,9 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
 
     // The mist: a few large soft cards over the pool.
     let mist = mist_count(f, p);
-    let mist_size = (3.0 + f.height_m * 0.18).clamp(3.0, 12.0);
+    let mist_size = (3.0 + f.height_m * 0.18 + foot_w * 0.03).clamp(3.0, 14.0);
     for i in 0..mist {
-        let across = ((i as f32 + 0.5) / mist as f32 - 0.5) * f.width_m * 0.8;
+        let across = ((i as f32 + 0.5) / mist as f32 - 0.5) * foot_w * 0.8;
         let along = 1.0 + rand(n, i as u32, 5) * 3.0;
         let pos = [
             bottom[0] + side[0] * across + dir[0] * along,
@@ -663,8 +887,8 @@ mod tests {
         let f = zone.water.falls.iter().find(|f| f.height_m > 8.0).unwrap();
         let mut t = TileFalls::default();
         let p = FallParams::default();
-        add_curtain(&mut t, f, &zone.heights, &p);
-        let columns = ((f.width_m / p.column_m).ceil() as usize + 1).clamp(3, 32) + 2;
+        add_curtain(&mut t, f, &zone.water.falls, &zone.heights, &p);
+        let columns = inner_columns(f.width_m, &p) + 2;
         // The front layer only: the back layer follows it.
         let rows = t.curtain.positions.len() / 2 / columns;
         // The edge columns can go into a bank; the others never go up.
@@ -685,7 +909,7 @@ mod tests {
         let p = FallParams::default();
         for f in &zone.water.falls {
             let (s, m) = (splash_count(f, &p), mist_count(f, &p));
-            assert!(s <= 64 && (m == 0 || (3..=8).contains(&m)));
+            assert!(s <= p.splash_max && (m == 0 || (3..=p.mist_max).contains(&m)));
             if f.thick {
                 assert_eq!(m, 0);
             }
@@ -703,5 +927,48 @@ mod tests {
             build_falls(&zone.water, &zone.heights, &p),
             build_falls(&zone.water, &zone.heights, &p)
         );
+    }
+}
+
+#[cfg(test)]
+mod dump {
+    use super::*;
+    use bf_worldgen::highlands::{generate, HighlandsParams};
+
+    /// Prints the curtain of one fall: `BF_DUMP=seed,fall`.
+    #[test]
+    #[ignore]
+    fn dump_curtain() {
+        let spec = std::env::var("BF_DUMP").unwrap_or("1,45".into());
+        let v: Vec<u32> = spec.split(',').map(|s| s.parse().unwrap()).collect();
+        let zone = generate(v[0], 2048, 1.0, &HighlandsParams::default());
+        let f = &zone.water.falls[v[1] as usize];
+        println!(
+            "fall {} h {:.1} len {:.1} widths {:?}",
+            f.number, f.height_m, f.length_m, f.widths
+        );
+        for (k, p) in f.path.iter().enumerate() {
+            println!("  path {k}: {:.1} {:.2} {:.1}", p[0], p[1], p[2]);
+        }
+        let p = FallParams::default();
+        let mut t = TileFalls::default();
+        add_curtain(&mut t, f, &zone.water.falls, &zone.heights, &p);
+        let columns = inner_columns(f.width_m, &p) + 2;
+        let front = t.curtain.positions.len() / 2;
+        for r in 0..front / columns {
+            let row: Vec<String> = (0..columns)
+                .map(|c| {
+                    let q = t.curtain.positions[r * columns + c];
+                    format!("{:+.1}", q[1] - zone.heights.sample_world(q[0], q[2]))
+                })
+                .collect();
+            let q = t.curtain.positions[r * columns + columns / 2];
+            println!(
+                "d {:5.1} y {:6.1} | {}",
+                t.curtain.uvs[r * columns][1],
+                q[1],
+                row.join(" ")
+            );
+        }
     }
 }

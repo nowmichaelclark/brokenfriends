@@ -291,7 +291,11 @@ fn under_curtain(
         .iter()
         .filter(|f| f.body as usize == body)
         .any(|f| {
-            let reach = f.width_m * 0.5 + margin_m;
+            // The half width at each point, as the curtain draws it.
+            let reach_at = |k: usize| {
+                let k = k.saturating_sub(1).min(f.widths.len() - 1);
+                f.widths[k] * 0.5 + margin_m
+            };
             let top = f.top();
             let up = [
                 top[0] - f.dir[0] * upstream_m,
@@ -329,6 +333,7 @@ fn under_curtain(
                 }
                 let t = raw.clamp(0.0, 1.0);
                 let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
+                let reach = reach_at(k) + (reach_at(k + 1) - reach_at(k)) * t;
                 (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
             })
         })
@@ -825,6 +830,8 @@ mod tests {
             body: 0,
             path: vec![[0.0, 36.0, 0.0], [4.0, 30.0, 0.0]],
             width_m: 4.0,
+            widths: vec![4.0, 4.0],
+            joins: None,
             height_m: 6.0,
             length_m: 4.0,
             dir: [1.0, 0.0],

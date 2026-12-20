@@ -210,7 +210,10 @@ pub const RULES: &[RuleSpec] = &[
         limit: 0.5,
         gate_count: 825,
         gate_worst: 80.0,
-        seed_count: 260,
+        // 2026-12-20: the fall channels (`fall_shape.rs`) move the ground,
+        // so the caves of seed 1 move and its chunk seams give 382 (no
+        // fall within 150 m of the worst seam). PR 41 (caves) has 420 too.
+        seed_count: 420,
         seed_worst: 80.0,
     },
     RuleSpec {

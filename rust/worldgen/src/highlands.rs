@@ -13,6 +13,7 @@
 use crate::detmath::smoothstep;
 use crate::drainage::{flow, partial_fill_basins, Basin, PartialFill};
 use crate::erosion_filter::{erosion_filter, ErosionParams};
+use crate::fall_shape::{shape_falls, FallShapeParams, ShapeInput};
 use crate::heightmap::HeightMap;
 use crate::noise::{fbm, gradient_noise};
 use crate::recipe::{Dials, Draw, Knob};
@@ -83,6 +84,8 @@ pub struct HighlandsParams {
     pub river_depth_ratio: f32,
     /// The settings of the lakes and ponds (S-160).
     pub water: WaterParams,
+    /// The widths of the waterfalls (`fall_shape.rs`).
+    pub falls: FallShapeParams,
 }
 
 impl Default for HighlandsParams {
@@ -120,6 +123,7 @@ impl Default for HighlandsParams {
             river_max_width_m: 18.0,
             river_depth_ratio: 0.22,
             water: WaterParams::default(),
+            falls: FallShapeParams::default(),
         }
     }
 }
@@ -413,7 +417,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // For each sample, the stamp with the most effect wins, then the
     // nearest river line, then the lower bed. Thus the order of the
     // stamps does not change the result.
-    let river_width = |i: usize| {
+    let natural_width = |i: usize| {
         let area = rain.area[i] * cell_area;
         // A river stops at the shore of a dry lake and of a full lake.
         if area < params.river_min_area_m2 || lake[i] || !full[i].is_nan() {
@@ -424,16 +428,79 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             // The discs of two river cells must touch.
             .max(cell_m * 1.5)
     };
+    let natural: Vec<f32> = (0..csize * csize).map(natural_width).collect();
+    // The width of each waterfall (2026-12-19): a creek to a fall as
+    // wide as Niagara. The channel of a fall is cut as wide as the fall,
+    // so the width is chosen here, before the beds (`fall_shape.rs`).
+    let mut still = vec![false; csize * csize];
+    for (i, s) in still.iter_mut().enumerate() {
+        *s = lake[i] || !full[i].is_nan();
+    }
+    for &pi in &ponds {
+        for &c in &basins[pi].cells {
+            still[c as usize] = true;
+        }
+    }
+    let wet: Vec<bool> = (0..csize * csize)
+        .map(|i| natural[i] > 0.0 && rain.area[i] * cell_area >= params.water.wet_min_area_m2)
+        .collect();
+    let shaped = shape_falls(
+        &ShapeInput {
+            csize,
+            step,
+            cell_m,
+            receiver: &rain.receiver,
+            order: &rain.order,
+            surface: &routing,
+            natural: &natural,
+            wet: &wet,
+            still: &still,
+            heights: &heights,
+        },
+        seed,
+        &params.falls,
+    );
+    let widths = shaped.width.clone();
+    let river_width = |i: usize| widths[i];
+    // The band of a bed stamp outside its flat bed: 0.9 widths for a
+    // natural river, but a wide fall channel gets steeper sides (a
+    // gorge), so it does not cut away the hills beside it.
+    let band = |w: f32, w0: f32| (w * 0.9).min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0));
     // The level of each riverbed. Go from the lowest cell to the highest
     // cell. A bed is never lower than the bed after it, thus a river
-    // does not cut a hole where it stops.
+    // does not cut a hole where it stops. The depth comes from the
+    // natural width: a wide fall channel is wide and shallow.
     let mut bed_level = routing.clone();
     for &i in rain.order.iter().rev() {
         let i = i as usize;
         let width = river_width(i);
         if width > 0.0 {
             let after = bed_level[rain.receiver[i] as usize];
-            bed_level[i] = (surface[i] - width * params.river_depth_ratio).max(after);
+            bed_level[i] = (surface[i] - natural[i] * params.river_depth_ratio).max(after);
+        }
+    }
+    // The cliff of each fall: the bed drops in the first part of the
+    // reach and is flat below it (a pool and an apron), so a fall drops
+    // over an edge, not down a long even ramp. The bed never rises
+    // downstream, so the order of the beds holds.
+    for (cells, part) in &shaped.reaches {
+        if *part >= 0.999 || cells.len() < 3 {
+            continue;
+        }
+        let (lip, foot) = (cells[0] as usize, cells[cells.len() - 1] as usize);
+        let (top, bottom) = (bed_level[lip], bed_level[foot]);
+        let mut run = vec![0.0f32; cells.len()];
+        for k in 1..cells.len() {
+            let (a, b) = (cells[k - 1] as usize, cells[k] as usize);
+            let diag = a % csize != b % csize && a / csize != b / csize;
+            run[k] = run[k - 1] + if diag { cell_m * std::f32::consts::SQRT_2 } else { cell_m };
+        }
+        let total = run[cells.len() - 1].max(1e-3);
+        for (k, &c) in cells.iter().enumerate().skip(1) {
+            let t = (run[k] / total / part).min(1.0);
+            // A rounded lip: the bed starts to drop gently.
+            let drop = t * t * (3.0 - 2.0 * t) * 0.3 + t * 0.7;
+            bed_level[c as usize] = top + (bottom - top) * drop;
         }
     }
     let mut best_f = vec![0.0f32; size * size];
@@ -460,8 +527,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         let (bx, bz) = (((r % csize) * step) as f32, ((r / csize) * step) as f32);
         let (sx, sz) = (bx - ax, bz - az);
         let len2 = sx * sx + sz * sz;
+        let (w0, r_w0) = (natural[i], if r != i { natural[r] } else { natural[i] });
         let widest = width.max(r_width);
-        let reach = ((widest * 0.5 + widest * 0.9 + spacing) / spacing).ceil();
+        let reach = ((widest * 0.5 + band(widest, w0.max(r_w0)) + spacing) / spacing).ceil();
         let (x0, x1) = (ax.min(bx) - reach, ax.max(bx) + reach);
         let (z0, z1) = (az.min(bz) - reach, az.max(bz) + reach);
         let (x0, x1) = (x0.max(0.0) as usize, (x1 as isize).min(size as isize - 1));
@@ -481,7 +549,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                 let dist = ((px - qx).powi(2) + (pz - qz).powi(2)).sqrt() * spacing;
                 let w = width + (r_width - width) * t;
                 let inner = w * 0.5;
-                let outer = inner + w * 0.9 + spacing;
+                let outer = inner + band(w, w0 + (r_w0 - w0) * t) + spacing;
                 if dist >= outer {
                     continue;
                 }
@@ -510,11 +578,22 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
     }
     let max_raise = params.river_min_width_m * params.river_depth_ratio;
-    for ((h, &f), &bed) in heights.data.iter_mut().zip(&best_f).zip(&best_bed) {
+    for (((h, &f), &bed), &cell) in heights
+        .data
+        .iter_mut()
+        .zip(&best_f)
+        .zip(&best_bed)
+        .zip(&best_cell)
+    {
         if f > 0.0 {
             // The bed follows the river line. It cuts high ground, and it
-            // fills small holes.
-            let target = bed.min(*h + max_raise);
+            // fills small holes (more in the wide channel of a fall).
+            let fill = if cell == u32::MAX {
+                0.0
+            } else {
+                shaped.fill[cell as usize]
+            };
+            let target = bed.min(*h + max_raise + fill);
             *h += (target - *h) * f;
         }
     }
@@ -535,7 +614,6 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut water = make_water(&heights, &candidates, csize, step, seed, &params.water);
 
     // The large riverbeds get water (S-162).
-    let widths: Vec<f32> = (0..csize * csize).map(river_width).collect();
     add_rivers(
         &mut water,
         &heights,
@@ -546,6 +624,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             order: &rain.order,
             area_cells: &rain.area,
             width: &widths,
+            natural_width: &natural,
             bed: &bed_level,
             depth_ratio: params.river_depth_ratio,
             stamp_cell: &best_cell,

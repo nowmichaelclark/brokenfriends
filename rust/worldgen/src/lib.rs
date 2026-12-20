@@ -10,6 +10,7 @@ pub mod caves;
 pub mod detmath;
 pub mod drainage;
 pub mod erosion_filter;
+pub mod fall_shape;
 pub mod fingerprint;
 pub mod heightmap;
 pub mod highlands;

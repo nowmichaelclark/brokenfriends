@@ -38,7 +38,7 @@ uniform float ripple_speed = 0.03;
 // How much the ripples bend the normal.
 uniform float ripple_strength = 0.18;
 // The water fades out above this depth at the shore, in metres (0: no fade).
-uniform float shore_fade_m = 0.15;
+uniform float shore_fade_m = 0.5;
 // The opacity that the edge of the view adds (Fresnel).
 uniform float fresnel_alpha = 0.45;
 // The least opacity of thin, clear water.

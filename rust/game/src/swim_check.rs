@@ -13,6 +13,8 @@
 //!   seed has one): the paddle speed is told.
 //! - **river:** the bear drops into the fastest deep river place and
 //!   floats with no push: the current carries it.
+//! - **cave:** the deepest place of the largest deep cave pool: the bear
+//!   floats and paddles to a low bank.
 //!
 //! `--bf-swim-kinds=lake,thick,river` runs only these cases; `--bf-swim-trace=1`
 //! prints the bear twice each second. The result goes to the log and to `--bf-swim-out=FILE` (Markdown). The
@@ -45,6 +47,9 @@ enum Kind {
     /// The steepest shore of a lake near the centre: the bear is dropped
     /// 3 m from it and pushes at it.
     Steep,
+    /// The deepest place of the largest deep pool in a cave (cave water
+    /// pass, 2026-12-20): the bear floats and paddles to a low bank.
+    Cave,
 }
 
 impl Kind {
@@ -54,6 +59,7 @@ impl Kind {
             Kind::Thick => "thick",
             Kind::River => "river",
             Kind::Steep => "steep",
+            Kind::Cave => "cave",
         }
     }
 }
@@ -279,7 +285,13 @@ impl BfSwimCheck {
                         .filter(|s| only.as_ref().is_none_or(|o| o.contains(s.kind.name())))
                         .collect();
                     let _ = writeln!(a.report, "\n## Seed {seed}\n");
-                    for kind in [Kind::Lake, Kind::Thick, Kind::River, Kind::Steep] {
+                    for kind in [
+                        Kind::Lake,
+                        Kind::Thick,
+                        Kind::River,
+                        Kind::Steep,
+                        Kind::Cave,
+                    ] {
                         if !spots.iter().any(|s| s.kind == kind) {
                             let _ = writeln!(a.report, "- {}: no place in this zone", kind.name());
                         }
@@ -317,7 +329,11 @@ impl BfSwimCheck {
                     let level = terrain
                         .call("water_level_at", &[pos.x.to_variant(), pos.z.to_variant()])
                         .to::<f32>();
-                    let level = if level.is_nan() { spot.level } else { level };
+                    let level = if level.is_nan() || spot.kind == Kind::Cave {
+                        spot.level
+                    } else {
+                        level
+                    };
                     let line = (0.18 + 0.08 * get("wet")) / spot.density.max(0.5);
                     a.facts.float_error_m = pos.y - (level - line);
                     a.facts.end_state = state
@@ -527,7 +543,7 @@ impl BfSwimCheck {
                 }
             }
             Kind::Thick => {}
-            Kind::Steep => {
+            Kind::Steep | Kind::Cave => {
                 if f.exit_by == "NOT OUT" {
                     problems.push("did not get out of the water in 150 s".into());
                 }
@@ -704,7 +720,51 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
     if let Some((c, at)) = river {
         out.extend(spot(Kind::River, c.body, at));
     }
+    out.extend(cave_spot(terrain));
     out
+}
+
+/// The deepest cell of the largest cave pool that is 0.6 m deep or more,
+/// with the direction to its nearest low bank.
+fn cave_spot(terrain: &BfTerrain) -> Option<Spot> {
+    use bf_worldgen::cave_water::CaveWaterKind;
+    let world = terrain.cave_world()?;
+    let w = &world.water;
+    let body = w
+        .bodies
+        .iter()
+        .filter(|b| b.kind == CaveWaterKind::Pool && b.max_depth_m >= 0.6 && b.viscosity < 0.5)
+        .max_by(|a, b| a.area_m2.total_cmp(&b.area_m2))?;
+    let (c, cell) = body
+        .cells
+        .iter()
+        .filter(|c| c.1.wet)
+        .max_by(|a, b| (a.1.level - a.1.floor).total_cmp(&(b.1.level - b.1.floor)))?;
+    let (x, z) = (c.0 as f32 * w.cell_m, c.1 as f32 * w.cell_m);
+    // The nearest low bank: a dry ring cell with its floor just above the water.
+    let bank = body
+        .cells
+        .iter()
+        .filter(|c| !c.1.wet && c.1.floor.is_finite() && c.1.floor - body.level <= 0.28)
+        .map(|(q, _)| {
+            let (bx, bz) = (q.0 as f32 * w.cell_m, q.1 as f32 * w.cell_m);
+            ((bx - x).hypot(bz - z), [bx - x, bz - z])
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let d = bank.0.max(0.1);
+    Some(Spot {
+        kind: Kind::Cave,
+        body: 10_000 + body.number,
+        x,
+        z,
+        level: cell.level,
+        viscosity: body.viscosity,
+        density: body.density,
+        flow: [0.0, 0.0],
+        shore: [bank.1[0] / d, bank.1[1] / d],
+        shore_m: d,
+        rise: 0.0,
+    })
 }
 
 /// The steepest shore of a lake or a pond near the centre, with 8 m of open

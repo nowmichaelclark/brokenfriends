@@ -63,7 +63,7 @@ impl BfBear {
             .get_tree()
             .get_first_node_in_group(TERRAIN_GROUP)
             .and_then(|t| t.try_cast::<BfTerrain>().ok())
-            .and_then(|t| t.bind().water_at(feet.x, feet.z));
+            .and_then(|t| t.bind().water_at_point(feet.x, feet.y, feet.z, 1.5));
     }
 
     /// Finds the water state of the feet. Starts or ends the swim.

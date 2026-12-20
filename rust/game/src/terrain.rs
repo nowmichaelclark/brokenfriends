@@ -842,6 +842,34 @@ impl BfTerrain {
         })
     }
 
+    /// Gives the water at a point in 3D: the water in a cave first (cave
+    /// water pass, 2026-12-20), else the lake, pond or river above the
+    /// place. A point in a cave far under a lake is not in its water.
+    /// `above_m` is how far over the surface the point can be.
+    pub fn water_at_point(&self, x: f32, y: f32, z: f32, above_m: f32) -> Option<WaterAt> {
+        if let Some(world) = self.cave_world.as_ref() {
+            if let Some(here) = world.water.at(x, y, z, above_m) {
+                let b = here.body;
+                return Some(WaterAt {
+                    number: 10_000 + b.number,
+                    kind: b.kind.name(),
+                    level: here.level,
+                    depth: here.depth,
+                    viscosity: b.viscosity,
+                    density: b.density,
+                    flow: here.flow,
+                });
+            }
+            let surface = self.water_at(x, z)?;
+            let zone = self.zone.as_ref()?;
+            if surface.level > y + 3.0 && world.caves.in_cave(&zone.heights, [x, y + 0.2, z]) {
+                return None;
+            }
+            return Some(surface);
+        }
+        self.water_at(x, z)
+    }
+
     /// Gives the push of a waterfall at a place (S-165), if the place is
     /// in the curtain of a fall. `None` if the zone has no falls.
     pub fn fall_push_at(

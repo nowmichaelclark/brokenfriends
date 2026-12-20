@@ -10,6 +10,8 @@
 
 [node name="Caves" type="BfCaves" parent="."]
 
+[node name="CaveWater" type="BfCaveWater" parent="."]
+
 [node name="SmokeEdge" type="BfSmokeEdge" parent="."]
 
 [node name="FlyCamera" type="BfFlyCamera" parent="."]

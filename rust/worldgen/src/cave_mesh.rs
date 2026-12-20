@@ -252,6 +252,9 @@ pub fn surface(field: &[f32], origin: [f32; 3]) -> RawMesh {
     surface_step(field, origin, VOXEL_M)
 }
 
+/// The grid that the mesh vertices snap to: 256 steps in a metre.
+const SNAP_PER_M: f32 = 256.0;
+
 /// The same as [`surface`], with samples `step` m apart.
 pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     let mut out = RawMesh::default();
@@ -290,14 +293,19 @@ pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     };
     let mut buffer = SurfaceNetsBuffer::default();
     surface_nets(field, &shape, [0; 3], [SAMPLES - 1; 3], &mut buffer);
+    // Two chunks at a seam give a seam vertex from different sample
+    // numbers (32.37 in one, 0.37 in the other), so its world position
+    // differs in the last bits. A snap to a grid of 1/256 m gives both
+    // chunks the same bits, so the edges meet.
+    let snap = |v: f32| (v * SNAP_PER_M).round() / SNAP_PER_M;
     out.positions = buffer
         .positions
         .iter()
         .map(|p| {
             [
-                origin[0] + p[0] * step,
-                origin[1] + p[1] * step,
-                origin[2] + p[2] * step,
+                snap(origin[0] + p[0] * step),
+                snap(origin[1] + p[1] * step),
+                snap(origin[2] + p[2] * step),
             ]
         })
         .collect();
@@ -317,6 +325,11 @@ pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     // clockwise front faces, so swap two corners of each triangle.
     out.indices.reserve(buffer.indices.len());
     for tri in buffer.indices.chunks_exact(3) {
+        // A triangle that the snap folded to a line or a point goes.
+        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| out.positions[i as usize]);
+        if a == b || b == c || c == a {
+            continue;
+        }
         out.indices.extend([tri[0], tri[2], tri[1]]);
     }
     out
@@ -609,6 +622,13 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // rework, the steep parts stayed and made open edges in the
         // chunks around a shaft.)
         if near_ground && d > ring {
+            continue;
+        }
+        // On a steep slope (a waterfall cliff) a vertex of the ground
+        // surface can be metres under the height of its column, so the
+        // test above misses it. A vertex in the rock of the cave field is
+        // ground surface, not cave wall: it goes too.
+        if d > ring && input.caves.cave_value(pos) > p.ground_eps_m {
             continue;
         }
         let mut pos = pos;

@@ -215,7 +215,10 @@ pub const RULES: &[RuleSpec] = &[
         // 2026-12-20: the fall channels (`fall_shape.rs`) move the ground,
         // so the caves of seed 1 move and its chunk seams give 382 (no
         // fall within 150 m of the worst seam).
-        seed_count: 420,
+        // 2026-12-20, the caves on main: the mesh drops ground surface on
+        // steep cliffs, and seam vertices snap to 1/256 m, so both chunks
+        // give the same bits. Seeds 1, 7 and 42 give 94 to 100.
+        seed_count: 150,
         seed_worst: 80.0,
     },
     RuleSpec {

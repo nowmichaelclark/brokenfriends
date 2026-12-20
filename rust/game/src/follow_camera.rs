@@ -284,7 +284,7 @@ impl ICamera3D for BfFollowCamera {
             match &bodies {
                 Some(b) if ground > 0.0 => {
                     let floor = self.body_min_distance_m.clamp(0.0, ground);
-                    b.room(target, dir, ground).max(floor)
+                    b.room(target, dir, ground).0.max(floor)
                 }
                 _ => ground,
             }
@@ -386,53 +386,49 @@ struct BodyQuery {
 }
 
 impl BodyQuery {
-    /// The room along `dir` from `target`, up to `wanted` metres. Cost:
-    /// one sphere cast; one more query to name a body that it hits; one
-    /// ray only if the sphere starts in a body. The cave meshes do not
-    /// count: the cave ray covers them, and they come from a thread, so
-    /// their frame depends on the computer (S-250).
-    fn room(&self, target: Vector3, dir: Vector3, wanted: f32) -> f32 {
+    /// The room along `dir` from `target`, up to `wanted` metres, and
+    /// whether the first body in the way is a cave mesh. Cost: one sphere
+    /// cast; one more query to name the body that it hits; one ray only
+    /// if the sphere starts in a body.
+    ///
+    /// The cave meshes count (2026-12-20). Before, they were left out: the
+    /// cave ray covers the cave field, and the meshes come from a thread
+    /// (S-250). But a mesh is not exactly the field (its voxels, the rock
+    /// forms), and on seed 2 the camera went into the cave rock about 60
+    /// times in Mikey's play. The autoplay waits for the cave chunks
+    /// (`wait_for_world`), so the bot runs stay the same on each computer.
+    fn room(&self, target: Vector3, dir: Vector3, wanted: f32) -> (f32, bool) {
         let mut cast = self.cast.clone();
         let mut space = self.space.clone();
-        let mut exclude = cast.get_exclude();
-        for _ in 0..3 {
-            cast.set_exclude(&exclude);
-            cast.set_transform(Transform3D::new(Basis::IDENTITY, target));
-            cast.set_motion(dir * wanted);
-            let result = space.cast_motion(&cast);
-            let safe = result.get(0).unwrap_or(1.0);
-            let hit_at = result.get(1).unwrap_or(1.0);
-            if safe >= 1.0 {
-                return wanted;
-            }
-            // The body at the hit: a cave mesh is left out, and the cast
-            // goes again.
-            cast.set_transform(Transform3D::new(
-                Basis::IDENTITY,
-                target + dir * wanted * hit_at,
-            ));
-            cast.set_motion(Vector3::ZERO);
-            let rest = space.get_rest_info(&cast);
-            let rid = rest.get("rid").and_then(|v| v.try_to::<Rid>().ok());
-            if let Some(rid) = rid.filter(|_| is_cave_body(&rest)) {
-                exclude.push(rid);
-                continue;
-            }
-            if hit_at > 0.0 {
-                return body_room(Some(safe), None, wanted, self.radius);
-            }
-            let mut ray = self.ray.clone();
-            ray.set_from(target);
-            ray.set_to(target + dir * wanted);
-            ray.set_exclude(&exclude);
-            let hit = space.intersect_ray(&ray);
-            let ray_hit = hit
-                .get("position")
-                .and_then(|v| v.try_to::<Vector3>().ok())
-                .map(|p| (p - target).length());
-            return body_room(None, ray_hit, wanted, self.radius);
+        let exclude = cast.get_exclude();
+        cast.set_transform(Transform3D::new(Basis::IDENTITY, target));
+        cast.set_motion(dir * wanted);
+        let result = space.cast_motion(&cast);
+        let safe = result.get(0).unwrap_or(1.0);
+        let hit_at = result.get(1).unwrap_or(1.0);
+        if safe >= 1.0 {
+            return (wanted, false);
         }
-        wanted
+        // The body at the hit.
+        cast.set_transform(Transform3D::new(
+            Basis::IDENTITY,
+            target + dir * wanted * hit_at,
+        ));
+        cast.set_motion(Vector3::ZERO);
+        let cave = is_cave_body(&space.get_rest_info(&cast));
+        if hit_at > 0.0 {
+            return (body_room(Some(safe), None, wanted, self.radius), cave);
+        }
+        let mut ray = self.ray.clone();
+        ray.set_from(target);
+        ray.set_to(target + dir * wanted);
+        ray.set_exclude(&exclude);
+        let hit = space.intersect_ray(&ray);
+        let ray_hit = hit
+            .get("position")
+            .and_then(|v| v.try_to::<Vector3>().ok())
+            .map(|p| (p - target).length());
+        (body_room(None, ray_hit, wanted, self.radius), cave)
     }
 }
 

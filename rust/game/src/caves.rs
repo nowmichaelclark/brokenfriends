@@ -560,6 +560,13 @@ pub struct BfCaves {
     #[init(val = 90.0)]
     cut_mouth_view_m: f32,
 
+    /// The cut starts only when its conditions hold this long, in
+    /// seconds. It stops at once. On seed 2 the cut went on and off about
+    /// 30 times in 70 s in Mikey's play (2026-12-20).
+    #[export]
+    #[init(val = 0.5)]
+    cut_on_delay_s: f32,
+
     /// The far view (the cave rework): a chamber at least
     /// `far_min_width_m` wide gets coarse walls (4 m voxels) that show
     /// past `mesh_radius_m`, so a big cavern looks big. They sit
@@ -598,6 +605,9 @@ pub struct BfCaves {
     sky_at_bear: f32,
     /// The deep-cave cut is on now.
     cut_on: bool,
+    /// How long the conditions of the cut have held while it is off, in
+    /// seconds.
+    cut_wait_s: f32,
     world: Option<Arc<CaveWorld>>,
     params: Arc<CaveMeshParams>,
     generation: u64,
@@ -923,6 +933,11 @@ impl BfCaves {
     /// Gives the numbers now.
     pub fn stats(&self) -> CaveStats {
         self.stats
+    }
+
+    /// Tells if the deep-cave cut is on now.
+    pub fn is_cut_on(&self) -> bool {
+        self.cut_on
     }
 
     /// Gives the camera path of the Cave tour test, or `None` if the
@@ -1687,7 +1702,16 @@ impl BfCaves {
             && world.caves.sky_visibility(&world.ground, c)
                 < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
         let want = dark && !self.mouth_in_view(&world, camera, c);
-        if want != self.cut_on {
+        let (on, wait) = cut_step(
+            self.cut_on,
+            want,
+            self.cut_wait_s,
+            delta,
+            self.cut_on_delay_s,
+        );
+        self.cut_wait_s = wait;
+        if on != self.cut_on {
+            let want = on;
             self.set_cut(want);
             self.events
                 .push(if want { "cave_cut_on" } else { "cave_cut_off" }.to_string());
@@ -1755,9 +1779,55 @@ impl BfCaves {
     }
 }
 
+/// One step of the deep-cave cut: it turns off at once when `want` is
+/// false, and on only after `want` held `delay_s`. Gives the new state and
+/// the time that `want` has held.
+fn cut_step(on: bool, want: bool, wait_s: f32, delta: f32, delay_s: f32) -> (bool, f32) {
+    if !want {
+        return (false, 0.0);
+    }
+    if on {
+        return (true, 0.0);
+    }
+    let wait = wait_s + delta;
+    if wait >= delay_s {
+        (true, 0.0)
+    } else {
+        (false, wait)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{haze_range, pick_families, ROCK_FAMILIES};
+    use super::{cut_step, haze_range, pick_families, ROCK_FAMILIES};
+
+    #[test]
+    fn the_cut_waits_to_start_and_stops_at_once() {
+        let dt = 1.0 / 60.0;
+        // A flicker of the conditions (on 0.2 s, off 0.1 s), as in the
+        // play of seed 2: the cut never starts.
+        let (mut on, mut wait) = (false, 0.0);
+        let mut changes = 0;
+        for frame in 0..(60 * 70) {
+            let want = frame % 18 < 12;
+            let (n, w) = cut_step(on, want, wait, dt, 0.5);
+            if n != on {
+                changes += 1;
+            }
+            (on, wait) = (n, w);
+        }
+        assert_eq!(changes, 0);
+        // Conditions that hold: on after 0.5 s, off in the first frame
+        // that they fail.
+        let (mut on, mut wait) = (false, 0.0);
+        let mut frames = 0;
+        while !on {
+            (on, wait) = cut_step(on, true, wait, dt, 0.5);
+            frames += 1;
+        }
+        assert!((29..=31).contains(&frames), "{frames}");
+        assert_eq!(cut_step(true, false, 0.0, dt, 0.5), (false, 0.0));
+    }
 
     #[test]
     fn the_haze_grows_with_the_room_and_stops_at_the_cap() {

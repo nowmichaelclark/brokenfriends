@@ -69,6 +69,8 @@ uniform float sky_reflect = 0.6;
 uniform float reflect_max = 0.3;
 // The strength of the sharp sun glint.
 uniform float glint = 0.5;
+// The most that the sharp glint adds, before `glint` and the sun light.
+uniform float glint_cap = 0.6;
 // A thin light line where the water meets the ground (`lip_m` wide).
 uniform float lip_strength = 0.55;
 uniform float lip_m = 0.5;
@@ -322,7 +324,11 @@ void fragment() {
 	EMISSION += mix(ambient_light, sky, sky_reflect) * 0.75 * reflectance * sheen;
 	// A broad, soft sheen around the sun: the smog spreads its light.
 	EMISSION += sun_light * specular * 0.12 * pow(max(dot(mirror, sun_dir), 0.0), 12.0) * (1.0 - froth);
-	EMISSION += sun_light * specular * glint * pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0));
+	// The sharp glint fades out near the camera and is capped: the full
+	// ripples there made white hot spots (playtest, 2026-12-20).
+	float near_fade = smoothstep(4.0, 25.0, cam_dist);
+	float sharp = min(pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0)), glint_cap);
+	EMISSION += sun_light * specular * glint * near_fade * sharp;
 #endif
 	if (glow > 0.5) {
 		// Bioluminescent water: it lights itself, a little more where the

@@ -84,8 +84,12 @@ void vertex() {
 
 void fragment() {
 	float scroll = TIME * speed * (1.0 - 0.35 * back);
-	float n1 = texture(noise, vec2(st.x / streak_m.x, (st.y - scroll) / streak_m.y)).r;
-	float n2 = texture(noise, vec2(st.x / (streak_m.x * 0.55) + 0.37, (st.y - scroll * 1.35) / (streak_m.y * 0.6))).r;
+	// The streaks and columns wander across the sheet (2026-12-20: on a
+	// wide fall, ruler-straight stripes read as a corrugated roof).
+	float warp = texture(noise, vec2(st.x * 0.04 + 0.33, st.y * 0.015 + 0.27)).r;
+	float xw = st.x + (warp - 0.5) * (2.0 + 6.0 * wide);
+	float n1 = texture(noise, vec2(xw / streak_m.x, (st.y - scroll) / streak_m.y)).r;
+	float n2 = texture(noise, vec2(xw / (streak_m.x * 0.55) + 0.37, (st.y - scroll * 1.35) / (streak_m.y * 0.6))).r;
 	float n = n1 * 0.6 + n2 * 0.4;
 	// A slow, coarse noise for the uneven edge: no thin spikes.
 	float e = texture(noise, vec2(st.x * 0.11 + 0.71, st.y * 0.09 - TIME * 0.05)).r;
@@ -123,15 +127,19 @@ void fragment() {
 	float froth = smoothstep(0.45, 0.8, n);
 	float lip = 1.0 - smoothstep(0.0, 2.0, st.y);
 	float foot = smoothstep(fall_len - foot_foam_m, fall_len + 1.0, st.y);
-	float white = clamp(froth * 0.55 + 0.08 + lip * 0.35 + foot * 0.5, 0.0, 1.0);
+	// Clumps of white water across a wide sheet, slower than the streaks.
+	float clump = texture(noise, vec2(xw / 22.0 + 0.61, (st.y - scroll * 0.5) / 30.0)).r;
+	float white = clamp(froth * 0.55 + 0.08 + lip * 0.35 + foot * 0.5
+		+ wide * smoothstep(0.45, 0.75, clump) * 0.35, 0.0, 1.0);
 	white *= 1.0 - 0.7 * back;
 	vec3 water = tint * 1.5 + vec3(0.08);
 	vec3 col = mix(water, foam_colour, white);
 	// Rounded columns of water: light in the middle of each column, darker
 	// between them. The noise moves the columns a little, so they wander.
-	float wander = texture(noise, vec2(st.y * 0.03 - TIME * 0.02, 0.21)).r * 2.0;
-	float columns = 0.5 + 0.5 * cos(6.2832 * (st.x / column_m + wander));
-	col *= mix(0.8, 1.08, columns);
+	float wander = texture(noise, vec2(st.y * 0.03 - TIME * 0.02, st.x * 0.02 + 0.21)).r * 2.0;
+	float cm = column_m * (1.0 + 1.5 * wide);
+	float columns = 0.5 + 0.5 * cos(6.2832 * (xw / cm + wander));
+	col *= mix(0.8 + 0.08 * wide, 1.08, columns);
 	col *= mix(1.0, back_shade, back);
 	// The ropes of a thick fall: darker in the folds between them.
 	if (thick > 0.5) {
@@ -140,7 +148,10 @@ void fragment() {
 	if (glow > 0.5) {
 		// Bioluminescent water: the colour of the water lights the
 		// foam, and the sheet is brighter than the light around it.
-		col = mix(tint * 2.2 + vec3(0.05), mix(foam_colour, tint * 2.5, 0.5), white);
+		// It keeps its streaks and columns (2026-12-20: a flat glow read
+		// as lit ice).
+		col = mix(tint * 1.7 + vec3(0.04), mix(foam_colour, tint * 2.5, 0.5), white);
+		col *= mix(0.7, 1.12, columns) * mix(1.0, back_shade, back);
 		ALBEDO = col * max(light, vec3(1.0)) * glow_gain;
 	} else {
 		ALBEDO = col * light;

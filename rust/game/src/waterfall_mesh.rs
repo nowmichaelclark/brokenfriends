@@ -109,6 +109,8 @@ pub struct FallParams {
     /// A fall at least this wide is drawn as one smooth face over the
     /// rock, not lying on each ledge.
     pub smooth_face_m: f32,
+    /// A fall lower than this is never a smooth face (see `is_wide`).
+    pub wide_min_drop_m: f32,
     /// A smooth face lies at least this far over the highest ground near
     /// each vertex, so the far terrain does not poke through it.
     pub wide_offset_m: f32,
@@ -154,6 +156,7 @@ impl Default for FallParams {
             bulge_m: 0.2,
             bulge_max_m: 1.4,
             smooth_face_m: 20.0,
+            wide_min_drop_m: 8.0,
             wide_offset_m: 0.9,
             lip_drop_m: 1.5,
             lip_drop_part: 0.06,
@@ -428,17 +431,13 @@ fn add_curtain(
     let rows = ds.len();
     let speed = fall_speed(f)
         + if f.glow { GLOW_SPEED_FLAG } else { 0.0 }
-        + if f.width_m >= p.smooth_face_m {
-            WIDE_SPEED_FLAG
-        } else {
-            0.0
-        };
+        + if is_wide(f, p) { WIDE_SPEED_FLAG } else { 0.0 };
     let flag = if f.thick { THICK_FLAG } else { 0.0 };
     let base = t.curtain.positions.len() as i32;
     // The speed of the water at the lip: a large river throws its water
     // further out.
     // A wide fall throws its water further: it stands off its cliff.
-    let v_max = if f.width_m >= p.smooth_face_m {
+    let v_max = if is_wide(f, p) {
         p.lip_speed_wide_mps
     } else {
         p.lip_speed_max_mps
@@ -446,7 +445,7 @@ fn add_curtain(
     let v = (p.lip_speed_mps + 0.02 * f.width_m.min(100.0) + 0.2 * f.flow_mps)
         .clamp(1.0, v_max.max(1.0));
     let g2v2 = 9.81 / (2.0 * v * v);
-    let wide = f.width_m >= p.smooth_face_m;
+    let wide = is_wide(f, p);
     let mut wide_lip: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     let mut lip_ground: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     // The state of each column: its y in the last row, and where it left
@@ -506,8 +505,14 @@ fn add_curtain(
         let side = [-dir[1], dir[0]];
         let level = pos[1].clamp(bottom[1], top[1]);
         let along = (d / f.length_m.max(0.1)).clamp(0.0, 1.0);
-        let taper =
-            p.lip_width_part + (1.0 - p.lip_width_part) * along * along * (3.0 - 2.0 * along);
+        let ease = along * along * (3.0 - 2.0 * along);
+        // A narrow fall spreads as it falls. A wide one draws in a little,
+        // so its foot does not flare out over the pool (2026-12-20).
+        let taper = if wide {
+            1.0 - (1.0 - p.lip_width_part) * ease
+        } else {
+            p.lip_width_part + (1.0 - p.lip_width_part) * ease
+        };
         let row_half = (f.width_at(d.clamp(0.0, f.length_m)) * 0.5 * taper).max(0.5);
         let reach = |sign: f32| -> (f32, bool) {
             let step = 0.5f32.max(row_half / 40.0);
@@ -555,13 +560,17 @@ fn add_curtain(
             .min(row_half);
         // The highest ground near a place: the sheet clears small bumps
         // and the coarse triangles of the far terrain.
+        // On a narrow fall the samples stay near the vertex: on the walls
+        // of a gorge they lifted a creek 1 to 3 m off its bed (2026-12-20:
+        // its foot read as a floating box).
+        let (na, nb) = (0.75f32.min(f.width_m * 0.12), 0.5f32.min(f.width_m * 0.1));
         let ground_near = |x: f32, z: f32| {
             [
                 (0.0f32, 0.0f32),
-                (0.75, 0.0),
-                (-0.75, 0.0),
-                (0.0, 0.5),
-                (0.0, -0.5),
+                (na, 0.0),
+                (-na, 0.0),
+                (0.0, nb),
+                (0.0, -nb),
             ]
             .iter()
             .map(|&(a, b)| ground_at(x + side[0] * a + dir[0] * b, z + side[1] * a + dir[1] * b))
@@ -571,7 +580,16 @@ fn add_curtain(
         let bulge =
             (p.bulge_m + f.width_m * 0.012).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 };
         // The end of a joined fall fades into the other sheet.
-        let fade_end = if joined && row + 1 == rows { 0.0 } else { 1.0 };
+        // The end of every sheet fades into its pool or the other sheet,
+        // so it has no square end (2026-12-20: a creek's foot read as a
+        // box).
+        let fade_end = if row + 1 == rows {
+            0.0
+        } else if row + 2 == rows && !joined {
+            0.6
+        } else {
+            1.0
+        };
         // The vertices of this row: first all of them, then the free
         // columns are smoothed across the sheet, so columns that leave
         // the rock at slightly different places do not crumple it.
@@ -710,6 +728,21 @@ fn add_curtain(
             let lying = row_v[c].2;
             row_v[c].0[1] = near.max(lying).min(last_y[c].max(lying));
         }
+        // A banked edge beside a column that stands off the rock does not
+        // dive into the bank: it fades out beside its neighbour, so a sheet
+        // in the air has no skirts down to the rock (2026-12-20: a creek
+        // in a gorge read as a box).
+        for (c, n) in [(0usize, 1usize), (columns - 1, columns - 2)] {
+            if !row_v[c].3 || columns < 3 {
+                continue;
+            }
+            let (ny, nlying) = (row_v[n].0[1], row_v[n].2);
+            if ny - nlying > 0.6 {
+                row_v[c].0[1] = ny;
+                row_v[c].3 = false;
+                row_v[c].4 = 0.0;
+            }
+        }
         for (c, v) in row_v.into_iter().enumerate() {
             let ([x, y, z], rise, _, banked, cover, offset) = v;
             if !banked {
@@ -779,6 +812,14 @@ fn add_curtain(
     }
 }
 
+/// A wide fall is drawn as one smooth face that hangs off its cliff. A
+/// low one (under `wide_min_drop_m`) is a weir: it lies on its rock, as a
+/// narrow fall does (2026-12-20: a 147 m wide fall 4 m high, drawn as a
+/// hanging face, read as a pier or a fence).
+fn is_wide(f: &Waterfall, p: &FallParams) -> bool {
+    f.width_m >= p.smooth_face_m && f.height_m >= p.wide_min_drop_m
+}
+
 /// Gives true if (x, z) is on the sheet of a fall: within its half width
 /// plus `margin_m` of its path.
 fn inside_sheet(f: &Waterfall, x: f32, z: f32, margin_m: f32) -> bool {
@@ -825,7 +866,7 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, p: &FallParams) {
     // river, so it does not lie over the banks (S-248).
     let patches = ((foot_w / 30.0).ceil() as usize).clamp(1, 6);
     let part = foot_w / patches as f32;
-    let half = (part * 0.6 + f.height_m * 0.03).clamp(1.5, 28.0);
+    let half = (part * 0.5 + f.height_m * 0.02).clamp(0.6, 28.0);
     for k in 0..patches {
         let across = ((k as f32 + 0.5) / patches as f32 - 0.5) * foot_w;
         let centre = [
@@ -1044,10 +1085,15 @@ mod dump {
                 })
                 .collect();
             let q = t.curtain.positions[r * columns + columns / 2];
+            let (a, b) = (
+                t.curtain.positions[r * columns],
+                t.curtain.positions[r * columns + columns - 1],
+            );
             println!(
-                "d {:5.1} y {:6.1} | {}",
+                "d {:5.1} y {:6.1} w {:5.1} | {}",
                 t.curtain.uvs[r * columns][1],
                 q[1],
+                (a[0] - b[0]).hypot(a[2] - b[2]),
                 row.join(" ")
             );
         }

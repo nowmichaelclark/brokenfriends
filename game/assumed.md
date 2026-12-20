@@ -376,6 +376,10 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
   seed 1 with no request, at -8 dB, from the start. The seed, the request
   and the volume are exports. Mikey picks the loop or the mood by ear.
+- **Falls fixes after the playtest** (2026-12-20). A low wide fall
+  (under 8 m) lies on its rock as a weir; a fall is at most 8 times as
+  wide as it drops; wide sheets have wandering streaks and white clumps.
+  Mikey: do low wide falls still read as a fence or pier?
 - **Fall widths** (2026-12-20, `fall_shape.rs`). The class weights
   (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half
   even, a quarter each widening or narrowing), the fit limits and the

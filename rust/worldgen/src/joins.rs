@@ -51,12 +51,23 @@ const CUT_DEPTH_M: f32 = 0.6;
 /// The soft bank of a channel, past the half width of the stream.
 const CUT_BANK_M: f32 = 4.0;
 
+/// A bank is cut less where the ground is steeper than this slope (rise
+/// over run)...
+const BANK_SOFT_SLOPE: f32 = 0.4;
+
+/// ... by `1 / (1 + BANK_SOFT * (slope - BANK_SOFT_SLOPE))`.
+const BANK_SOFT: f32 = 3.0;
+
 /// A channel cuts at most this deep into the ground.
 const CUT_MAX_M: f32 = 2.0;
 
 /// The sand of a stream bed reaches this far past the edge of the water,
 /// in metres.
 const BED_EDGE_M: f32 = 1.5;
+
+/// The sand of a stream bed only lies where the ground ends at most this
+/// far over the water.
+const BED_RISE_M: f32 = 0.4;
 
 /// No channel is cut this near a mouth (past its radius): the cave rim
 /// meets the ground there.
@@ -741,26 +752,49 @@ fn cut_channel(
                     continue;
                 }
                 let k = iz as usize * h.size + ix as usize;
-                // The bed: sand and pebbles under the water and a little
-                // past its edge, fading out on the bank, so the stream
-                // has a bed that shows.
-                let edge = ((d - inner) / BED_EDGE_M).clamp(0.0, 1.0);
-                let mark = (255.0 * (1.0 - edge * edge)) as u8;
-                if mark > bed[k] {
-                    bed[k] = mark;
-                }
-                let target = a[1] + (b[1] - a[1]) * t - CUT_DEPTH_M;
+                let level = a[1] + (b[1] - a[1]) * t;
+                let target = level - CUT_DEPTH_M;
                 let g = h.data[k];
+                // The bed: sand and pebbles under the water and a little
+                // past its edge, fading out, so the stream has a bed that
+                // shows. Only where the ground ends near the water: a
+                // steep bank keeps its own ground (sand ripples on a
+                // steep face showed as sawtooth patches, seed 7).
+                let mark_bed = |bed: &mut [u8], ground: f32| {
+                    let edge = ((d - inner) / BED_EDGE_M).clamp(0.0, 1.0);
+                    if ground <= level + BED_RISE_M {
+                        let mark = (255.0 * (1.0 - edge * edge)) as u8;
+                        if mark > bed[k] {
+                            bed[k] = mark;
+                        }
+                    }
+                };
                 if g <= target {
+                    mark_bed(bed, g);
                     continue;
                 }
                 let u = ((d - inner) / (outer - inner)).clamp(0.0, 1.0);
                 let f = 1.0 - u * u * (3.0 - 2.0 * u);
                 // A channel never cuts more than `CUT_MAX_M`: the walls of a
                 // steep gully stay as its banks.
-                let new = g - ((g - target).min(CUT_MAX_M) * f);
+                // On a steep side the bank is cut less: a deep cut there
+                // made a steeper face that took the rock look in sawtooth
+                // patches (seed 7). The gully is a channel already.
+                let soft = if d > inner {
+                    let (xl, xr) = ((ix - 1).max(0), (ix + 1).min(n - 1));
+                    let (zl, zr) = ((iz - 1).max(0), (iz + 1).min(n - 1));
+                    let at = |x: isize, z: isize| h.data[z as usize * h.size + x as usize];
+                    let gx = (at(xr, iz) - at(xl, iz)) / ((xr - xl).max(1) as f32 * sp);
+                    let gz = (at(ix, zr) - at(ix, zl)) / ((zr - zl).max(1) as f32 * sp);
+                    let slope = (gx * gx + gz * gz).sqrt();
+                    1.0 / (1.0 + BANK_SOFT * (slope - BANK_SOFT_SLOPE).max(0.0))
+                } else {
+                    1.0
+                };
+                let new = g - ((g - target).min(CUT_MAX_M) * f * soft);
                 deepest = deepest.max(g - new);
                 h.data[k] = new;
+                mark_bed(bed, new);
             }
         }
     }

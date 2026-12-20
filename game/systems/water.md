@@ -150,7 +150,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       even, widening (1.4 to 2.4 times at the foot) or narrowing (0.4 to
       0.75 times). A lake or pond just above the lip makes the wide
       classes likelier. A width must fit the ground (`wall_m`, `spill_m`
-      and their parts), else it is cut by steps. It is at most 8 times
+      and their parts), else it is cut by steps. It is at most 12 times
       the drop (`width_per_drop`) and at least 0.35 of the river.
       Each zone gets one great fall (its limits 1.8 times looser) and one
       creek where a reach fits. For tall wide falls, the great fall

@@ -235,7 +235,15 @@ impl BfLookTour {
                             continue;
                         };
                         match w.as_str() {
-                            "fog" => env.set_fog_enabled(false),
+                            "fog" => {
+                                env.set_fog_enabled(false);
+                                // The cave walls have their own smog fog.
+                                for c in all("BfCaves") {
+                                    if let Ok(mut caves) = c.try_cast::<crate::caves::BfCaves>() {
+                                        caves.bind_mut().set_smog_fog_on(false);
+                                    }
+                                }
+                            }
                             "grade" => env.set_adjustment_enabled(false),
                             "sky" => {
                                 env.set_background(BgMode::COLOR);

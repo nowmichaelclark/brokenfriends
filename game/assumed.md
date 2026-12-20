@@ -134,7 +134,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   the river, so a basin with a riverbed stays filled.
 - **Water meshes are tiles, not one mesh for each lake** (S-160). This
   keeps the water at 16 draw calls or fewer. `demo-2.md` asks for one
-  mesh for each lake; a tile holds all water in 1024 m × 1024 m (512 m before S-180).
+  mesh for each lake; a tile holds all water in 1024 m × 1024 m.
 - **The swim** (S-163). The numbers are the first guesses of `demo-2.md`:
   wade at 60%, swim from 0.25 m, float line 0.18 m (0.26 m when soaked),
   paddle 0.8 m/s (jog 1.3 m/s), 25% of the speed in the thickest water, a
@@ -169,27 +169,15 @@ Each line is a choice that a session made because the plans did not answer it. M
   the rain in this zone. Mikey: are short, steep streams enough, or
   should the zone have longer rivers (more full lakes, or less steep
   valleys)?
-- **The falls carve their channel and cliff** (S-165, 2026-12-20).
-  Since 2026-12-20 `fall_shape.rs` cuts each fall's channel as wide as
-  the fall, drops the bed in the first part of the reach (a cliff) and
-  leaves a flat pool below. The tall fall is the highest fall if it is
-  40 m or more. The wide fall is the widest fall that is 30 m wide and
-  3 m high or more. A cliff is steep, not vertical, and has no overhang
-  (the ground is a height map); the water arcs off the lip instead.
-  Since 2026-12-20 a wide fall's cliff is at least 3 to 1 and its sheet
-  arcs out to land at the foot, so it hangs free of the rock. Mikey: do
-  the cliffs look steep enough?
+- **Fall cliffs are steep, not vertical** (S-165). The ground is a
+  height map, so a cliff has no overhang; a wide fall's is 3 to 1 and
+  its sheet arcs free of it (`systems/water.md`). Mikey: steep enough?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake
   is a fall of the river that leaves it. A lake that spills over a
   small step has no curtain.
 - **The push of a fall is a push, not a hold** (S-165). The bear in the
   curtain gets 16 m/s² along the fall (at most 6 m/s), and it can walk
   out. It does not fall or tumble by itself.
-- **Rivers are numbered after the lakes and ponds** (S-162). Thus the
-  numbers of the lakes stay the same as in S-160.
-- **A riverbed now runs out of each full lake** (S-162). The wet flow
-  passes the water of a full lake on, so the bed below its spill cell
-  is wider. This changes the ground below full lakes a little.
 - **Things under water** (S-160). Obstacles and rocks can be under the
   water now. Dead shrubs are not. S-172 moves the obstacles out of the
   water.
@@ -294,10 +282,10 @@ Each line is a choice that a session made because the plans did not answer it. M
   12 s too short or too long?
 - **Caves (S-161).** These are first guesses. Mikey can change them
   after he walks in a cave (S-167):
-  - One to four mouths per system, often a drop hole 3 to 6 m wide
-    over a big room; no crumbling floors yet (S-172). Mikey: a drop
-    hole falls 130 to 240 m (330 m where the ground is steep, as in
-    seed 3) and tears the legs. Is that fun, or must a pool catch it?
+  - One to eight hillside mouths per system, often a drop hole 3 to
+    6 m wide over a big room; no crumbling floors yet (S-172). Mikey: a
+    drop hole falls 130 to 240 m (330 m on steep ground, as in seed 3)
+    and tears the legs. Is that fun, or must a pool catch it?
   - Sizes, floors, rough walls and rock forms: `game/systems/caves.md`;
     the weights are in `CaveParams`.
   - The tunnel from the mouth to the hall descends at about 16 degrees.
@@ -311,6 +299,8 @@ Each line is a choice that a session made because the plans did not answer it. M
     value for all of its air.
   - The caves come from the heights before the obstacles dig their
     pits.
+  - World joins (2026-12-20): streams from seeps and some mouths, 0 to
+    10 a zone, more when wet. Sinks are off.
 - **Cave light (S-166).** Dim but easy to see (Mikey, Dec 20). Guesses:
   no light on the bear; minerals light only themselves; the haze size.
 - **Walkable caves (S-164).** These are first guesses too:
@@ -361,6 +351,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   Chance of the plus side: rugged 50%, wet 65%, hollow 60%, danger 40%,
   cover 50%, smog 50%. `strange` is 0.25 for each zone number, up to 1.
   The one rule between dials: smog below -0.5 lowers cover to 0.5.
+  Wildness, knob ends, palettes: guesses (`plan/variety.md`).
 - **`LookParams` has its own file** (`looks.rs`), not `recipe.rs`, so
   the rows S-221, S-224 and S-225 change a file of their own.
   `ZoneRecipe::seeded` runs `water::seeded` and `water::fix` on the
@@ -377,7 +368,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   seed 1 with no request, at -8 dB, from the start. The seed, the request
   and the volume are exports. Mikey picks the loop or the mood by ear.
 - **Falls after the playtest** (2026-12-20). A fall under 8 m is a weir
-  on its rock, at most 8 times as wide as its drop; a fall into a lower
+  on its rock, at most 12 times as wide as its drop; a fall into a lower
   lake ends on it. Mikey: do low wide falls still read as a fence?
 - **Fall widths** (2026-12-20, `fall_shape.rs`). The class weights
   (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half
@@ -388,3 +379,5 @@ Each line is a choice that a session made because the plans did not answer it. M
   42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.
+- **Cave water** (2026-12-20, `cave-water.md`). Moods, chances, looks, bank rule: guesses. Mikey says by eye and in play.
+- **Rock forms** (2026-12-20): the mix, sizes, colours and places are a first guess (`game/systems/rocks.md`). Mikey: which worlds feel right?

@@ -132,6 +132,34 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "cave_mouths",
+            "Cave with the most ways in",
+            "The cave system with the most hillside mouths: its tightest group of mouths, from up and outside. Each mouth is a dark opening in a slope or a cliff.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_1",
+            "Cave mouth face at eye height",
+            "The widest cut of the cave system with the most hillside mouths, at eye height from in front: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_2",
+            "Second cave mouth face at eye height",
+            "The second widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_3",
+            "Third cave mouth face at eye height",
+            "The third widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
             "cave_rim",
             "Cave mouth rim, close",
             "The lip of a mouth from about 10 m, low. The terrain edge and the rim mesh have the same colour and grain, the edge has no step and no crack, and the opening is dark rock, not a flat grey haze.",
@@ -213,6 +241,34 @@ pub fn kinds() -> Vec<KindSpec> {
             "Mesa in a chamber",
             "The biggest mesa in a cave: a rock block with a flat top and steep, banded sides on the chamber floor.",
             true,
+            None,
+        ),
+        spec(
+            "cave_pool",
+            "Pool in a cave",
+            "The largest pool in the caves: it reads as water (a shine, a clear edge at the floor, depth colour), in the dim cave light.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_stream",
+            "Stream in a tunnel",
+            "The longest stream in a cave tunnel, seen up the tunnel: it runs down the floor, ripples move with the flow, a dip holds still water.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_fall",
+            "Fall in a cave",
+            "The tallest fall over a ledge or out of a high tunnel in a cave: a sheet of water with a splash at its foot.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_glow",
+            "Glowing water in a cave",
+            "The largest body of glowing cave water: it lights itself, green or blue, and still reads as water.",
+            false,
             None,
         ),
     ];
@@ -332,6 +388,10 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "rapids" => rapids_view(world),
                 "tall_fall" => fall_view(world, 15.0),
                 "cave_mouth" => cave_mouth_view(world),
+                "cave_mouths" => cave_mouths_view(world),
+                "cave_face_1" => cave_face_view(world, 0),
+                "cave_face_2" => cave_face_view(world, 1),
+                "cave_face_3" => cave_face_view(world, 2),
                 "cave_rim" => cave_rim_view(world),
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
@@ -344,6 +404,10 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "cave_bridge" => rock_view(world, RockView::Bridge),
                 "cave_stair" => rock_view(world, RockView::Stair),
                 "cave_mesa" => rock_view(world, RockView::Mesa),
+                "cave_pool" => cave_water_view(world, CaveWaterView::Pool),
+                "cave_stream" => cave_water_view(world, CaveWaterView::Stream),
+                "cave_fall" => cave_water_view(world, CaveWaterView::Fall),
+                "cave_glow" => cave_water_view(world, CaveWaterView::Glow),
                 "smoke_wall" => smoke_view(world, front_at),
                 "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
@@ -395,6 +459,172 @@ fn raw(place: String, eye: [f32; 3], target: [f32; 3]) -> Result<Raw, String> {
         bear: None,
         hidden: false,
     })
+}
+
+// ----- Cave water -------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum CaveWaterView {
+    Pool,
+    Stream,
+    Fall,
+    Glow,
+}
+
+/// Gives the first eye of `tries` (eye, target) that is in the cave air
+/// and sees its target.
+fn cave_eye(
+    world: &LookWorld,
+    caves: &Caves,
+    tries: &[([f32; 3], [f32; 3])],
+) -> Option<([f32; 3], [f32; 3])> {
+    let g = &world.zone.heights;
+    for &(eye, target) in tries {
+        if caves.air_value(g, eye) <= 0.8 || !caves.in_cave(g, eye) {
+            continue;
+        }
+        let v = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+        let dist = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.1);
+        let dir = [v[0] / dist, v[1] / dist, v[2] / dist];
+        if caves
+            .ray_hit(g, eye, dir, dist)
+            .is_some_and(|t| t < dist - 1.0)
+        {
+            continue;
+        }
+        return Some((eye, target));
+    }
+    None
+}
+
+/// A view of the water in the caves: the largest pool, the longest
+/// stream, the tallest fall or the largest glowing body.
+fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, String> {
+    use bf_worldgen::cave_water::{CaveWater, CaveWaterKind, CaveWaterParams, FallSource};
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let water = CaveWater::generate(caves, &world.zone.heights, &CaveWaterParams::default());
+    // An eye in or just over the water sees only its surface.
+    let dry = |tries: Vec<([f32; 3], [f32; 3])>| -> Vec<([f32; 3], [f32; 3])> {
+        tries
+            .into_iter()
+            .filter(|(e, _)| water.at(e[0], e[1], e[2], 0.8).is_none())
+            .collect()
+    };
+    let body_view =
+        |b: &bf_worldgen::cave_water::CaveBody| -> Option<(String, [f32; 3], [f32; 3])> {
+            let wet: Vec<&((i32, i32), bf_worldgen::cave_water::WaterCell)> =
+                b.cells.iter().filter(|c| c.1.wet).collect();
+            let n = wet.len() as f32;
+            let cx = wet.iter().map(|c| c.0 .0 as f32).sum::<f32>() / n * water.cell_m;
+            let cz = wet.iter().map(|c| c.0 .1 as f32).sum::<f32>() / n * water.cell_m;
+            let mut tries = Vec::new();
+            if b.kind == CaveWaterKind::Stream && b.line.len() > 12 {
+                // Down the stream, looking up it.
+                let k = b.line.len() * 2 / 3;
+                for back in [10usize, 7, 5, 3] {
+                    let e = b.line[(k + back).min(b.line.len() - 1)];
+                    let t = b.line[k.saturating_sub(12)];
+                    for up in [1.6f32, 1.2, 2.2] {
+                        tries.push(([e[0], e[1] + up, e[2]], [t[0], t[1], t[2]]));
+                    }
+                }
+            }
+            let size = (b.area_m2.sqrt() * 0.5 + 5.0).min(40.0);
+            for part in [1.0f32, 0.7, 0.45, 0.25] {
+                for d in DIRS8 {
+                    let e = [
+                        cx + d[0] * size * part,
+                        b.level + 1.6 + size * 0.12 * part,
+                        cz + d[1] * size * part,
+                    ];
+                    tries.push((e, [cx, b.level, cz]));
+                }
+            }
+            let (eye, target) = cave_eye(world, caves, &dry(tries))?;
+            Some((
+                format!(
+                    "{} #{} of cave system {} ({}, {}), {:.0} m², {:.1} m deep, zone {}",
+                    b.kind.name(),
+                    b.number,
+                    b.system,
+                    b.look.name(),
+                    b.note,
+                    b.area_m2,
+                    b.max_depth_m,
+                    water.mood.map_or("none", |m| m.name())
+                ),
+                eye,
+                target,
+            ))
+        };
+    let mut bodies: Vec<&bf_worldgen::cave_water::CaveBody> = water
+        .bodies
+        .iter()
+        .filter(|b| match which {
+            CaveWaterView::Pool => b.kind == CaveWaterKind::Pool,
+            CaveWaterView::Stream => b.kind == CaveWaterKind::Stream,
+            CaveWaterView::Glow => b.look.glows(),
+            CaveWaterView::Fall => false,
+        })
+        .collect();
+    if which == CaveWaterView::Fall {
+        let mut falls: Vec<&bf_worldgen::cave_water::CaveFall> = water
+            .falls
+            .iter()
+            .filter(|f| f.source != FallSource::Sink)
+            .collect();
+        falls.sort_by(|a, b| b.height_m().total_cmp(&a.height_m()));
+        for f in falls {
+            // The lower part of the fall, so the foot and its spray show.
+            let mid = [
+                f.top[0] + f.dir[0] * 1.2,
+                f.bottom[1] + (f.top[1] - f.bottom[1]) * 0.4,
+                f.top[2] + f.dir[1] * 1.2,
+            ];
+            let h = f.height_m();
+            let side = [-f.dir[1], f.dir[0]];
+            let mut tries = Vec::new();
+            for back in [h * 0.55 + 6.0, h * 0.4 + 5.0, h * 0.8 + 6.0, 8.0] {
+                for (sx, up) in [(0.3f32, 0.3f32), (-0.3, 0.3), (0.0, 0.15), (0.6, 0.4)] {
+                    let e = [
+                        f.bottom[0] + (f.dir[0] + side[0] * sx) * back,
+                        f.bottom[1] + 1.6 + h * up,
+                        f.bottom[2] + (f.dir[1] + side[1] * sx) * back,
+                    ];
+                    tries.push((e, mid));
+                }
+            }
+            if let Some((eye, target)) = cave_eye(world, caves, &dry(tries)) {
+                return raw(
+                    format!(
+                        "{} fall of cave system {} ({}), {:.1} m high, {:.1} m wide, pool {:?}, zone {}",
+                        f.source.name(),
+                        f.system,
+                        f.look.name(),
+                        h,
+                        f.width_m,
+                        f.pool,
+                        water.mood.map_or("none", |m| m.name())
+                    ),
+                    eye,
+                    target,
+                );
+            }
+        }
+        return Err("no fall in a cave with a clear view".to_string());
+    }
+    bodies.sort_by(|a, b| b.area_m2.total_cmp(&a.area_m2));
+    for b in bodies.iter().take(6) {
+        if let Some((place, eye, target)) = body_view(b) {
+            return raw(place, eye, target);
+        }
+    }
+    Err(format!(
+        "no cave water of this kind with a clear view ({})",
+        water.summary()
+    ))
 }
 
 // ----- Shores -----------------------------------------------------------
@@ -658,6 +888,147 @@ fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
         }
     }
     best
+}
+
+/// The cave system with the most hillside mouths, from high up on the
+/// side that the mouths face, so that all of them are in the view.
+fn cave_mouths_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let hill = |sys: &bf_worldgen::caves::CaveSystem| {
+        sys.mouths
+            .iter()
+            .filter(|m| m.kind == MouthKind::Hillside)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let Some((si, mouths)) = caves
+        .systems
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (i, hill(s)))
+        .max_by_key(|(_, m)| m.len())
+    else {
+        return Err("the zone has no caves".to_string());
+    };
+    if mouths.is_empty() {
+        return Err("the zone has no hillside mouth".to_string());
+    }
+    let total = mouths.len();
+    // The mouths of a system can be a kilometre apart: the view shows the
+    // tightest group, the mouths within 180 m of the one with the most
+    // neighbours.
+    let near = |a: &bf_worldgen::caves::Mouth, b: &bf_worldgen::caves::Mouth| {
+        len2([a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]]) < 180.0
+    };
+    let hub = mouths
+        .iter()
+        .max_by_key(|a| mouths.iter().filter(|b| near(a, b)).count())
+        .cloned()
+        .expect("one mouth");
+    let mouths: Vec<_> = mouths.into_iter().filter(|b| near(&hub, b)).collect();
+    let n = mouths.len() as f32;
+    let c = [
+        mouths.iter().map(|m| m.pos[0]).sum::<f32>() / n,
+        mouths.iter().map(|m| m.pos[1]).sum::<f32>() / n,
+        mouths.iter().map(|m| m.pos[2]).sum::<f32>() / n,
+    ];
+    let spread = mouths
+        .iter()
+        .map(|m| len2([m.pos[0] - c[0], m.pos[2] - c[2]]))
+        .fold(20.0, f32::max);
+    // The mouths face into the hill; the eye is on the open side.
+    let f = [
+        mouths.iter().map(|m| m.facing[0]).sum::<f32>(),
+        mouths.iter().map(|m| m.facing[1]).sum::<f32>(),
+    ];
+    let fl = len2(f);
+    let out = if fl > 0.2 {
+        [-f[0] / fl, -f[1] / fl]
+    } else {
+        [0.0, 1.0]
+    };
+    let back = spread * 1.3 + 50.0;
+    let (ex, ez) = (c[0] + out[0] * back, c[2] + out[1] * back);
+    let top = mouths
+        .iter()
+        .map(|m| m.pos[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let eye = [
+        ex,
+        ground(world.zone, ex, ez).max(top) + spread * 0.5 + 25.0,
+        ez,
+    ];
+    raw(
+        format!(
+            "cave system {si} with {total} hillside mouths, {} of them within {:.0} m, seen from {back:.0} m outside",
+            mouths.len(),
+            spread * 2.0
+        ),
+        eye,
+        c,
+    )
+}
+
+/// The face of the cut in front of a hillside mouth, at eye height: the
+/// `rank`-th widest cut of the system with the most hillside mouths (or
+/// of the zone, if that system has too few).
+fn cave_face_view(world: &LookWorld, rank: usize) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let hill = |s: &bf_worldgen::caves::CaveSystem| {
+        s.mouths
+            .iter()
+            .filter(|m| m.kind == MouthKind::Hillside)
+            .count()
+    };
+    let Some((si, sys)) = caves
+        .systems
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, s)| hill(s))
+    else {
+        return Err("the zone has no caves".to_string());
+    };
+    let mut cuts: Vec<(usize, &bf_worldgen::caves::MouthCut)> =
+        sys.cuts.iter().map(|c| (si, c)).collect();
+    if cuts.len() <= rank {
+        cuts = caves
+            .systems
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.cuts.iter().map(move |c| (i, c)))
+            .collect();
+    }
+    cuts.sort_by(|a, b| b.1.half_width_m.total_cmp(&a.1.half_width_m));
+    let Some(&(si, c)) = cuts.get(rank) else {
+        return Err("the zone has too few mouth cuts".to_string());
+    };
+    let zone = world.zone;
+    let r = ((c.half_width_m - 1.0) / 1.25).max(1.0);
+    let face = [c.back[0], c.back[1] + r * 0.8, c.back[2]];
+    // The eye is on the line of the cut, out past its front, at eye
+    // height over the ground or the cut floor. The ground of the height
+    // map has no cut, so a line-of-sight test on it would fail.
+    let dist = c.length_m.min(3.0 * r + 8.0);
+    let (ex, ez) = (c.back[0] + c.out[0] * dist, c.back[2] + c.out[1] * dist);
+    let eye = [ex, ground(zone, ex, ez).max(c.back[1]) + 1.7, ez];
+    let hidden = false;
+    let face_h = ground(zone, c.back[0], c.back[2]) - c.back[1];
+    Ok(Raw {
+        place: format!(
+            "cut of cave system {si}: face {face_h:.0} m tall, floor {:.0} m wide and {:.0} m long, seen from {dist:.0} m out at {:.1} m",
+            c.half_width_m * 2.0,
+            c.length_m,
+            eye[1] - ground(zone, eye[0], eye[2]),
+        ),
+        eye,
+        target: face,
+        bear: None,
+        hidden,
+    })
 }
 
 fn cave_mouth_view(world: &LookWorld) -> Result<Raw, String> {
@@ -1901,9 +2272,10 @@ mod tests {
             assert_eq!(pick.kind, spec.id);
         }
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
-        // kinds of the cave rework, 3 rock forms of the cave shape pass, 11 obstacles, the
-        // wall, 1 swimming bear, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 11 + 1 + 1 + 2 + 1);
+        // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
+        // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
+        // 1 wide view.
+        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 3);
     }
 
     #[test]
@@ -1939,6 +2311,10 @@ mod tests {
                             | "cave_bridge"
                             | "cave_stair"
                             | "cave_mesa"
+                            | "cave_pool"
+                            | "cave_stream"
+                            | "cave_fall"
+                            | "cave_glow"
                     );
                     if outside {
                         let g = ground(&b.zone, v.eye[0], v.eye[2]);

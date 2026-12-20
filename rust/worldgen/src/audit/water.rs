@@ -281,6 +281,34 @@ pub(super) fn run(
                 }
             }
         }
+        // The trench of the stepping stones is dug after the water too.
+        if let Kind::SteppingStones {
+            half_length,
+            half_width,
+            ..
+        } = o.kind
+        {
+            let m = PARAMS.pit_margin_m;
+            let r = ((half_length + half_width + m) / spacing).ceil() as isize;
+            let (cx, cz) = (
+                (o.pos[0] / spacing + half).round() as isize,
+                (o.pos[2] / spacing + half).round() as isize,
+            );
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    let (px, pz) = (cx + dx, cz + dz);
+                    if px < 0 || pz < 0 || px as usize >= size || pz as usize >= size {
+                        continue;
+                    }
+                    let (rx, rz) = (dx as f32 * spacing, dz as f32 * spacing);
+                    let across = (rx * o.dir[0] + rz * o.dir[1]).abs();
+                    let along = (-rx * o.dir[1] + rz * o.dir[0]).abs();
+                    if across <= half_width + m && along <= half_length + m {
+                        pit[pz as usize * size + px as usize] = true;
+                    }
+                }
+            }
+        }
     }
 
     let to_visible = distance_map(&visible, size);
@@ -336,6 +364,35 @@ pub(super) fn run(
     }
 
     // A vertex whose water is deeper than the deepest place of its body.
+    // The basin finds the deepest place on the drainage grid (each second
+    // sample), so the lowest ground next to that sample can be a little
+    // lower. The deepest place is the lowest ground within 2 samples of
+    // it. Water over ground lower than that is still a fault: the water
+    // reaches past its basin.
+    let deepest: Vec<f32> = water
+        .bodies
+        .iter()
+        .map(|b| {
+            if b.kind == WaterKind::River {
+                return b.max_depth_m;
+            }
+            let (x, z) = (b.deepest_sample.0 as isize, b.deepest_sample.1 as isize);
+            let mut d = b.max_depth_m;
+            for dz in -2..=2 {
+                for dx in -2..=2 {
+                    let (px, pz) = (x + dx, z + dz);
+                    if px < 0 || pz < 0 || px as usize >= size || pz as usize >= size {
+                        continue;
+                    }
+                    let i = pz as usize * size + px as usize;
+                    if !pit[i] && water.owner[i] as usize == b.number as usize + 1 {
+                        d = d.max(b.level - ground[i]);
+                    }
+                }
+            }
+            d
+        })
+        .collect();
     for t in &tiles {
         for (p, uv) in t.positions.iter().zip(&t.uvs) {
             let (sx, sz) = (
@@ -348,15 +405,15 @@ pub(super) fn run(
                 continue;
             }
             let body = &water.bodies[id as usize - 1];
-            hangs.see(uv[0] - body.max_depth_m, || Place {
+            let deep = deepest[id as usize - 1];
+            hangs.see(uv[0] - deep, || Place {
                 x: p[0],
                 z: p[2],
                 note: format!(
-                    "{} #{}: depth {:.2} m, deepest {:.2} m",
+                    "{} #{}: depth {:.2} m, deepest {deep:.2} m",
                     body.kind.name(),
                     body.number,
                     uv[0],
-                    body.max_depth_m
                 ),
             });
         }

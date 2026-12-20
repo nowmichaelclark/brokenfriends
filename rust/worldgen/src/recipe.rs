@@ -193,27 +193,55 @@ pub struct DialRule {
 pub struct DialTable {
     /// The chance that a zone has one hero (else it has two).
     pub one_hero_chance: f32,
-    /// A hero has a size from this value to `hero_size_max`.
+    /// The wildness of a zone is `unit ^ wild_power` (0 to 1). A power
+    /// above 1 makes most zones calm or ordinary and a few extraordinary.
+    pub wild_power: f32,
+    /// In the wildest zone, a hero has a size from `hero_size_min` to
+    /// `hero_size_max`.
     pub hero_size_min: f32,
     pub hero_size_max: f32,
-    /// A dial that is not a hero gets `other_scale * signed(name)`.
+    /// In the calmest zone, a hero has a size from `calm_hero_size` to
+    /// `calm_hero_size + calm_hero_span`. The wildness moves the range
+    /// between the two.
+    pub calm_hero_size: f32,
+    pub calm_hero_span: f32,
+    /// A dial that is not a hero gets `scale * signed(name)`. The scale
+    /// goes from `calm_other_scale` (wildness 0) to `other_scale` (1).
     pub other_scale: f32,
+    pub calm_other_scale: f32,
+    /// The chance of a second hero is `two_hero_calm` at wildness 0 and
+    /// `two_hero_wild` at wildness 1.
+    pub two_hero_calm: f32,
+    pub two_hero_wild: f32,
     /// `strange` of zone n is `n * strange_per_zone`, up to 1.
     pub strange_per_zone: f32,
+    /// A zone with a wildness above `wild_strange_at` gets some
+    /// `strange` in zone 0 too: 0 at that wildness, `wild_strange_max`
+    /// at wildness 1.
+    pub wild_strange_at: f32,
+    pub wild_strange_max: f32,
     pub rows: [DialRow; DIAL_COUNT],
     /// Pairs of dials that are bad together, and the repair. Keep short.
     pub rules: [DialRule; 1],
 }
 
-/// The table of the dials (`recipe.md`, "Dials"). The weights and the
-/// plus chances are a first guess [unverified]; `game/assumed.md` lists
-/// them.
+/// The table of the dials (`recipe.md`, "Dials"; the wildness:
+/// `plan/variety.md`). The weights and the plus chances are a first
+/// guess [unverified]; `game/assumed.md` lists them.
 pub const DIAL_TABLE: DialTable = DialTable {
     one_hero_chance: 0.7,
+    wild_power: 2.2,
     hero_size_min: 0.6,
     hero_size_max: 1.0,
+    calm_hero_size: 0.15,
+    calm_hero_span: 0.2,
     other_scale: 0.25,
+    calm_other_scale: 0.1,
+    two_hero_calm: 0.1,
+    two_hero_wild: 0.6,
     strange_per_zone: 0.25,
+    wild_strange_at: 0.65,
+    wild_strange_max: 1.0,
     rows: [
         DialRow {
             dial: Dial::Rugged,
@@ -272,6 +300,51 @@ pub struct Dials {
     pub wobble: f32,
     /// The hero dials. The second is empty in a zone with one hero.
     pub heroes: [Option<Dial>; 2],
+    /// How far the zone is from an ordinary one, 0 to 1. 0 in the plain
+    /// recipe. Most seeded zones are below 0.45 (`WildClass`).
+    pub wild: f32,
+}
+
+/// The four names of the wildness, for the dev menu and the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WildClass {
+    /// Below 0.15: close to the plain zone.
+    Calm,
+    /// 0.15 to 0.45.
+    Ordinary,
+    /// 0.45 to 0.8.
+    Wild,
+    /// 0.8 and more: big heroes and some `strange`.
+    Extraordinary,
+}
+
+impl WildClass {
+    /// The class of a wildness value.
+    pub fn of(wild: f32) -> Self {
+        if wild < 0.15 {
+            WildClass::Calm
+        } else if wild < 0.45 {
+            WildClass::Ordinary
+        } else if wild < 0.8 {
+            WildClass::Wild
+        } else {
+            WildClass::Extraordinary
+        }
+    }
+
+    /// The name, for the report.
+    pub fn name(self) -> &'static str {
+        match self {
+            WildClass::Calm => "calm",
+            WildClass::Ordinary => "ordinary",
+            WildClass::Wild => "wild",
+            WildClass::Extraordinary => "extraordinary",
+        }
+    }
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 impl Dials {
@@ -281,7 +354,13 @@ impl Dials {
             values: [0.0; DIAL_COUNT],
             wobble: 0.0,
             heroes: [None, None],
+            wild: 0.0,
         }
+    }
+
+    /// The class of the wildness of the zone.
+    pub fn wild_class(&self) -> WildClass {
+        WildClass::of(self.wild)
     }
 
     /// The value of one dial.
@@ -299,12 +378,18 @@ impl Dials {
         self.heroes.contains(&Some(dial))
     }
 
-    /// The dials of one zone. Heroes first, then the other dials, then
-    /// `strange` from the zone number, then the rules between dials.
+    /// The dials of one zone. The wildness first, then the heroes, then
+    /// the other dials, then `strange` from the zone number and the
+    /// wildness, then the rules between dials.
     pub fn seeded(zone: u32, draw: &Draw) -> Self {
         let table = &DIAL_TABLE;
         let mut d = Dials::plain();
         d.wobble = 1.0;
+        d.wild = draw
+            .unit("dials.wild")
+            .powf(table.wild_power)
+            .clamp(0.0, 1.0);
+        let wild = d.wild;
 
         let mut weights = [0.0f32; DIAL_COUNT];
         for row in &table.rows {
@@ -312,35 +397,41 @@ impl Dials {
         }
         let first = draw.pick("dials.hero.1", &weights);
         d.heroes[0] = Some(Dial::ALL[first]);
-        if draw.unit("dials.hero_count") >= table.one_hero_chance {
+        let two_chance = lerp(table.two_hero_calm, table.two_hero_wild, wild);
+        if draw.unit("dials.hero_count") < two_chance {
             weights[first] = 0.0;
             let second = draw.pick("dials.hero.2", &weights);
             d.heroes[1] = Some(Dial::ALL[second]);
         }
 
+        let size_lo = lerp(table.calm_hero_size, table.hero_size_min, wild);
+        let size_hi = lerp(
+            table.calm_hero_size + table.calm_hero_span,
+            table.hero_size_max,
+            wild,
+        );
+        let other = lerp(table.calm_other_scale, table.other_scale, wild);
         for row in &table.rows {
             if row.dial == Dial::Strange {
                 continue;
             }
             let name = row.dial.name();
             let v = if d.is_hero(row.dial) {
-                let size = table.hero_size_min
-                    + (table.hero_size_max - table.hero_size_min)
-                        * draw.unit(&format!("dials.{name}.size"));
+                let size = size_lo + (size_hi - size_lo) * draw.unit(&format!("dials.{name}.size"));
                 if draw.unit(&format!("dials.{name}.sign")) < row.plus_chance {
                     size
                 } else {
                     -size
                 }
             } else {
-                table.other_scale * draw.signed(&format!("dials.{name}.value"))
+                other * draw.signed(&format!("dials.{name}.value"))
             };
             d.set(row.dial, v);
         }
-        d.set(
-            Dial::Strange,
-            (table.strange_per_zone * zone as f32).min(1.0),
-        );
+        let from_zone = (table.strange_per_zone * zone as f32).min(1.0);
+        let t = ((wild - table.wild_strange_at) / (1.0 - table.wild_strange_at)).clamp(0.0, 1.0);
+        let from_wild = table.wild_strange_max * t * t * (3.0 - 2.0 * t);
+        d.set(Dial::Strange, from_zone.max(from_wild).min(1.0));
 
         for rule in &table.rules {
             if d.get(rule.low) < rule.low_below && d.get(rule.high) > rule.high_above {
@@ -544,6 +635,13 @@ impl ZoneRecipe {
         }
         if self.attempt > 0 {
             s += &format!(" try {}", self.attempt + 1);
+        }
+        if self.mode == Mode::Seeded {
+            s += &format!(
+                " ({} {:.2})",
+                self.dials.wild_class().name(),
+                self.dials.wild
+            );
         }
         let mut list: Vec<(Dial, f32)> = Dial::ALL
             .iter()
@@ -769,7 +867,6 @@ mod tests {
     fn seeded_dials_follow_the_table() {
         let t = &DIAL_TABLE;
         let n = 10_000u32;
-        let mut one = 0u32;
         let mut first = [0u32; DIAL_COUNT];
         let mut plus = [0u32; DIAL_COUNT];
         let mut heroes_of = [0u32; DIAL_COUNT];
@@ -778,14 +875,18 @@ mod tests {
             let h0 = d.heroes[0].expect("each zone has a hero");
             assert_ne!(d.heroes[0], d.heroes[1], "two heroes differ");
             assert_ne!(h0, Dial::Strange);
-            if d.heroes[1].is_none() {
-                one += 1;
-            }
+            assert!((0.0..=1.0).contains(&d.wild));
             first[h0.index()] += 1;
+            let size_lo = lerp(t.calm_hero_size, t.hero_size_min, d.wild);
+            let size_hi = lerp(t.calm_hero_size + t.calm_hero_span, t.hero_size_max, d.wild);
+            let other = lerp(t.calm_other_scale, t.other_scale, d.wild);
             for dial in Dial::ALL {
                 let v = d.get(dial);
                 if dial == Dial::Strange {
-                    assert_eq!(v, 0.0, "zone 0 is natural");
+                    assert!((0.0..=1.0).contains(&v));
+                    if d.wild <= t.wild_strange_at {
+                        assert_eq!(v, 0.0, "a zone 0 that is not wild is natural");
+                    }
                     continue;
                 }
                 assert!((-1.0..=1.0).contains(&v));
@@ -793,24 +894,20 @@ mod tests {
                     // The rule between dials can lower a hero (cover to 0.5).
                     let capped = dial == t.rules[0].high && v == t.rules[0].high_above;
                     assert!(
-                        (capped || v.abs() >= t.hero_size_min - 1e-6) && v.abs() <= t.hero_size_max,
-                        "{dial:?} hero {v}"
+                        (capped || v.abs() >= size_lo - 1e-5) && v.abs() <= size_hi + 1e-5,
+                        "{dial:?} hero {v} at wild {}",
+                        d.wild
                     );
                     heroes_of[dial.index()] += 1;
                     if v > 0.0 {
                         plus[dial.index()] += 1;
                     }
                 } else {
-                    assert!(v.abs() <= t.other_scale, "{dial:?} {v}");
+                    assert!(v.abs() <= other + 1e-6, "{dial:?} {v}");
                 }
             }
             assert_eq!(d.wobble, 1.0);
         }
-        let one_share = one as f32 / n as f32;
-        assert!(
-            (one_share - t.one_hero_chance).abs() < 0.025,
-            "one hero in {one_share}"
-        );
         let total: f32 = t.rows.iter().map(|r| r.hero_weight).sum();
         for row in &t.rows {
             let i = row.dial.index();
@@ -834,8 +931,35 @@ mod tests {
     }
 
     #[test]
+    fn most_zones_are_ordinary_and_a_few_extraordinary() {
+        let n = 10_000u32;
+        let mut count = [0u32; 4];
+        let mut two = [0u32; 2];
+        for seed in 0..n {
+            let d = Dials::seeded(0, &Draw::new(seed, 0));
+            count[d.wild_class() as usize] += 1;
+            if d.heroes[1].is_some() {
+                two[usize::from(d.wild >= 0.45)] += 1;
+            }
+        }
+        let share = |c: u32| c as f32 / n as f32;
+        // unit ^ 2.2: calm 42%, ordinary 28%, wild 20%, extraordinary 10%.
+        assert!(share(count[0] + count[1]) > 0.6, "{count:?}");
+        assert!((0.04..0.15).contains(&share(count[3])), "{count:?}");
+        assert!(share(count[2]) > 0.1, "{count:?}");
+        // Wild zones have two heroes more often.
+        let calm_two = two[0] as f32 / (count[0] + count[1]) as f32;
+        let wild_two = two[1] as f32 / (count[2] + count[3]) as f32;
+        assert!(wild_two > calm_two + 0.15, "{calm_two} {wild_two}");
+    }
+
+    #[test]
     fn strange_grows_with_the_zone() {
-        let at = |zone| Dials::seeded(zone, &Draw::new(5, 0)).get(Dial::Strange);
+        // A seed that is not wild: its zone 0 is natural.
+        let seed = (0..100u32)
+            .find(|s| Dials::seeded(0, &Draw::new(*s, 0)).wild < 0.3)
+            .expect("a calm seed");
+        let at = |zone| Dials::seeded(zone, &Draw::new(seed, 0)).get(Dial::Strange);
         assert_eq!(at(0), 0.0);
         assert!(at(1) > 0.0);
         assert!(at(2) > at(1));
@@ -907,18 +1031,16 @@ mod tests {
     }
 
     #[test]
-    fn seeded_with_empty_tables_gives_the_base() {
-        // The knob tables are empty (S-218), so only the dials differ.
-        // A system row that fills a table removes the system from this test.
-        assert!(all_knobs().is_empty());
+    fn seeded_systems_with_no_knobs_give_the_base() {
+        // These systems have empty knob tables still. A system row that
+        // fills a table removes the system from this test.
         let base = Base::default();
-        let r = ZoneRecipe::seeded(7, 0, 0, &base);
-        assert_eq!(r.highlands, base.highlands);
-        assert_eq!(r.caves, base.caves);
-        assert_eq!(r.obstacles, base.obstacles);
-        assert_eq!(r.scatter, base.scatter);
-        assert_eq!(r.smoke, base.smoke);
-        assert_eq!(r.looks, base.looks);
+        for seed in [1, 7, 42] {
+            let r = ZoneRecipe::seeded(seed, 0, 0, &base);
+            assert_eq!(r.caves, base.caves);
+            assert_eq!(r.obstacles, base.obstacles);
+            assert_eq!(r.smoke, base.smoke);
+        }
     }
 
     #[test]
@@ -930,11 +1052,15 @@ mod tests {
         r.dials.set(Dial::Wet, 0.8);
         r.dials.set(Dial::Hollow, -0.2);
         r.dials.set(Dial::Cover, 0.01);
-        assert_eq!(r.describe(), "Seed 7: wet +0.8, hollow -0.2");
+        r.dials.wild = 0.5;
+        assert_eq!(r.describe(), "Seed 7 (wild 0.50): wet +0.8, hollow -0.2");
         r.zone = 2;
         r.attempt = 1;
-        assert_eq!(r.describe(), "Seed 7 zone 2 try 2: wet +0.8, hollow -0.2");
+        assert_eq!(
+            r.describe(),
+            "Seed 7 zone 2 try 2 (wild 0.50): wet +0.8, hollow -0.2"
+        );
         let line = ZoneRecipe::seeded(42, 0, 0, &base).describe();
-        assert!(!line.contains('\n') && line.starts_with("Seed 42: "));
+        assert!(!line.contains('\n') && line.starts_with("Seed 42 ("));
     }
 }

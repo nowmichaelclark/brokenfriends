@@ -1110,6 +1110,12 @@ impl BfBear {
     fn go_to_inner(&mut self, position: Vector3) {
         self.end_tumble();
         self.base_mut().set_global_position(position);
+        // A place under water: the bear floats at the surface, not on the
+        // bed (on seed 1 the dev menu put it 75 m deep in lake #32).
+        self.read_water();
+        if let Some(w) = self.water.filter(|w| w.level > position.y) {
+            self.float_to_surface(w.level, w.density);
+        }
         self.base_mut().set_velocity(Vector3::ZERO);
         self.mode = Mode::Walk;
         self.thrown = None;
@@ -1756,6 +1762,16 @@ impl BfBear {
         // The node stays above the ground, so the tests that look for a
         // fall through the ground do not see a ragdoll that lies flat.
         let at = torso.get_global_position();
+        // A tumble into deep water ends at its surface: the ragdoll has no
+        // float, so it sank to the bed and the bear got up there.
+        if let Some(w) = self.water {
+            if swim::tumble_ends_in_water(at.y, w.level, w.depth, &self.swim_params()) {
+                self.event(&format!("tumble_water:#{}", w.number));
+                self.get_up();
+                self.float_to_surface(w.level, w.density);
+                return;
+            }
+        }
         let velocity = torso.get_linear_velocity();
         let ground = self.ground_height(at);
         let mut feet = at - Vector3::new(0.0, HALF_HEIGHT, 0.0);

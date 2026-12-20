@@ -112,7 +112,7 @@ impl Default for FallShapeParams {
         Self {
             steep_slope: 0.45,
             min_drop_m: 2.5,
-            width_per_drop: 8.0,
+            width_per_drop: 12.0,
             narrow_part: 0.35,
             lip_ease_m: 60.0,
             class_widths: [

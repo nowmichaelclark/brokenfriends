@@ -86,6 +86,11 @@ pub struct HighlandsParams {
     pub water: WaterParams,
     /// The widths of the waterfalls (`fall_shape.rs`).
     pub falls: FallShapeParams,
+    /// A riverbed sample that stands more than this over the ground
+    /// around it is a spire left where bed stamps meet, and is lowered.
+    pub bed_spike_m: f32,
+    /// The radius of the ring around a riverbed sample for the spire test.
+    pub bed_spike_ring_m: f32,
 }
 
 impl Default for HighlandsParams {
@@ -124,6 +129,8 @@ impl Default for HighlandsParams {
             river_depth_ratio: 0.22,
             water: WaterParams::default(),
             falls: FallShapeParams::default(),
+            bed_spike_m: 4.0,
+            bed_spike_ring_m: 6.0,
         }
     }
 }
@@ -703,6 +710,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
     }
 
+    lower_bed_spires(&mut heights, &riverbed, params);
+
     // The lakes (all deep basins) and the ponds get their water.
     let mut candidates: Vec<Candidate> = basins
         .iter()
@@ -744,6 +753,55 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         riverbed,
         lakebed,
         water,
+    }
+}
+
+/// Lowers the thin spires that the bed carving can leave in a riverbed
+/// (2026-12-20, seed 99: a 4 m wide column 40 m over the gorge floor
+/// beside a wide fall, where the stamps of two reaches meet and a few
+/// samples keep their old height). A sample in or at the edge of a
+/// riverbed that stands more
+/// than `bed_spike_m` over nearly all of a ring around it (13 of 16
+/// points, 3 m lower or more) takes the height of the ring, as the 13th
+/// lowest point. The ring reads the heights before the pass, so the
+/// order of the samples does not matter. Two passes, for wider columns.
+fn lower_bed_spires(heights: &mut HeightMap, riverbed: &[u8], params: &HighlandsParams) {
+    let size = heights.size as isize;
+    let r = params.bed_spike_ring_m / heights.spacing;
+    let ring: Vec<(isize, isize)> = (0..16)
+        .map(|k| {
+            let (sn, cs) = crate::detmath::sin_cos(k as f32 * std::f32::consts::TAU / 16.0);
+            ((cs * r).round() as isize, (sn * r).round() as isize)
+        })
+        .collect();
+    for _ in 0..2 {
+        let old = heights.data.clone();
+        let lowered: Vec<(usize, f32)> = (0..old.len())
+            .into_par_iter()
+            .filter(|&i| riverbed[i] > 0)
+            .filter_map(|i| {
+                let (x, z) = ((i as isize) % size, (i as isize) / size);
+                let g = old[i];
+                let mut around = [0.0f32; 16];
+                for (k, (dx, dz)) in ring.iter().enumerate() {
+                    let (rx, rz) = ((x + dx).clamp(0, size - 1), (z + dz).clamp(0, size - 1));
+                    around[k] = old[(rz * size + rx) as usize];
+                }
+                let below = around.iter().filter(|&&v| v < g - 3.0).count();
+                let mean = around.iter().sum::<f32>() / 16.0;
+                if below < 13 || g - mean <= params.bed_spike_m {
+                    return None;
+                }
+                around.sort_by(f32::total_cmp);
+                Some((i, around[12].min(g)))
+            })
+            .collect();
+        if lowered.is_empty() {
+            break;
+        }
+        for (i, v) in lowered {
+            heights.data[i] = v;
+        }
     }
 }
 

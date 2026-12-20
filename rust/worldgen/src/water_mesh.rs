@@ -682,7 +682,9 @@ fn under_curtain(
     water
         .falls
         .iter()
-        .filter(|f| f.body as usize == body)
+        // A stream at a cave (`joins.rs`) only touches its river at the
+        // bank: the river water stays.
+        .filter(|f| f.body as usize == body && f.feature.of_river())
         .any(|f| {
             // The half width at each point, as the curtain draws it.
             let reach_at = |k: usize| {
@@ -1230,6 +1232,7 @@ mod tests {
             glow: false,
             colour: [0.3, 0.3, 0.3],
             feature: FallFeature::Plain,
+            hole: None,
         });
         let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
         assert!(all.len() < 23 * 7 + 40);

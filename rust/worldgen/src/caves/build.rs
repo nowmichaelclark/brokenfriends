@@ -496,6 +496,35 @@ struct Site {
     z: f32,
     uphill: [f32; 2],
     key: u32,
+    /// The order of the site: the seeded key, divided by the preference
+    /// of the world joins (a river below, a steep face). Lower first.
+    rank: f64,
+}
+
+/// The preference of a hillside site (world joins, 2026-12-20): a river
+/// below the mouth makes a spring, a steep face makes a mouth in a
+/// cliff. Gives the factor 1 + weights.
+fn site_preference(ctx: &Ctx, x: f32, z: f32, uphill: [f32; 2], slope: f32) -> f32 {
+    let p = ctx.p;
+    let ground = ctx.land.at(x, z);
+    let river = p.spring_site_weight > 0.0
+        && crate::joins::river_near(
+            ctx.land.water,
+            x,
+            z,
+            p.spring_reach_m * 0.45,
+            |c, dx, dz| {
+                let d = (dx * dx + dz * dz).sqrt().max(1e-3);
+                c.foam <= 0.5
+                    && c.level < ground - 2.0
+                    && d > 16.0
+                    && -(dx * uphill[0] + dz * uphill[1]) / d > 0.3
+            },
+        )
+        .is_some();
+    let span = (p.hill_slope_max - p.hill_slope_min).max(1e-3);
+    let cliff = ((slope - p.hill_slope_min) / span).clamp(0.0, 1.0);
+    1.0 + if river { p.spring_site_weight } else { 0.0 } + p.cliff_site_weight * cliff
 }
 
 fn find_sites(ctx: &Ctx) -> Vec<Site> {
@@ -518,15 +547,18 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
             if behind - h0 < 12.0 {
                 continue;
             }
+            let key = hash2(ix, iz, ctx.seed ^ 0x0517_E5ED);
+            let rank = key as f64 / site_preference(ctx, x, z, up, slope) as f64;
             sites.push(Site {
                 x,
                 z,
                 uphill: up,
-                key: hash2(ix, iz, ctx.seed ^ 0x0517_E5ED),
+                key,
+                rank,
             });
         }
     }
-    sites.sort_by_key(|s| s.key);
+    sites.sort_by(|a, b| a.rank.total_cmp(&b.rank).then(a.key.cmp(&b.key)));
     sites
 }
 
@@ -1604,9 +1636,12 @@ fn add_sinkhole(
         })
         .collect();
     order.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for &(_, ci) in order.iter().take(3) {
+    // World joins: of the places that fit, the one with a river above
+    // it in reach comes first (`sink_site_weight`), else the first one.
+    let mut best: Option<(f32, usize, f32, f32, f32)> = None;
+    for (k, &(_, ci)) in order.iter().take(3).enumerate() {
         let c = d.nodes[ci];
-        for _ in 0..8 {
+        for n in 0..8usize {
             let rs = rng.range(w_min, w_max) * 0.5;
             if rs > c.radius_m * 0.3 {
                 continue;
@@ -1630,9 +1665,26 @@ fn add_sinkhole(
             if h - ceiling > p.shaft_length_max_m || h - ceiling < p.roof_min_m {
                 continue;
             }
-            add_shaft(ctx, d, ci, x, z, rs, index);
-            return;
+            if p.sink_site_weight <= 0.0 {
+                add_shaft(ctx, d, ci, x, z, rs, index);
+                return;
+            }
+            let river =
+                crate::joins::river_near(ctx.land.water, x, z, p.sink_reach_m, |c, _, _| {
+                    c.foam <= 0.5 && c.level > h + 1.0
+                })
+                .is_some();
+            // Earlier tries score a little higher, so with no river the
+            // place is the first try that fits.
+            let order_part = (k * 8 + n) as f32 * 1e-3;
+            let score = if river { p.sink_site_weight } else { 0.0 } - order_part;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, ci, x, z, rs));
+            }
         }
+    }
+    if let Some((_, ci, x, z, rs)) = best {
+        add_shaft(ctx, d, ci, x, z, rs, index);
     }
 }
 

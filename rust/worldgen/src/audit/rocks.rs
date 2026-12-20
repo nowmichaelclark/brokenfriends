@@ -14,7 +14,7 @@ pub(super) fn run(
 ) -> Vec<(&'static str, Finding)> {
     let zone = &g.zone;
     let h = &zone.heights;
-    let rocks = place(zone, Some(&g.caves), &g.obstacles);
+    let rocks = place(zone, Some(&g.caves), &g.obstacles, &g.recipe);
     facts.push(("rocks", rocks.style.summary()));
     let meshes: Vec<_> = rocks
         .forms

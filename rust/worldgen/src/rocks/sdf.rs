@@ -121,6 +121,18 @@ pub enum Part {
     /// A block with a rounded-square footprint (a superellipse of power
     /// 4) and a flat top: a mesa or a butte. `c` is the base centre.
     Block { c: V3, rx: f32, rz: f32, h: f32 },
+    /// A column with a flat top (a butte tower): like `Block`, but the
+    /// radius gets smaller up the column by the part `taper` (0: straight
+    /// sides), and `square` sets the footprint from an ellipse (0) to the
+    /// rounded square of `Block` (1).
+    Column {
+        c: V3,
+        rx: f32,
+        rz: f32,
+        h: f32,
+        taper: f32,
+        square: f32,
+    },
 }
 
 impl Part {
@@ -148,7 +160,7 @@ impl Part {
                 let r = big + small;
                 around(c, [r, r, depth * 0.5 + small])
             }
-            Part::Block { c, rx, rz, h } => (
+            Part::Block { c, rx, rz, h } | Part::Column { c, rx, rz, h, .. } => (
                 [c[0] - rx, c[1], c[2] - rz],
                 [c[0] + rx, c[1] + h, c[2] + rz],
             ),
@@ -226,6 +238,30 @@ impl Part {
                 let (x, z) = (q[0] / rx, q[2] / rz);
                 let s = (x * x * x * x + z * z * z * z).sqrt().sqrt();
                 let d2 = (s - 1.0) * rx.min(*rz);
+                let dy = (q[1] - h * 0.5).abs() - h * 0.5;
+                let out = (d2.max(0.0) * d2.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt();
+                out + d2.max(dy).min(0.0)
+            }
+            Part::Column {
+                c,
+                rx,
+                rz,
+                h,
+                taper,
+                square,
+            } => {
+                let q = sub(p, *c);
+                let t = (q[1] / h).clamp(0.0, 1.0);
+                let k = 1.0 - taper * t;
+                let (rx, rz) = (rx * k, rz * k);
+                let (x, z) = (q[0] / rx, q[2] / rz);
+                let round = (x * x + z * z).sqrt();
+                let sq = (x * x * x * x + z * z * z * z).sqrt().sqrt();
+                let s = round + (sq - round) * square;
+                // The slope of the side: the distance across a sloped wall
+                // is a little less than across a straight one.
+                let slope = taper * rx.max(rz) / (h * k.max(0.1));
+                let d2 = (s - 1.0) * rx.min(rz) / (1.0 + slope * slope).sqrt();
                 let dy = (q[1] - h * 0.5).abs() - h * 0.5;
                 let out = (d2.max(0.0) * d2.max(0.0) + dy.max(0.0) * dy.max(0.0)).sqrt();
                 out + d2.max(dy).min(0.0)
@@ -434,6 +470,18 @@ mod tests {
             },
             [0.0, 10.0, 0.0],
             [0.0, 5.0, 0.0],
+        );
+        check_sign(
+            &Part::Column {
+                c: [0.0; 3],
+                rx: 4.0,
+                rz: 3.0,
+                h: 12.0,
+                taper: 0.3,
+                square: 0.5,
+            },
+            [0.0, 11.0, 0.0],
+            [3.5, 11.0, 0.0],
         );
         check_sign(
             &Part::Block {

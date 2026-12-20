@@ -382,6 +382,9 @@ pub struct GameZone {
     pub heights_before_obstacles: u64,
     /// The scatter values of the zone (the defaults, or the recipe).
     pub scatter: crate::scatter::ScatterParams,
+    /// The recipe of the zone (the plain recipe for `game_zone`). The rock
+    /// forms read the wildness and the colours from it.
+    pub recipe: crate::recipe::ZoneRecipe,
 }
 
 /// The obstacle settings of the game: the cave mouths keep the obstacles
@@ -409,6 +412,7 @@ pub fn game_zone(seed: u32) -> GameZone {
         obstacles,
         heights_before_obstacles,
         scatter: crate::scatter::ScatterParams::default(),
+        recipe: crate::recipe::ZoneRecipe::plain(seed, &crate::recipe::Base::default()),
     }
 }
 
@@ -433,6 +437,7 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
         obstacles,
         heights_before_obstacles,
         scatter: recipe.scatter.clone(),
+        recipe: recipe.clone(),
     }
 }
 

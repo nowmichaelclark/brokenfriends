@@ -10,10 +10,13 @@
 //!   Water is blue, falls are red, cave mouths are red rings, the start
 //!   point is a white cross. Rock forms are drawn in their own rock
 //!   colour, lit from the same sun, with a dark outline.
+//! - `--plain`: the plain zone (as the tests and the bot see it). With no
+//!   option it is the seeded zone, as play makes it.
 //! - `--views N`: print N camera views (for `tools/look-tour.sh --at`)
 //!   that look at the biggest forms, one kind at a time.
 
-use bf_worldgen::fingerprint::game_zone;
+use bf_worldgen::fingerprint::{game_zone, game_zone_of};
+use bf_worldgen::recipe::{Base, ZoneRecipe};
 use bf_worldgen::rocks::mesh::{mesh_form, RockMesh, FAR_VOXEL};
 use bf_worldgen::rocks::{place, Form, Kind, Rocks};
 use rayon::prelude::*;
@@ -25,12 +28,14 @@ fn main() {
     let mut map: Option<PathBuf> = None;
     let mut views = 0usize;
     let mut list = false;
+    let mut plain = false;
     let mut only: Vec<u32> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--map" => map = Some(PathBuf::from(args.next().expect("a folder"))),
             "--list" => list = true,
+            "--plain" => plain = true,
             "--forms" => {
                 only = args
                     .next()
@@ -48,10 +53,14 @@ fn main() {
     }
     for seed in seeds {
         let t = Instant::now();
-        let g = game_zone(seed);
+        let g = if plain {
+            game_zone(seed)
+        } else {
+            game_zone_of(&ZoneRecipe::seeded(seed, 0, 0, &Base::default()))
+        };
         let zone_s = t.elapsed().as_secs_f32();
         let t = Instant::now();
-        let rocks = place(&g.zone, Some(&g.caves), &g.obstacles);
+        let rocks = place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe);
         let place_s = t.elapsed().as_secs_f32();
         let t = Instant::now();
         let meshes: Vec<(RockMesh, RockMesh)> = rocks
@@ -76,7 +85,13 @@ fn main() {
             })
             .collect();
         let mesh_s = t.elapsed().as_secs_f32();
-        println!("seed {seed}: {}", rocks.style.summary());
+        println!(
+            "seed {seed}: world {} (wild {:.2}, {}): {}",
+            g.recipe.dials.wild_class().name(),
+            g.recipe.dials.wild,
+            g.recipe.looks.palette_name(),
+            rocks.style.summary()
+        );
         let mut counts = std::collections::BTreeMap::new();
         for f in &rocks.forms {
             *counts.entry(f.kind.name()).or_insert(0) += 1;
@@ -215,7 +230,7 @@ fn pick_views(
                 eye = eye.max((top - target[1] * t) / (1.0 - t));
             }
             let eye_h = eye - ground;
-            if eye_h > 60.0 {
+            if eye_h > 30.0 {
                 continue;
             }
             let clear = -eye_h;
@@ -228,6 +243,11 @@ fn pick_views(
             let yaw = (-vx).atan2(-vz).to_degrees();
             let horiz = (vx * vx + vz * vz).sqrt();
             let pitch = (target[1] - eye).atan2(horiz).to_degrees();
+            // A steep look down shows mostly ground; a steep look up
+            // shows mostly sky.
+            if !(-30.0..=20.0).contains(&pitch) {
+                continue;
+            }
             let spec = format!(
                 "{} {} {}: {},{:.0},{:.0},{:.0},{:.0},{:.1}",
                 f.kind.name().replace(' ', "_"),

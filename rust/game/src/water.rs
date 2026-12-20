@@ -165,8 +165,13 @@ pub struct BfWater {
     /// The unshaded water showed no reflection at all before 2026-12-20
     /// (see the end of `water.gdshader`).
     #[export]
-    #[init(val = 0.4)]
+    #[init(val = 0.3)]
     reflect_max: f32,
+
+    /// The strength of the sharp sun glint on unshaded water, 0 to 1.
+    #[export]
+    #[init(val = 0.5)]
+    glint: f32,
 
     /// A thin light line where the water meets the ground, so the shore
     /// shows when the water has the colour of the ground, 0 to 1.
@@ -758,7 +763,7 @@ impl BfWater {
         } else {
             self.sun_values()
         };
-        let values: [(&str, Variant); 36] = [
+        let values: [(&str, Variant); 37] = [
             ("sky_colour", self.sky_colour.to_variant()),
             ("sky_reflect", self.sky_reflect.to_variant()),
             ("ripple_layers", self.ripple_layers.clamp(0, 2).to_variant()),
@@ -796,6 +801,7 @@ impl BfWater {
             ("reflect_max", self.reflect_max.clamp(0.0, 1.0).to_variant()),
             ("lip_strength", self.lip_strength.to_variant()),
             ("lip_m", self.lip_m.max(0.01).to_variant()),
+            ("glint", self.glint.max(0.0).to_variant()),
             ("opaque_from_m", self.opaque_clarities.to_variant()),
             (
                 "edge_fade_m",

@@ -66,7 +66,9 @@ uniform float clarity_scale = 8.0;
 uniform vec3 sky_colour : source_color = vec3(0.82, 0.74, 0.60);
 uniform float sky_reflect = 0.6;
 // The most of the sky mirrored at a flat view.
-uniform float reflect_max = 0.4;
+uniform float reflect_max = 0.3;
+// The strength of the sharp sun glint.
+uniform float glint = 0.5;
 // A thin light line where the water meets the ground (`lip_m` wide).
 uniform float lip_strength = 0.55;
 uniform float lip_m = 0.5;
@@ -295,8 +297,13 @@ void fragment() {
 	// The wash and the lip stay where the shore fades the water out.
 	ALPHA = max(clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, max(wash, lip * 0.85));
 #endif
+#ifdef FAKE_GLINT
+	// Unshaded water mirrors the sky below, with a cap (`reflect_max`).
+	EMISSION = vec3(0.0);
+#else
 	// Calm patches mirror a little more of the sky.
 	EMISSION = sky_colour * fresnel * sky_reflect * (1.15 - 0.3 * slick);
+#endif
 #ifdef FAKE_GLINT
 	// Unshaded water has no light, so the sun glint is made here.
 	vec3 to_eye = normalize(CAMERA_POSITION_WORLD - world_pos);
@@ -310,10 +317,12 @@ void fragment() {
 	// The ripples break the mirror into light and dark streaks: the shine
 	// that tells water from mud at a glance (playtest 2026-12-20).
 	float sheen = mix(0.7, 1.3, smoothstep(0.25, 0.75, pattern));
-	EMISSION += mix(ambient_light, sky, sky_reflect) * reflectance * sheen;
+	// The mirrored sky is lit like the water (0.75), so a strong colour
+	// such as rust is not washed to white at a flat view.
+	EMISSION += mix(ambient_light, sky, sky_reflect) * 0.75 * reflectance * sheen;
 	// A broad, soft sheen around the sun: the smog spreads its light.
 	EMISSION += sun_light * specular * 0.12 * pow(max(dot(mirror, sun_dir), 0.0), 12.0) * (1.0 - froth);
-	EMISSION += sun_light * specular * pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0));
+	EMISSION += sun_light * specular * glint * pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0));
 #endif
 	if (glow > 0.5) {
 		// Bioluminescent water: it lights itself, a little more where the

@@ -189,6 +189,7 @@ struct Ctx<'a> {
     p: &'a CaveParams,
     seed: u32,
     safe: f32,
+    deep: f32,
     start: [f32; 2],
     placed: Vec<Placed>,
     mouths: Vec<[f32; 2]>,
@@ -381,9 +382,17 @@ impl Ctx<'_> {
         worst
     }
 
-    /// True if a disc of radius `r` around (x, z) is in the safe part.
+    /// True if a disc of radius `r` around (x, z) is in the safe part,
+    /// where the mouths and the holes in the ground go.
     fn safe_at(&self, x: f32, z: f32, r: f32) -> bool {
         (x * x + z * z).sqrt() + r <= self.safe
+    }
+
+    /// True if a disc of radius `r` around (x, z) is in the part where the
+    /// rooms and tunnels under the ground can go. It reaches under the
+    /// smoke: there is no smoke under the ground.
+    fn deep_at(&self, x: f32, z: f32, r: f32) -> bool {
+        (x * x + z * z).sqrt() + r <= self.deep
     }
 
     /// True if a chamber here keeps a gap of `gap` m to all other chambers.
@@ -534,7 +543,7 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
     for iz in -n..=n {
         for ix in -n..=n {
             let (x, z) = (ix as f32 * SITE_STEP_M, iz as f32 * SITE_STEP_M);
-            if !ctx.safe_at(x, z, 60.0) {
+            if !ctx.safe_at(x, z, 10.0) {
                 continue;
             }
             let (up, slope) = ctx.land.uphill(x, z);
@@ -567,6 +576,7 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
 pub(crate) fn build(
     zone: &Zone,
     safe: f32,
+    deep: f32,
     p: &CaveParams,
 ) -> (Vec<CaveSystem>, usize, Vec<HookDraft>) {
     let (sx, sz) = zone.start_point();
@@ -579,6 +589,7 @@ pub(crate) fn build(
         p,
         seed: zone.seed ^ 0xCA7E_0000,
         safe,
+        deep,
         start: [sx, sz],
         placed: Vec::new(),
         mouths: Vec::new(),
@@ -723,7 +734,7 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
             y_c - p.entry_descent * s,
             site.z + up[1] * s,
         ];
-        if !ctx.safe_at(q[0], q[2], r0 + 10.0) {
+        if !ctx.deep_at(q[0], q[2], r0 + 10.0) {
             return None;
         }
         path.push(q);
@@ -851,7 +862,7 @@ fn build_system(
             door_xz[1] + dir[1] * 0.7 * rx,
         ];
         let noise = (p.chamber_noise_part * hy).min(p.noise_max_m);
-        if !ctx.safe_at(c_xz[0], c_xz[1], rx + noise + k + 2.0) {
+        if !ctx.deep_at(c_xz[0], c_xz[1], rx + noise + k + 2.0) {
             continue;
         }
         let floor_want = inner[1] - r0 - p.walk_slope * 0.8 * length;
@@ -943,7 +954,7 @@ fn build_system(
                 door_b_xz[1] + dir[1] * 0.7 * rx,
             ];
             let noise = (p.chamber_noise_part * hy).min(p.noise_max_m);
-            if !ctx.safe_at(c_xz[0], c_xz[1], rx + noise + k + 2.0) {
+            if !ctx.deep_at(c_xz[0], c_xz[1], rx + noise + k + 2.0) {
                 continue;
             }
             let (cy, floor_y) = ctx.chamber_y(c_xz[0], c_xz[1], rx, hy, floor_want);
@@ -1282,7 +1293,7 @@ fn add_lobes(
             let off = off * c.radius_m;
             let xz = [c.pos[0] + dir[0] * off, c.pos[2] + dir[1] * off];
             let noise = (p.chamber_noise_part * hy).min(p.noise_max_m);
-            if !ctx.safe_at(xz[0], xz[1], rx + noise + k + 2.0) {
+            if !ctx.deep_at(xz[0], xz[1], rx + noise + k + 2.0) {
                 continue;
             }
             let (cy, floor_y) = ctx.chamber_y(xz[0], xz[1], rx, hy, floor_want);
@@ -1362,7 +1373,7 @@ fn add_branch(ctx: &mut Ctx, d: &mut Draft, rng: &mut Rng, bottom: f32, index: u
         a[1] + rng.range(-10.0, 6.0),
         a[2] + dir[1] * length,
     ];
-    if !ctx.safe_at(b[0], b[2], ctx.tube_top(rt) + 2.0) {
+    if !ctx.deep_at(b[0], b[2], ctx.tube_top(rt) + 2.0) {
         return;
     }
     b[1] = b[1].min(ctx.tube_y_max(b[0], b[2], rt, p.segment_m));
@@ -1863,7 +1874,7 @@ fn add_rocks(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
                             seg_dist(*q, foot, end) > rr + r + 4.0
                                 && seg_dist(end, *q_low, *q) > rr + r + 4.0
                         });
-                        if clear && hh > 1.5 && ctx.safe_at(cx, cz, rr + 4.0) {
+                        if clear && hh > 1.5 && ctx.deep_at(cx, cz, rr + 4.0) {
                             d.rocks.push(CaveRock {
                                 kind: RockKind::Stalactite,
                                 node: ci,
@@ -1952,7 +1963,7 @@ fn add_rocks(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
         if blocked || crowded {
             continue;
         }
-        if !path.iter().all(|q| ctx.safe_at(q[0], q[2], r_max + 4.0)) {
+        if !path.iter().all(|q| ctx.deep_at(q[0], q[2], r_max + 4.0)) {
             continue;
         }
         placed.push(([x, floor, z], r_max));
@@ -2114,7 +2125,7 @@ fn add_mesas(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
         let r0 = r * 1.8;
         if !clear_of(&keep, x, z, r0, 6.0)
             || !clear_of_rocks(d, ci, x, z, r0, 4.0)
-            || !ctx.safe_at(x, z, r0 + 6.0)
+            || !ctx.deep_at(x, z, r0 + 6.0)
         {
             continue;
         }
@@ -2180,7 +2191,7 @@ fn add_stair(
             angle += side * ri * 1.3 / ring.max(1.0);
             let (low, _) = others_at(d, ci, x, z);
             if low < c.floor_y - 1.0
-                || !ctx.safe_at(x, z, ri + 6.0)
+                || !ctx.deep_at(x, z, ri + 6.0)
                 || !clear_of(&keep, x, z, ri, 4.0)
             {
                 made.clear();
@@ -2349,7 +2360,7 @@ fn add_bridges(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
             ]);
             radii.push(rb * (1.0 + 0.25 * s * s) * rng.range(0.9, 1.1));
         }
-        if !path.iter().all(|q| ctx.safe_at(q[0], q[2], rb * 2.0 + 4.0)) {
+        if !path.iter().all(|q| ctx.deep_at(q[0], q[2], rb * 2.0 + 4.0)) {
             continue;
         }
         d.rocks.push(CaveRock {
@@ -2384,7 +2395,7 @@ fn add_chimneys(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
         let (_, roof) = room_span(&c, t);
         let r0 = rng.range(1.5, 5.0).min(0.08 * c.radius_m + 1.0);
         let (_, high) = others_at(d, ci, x, z);
-        if high > roof + 1.0 || !ctx.safe_at(x, z, ctx.tube_top(r0) + 2.0) {
+        if high > roof + 1.0 || !ctx.deep_at(x, z, ctx.tube_top(r0) + 2.0) {
             continue;
         }
         let bottom = roof - 3.0;
@@ -2443,7 +2454,7 @@ fn add_potholes(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize, deepest: f32
             || bottom < deepest + 2.0
             || !clear_of(&keep, x, z, r, 4.0)
             || !clear_of_rocks(d, ci, x, z, r, 2.0)
-            || !ctx.safe_at(x, z, r + 8.0)
+            || !ctx.deep_at(x, z, r + 8.0)
         {
             continue;
         }
@@ -2503,7 +2514,7 @@ fn add_alcoves(
         let off = wall_radius(&c, cy_guess) + rx * 0.35;
         let (x, z) = (c.pos[0] + dir[0] * off, c.pos[2] + dir[1] * off);
         let bumps = ctx.chamber_bumps(hy);
-        if !ctx.safe_at(x, z, rx + bumps + 2.0) {
+        if !ctx.deep_at(x, z, rx + bumps + 2.0) {
             continue;
         }
         let (cy, floor_y) = ctx.chamber_y(x, z, rx, hy, floor_want);
@@ -2564,9 +2575,9 @@ fn bend(ctx: &Ctx, plan: &Plan, seed: u32) -> (Vec<[f32; 3]>, Vec<f32>) {
         q[0] += side[0] * lateral;
         q[2] += side[1] * lateral;
         q[1] += p.bend_up_m * window * wave(0x2, p.bend_wavelength_m * 0.7);
-        // Keep the bent tunnel in the safe part of the zone.
+        // Keep the bent tunnel in the part of the zone for caves.
         let r_flat = (q[0] * q[0] + q[2] * q[2]).sqrt();
-        let limit = ctx.safe - ctx.tube_top(plan.ra.max(plan.rb)) - 1.0;
+        let limit = ctx.deep - ctx.tube_top(plan.ra.max(plan.rb)) - 1.0;
         if r_flat > limit && r_flat > 0.0 {
             q[0] *= limit / r_flat;
             q[2] *= limit / r_flat;

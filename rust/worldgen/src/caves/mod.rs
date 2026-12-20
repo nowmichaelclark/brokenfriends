@@ -50,8 +50,13 @@ pub struct CaveParams {
     pub systems_min: u32,
     /// The most cave systems in a zone.
     pub systems_max: u32,
-    /// All caves stay this far inside the nearest place of the smoke front.
+    /// The mouths and the holes in the ground stay this far inside the
+    /// nearest place of the smoke front.
     pub edge_margin_m: f32,
+    /// The rooms and tunnels under the ground stay this far inside the
+    /// border of the zone. They can go under the smoke: there is no
+    /// smoke under the ground (Mikey, 2026-12-20).
+    pub deep_border_m: f32,
     /// The smallest distance between the hillside mouths of two systems.
     pub system_spacing_m: f32,
     /// No mouth is nearer than this to the start point of the zone.
@@ -435,7 +440,8 @@ impl Default for CaveParams {
         Self {
             systems_min: 2,
             systems_max: 5,
-            edge_margin_m: 60.0,
+            edge_margin_m: 10.0,
+            deep_border_m: 100.0,
             system_spacing_m: 220.0,
             start_clear_m: 80.0,
             near_mouth_m: 450.0,
@@ -892,8 +898,12 @@ pub struct Caves {
     pub seed: u32,
     /// The settings that made the caves.
     pub params: CaveParams,
-    /// All caves stay inside this radius from the centre of the zone.
+    /// All mouths and holes in the ground are inside this radius from the
+    /// centre of the zone, inside the smoke front.
     pub safe_radius_m: f32,
+    /// All cave air is inside this radius from the centre of the zone. It
+    /// reaches under the smoke.
+    pub reach_radius_m: f32,
     /// The cave systems.
     pub systems: Vec<CaveSystem>,
     /// The number of tunnel parts that could not get a roof of
@@ -926,7 +936,8 @@ impl Caves {
     pub fn generate(zone: &Zone, smoke: &SmokeParams, params: &CaveParams) -> Self {
         let half = zone.heights.world_size() * 0.5;
         let safe = safe_radius(half, smoke, params.edge_margin_m);
-        let (systems, roof_faults, drafts) = build::build(zone, safe, params);
+        let reach = (half - params.deep_border_m).max(safe);
+        let (systems, roof_faults, drafts) = build::build(zone, safe, reach, params);
         let noise_seed = zone.seed ^ 0xCA7E_5EED;
         let shapes = field::make_shapes(&systems, params);
         let grid = field::Grid::new(&shapes, half, params.grid_cell_m);
@@ -934,6 +945,7 @@ impl Caves {
             seed: zone.seed,
             params: params.clone(),
             safe_radius_m: safe,
+            reach_radius_m: reach,
             systems,
             roof_faults,
             hooks: Vec::new(),

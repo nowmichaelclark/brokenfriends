@@ -55,6 +55,8 @@ mouse_filter = 2
 
 [node name="DropCheck" type="BfDropCheck" parent="."]
 
+[node name="RockCheck" type="BfRockCheck" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="Replay" type="BfReplay" parent="."]

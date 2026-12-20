@@ -36,6 +36,7 @@ mod playtest;
 mod ragdoll;
 mod recorder;
 mod replay;
+mod rock_check;
 mod rocks;
 mod scatter;
 mod smoke_dose;

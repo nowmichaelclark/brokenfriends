@@ -93,6 +93,8 @@ fn main() {
             counts,
             rocks.misses
         );
+        let guess: f32 = rocks.forms.iter().map(|f| f.triangle_guess()).sum();
+        println!("  guess {:.0}k", guess / 1000.0);
         println!(
             "  near {tris} tris (biggest {biggest}), far {far_tris} tris; loose parts removed {loose}; box touches {touches}; open edges {open}"
         );
@@ -105,8 +107,21 @@ fn main() {
         }
         if list {
             for (f, m) in rocks.forms.iter().zip(&meshes) {
+                let fall = g
+                    .zone
+                    .water
+                    .falls
+                    .iter()
+                    .flat_map(|w| w.path.iter().map(move |p| (p, w.width_m)))
+                    .map(|(p, wd)| {
+                        (
+                            (p[0] - f.origin[0]).hypot(p[2] - f.origin[2]) - f.reach_m,
+                            wd,
+                        )
+                    })
+                    .fold((f32::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a });
                 println!(
-                    "  form {} {}: ({:.0}, {:.1}, {:.0}) reach {:.1} top {:.1} voxel {:.2} tris {}",
+                    "  form {} {}: ({:.0}, {:.1}, {:.0}) reach {:.1} top {:.1} voxel {:.2} tris {} open {} fall gap {:.0} m (width {:.0})",
                     f.number,
                     f.kind.name(),
                     f.origin[0],
@@ -115,7 +130,10 @@ fn main() {
                     f.reach_m,
                     f.top_m,
                     f.voxel_m,
-                    m.0.triangles()
+                    m.0.triangles(),
+                    m.0.open_edges(),
+                    fall.0,
+                    fall.1
                 );
             }
         }

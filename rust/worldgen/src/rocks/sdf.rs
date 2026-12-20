@@ -124,6 +124,37 @@ pub enum Part {
 }
 
 impl Part {
+    /// The box that holds the part, in the local frame: (low, high).
+    pub fn aabb(&self) -> (V3, V3) {
+        let around = |c: &V3, h: V3| (sub(*c, h), add(*c, h));
+        match self {
+            Part::Ellipsoid { c, r } | Part::Chipped { c, r, .. } => around(c, *r),
+            Part::RoundBox { c, h, .. } => around(c, *h),
+            Part::TurnedBox { c, h, .. } => {
+                // A turned box fits in the sphere of its half diagonal.
+                let d = length(*h);
+                around(c, [d, d, d])
+            }
+            Part::Cone { c, h, r0, r1 } => {
+                let r = r0.max(*r1);
+                ([c[0] - r, c[1], c[2] - r], [c[0] + r, c[1] + h, c[2] + r])
+            }
+            Part::Torus {
+                c,
+                big,
+                small,
+                depth,
+            } => {
+                let r = big + small;
+                around(c, [r, r, depth * 0.5 + small])
+            }
+            Part::Block { c, rx, rz, h } => (
+                [c[0] - rx, c[1], c[2] - rz],
+                [c[0] + rx, c[1] + h, c[2] + rz],
+            ),
+        }
+    }
+
     /// The signed distance from a local point.
     pub fn distance(&self, p: V3) -> f32 {
         match self {

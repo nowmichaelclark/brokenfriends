@@ -281,6 +281,81 @@ impl BfRocks {
 }
 
 impl BfRocks {
+    /// Tells if every form of the zone has its nodes (for the tests).
+    pub fn all_built(&self) -> bool {
+        self.rocks
+            .as_ref()
+            .is_some_and(|r| self.placed.len() == r.forms.len())
+    }
+
+    /// The style of the zone in one line.
+    pub fn style_text(&self) -> String {
+        self.rocks
+            .as_ref()
+            .map_or_else(|| "no rocks".into(), |r| r.style.summary())
+    }
+
+    /// The field of a form at a world point: negative in rock (the rock
+    /// check).
+    pub fn field_at(&self, form: usize, p: [f32; 3], ground: f32) -> f32 {
+        let Some(r) = &self.rocks else {
+            return f32::MAX;
+        };
+        r.forms
+            .get(form)
+            .map_or(f32::MAX, |f| f.field(&r.style.look, p, ground))
+    }
+
+    /// Makes the collision bodies near the bear now (a test that moves
+    /// the bear).
+    pub fn bodies_now(&mut self) {
+        self.update_bodies();
+    }
+
+    /// Drop points for the rock check: for the biggest forms (one of each
+    /// kind first), the highest vertex whose normal points up.
+    pub fn drop_points(&self, count: usize) -> Vec<(usize, String, [f32; 3])> {
+        let Some(r) = &self.rocks else {
+            return Vec::new();
+        };
+        let mut order: Vec<usize> = (0..r.forms.len()).collect();
+        let score = |i: usize| r.forms[i].top_m * r.forms[i].reach_m;
+        order.sort_by(|a, b| score(*b).total_cmp(&score(*a)).then(a.cmp(b)));
+        let mut picked: Vec<usize> = Vec::new();
+        for &i in &order {
+            if !picked.iter().any(|&j| r.forms[j].kind == r.forms[i].kind) {
+                picked.push(i);
+            }
+        }
+        for &i in &order {
+            if !picked.contains(&i) {
+                picked.push(i);
+            }
+        }
+        let mut out = Vec::new();
+        for i in picked {
+            if out.len() >= count {
+                break;
+            }
+            let Some(pl) = self.placed.get(&i) else {
+                continue;
+            };
+            let best = pl
+                .data
+                .positions
+                .iter()
+                .zip(&pl.data.normals)
+                .filter(|(_, n)| n[1] > 0.85)
+                .map(|(p, _)| *p)
+                .max_by(|a, b| a[1].total_cmp(&b[1]));
+            if let Some(top) = best {
+                let f = &r.forms[i];
+                out.push((i, format!("{} {}", f.kind.name(), f.number), top));
+            }
+        }
+        out
+    }
+
     fn clear(&mut self) {
         for (_, mut p) in self.placed.drain() {
             for n in [p.near.take(), p.far.take()].into_iter().flatten() {

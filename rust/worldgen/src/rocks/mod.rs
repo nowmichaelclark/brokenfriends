@@ -45,6 +45,10 @@ pub const SKIRT_M: f32 = 2.0;
 pub const FILLET_SINK_M: f32 = 0.15;
 /// No form within this distance of the zone edge (the smoke edge).
 pub const EDGE_KEEP_M: f32 = 200.0;
+/// The most near triangles that the forms of a zone should make (a guess
+/// for the Intel GPU; the audit rule `rock_triangles` checks the real
+/// number).
+pub const TRIANGLE_BUDGET: f32 = 320_000.0;
 /// The cell of the keep-out map, in metres.
 const KEEP_CELL_M: f32 = 4.0;
 
@@ -474,19 +478,54 @@ impl Form {
     /// corner), without the ground part.
     pub fn bounds(&self, look: &Look) -> (V3, V3) {
         let pad = look.reach(self.size_m) + self.plan_warp_m + self.blend_m + 1.0;
-        let r = self.reach_m + pad;
+        let r = self.reach_m.max(self.parts_radius()) + pad;
+        let (lo, hi) = self.parts_aabb();
         (
             [
                 self.origin[0] - r,
-                self.origin[1] - SKIRT_M - pad,
+                self.origin[1] + lo[1].min(-SKIRT_M) - pad,
                 self.origin[2] - r,
             ],
             [
                 self.origin[0] + r,
-                self.origin[1] + self.top_m + pad,
+                self.origin[1] + hi[1].max(self.top_m) + pad,
                 self.origin[2] + r,
             ],
         )
+    }
+
+    /// A rough guess of the near triangles of the form (Surface Nets
+    /// makes about two triangles for each voxel face on the surface).
+    pub fn triangle_guess(&self) -> f32 {
+        let (lo, hi) = self.parts_aabb();
+        let w = (hi[0] - lo[0]).max(0.0);
+        let d = (hi[2] - lo[2]).max(0.0);
+        let h = self.top_m.max(1.0);
+        // The surface of the box without its bottom, times a fill part.
+        let area = (w * d + 2.0 * h * (w + d)) * 0.4;
+        2.0 * area / (self.voxel_m * self.voxel_m)
+    }
+
+    /// The local box of all parts.
+    pub fn parts_aabb(&self) -> (V3, V3) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in &self.parts {
+            let (a, b) = p.aabb();
+            for k in 0..3 {
+                lo[k] = lo[k].min(a[k]);
+                hi[k] = hi[k].max(b[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The radius on the ground plane that holds all parts.
+    pub fn parts_radius(&self) -> f32 {
+        let (lo, hi) = self.parts_aabb();
+        let x = lo[0].abs().max(hi[0].abs());
+        let z = lo[2].abs().max(hi[2].abs());
+        (x * x + z * z).sqrt()
     }
 }
 
@@ -835,6 +874,15 @@ pub fn place_with(
         }
         if !placed {
             misses[kind.index()] += 1;
+        }
+    }
+    // The triangle budget of the zone: when the forms would make too
+    // many near triangles, all voxels grow by the same factor.
+    let est: f32 = forms.iter().map(Form::triangle_guess).sum();
+    if est > TRIANGLE_BUDGET {
+        let k = (est / TRIANGLE_BUDGET).sqrt();
+        for f in &mut forms {
+            f.voxel_m *= k;
         }
     }
     Rocks {
@@ -1302,7 +1350,7 @@ fn make_form(
         }
     }
     let voxel = (size * 0.075).clamp(0.4, 2.0);
-    Some(Form {
+    let mut form = Form {
         kind,
         number,
         origin,
@@ -1317,7 +1365,12 @@ fn make_form(
         voxel_m: voxel,
         plan_warp_m: plan_warp,
         seed,
-    })
+    };
+    // The reach holds all parts (a wide cap rock can stand out of the
+    // circle of its group), so the spacing and the keep-out see them.
+    form.reach_m = form.reach_m.max(form.parts_radius() + fillet);
+    form.top_m = form.top_m.max(form.parts_aabb().1[1]);
+    Some(form)
 }
 
 #[cfg(test)]

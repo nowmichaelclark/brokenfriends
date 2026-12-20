@@ -122,6 +122,12 @@ pub struct FallParams {
     pub bow_max_m: f32,
     /// The most spray cards across the foot of a wide fall.
     pub spray_max: usize,
+    /// Where the ground slopes more than this along the flow, a sheet that
+    /// lies on it is a cascade: `cascade_offset_m` over the rock, whiter.
+    pub cascade_slope: f32,
+    pub cascade_offset_m: f32,
+    /// How far a cascade's colour goes toward white.
+    pub cascade_white: f32,
     /// A smooth face lies at least this far over the highest ground near
     /// each vertex, so the far terrain does not poke through it.
     pub wide_offset_m: f32,
@@ -174,6 +180,9 @@ impl Default for FallParams {
             bow_part: 0.08,
             bow_max_m: 6.0,
             spray_max: 24,
+            cascade_slope: 0.3,
+            cascade_offset_m: 0.15,
+            cascade_white: 0.45,
             wide_offset_m: 0.9,
             lip_drop_m: 1.5,
             lip_drop_part: 0.06,
@@ -613,7 +622,7 @@ fn add_curtain(
         // The vertices of this row: first all of them, then the free
         // columns are smoothed across the sheet, so columns that leave
         // the rock at slightly different places do not crumple it.
-        let mut row_v: Vec<([f32; 3], f32, f32, bool, f32, f32)> = Vec::with_capacity(columns);
+        let mut row_v: Vec<RowVertex> = Vec::with_capacity(columns);
         let last_y = prev_y.clone();
         for c in 0..columns {
             let (offset, edge, bank) = if c == 0 {
@@ -629,8 +638,17 @@ fn add_curtain(
             let near = ground_near(x, z);
             // On the ground, as the water of a river: never above the
             // water level, unless the ground itself is higher there.
+            // The slope of the ground along the flow here.
+            let slope =
+                (ground_at(x - dir[0], z - dir[1]) - ground_at(x + dir[0], z + dir[1])).abs() * 0.5;
+            let cascade = d > 0.0 && past <= 0.0 && slope > p.cascade_slope;
             let lying = if past > 0.0 {
                 bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
+            } else if cascade {
+                // On a steep slope the water runs down the rock as a cascade:
+                // it hugs the rock (2026-12-20: 1 m over the slope it read
+                // as a raised paper strip).
+                (ground + p.cascade_offset_m).clamp(bottom[1], top[1] + 0.1)
             } else {
                 (near + p.ground_offset_m)
                     .min(level.max(near + 0.05))
@@ -740,7 +758,15 @@ fn add_curtain(
                 let grow = (d / 2.0).min((f.length_m - d) / 2.0).clamp(0.0, 1.0);
                 bulge * round * (0.7 + 0.6 * ribs[c]) * grow
             };
-            row_v.push(([x, y, z], rise, lying, edge && bank, cover, offset));
+            row_v.push((
+                [x, y, z],
+                rise,
+                lying,
+                edge && bank,
+                cover,
+                offset,
+                cascade && y <= lying + 0.05,
+            ));
             let _ = ground;
         }
         // Smooth the free columns across the sheet (never under the
@@ -763,14 +789,17 @@ fn add_curtain(
                 continue;
             }
             let (ny, nlying) = (row_v[n].0[1], row_v[n].2);
-            if ny - nlying > 0.6 {
+            // Also where the bank falls away beside the sheet: diving to
+            // it made a side wall (2026-12-20: a creek on a ridge read as
+            // a raised paper strip).
+            if ny - nlying > 0.6 || ny - row_v[c].0[1] > p.bank_dive_m + 0.6 {
                 row_v[c].0[1] = ny;
                 row_v[c].3 = false;
                 row_v[c].4 = 0.0;
             }
         }
         for (c, v) in row_v.into_iter().enumerate() {
-            let ([mut x, y, mut z], rise, _, banked, mut cover, offset) = v;
+            let ([mut x, y, mut z], rise, _, banked, mut cover, offset, foamy) = v;
             if !banked {
                 prev_y[c] = y;
             }
@@ -802,9 +831,18 @@ fn add_curtain(
                 }
             }
             t.curtain.positions.push([x, out_y, z]);
-            t.curtain
-                .colours
-                .push([colour[0], colour[1], colour[2], cover]);
+            t.curtain.colours.push(if foamy {
+                // A cascade is white water.
+                let w = p.cascade_white;
+                [
+                    colour[0] + (0.85 - colour[0]) * w,
+                    colour[1] + (0.85 - colour[1]) * w,
+                    colour[2] + (0.82 - colour[2]) * w,
+                    cover,
+                ]
+            } else {
+                [colour[0], colour[1], colour[2], cover]
+            });
             t.curtain.uvs.push([offset, d]);
             t.curtain.uvs2.push([speed, f.length_m + flag]);
             grounds.push(ground_at(x, z));
@@ -862,6 +900,11 @@ fn add_curtain(
         }
     }
 }
+
+/// One vertex of a curtain row while the row is built: position, volume
+/// rise, the height it lies at, banked edge, cover, offset across, and
+/// whether it is cascade white water.
+type RowVertex = ([f32; 3], f32, f32, bool, f32, f32, bool);
 
 /// A wide fall is drawn as one smooth face that hangs off its cliff. A
 /// low one (under `wide_min_drop_m`) is a weir: it lies on its rock, as a

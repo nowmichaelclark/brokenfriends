@@ -42,17 +42,17 @@ const RIM_RISE_MAX_M: f32 = 0.4;
 
 /// The ground on a spring path may be this much higher than the water: a
 /// bump on the slope, which the channel cuts.
-const SPRING_RISE_MAX_M: f32 = 3.0;
+const SPRING_RISE_MAX_M: f32 = 1.6;
 
 /// A channel is this deep under the water of its stream. The joins cut
 /// it along the whole stream, so the water lies in a bed with banks.
 const CUT_DEPTH_M: f32 = 0.6;
 
 /// The soft bank of a channel, past the half width of the stream.
-const CUT_BANK_M: f32 = 2.5;
+const CUT_BANK_M: f32 = 4.0;
 
 /// A channel cuts at most this deep into the ground.
-const CUT_MAX_M: f32 = 3.6;
+const CUT_MAX_M: f32 = 2.0;
 
 /// No channel is cut this near a mouth (past its radius): the cave rim
 /// meets the ground there.

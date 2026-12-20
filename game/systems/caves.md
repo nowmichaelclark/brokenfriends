@@ -120,7 +120,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - a **sink** (`FallFeature::Sink`) from a river above a sinkhole: off
     for now (`sink_chance` 0, it looked wrong).
   The joins cut a bed along each stream 0.6 m under the water, at most
-  3.6 m deep, with soft banks, where 4 m of rock stays over the caves.
+  2 m deep, with soft banks 4 m wide, where 4 m of rock stays over the
+  caves. On the way the ground may rise only 1.6 m over the water.
   The sheet lies 0.12 m over the bed with no bulge. Seeds 1, 3, 7, 12,
   42 and 99 have 30 springs. `cargo test -p bf-worldgen print_joins --
   --ignored --nocapture` lists them with look-tour views.

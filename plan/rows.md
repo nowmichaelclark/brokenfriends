@@ -290,12 +290,6 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Mikey's laptop.
 
-## S-247
-
-**Fix: the follow camera goes into obstacle bodies** (found by S-237 in S-212). After the S-212 fix, all 9 camera clips of the bot tour (seeds 1, 7, 42) are in obstacle bodies: ash crust (`Crust22`, `Crust10`, `Crust13`), sinking sand (`Sand251`), stepping stones (`Step212_3`) and rocks (`RockBody0`). The camera tests only the heightmap. Make it also stop before these bodies (for example one ray cast from the target to the camera, without the bear's layer). Done when the bot tour with turns has no `in_shape` clip on seeds 1, 7 and 42, and the cost of the ray is in the commit. Also look at the 8 short `in_bear` clips of the bot tour of 2026-11-29 (seeds 12, 1, 7, 42; 0.1 to 1.7 s, 6 of them in the `climb` task): on a wall, even the highest pitch has no room.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
 ## S-249
 
 **Fix: the riverbed is a staircase on a steep bed** (found by the S-248 session, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
@@ -305,12 +299,6 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 ## S-253
 
 **Fix: a thin dark line along the terrain edge of a cave rim** (found by S-186). On seed 1 (mouth at (-128, 321, 56), look tour kind `cave_mouth_above`) and seed 42 (mouth at (368, 172, 152), kind `cave_rim`), a 1 px dark sawtooth line (period about 1 cell) runs along the edge where the Terrain3D hole meets the rim mesh. It stays when the first ring cell sinks 0.5 cm, 1 cm or 2 cm, so it is not a height step [unverified: it may be the sun shadow of the terrain edge on the mesh, or a normal at the hole edge]. Test by turning the sun shadows off (`--hide sun`), by giving the rim mesh `shadow_mode` off and by a different hole edge normal in `terrain_light.gdshader`. Done when the line is gone in the three seeds, or the cause is written in `game/systems/caves.md`.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
-## S-250
-
-**Fix: the camera-clip count of the autoplay is noisy** (found by S-163). The Game build of 05dcbb0 failed with 17 camera clips against the limit of 15. A rerun with no code change passed with 13. Runs showed 11, 13 and 17. The clip logs show climbs and obstacle shapes, not water. Find why the count changes from run to run (timing, the frame rate of the CI machine, a random source without a seed). Make the count the same on each run, or set a limit with a reason. Done when five runs of the autoplay on one commit give the same pass or fail.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -331,3 +319,15 @@ Where: Claude Code (local). Model: Sonnet 5.5, low.
 **Check: the replay of a real playtest** (S-124, `game/systems/replay.md`). The bot's runs replay exact in the cloud. A play on Mikey's laptop is not measured yet. Run `tools/replay.sh ZIP --out replay.md` in the cloud on the first playtest zip that has `replay.tape`. If the build of the tape is not `main`, use the commit of `BUILD.txt`. Done when the drift of each zone is in `game/systems/replay.md`, "How exact it is", with the cause of the first check that is off.
 
 Where: Claude Code. Model: Sonnet 5.5, low.
+
+## S-256
+
+**Speed: the cost of the follow camera** (S-247). The camera now casts a sphere against the bodies of the world (rocks, crusts, sand, stepping stones). In a frame with no room, it tries more pitches and turns around the bear. Cloud numbers (CPU only, tour of seeds 1 and 7): 0.06 ms a frame on average, 2.1 casts of 2.8 µs, and up to 1.4 ms in one frame on a climb. Measure `BfFollowCamera` on the Intel laptop on a climb and between stepping stones. Done when the numbers are in `play-notes.md`, and the search is cheaper if a frame passes 0.5 ms.
+
+Where: Claude Code (local). Model: Sonnet 5.5, low.
+
+## S-257
+
+**Fix: one lost limb still lands differently from run to run** (found by S-250). After S-250, the tour of seeds 1, 7 and 42 waits for the zone and the cave threads, and slow and fast computers play the same tour. But in about 1 of 3 runs, `LostRightArm` of seed 1 (task `limb_sets`, near (159, 226, 71)) lands 0.5 m away, and the tours after it differ a little (3 to 5 camera clips; the first GitHub build after the merge, 16487c2, gave 6, one in a shape on seed 7). Possible causes [unverified]: the caves free their bodies in the order of a `HashMap` (`to_free` in `caves.rs`; the order of physics calls changes Jolt), or a rigid body that Jolt does not step the same way. Find the first frame that differs (a trace of the limb in `tools/bot-run.sh`). Done when five tours on one commit give the same text, and the camera limit in `game-build.yml` can go to the count.
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.

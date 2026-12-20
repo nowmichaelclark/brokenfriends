@@ -151,11 +151,14 @@ jobs:
           # headless run goes faster than real time. The game quits with
           # exit code 1 if the bear fell through the ground, a zone did
           # not load, or the camera went through the ground or a shape
-          # more than 15 times in the run (S-213: the headless tour gave 6;
-          # S-212 lowers the limit when it fixes the camera). A crash or the timeout also fails this step.
+          # more than 10 times in the run. Since S-250 the tour waits for
+          # the threads of the zone and the caves. After S-247 it gives 3 to
+          # 5 clips in the cloud and 6 on the GitHub runner (short ones on
+          # climbs). A lost limb still lands a little differently from run
+          # to run (S-257), so the limit leaves room. A crash or the timeout also fails this step.
           set +e
           timeout 900 stdbuf -oL -eL build/linux/BrokenFriends.x86_64 --headless --fixed-fps 60 -- \
-            --bf-autoplay=tour --bf-autoplay-seeds=1,7,42 --bf-camera-limit=15 --bf-autoplay-out="$PWD/autoplay-tour.md" > autoplay.log 2>&1
+            --bf-autoplay=tour --bf-autoplay-seeds=1,7,42 --bf-camera-limit=10 --bf-autoplay-out="$PWD/autoplay-tour.md" > autoplay.log 2>&1
           code=$?
           set -e
           cat autoplay.log

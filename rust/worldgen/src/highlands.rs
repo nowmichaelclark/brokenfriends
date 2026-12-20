@@ -501,6 +501,14 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                 };
         }
         let total = run[cells.len() - 1].max(1e-3);
+        // A wide fall drops over a steep cliff, never steeper than
+        // `steep_slope_wide`, so its sheet falls free of the rock: on a
+        // gentler cliff the sheet lay on the rock (2026-12-20).
+        let mut part = *part;
+        if shaped.width[lip] >= params.falls.class_widths[3].0 {
+            let steep = ((top - bottom) / params.falls.steep_slope_wide).max(cell_m * 2.0);
+            part = part.min(steep / total);
+        }
         for (k, &c) in cells.iter().enumerate().skip(1) {
             let t = (run[k] / total / part).min(1.0);
             // A rounded lip: the bed starts to drop gently.
@@ -600,6 +608,98 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             };
             let target = bed.min(*h + max_raise + fill);
             *h += (target - *h) * f;
+        }
+    }
+
+    // The lip of a wide fall (2026-12-20, Mikey: wide falls looked like a
+    // dam gate). Inside the channel, the ground follows the bed profile of
+    // the reach, but the cliff edge is curved: the sides drop later than
+    // the middle (a horseshoe, seeded depth), so the lip is not a ruler
+    // line. (Noise across the channel stood out as rock pillars on the
+    // steep cliff; the sheet's own torn edge and breaks are enough.)
+    for (cells, _) in &shaped.reaches {
+        let w = widths[cells[0] as usize];
+        if w < params.falls.class_widths[3].0 || cells.len() < 3 {
+            continue;
+        }
+        let raw: Vec<(f32, f32)> = cells
+            .iter()
+            .map(|&c| {
+                let c = c as usize;
+                (((c % csize) * step) as f32, ((c / csize) * step) as f32)
+            })
+            .collect();
+        // The cells zigzag (diagonal steps); on a steep cliff the nearest
+        // point of a zigzag line jumps, and the rock showed spikes. A
+        // smoothed line gives an even distance along the reach.
+        let pts: Vec<(f32, f32)> = (0..raw.len())
+            .map(|k| {
+                let (a, b) = (k.saturating_sub(3), (k + 3).min(raw.len() - 1));
+                let n = (b - a + 1) as f32;
+                let (sx, sz) = raw[a..=b]
+                    .iter()
+                    .fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+                (sx / n, sz / n)
+            })
+            .collect();
+        let beds: Vec<f32> = cells.iter().map(|&c| bed_level[c as usize]).collect();
+        let mut run = vec![0.0f32; pts.len()];
+        for k in 1..pts.len() {
+            run[k] =
+                run[k - 1] + ((pts[k].0 - pts[k - 1].0).hypot(pts[k].1 - pts[k - 1].1)) * spacing;
+        }
+        let total = run[pts.len() - 1];
+        let profile = |s: f32| {
+            let s = s.clamp(0.0, total);
+            let k = run.partition_point(|&r| r <= s).clamp(1, run.len() - 1);
+            let t = (s - run[k - 1]) / (run[k] - run[k - 1]).max(1e-3);
+            beds[k - 1] + (beds[k] - beds[k - 1]) * t
+        };
+        let key = cells[0];
+        let horseshoe = w * params.falls.lip_curve_part * crate::water::rand(key, seed, 70);
+        let half_w = w * 0.5;
+        let reach = (half_w / spacing).ceil() + 2.0;
+        let (mut x0, mut x1, mut z0, mut z1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &(x, z) in &pts {
+            x0 = x0.min(x - reach);
+            x1 = x1.max(x + reach);
+            z0 = z0.min(z - reach);
+            z1 = z1.max(z + reach);
+        }
+        let (x0, x1) = (x0.max(0.0) as usize, (x1.max(0.0) as usize).min(size - 1));
+        let (z0, z1) = (z0.max(0.0) as usize, (z1.max(0.0) as usize).min(size - 1));
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let (px, pz) = (x as f32, z as f32);
+                // The nearest point of the reach line: along and across.
+                let mut best: Option<(f32, f32, f32)> = None;
+                for k in 1..pts.len() {
+                    let (a, b) = (pts[k - 1], pts[k]);
+                    let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+                    let len2 = (dx * dx + dz * dz).max(1e-6);
+                    let t = (((px - a.0) * dx + (pz - a.1) * dz) / len2).clamp(0.0, 1.0);
+                    let (qx, qz) = (a.0 + dx * t, a.1 + dz * t);
+                    let d2 = (px - qx).powi(2) + (pz - qz).powi(2);
+                    let cross = (dx * (pz - a.1) - dz * (px - a.0)) / len2.sqrt();
+                    if best.is_none_or(|bb| d2 < bb.0) {
+                        best = Some((d2, run[k - 1] + (run[k] - run[k - 1]) * t, cross));
+                    }
+                }
+                let Some((d2, along, cross)) = best else {
+                    continue;
+                };
+                let o = cross * spacing;
+                if d2.sqrt() * spacing > half_w || o.abs() > half_w {
+                    continue;
+                }
+                let idx = z * size + x;
+                if best_f[idx] < 0.999 {
+                    continue;
+                }
+                let u = o / half_w;
+                let shifted = along - horseshoe * u * u;
+                heights.data[idx] = profile(shifted);
+            }
         }
     }
 

@@ -77,6 +77,9 @@ pub struct FallShapeParams {
     /// first to the second number. 1 is a steady cascade.
     pub steep_part_narrow: (f32, f32),
     pub steep_part_wide: (f32, f32),
+    /// The cliff of a wide fall is at least this steep (height over run),
+    /// so the sheet falls free of the rock.
+    pub steep_slope_wide: f32,
     /// A channel wider than its river may raise the ground this much for
     /// each metre of extra width, up to `fill_max_m`, to fill hollows.
     pub fill_per_m: f32,
@@ -86,6 +89,14 @@ pub struct FallShapeParams {
     /// The zone's guaranteed great fall may break the wall and spill
     /// limits by this factor.
     pub guarantee_loose: f32,
+    /// The horseshoe of a wide fall's lip: the sides of the cliff drop
+    /// up to this part of the width later than the middle (seeded).
+    pub lip_curve_part: f32,
+    /// The zone's great fall is chosen for its height first: it must
+    /// drop at least this much where a reach allows it.
+    pub great_tall_m: f32,
+    /// The zone's tall broad fall drops at least this much.
+    pub tall_broad_m: f32,
 }
 
 impl Default for FallShapeParams {
@@ -113,10 +124,14 @@ impl Default for FallShapeParams {
             ramp_max_m: 160.0,
             steep_part_narrow: (0.5, 1.0),
             steep_part_wide: (0.3, 0.55),
+            steep_slope_wide: 3.0,
             fill_per_m: 0.08,
             fill_max_m: 4.0,
             border_m: 200.0,
             guarantee_loose: 1.8,
+            lip_curve_part: 0.15,
+            great_tall_m: 30.0,
+            tall_broad_m: 40.0,
         }
     }
 }
@@ -325,6 +340,8 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
         drop: f32,
         /// The largest width class that fits (for the zone guarantee).
         fit_great: f32,
+        /// The largest broad width that fits, with the loose limits.
+        fit_broad: f32,
     }
     // The largest width with this lip-to-foot ratio that fits every cell
     // of the reach, from `want` down by steps.
@@ -390,6 +407,11 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
             let (x, z) = world(lip);
             eprintln!("reach at ({x:.0},{z:.0}) cells {} drop {drop:.1} nat {natural:.1} lake {lake} class {class} want {want:.1} top {top:.1} fit_great {fit_great:.1}", cells.len());
         }
+        let fit_broad = if edge < p.border_m {
+            0.0
+        } else {
+            best_fit_with(&cells, p.class_widths[3].1, 1.0, p.guarantee_loose)
+        };
         plans.push(Plan {
             class,
             top,
@@ -397,14 +419,32 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
             drop,
             cells,
             fit_great,
+            fit_broad,
         });
     }
     // The zone has a great fall and a creek fall if a reach fits them.
-    if !plans.iter().any(|pl| pl.top >= p.class_widths[4].0) {
+    // The great fall is a tall one where a reach allows it (2026-12-20,
+    // Mikey: "we need tall wide falls too"), even if a low great fall is
+    // there already.
+    let tall_great = |pl: &Plan| pl.top >= p.class_widths[4].0 && pl.drop >= p.great_tall_m;
+    if !plans.iter().any(tall_great) {
+        let fits_great = |pl: &&Plan| pl.fit_great >= p.class_widths[4].0;
+        let tall = plans
+            .iter()
+            .filter(fits_great)
+            .any(|pl| pl.drop >= p.great_tall_m);
+        let any_great = plans.iter().any(|pl| pl.top >= p.class_widths[4].0);
         let best = plans
             .iter()
             .enumerate()
-            .filter(|(_, pl)| pl.fit_great >= p.class_widths[4].0 && pl.drop >= 4.0)
+            .filter(|(_, pl)| {
+                pl.fit_great >= p.class_widths[4].0
+                    && if tall {
+                        pl.drop >= p.great_tall_m
+                    } else {
+                        !any_great && pl.drop >= 4.0
+                    }
+            })
             .max_by(|(_, a), (_, b)| {
                 (a.fit_great * a.drop)
                     .total_cmp(&(b.fit_great * b.drop))
@@ -417,6 +457,30 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
             let want = p.class_widths[4].0 + (pl.fit_great - p.class_widths[4].0) * (0.5 + 0.5 * r);
             pl.class = 4;
             pl.top = best_fit_with(&pl.cells, want, 1.0, p.guarantee_loose);
+            pl.bottom = pl.top;
+        }
+    }
+    // And a tall broad fall: 40 m high or more and 30 m wide or more,
+    // where a reach fits one.
+    let broad = p.class_widths[3].0;
+    if !plans
+        .iter()
+        .any(|pl| pl.top >= broad && pl.drop >= p.tall_broad_m)
+    {
+        let best = plans
+            .iter()
+            .enumerate()
+            .filter(|(_, pl)| pl.drop >= p.tall_broad_m && pl.fit_broad >= 30.0)
+            .max_by(|(_, a), (_, b)| {
+                (a.fit_broad * a.drop)
+                    .total_cmp(&(b.fit_broad * b.drop))
+                    .then(b.cells[0].cmp(&a.cells[0]))
+            })
+            .map(|(i, _)| i);
+        if let Some(i) = best {
+            let pl = &mut plans[i];
+            pl.class = 3;
+            pl.top = pl.fit_broad.min(p.class_widths[3].1);
             pl.bottom = pl.top;
         }
     }

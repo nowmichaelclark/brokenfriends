@@ -17,7 +17,10 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Jog.** The bear walks at 1.4 m/s. It jogs at 3.2 m/s while Shift
   is down. The jump is 0.55 m high.
 - **Camera.** Third person, 1.8 m behind the bear. The camera avoids
-  the terrain only. It does not avoid other objects yet.
+  the terrain and the bodies of the world: rocks, crusts, sand and
+  stepping stones (S-247). With no room, it goes up to 85 degrees,
+  then turns around the bear to the open side (on a climb). Mikey:
+  does that turn feel right?
 - **Start point.** The flattest place within 200 m of the centre. This
   can be a hilltop.
 - **The walk is a small run** (S-120). The legs are 14 cm long, and
@@ -173,7 +176,9 @@ Each line is a choice that a session made because the plans did not answer it. M
   40 m or more. The wide fall is the widest fall that is 30 m wide and
   3 m high or more. A cliff is steep, not vertical, and has no overhang
   (the ground is a height map); the water arcs off the lip instead.
-  Mikey: do the cliffs look steep enough?
+  Since 2026-12-20 a wide fall's cliff is at least 3 to 1 and its sheet
+  arcs out to land at the foot, so it hangs free of the rock. Mikey: do
+  the cliffs look steep enough?
 - **Lake outlets have no special fall** (S-165). A fall below a full lake
   is a fall of the river that leaves it. A lake that spills over a
   small step has no curtain.
@@ -381,6 +386,8 @@ Each line is a choice that a session made because the plans did not answer it. M
   (creek 2, stream 2.5, river 2, broad 1, great 0.35), the shapes (half
   even, a quarter each widening or narrowing), the fit limits and the
   cliff parts are guesses. Each zone gets one great fall and one creek
-  where the ground lets it. Mikey says by eye if wide falls are too rare
+  where the ground lets it, and a tall wide fall (a great fall 30 m or
+  more, or a broad fall 40 m or more) where a reach can take one; seed
+  42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.

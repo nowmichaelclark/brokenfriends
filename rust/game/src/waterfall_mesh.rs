@@ -45,6 +45,10 @@ pub const BACK_FLAG: f32 = 5000.0;
 /// `UV2.x` of the curtain has this added for a glowing fall.
 pub const GLOW_SPEED_FLAG: f32 = 100.0;
 
+/// `UV2.x` of the curtain has this added for a wide fall (a smooth face):
+/// the shader breaks it into several curtains with gaps between them.
+pub const WIDE_SPEED_FLAG: f32 = 200.0;
+
 /// `UV2.x` (the kind) of an effect card has this added for a glowing
 /// fall.
 pub const GLOW_KIND_FLAG: f32 = 10.0;
@@ -90,8 +94,13 @@ pub struct FallParams {
     /// that falls with this speed forward, in m/s, so it curls over the
     /// edge in an arc and stands off the rock before it lands on it.
     pub lip_speed_mps: f32,
-    /// The lip speed of a large river is higher, up to this.
+    /// The lip speed of a large river is higher, up to this (and up to
+    /// `lip_speed_wide_mps` for a wide fall).
     pub lip_speed_max_mps: f32,
+    pub lip_speed_wide_mps: f32,
+    /// The fastest the water of a wide fall leaves its lip: its arc lands
+    /// at the foot, unless that needs more speed.
+    pub wide_speed_max_mps: f32,
     /// The front layer is this much higher in the middle of the sheet
     /// than at its sides, in metres, plus a little for a wide fall, up
     /// to `bulge_max_m`: the water is rounded, not a flat film.
@@ -103,9 +112,17 @@ pub struct FallParams {
     /// A smooth face lies at least this far over the highest ground near
     /// each vertex, so the far terrain does not poke through it.
     pub wide_offset_m: f32,
+    /// The lip of a column of a wide fall is where the ground under it is
+    /// this far below the top of the fall.
+    pub lip_drop_m: f32,
+    /// Or this part of the height of the fall, if more: the lip is the
+    /// brink of the cliff, not the first bend of the river above it.
+    pub lip_drop_part: f32,
     /// The back layer of the curtain lies this far under the front
     /// layer, in metres (never closer than 0.1 m to the ground).
     pub back_gap_m: f32,
+    /// The back gap of a wide fall grows with its width, up to this.
+    pub back_gap_max_m: f32,
     /// The most mist cards of one fall.
     pub mist_max: usize,
     /// The most splash particles of one fall.
@@ -132,11 +149,16 @@ impl Default for FallParams {
             bank_dive_m: 0.6,
             lip_speed_mps: 1.6,
             lip_speed_max_mps: 3.0,
+            lip_speed_wide_mps: 4.0,
+            wide_speed_max_mps: 10.0,
             bulge_m: 0.2,
-            bulge_max_m: 0.7,
+            bulge_max_m: 1.4,
             smooth_face_m: 20.0,
             wide_offset_m: 0.9,
+            lip_drop_m: 1.5,
+            lip_drop_part: 0.06,
             back_gap_m: 0.35,
+            back_gap_max_m: 1.4,
             lip_width_part: 0.9,
             foot_overlap_m: 1.5,
             foot_depth_m: 0.15,
@@ -404,15 +426,29 @@ fn add_curtain(
     let foot_from = (f.length_m - 3.0).max(0.0);
     let ds = row_distances(-p.lip_overlap_m, 6.0, foot_from, end, p);
     let rows = ds.len();
-    let speed = fall_speed(f) + if f.glow { GLOW_SPEED_FLAG } else { 0.0 };
+    let speed = fall_speed(f)
+        + if f.glow { GLOW_SPEED_FLAG } else { 0.0 }
+        + if f.width_m >= p.smooth_face_m {
+            WIDE_SPEED_FLAG
+        } else {
+            0.0
+        };
     let flag = if f.thick { THICK_FLAG } else { 0.0 };
     let base = t.curtain.positions.len() as i32;
     // The speed of the water at the lip: a large river throws its water
     // further out.
-    let v = (p.lip_speed_mps + 0.02 * f.width_m.min(60.0) + 0.2 * f.flow_mps)
-        .clamp(1.0, p.lip_speed_max_mps.max(1.0));
+    // A wide fall throws its water further: it stands off its cliff.
+    let v_max = if f.width_m >= p.smooth_face_m {
+        p.lip_speed_wide_mps
+    } else {
+        p.lip_speed_max_mps
+    };
+    let v = (p.lip_speed_mps + 0.02 * f.width_m.min(100.0) + 0.2 * f.flow_mps)
+        .clamp(1.0, v_max.max(1.0));
     let g2v2 = 9.81 / (2.0 * v * v);
     let wide = f.width_m >= p.smooth_face_m;
+    let mut wide_lip: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
+    let mut lip_ground: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     // The state of each column: its y in the last row, and where it left
     // the rock (distance, y) while it falls free.
     let mut prev_y = vec![top[1]; columns];
@@ -482,7 +518,15 @@ fn add_curtain(
                     pos[0] + side[0] * sign * next,
                     pos[2] + side[1] * sign * next,
                 );
-                if ground_at(x, z) > level + p.bank_rise_m {
+                // The rock beside a wide fall is a bank only where it rises
+                // over the top of the fall: the sides of a curved lip drop
+                // later than the middle, and are still under the sheet.
+                let bank_level = if wide && (0.0..f.length_m).contains(&d) {
+                    top[1]
+                } else {
+                    level
+                };
+                if ground_at(x, z) > bank_level + p.bank_rise_m {
                     return (e.max(0.5), true);
                 }
                 e = next;
@@ -525,7 +569,7 @@ fn add_curtain(
         };
         // The bulge across the sheet: more water in the middle.
         let bulge =
-            (p.bulge_m + f.width_m * 0.006).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 };
+            (p.bulge_m + f.width_m * 0.012).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 };
         // The end of a joined fall fades into the other sheet.
         let fade_end = if joined && row + 1 == rows { 0.0 } else { 1.0 };
         // The vertices of this row: first all of them, then the free
@@ -560,31 +604,47 @@ fn add_curtain(
                 // the row (or its arc off the lip), over the ground only
                 // where the rock is higher. Lying on the rock, a 100 m
                 // sheet showed every ledge and looked crumpled.
-                let arc = if d > 0.0 {
-                    top[1] + 0.1 - g2v2 * d * d
-                } else {
-                    top[1]
-                };
-                // The highest ground over a wider patch (the rows are up
-                // to 2.5 m apart, and a steep wall bulged through the
-                // sheet between them).
-                let mut high = near;
-                for (a, b) in [
-                    (1.5f32, 0.0f32),
-                    (-1.5, 0.0),
-                    (0.0, 1.25),
-                    (0.0, -1.25),
-                    (1.0, 1.0),
-                    (-1.0, 1.0),
-                    (1.0, -1.0),
-                    (-1.0, -1.0),
-                ] {
-                    high = high.max(ground_at(
-                        x + side[0] * a + dir[0] * b,
-                        z + side[1] * a + dir[1] * b,
-                    ));
+                // Each column leaves the rock at its own lip: where the
+                // ground under it first drops away. The lip of a wide fall
+                // is curved and uneven, so a straight row of lips hid the
+                // sheet in the rock of a horseshoe.
+                // The bed under the column at the top of the fall.
+                if d >= 0.0 && lip_ground[c].is_none() {
+                    lip_ground[c] = Some(ground);
                 }
-                y = level.max(arc).max(high + p.wide_offset_m).min(top[1] + 0.1);
+                let brink = lip_ground[c].unwrap_or(top[1]);
+                if wide_lip[c].is_none()
+                    && d > 0.0
+                    && ground < brink - p.lip_drop_m.max(f.height_m * p.lip_drop_part)
+                {
+                    wide_lip[c] = Some(prev_d[c].max(0.0));
+                }
+                // The arc of each column lands at the foot: it is as far
+                // out from the cliff as the fall is long, so the sheet
+                // hangs free in front of the rock (on an arc from the
+                // speed of the water alone it lay on the cliff), never
+                // faster than `wide_speed_max_mps`.
+                let arc = match wide_lip[c] {
+                    Some(l) => {
+                        let run = (f.length_m - l - 1.0).max(1.0);
+                        let k = ((top[1] - bottom[1]) / (run * run))
+                            .max(9.81 / (2.0 * p.wide_speed_max_mps * p.wide_speed_max_mps));
+                        top[1] + 0.1 - k * (d - l) * (d - l)
+                    }
+                    None => top[1] + 0.1,
+                };
+                // The highest ground under the vertex, across the sheet
+                // only: the cliff behind it must not lift a free sheet.
+                let mut high = ground;
+                for a in [1.5f32, -1.5, 0.75, -0.75] {
+                    high = high.max(ground_at(x + side[0] * a, z + side[1] * a));
+                }
+                y = arc.max(high + p.wide_offset_m).min(top[1] + 0.1);
+                // On the river above the lip and on a gentle slope, the
+                // water surface of the row.
+                if d <= 0.0 {
+                    y = y.max(level);
+                }
             } else if !edge && d > 0.0 && past <= 0.0 {
                 // The column falls free where the ground drops away from
                 // under it faster than the water would fall.
@@ -672,19 +732,31 @@ fn add_curtain(
     // The back layer: the same grid, `back_gap_m` lower (but over the
     // ground), drawn darker and solid.
     let front = t.curtain.positions.len() - base as usize;
+    // A wide fall is thicker, and its back layer lies behind the front
+    // toward the cliff, not only under it: the water has a body.
+    let wide_gap = (p.back_gap_m * (1.0 + f.width_m / 40.0)).min(p.back_gap_max_m);
     for (k, &ground) in grounds.iter().enumerate().take(front) {
         let i = base as usize + k;
         let [x, y, z] = t.curtain.positions[i];
         let edge = matches!(k % columns, 0) || k % columns == columns - 1;
+        let (mut xb, mut zb) = (x, z);
         let yb = if edge {
             y
+        } else if wide {
+            let dir = frames[k / columns].1;
+            xb -= dir[0] * wide_gap;
+            zb -= dir[1] * wide_gap;
+            (y - wide_gap * 0.4)
+                .max(ground_at(xb, zb) + 0.1)
+                .max(ground + 0.1)
+                .min(y)
         } else {
             (y - p.back_gap_m).max(ground + 0.1).min(y)
         };
         let colour = t.curtain.colours[i];
         let uv = t.curtain.uvs[i];
         let uv2 = t.curtain.uvs2[i];
-        t.curtain.positions.push([x, yb, z]);
+        t.curtain.positions.push([xb, yb, zb]);
         t.curtain.colours.push(colour);
         t.curtain.uvs.push(uv);
         t.curtain.uvs2.push([uv2[0], uv2[1] + BACK_FLAG]);
@@ -947,6 +1019,10 @@ mod dump {
             "fall {} h {:.1} len {:.1} widths {:?}",
             f.number, f.height_m, f.length_m, f.widths
         );
+        println!(
+            "colour {:?} thick {} glow {} dir {:?} feature {:?}",
+            f.colour, f.thick, f.glow, f.dir, f.feature
+        );
         for (k, p) in f.path.iter().enumerate() {
             println!("  path {k}: {:.1} {:.2} {:.1}", p[0], p[1], p[2]);
         }
@@ -959,7 +1035,12 @@ mod dump {
             let row: Vec<String> = (0..columns)
                 .map(|c| {
                     let q = t.curtain.positions[r * columns + c];
-                    format!("{:+.1}", q[1] - zone.heights.sample_world(q[0], q[2]))
+                    let g = zone.heights.sample_world(q[0], q[2]);
+                    if std::env::var("BF_GROUND").is_ok() {
+                        format!("{g:+.1}")
+                    } else {
+                        format!("{:+.1}", q[1] - g)
+                    }
                 })
                 .collect();
             let q = t.curtain.positions[r * columns + columns / 2];

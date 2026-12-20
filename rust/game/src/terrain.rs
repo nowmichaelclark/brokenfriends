@@ -826,10 +826,12 @@ impl BfTerrain {
     }
 
     /// Gives the lake or pond at a place, with the depth of the water
-    /// (S-160). `None` if the place is dry.
+    /// (S-160). `None` if the place is dry. In a river the level is the
+    /// smooth mix of the samples around the place (`Water::at_smooth`), so
+    /// the swim does not start and end at each sample.
     pub fn water_at(&self, x: f32, z: f32) -> Option<WaterAt> {
         let zone = self.zone.as_ref()?;
-        let here = zone.water.at(&zone.heights, x, z)?;
+        let here = zone.water.at_smooth(&zone.heights, x, z)?;
         let b = here.body;
         Some(WaterAt {
             number: b.number,

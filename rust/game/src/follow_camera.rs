@@ -271,3 +271,19 @@ impl BfFollowCamera {
         self.pitch = (self.pitch + pitch).clamp(lo, hi.min(1.55));
     }
 }
+
+/// The hook of the replay tape (S-124): the tape records the look of the
+/// player, and a replay gives it back, so the camera (and what it
+/// loads near it) is the same as in the play.
+impl BfFollowCamera {
+    /// The look of the player: the yaw and the pitch, in radians.
+    pub fn look(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
+    }
+
+    /// Sets the look of the player (a replay).
+    pub fn set_look(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = yaw;
+        self.pitch = pitch;
+    }
+}

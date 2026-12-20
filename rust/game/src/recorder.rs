@@ -17,7 +17,7 @@
 //! The logic without Godot is in `crate::playtest`.
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
-use crate::bear::BEAR_GROUP;
+use crate::bear::{BfBear, BEAR_GROUP};
 use crate::camera_probe::CameraProbe;
 use crate::caves::CAVES_GROUP;
 use crate::playtest::camera::{CameraFound, CameraParams, ClipEpisode, ClipKind};
@@ -263,12 +263,14 @@ impl INode for BfRecorder {
         self.base_mut().add_to_group(RECORDER_GROUP);
         self.headless = DisplayServer::singleton().get_name() == "headless";
         // `-- --bf-record` on the command line records a headless run (tests).
-        let forced = Os::singleton()
-            .get_cmdline_user_args()
+        let args = Os::singleton().get_cmdline_user_args();
+        let forced = args.as_slice().iter().any(|a| *a == "--bf-record");
+        // A replay (S-124) is not a playtest.
+        let replay = args
             .as_slice()
             .iter()
-            .any(|a| *a == "--bf-record");
-        if !self.enabled || (self.headless && !self.record_headless && !forced) {
+            .any(|a| a.to_string().starts_with("--bf-replay="));
+        if !self.enabled || replay || (self.headless && !self.record_headless && !forced) {
             return;
         }
         // Run after the other nodes, so a sample sees the newest state.
@@ -578,6 +580,12 @@ impl BfRecorder {
         self.last_camera_shot = -1.0e9;
         self.camera_state = Some(CameraProbe::new(CameraParams::default()));
         self.active = true;
+        // The replay tape (S-124) goes into the zip as `replay.tape`.
+        if let Some(mut bear) = self.bear().and_then(|b| b.try_cast::<BfBear>().ok()) {
+            if bear.bind().tape_path().is_none() {
+                bear.bind_mut().record_tape(self.dir.join("replay.tape"));
+            }
+        }
 
         // Measure the CPU and GPU time of the main viewport.
         if let Some(viewport) = self.base().get_viewport() {
@@ -1168,6 +1176,9 @@ impl BfRecorder {
     }
 
     fn flush(&mut self) {
+        if let Some(mut bear) = self.bear().and_then(|b| b.try_cast::<BfBear>().ok()) {
+            bear.bind_mut().flush_tape();
+        }
         let t = self.now();
         self.read_log(t);
         self.save_histogram();
@@ -1598,6 +1609,15 @@ fn collect_files(base: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             out.push((name, path));
         }
     }
+}
+
+/// The build in one word for the replay tape (S-124): the first word
+/// of `BUILD.txt`, or "local" for an editor or local build.
+pub(crate) fn build_id() -> String {
+    game_folder()
+        .and_then(|dir| fs::read_to_string(dir.join("BUILD.txt")).ok())
+        .and_then(|s| s.split_whitespace().next().map(str::to_string))
+        .unwrap_or_else(|| "local".into())
 }
 
 /// Makes the content of `session.json`: build, hardware and settings.

@@ -30,6 +30,11 @@ These run on your laptop with no AI and no usage. Open a terminal in
   -p bf-worldgen --example preview -- --seed 7`. It writes pictures of
   seed 7 (heights, relief, air view, bear's view, water) into
   `rust/preview/`. Give more seeds with more `--seed N`.
+- **Watch a play again:** `tools/replay.sh playtests/playtest-NAME.zip
+  --watch`. It plays the zip back in a window. `--from 95` runs fast to
+  1:35 first. `--game ~/Games/broken-friends-linux` uses the build from
+  `tools/get-build.sh`. A tape of the bot works too
+  (`playtests/bot-tapes/seed-42.tape`).
 - **Check everything:** `tools/check.sh`. It takes about 5 minutes and
   says what fails. `tools/check.sh --quick` skips Godot.
 

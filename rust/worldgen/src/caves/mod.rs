@@ -350,6 +350,49 @@ pub struct CaveParams {
     /// thickness as parts of its radius.
     pub slab_width_part: f32,
     pub slab_thick_part: f32,
+
+    // The world joins (2026-12-20): the caves meet the water and the
+    // hills (`crate::joins`).
+    /// How much a hillside site with a river below it is preferred for a
+    /// mouth: its order key is divided by `1 + weight`. 0 turns it off.
+    pub spring_site_weight: f32,
+    /// How much a steep hillside site (a cliff) is preferred, at the
+    /// steepest slope (`hill_slope_max`). 0 turns it off.
+    pub cliff_site_weight: f32,
+    /// How much a sinkhole place with a river above it is preferred:
+    /// the sinkhole takes the best of its tries. 0: the first try that fits.
+    pub sink_site_weight: f32,
+    /// A spring walks at most this far from its mouth to find water; a
+    /// hillside site with a calm river this near below it (0.45 of it) is
+    /// preferred.
+    pub spring_reach_m: f32,
+    /// The chance (0 to 1) that a mouth with a river below it gets a
+    /// spring stream.
+    pub spring_chance: f32,
+    /// The width of a spring stream: a part of the mouth width, from
+    /// `stream_width_min_m` to `stream_width_max_m`.
+    pub spring_width_part: f32,
+    /// A river cell this near a sinkhole, and higher, can send a stream
+    /// into it.
+    pub sink_reach_m: f32,
+    /// The chance (0 to 1) that a sinkhole with a river above it gets a
+    /// stream. Off for now (2026-12-20): the one sink that passes the
+    /// rules (seed 7) is a short slab at the bank, and no picture shows
+    /// it pour into its hole.
+    pub sink_chance: f32,
+    /// The narrowest stream at a cave.
+    pub stream_width_min_m: f32,
+    /// The widest stream at a cave.
+    pub stream_width_max_m: f32,
+    /// A sink stream falls this far into the shaft before it ends.
+    pub sink_plunge_m: f32,
+    /// A spring widens by this much for each metre that it runs (it
+    /// gathers water), from `stream_width_min_m`.
+    pub spring_widen_per_m: f32,
+    /// A spring fans out over its last metres where it meets the water.
+    pub spring_fan_m: f32,
+    /// The width at the very end of the fan, as a part of the width before it.
+    pub spring_fan_part: f32,
 }
 
 impl Default for CaveParams {
@@ -482,6 +525,20 @@ impl Default for CaveParams {
             bridge_rough_part: 0.3,
             slab_width_part: 1.5,
             slab_thick_part: 0.6,
+            spring_site_weight: 3.0,
+            cliff_site_weight: 0.5,
+            sink_site_weight: 1.0,
+            spring_reach_m: 200.0,
+            spring_chance: 0.85,
+            spring_width_part: 0.5,
+            sink_reach_m: 70.0,
+            sink_chance: 0.0,
+            stream_width_min_m: 1.5,
+            stream_width_max_m: 4.0,
+            sink_plunge_m: 14.0,
+            spring_widen_per_m: 0.02,
+            spring_fan_m: 8.0,
+            spring_fan_part: 2.2,
         }
     }
 }

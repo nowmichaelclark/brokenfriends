@@ -123,6 +123,12 @@ fn make_world(
     // front of the recipe: the smoke edge reads the same values.
     let cave_start = Instant::now();
     let caves = caves_on.then(|| Caves::generate(&zone, &recipe.smoke, &recipe.caves));
+    // The world joins (2026-12-20): the springs out of the cave mouths
+    // and the streams into the sinkholes join the rivers. They are falls
+    // of the zone water, so the water and the falls draw them.
+    if let Some(caves) = &caves {
+        bf_worldgen::joins::join_cave_water(&mut zone, caves, &recipe.caves);
+    }
     let mut obstacle_params = recipe.obstacles.clone();
     if let Some(caves) = &caves {
         let pad = pad_cells as f32 * spacing + 3.0;
@@ -1160,6 +1166,8 @@ mod tests {
         // The way that `regenerate` made the zone before S-219.
         let mut old = generate(seed, SIZE, SPACING, &HighlandsParams::default());
         let old_caves = Caves::generate(&old, &SmokeParams::default(), &CaveParams::default());
+        // The world joins (2026-12-20) come after the caves.
+        bf_worldgen::joins::join_cave_water(&mut old, &old_caves, &CaveParams::default());
         let old_params = ObstacleParams {
             keep_out: old_caves
                 .mouths()

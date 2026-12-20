@@ -8,6 +8,7 @@
 #   tools/look-tour.sh --mark PLAYTEST.zip,N                          (the view of mark N)
 #   any of them with --hide fog,dust,Water   (parts off, to find the part that makes a fault)
 #   any of them with --no-haze               (no cave haze: a clear view of the caves)
+#   any of them with --no-cave-water         (no water in the caves: a before view)
 #
 # Yaw 0 looks to -Z, yaw 90 to -X; pitch up is positive; height is above the
 # ground (default 1.5 m). A free view saves DIR/<seed>/free.png.
@@ -20,7 +21,7 @@
 # rust/target/release/libbf_game.so to rust/target/debug/), a screen and ImageMagick.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-seeds="1,7,42"; kinds=""; out=""; gpu=0; at=""; bear=""; mark=""; hide=""; nohaze=""
+seeds="1,7,42"; kinds=""; out=""; gpu=0; at=""; bear=""; mark=""; hide=""; nohaze=""; nocavewater=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) seeds="$2"; shift 2 ;;
@@ -32,6 +33,7 @@ while [ $# -gt 0 ]; do
     --mark) mark="$2"; shift 2 ;;
     --hide) hide="$2"; shift 2 ;;
     --no-haze) nohaze=1; shift ;;
+    --no-cave-water) nocavewater=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -46,6 +48,7 @@ args=(--bf-test=look-tour "--bf-look-seeds=$seeds" "--bf-look-out=$out")
 [ -n "$bear" ] && args+=("--bf-look-bear=$bear")
 [ -n "$hide" ] && args+=("--bf-look-hide=$hide")
 [ -n "$nohaze" ] && args+=("--bf-cave-haze=off")
+[ -n "$nocavewater" ] && args+=("--bf-cave-water=off")
 if [ -n "$mark" ]; then
   src="${mark%,*}"; n="${mark##*,}"
   if [ -f "$src" ]; then

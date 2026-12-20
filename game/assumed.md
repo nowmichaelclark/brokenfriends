@@ -388,3 +388,4 @@ Each line is a choice that a session made because the plans did not answer it. M
   42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.
+- **Cave water** (2026-12-20, `cave-water.md`). Mood weights, chances, looks and bank rule are guesses. Mikey says by eye and in play.

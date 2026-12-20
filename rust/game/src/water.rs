@@ -44,6 +44,10 @@ const TEST_FALL_DISTANCE_M: f32 = 15.0;
 /// The size of the ripple texture in pixels.
 const RIPPLE_SIZE: usize = 128;
 
+/// The slopes of the ripple heights are this many times larger in the
+/// normals of the texture (6 until 2026-12-20; the ripples hardly showed).
+const RIPPLE_SLOPE: f32 = 12.0;
+
 /// Draws the water of the zone: lakes, ponds and rivers.
 #[derive(GodotClass)]
 #[class(base = Node3D, init)]
@@ -116,7 +120,7 @@ pub struct BfWater {
 
     /// How much the ripples bend the light (0: a mirror-flat surface).
     #[export]
-    #[init(val = 0.18)]
+    #[init(val = 0.21)]
     ripple_strength: f32,
 
     /// The water fades out at the shore above this depth, in metres.
@@ -154,7 +158,7 @@ pub struct BfWater {
 
     /// How much of `sky_colour` a flat view shows, 0 to 1.
     #[export]
-    #[init(val = 0.35)]
+    #[init(val = 0.4)]
     sky_reflect: f32,
 
     /// A large quad near the shore is cut into four: when a corner is
@@ -205,6 +209,73 @@ pub struct BfWater {
     #[export]
     #[init(val = 0.85)]
     foam_strength: f32,
+
+    /// The colour of shallow water: the deep colour times this (lit silt
+    /// and sand under thin water).
+    #[export]
+    #[init(val = 1.3)]
+    shallow_lift: f32,
+
+    /// The colour of deep water: the deep colour times this.
+    #[export]
+    #[init(val = 0.85)]
+    deep_dark: f32,
+
+    /// The colour goes from shallow to deep over this depth plus two
+    /// clarities, in metres.
+    #[export]
+    #[init(val = 3.0)]
+    depth_tint_m: f32,
+
+    /// The ripple noise moves the shore edge up and down by this much, so
+    /// the edge does not follow the quads, in metres.
+    #[export]
+    #[init(val = 0.3)]
+    shore_noise_m: f32,
+
+    /// The band of wash foam at the shore is this wide across the ground,
+    /// in metres (0: no wash).
+    #[export]
+    #[init(val = 1.6)]
+    shore_wash_m: f32,
+
+    /// How much the wash foam at the shore shows, 0 to 1.
+    #[export]
+    #[init(val = 0.6)]
+    shore_wash_strength: f32,
+
+    /// How fast the wash at the shore laps, in radians each second.
+    #[export]
+    #[init(val = 0.8)]
+    wash_speed: f32,
+
+    /// Fast water foams where it is shallow (rocks, the banks of a rapid):
+    /// how much, 0 to 1.
+    #[export]
+    #[init(val = 0.6)]
+    rock_foam: f32,
+
+    /// Fast rivers show white streaks along the flow: how much, 0 to 1.
+    #[export]
+    #[init(val = 0.4)]
+    streak_strength: f32,
+
+    /// The ripples of a river are this many times longer along the flow.
+    #[export]
+    #[init(val = 2.5)]
+    flow_stretch: f32,
+
+    /// Clear water is at least this opaque where it is 1 m deep or more,
+    /// so it keeps its colour over the ground, 0 to 1.
+    #[export]
+    #[init(val = 0.55)]
+    tint_alpha: f32,
+
+    /// Still water has calm and rough patches of about 40 m: how much they
+    /// change the ripples, 0 to 1.
+    #[export]
+    #[init(val = 0.3)]
+    slick_strength: f32,
 
     /// Test only (`--bf-water-fog_off=on`): the water has no fog.
     fog_off_test: bool,
@@ -669,7 +740,7 @@ impl BfWater {
         } else {
             self.sun_values()
         };
-        let values: [(&str, Variant); 19] = [
+        let values: [(&str, Variant); 33] = [
             ("sky_colour", self.sky_colour.to_variant()),
             ("sky_reflect", self.sky_reflect.to_variant()),
             ("ripple_layers", self.ripple_layers.clamp(0, 2).to_variant()),
@@ -692,6 +763,23 @@ impl BfWater {
             ("flow_ripple_gain", self.flow_ripple_gain.to_variant()),
             ("foam_colour", self.foam_colour.to_variant()),
             ("foam_strength", self.foam_strength.to_variant()),
+            ("shallow_lift", self.shallow_lift.to_variant()),
+            ("deep_dark", self.deep_dark.to_variant()),
+            ("depth_tint_m", self.depth_tint_m.to_variant()),
+            ("shore_noise_m", self.shore_noise_m.to_variant()),
+            ("shore_wash_m", self.shore_wash_m.to_variant()),
+            ("shore_wash_strength", self.shore_wash_strength.to_variant()),
+            ("wash_speed", self.wash_speed.to_variant()),
+            ("rock_foam", self.rock_foam.to_variant()),
+            ("streak_strength", self.streak_strength.to_variant()),
+            ("flow_stretch", self.flow_stretch.to_variant()),
+            ("slick_strength", self.slick_strength.to_variant()),
+            ("tint_alpha", self.tint_alpha.to_variant()),
+            ("opaque_from_m", self.opaque_clarities.to_variant()),
+            (
+                "edge_fade_m",
+                MeshParams::default().edge_fade_m.to_variant(),
+            ),
         ];
         for (name, value) in values {
             if material.get_shader_parameter(name) != value {
@@ -790,17 +878,27 @@ fn set_surface_materials(
 /// `bf-worldgen`. Red and green are the slope in x and z (0.5 is flat).
 fn ripple_texture() -> Option<Gd<ImageTexture>> {
     let n = RIPPLE_SIZE;
-    let height = bf_worldgen::smoke::tile_noise(n, 0x5EA);
-    let h = |x: usize, z: usize| f32::from(height[(z % n) * n + (x % n)]) / 255.0;
+    // Two noise images, the second at twice the frequency, so the ripples
+    // have small detail too (2026-12-20: one soft layer gave a surface
+    // that read as flat). Both repeat at the edges, so the sum does too.
+    let coarse = bf_worldgen::smoke::tile_noise(n, 0x5EA);
+    let fine = bf_worldgen::smoke::tile_noise(n, 0x5EB);
+    let h = |x: usize, z: usize| {
+        let a = f32::from(coarse[(z % n) * n + (x % n)]) / 255.0;
+        let b = f32::from(fine[(2 * z % n) * n + (2 * x % n)]) / 255.0;
+        0.55 * a + 0.45 * b
+    };
     let mut bytes = Vec::with_capacity(n * n * 3);
     for z in 0..n {
         for x in 0..n {
             let dx = h(x + 1, z) - h(x + n - 1, z);
             let dz = h(x, z + 1) - h(x, z + n - 1);
-            let k = 6.0;
+            let k = RIPPLE_SLOPE;
             bytes.push(((0.5 - dx * k * 0.5).clamp(0.0, 1.0) * 255.0) as u8);
             bytes.push(((0.5 - dz * k * 0.5).clamp(0.0, 1.0) * 255.0) as u8);
-            bytes.push(255);
+            // The height itself: the shader uses it as a noise for the
+            // foam, the shore edge and the streaks of the rivers.
+            bytes.push((h(x, z) * 255.0) as u8);
         }
     }
     let bytes = PackedByteArray::from(bytes.as_slice());

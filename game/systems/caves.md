@@ -125,8 +125,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     (`far_min_width_m`) has far chunks: 128 m, with 4 m voxels and no
     minerals. They show within 380 m of a camera in a cave
     (`far_radius_m`), 1.5 m behind the near walls (`far_push_m`), so a
-    near chunk hides them. In a big chamber the cave fog is thinner
-    (`cavern_fog_part`, the shader's `cave_fog_scale`). The far walls
+    near chunk hides them. In a big chamber the haze end is farther
+    (`cavern_haze_end_m`), and no far chunk past the haze end is drawn
+    (the light pass). The far walls
     leave out the rock forms and show only past 80 m (`FAR_WALLS` in
     the shader). `--bf-cave-far=off` turns them off for one process.
   - **Near the camera.** Wall chunks within 96 m of the camera get a
@@ -152,20 +153,33 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     work. `--bf-caves=off` on the command line turns the caves (and the
     holes) off for one process.
   - **Cave light** (S-166). The cave is dark and has its own fog.
-    - Second cave pass: `cave_light` (0.4) gives the rock a dim cool
-      light where no sky reaches, so the shapes show. 0 is black. The
-      cave fog is a dim haze a little lighter than far rock. Only near a
-      mouth does the fog take the smog colour. Each vertex gets the
-      colour of its rock layer. Cracks and corners are darker
+    - Light pass (2026-12-20): deep in a cave the sun and the sky of
+      the zone give only `dark_level` (0.06). The rock has its own dim
+      light (`cave_light`, 0 is black): the tops of shapes are lighter
+      than the undersides (`cave_under_dark`), one side is lighter
+      (`cave_key_part`) and the rock near the camera is lighter
+      (`near_light_m`, `near_light_gain`). The haze starts at
+      `haze_start_m` (30 m) and is full at `haze_end_m` (120 m) in a
+      small cave or `cavern_haze_end_m` (340 m) in a cavern, in a dim
+      brown (`cave_fog_colour`), only while the camera is in a cave. `--bf-cave-haze=off` or the dev menu
+      item "Cave haze" turns the haze off for a clear test view; then
+      the far walls show to `far_radius_m`.
+    - Rock colour: a zone takes three of six colour families
+      (`ROCK_FAMILIES` in `caves.rs`, by weight). The shader gives each
+      thick layer of rock (`family_layers` bands) a family from a slow
+      noise (`family_cell_m`), with a small tone change for each band
+      (`strata_part`) and wet patches (`wet_part`). Dust is faint deep
+      in a cave (the dust shader reads `bf_cave_sky`). The shaft of
+      light is faint when the camera is in it.
+    - Each vertex gets the colour of its rock layer. Cracks and corners are darker
       (`crevice_dark`: the open air at 1.5 m and 4 m along the normal).
       Minerals grow in patches (`mineral_patch_m`), on walls and roofs.
     - Each vertex has the sky visibility (`Caves::sky_visibility`, read
       0.5 m from the wall) in the alpha of its vertex colour. The cave
       shader writes it to `AO` (floor `dark_level`) and sets
       `AO_LIGHT_AFFECT = 1`, so the sun and the sky light fall in a cave.
-    - The shader has `fog_disabled` and its own fog: dense and dark
-      (`cave_fog_*`) where the sky is zero, the smog colour
-      (`smog_fog_*`) near a mouth.
+    - The shader has `fog_disabled` and its own haze; only near a mouth
+      (sky above 0.5) does it take the smog colour (`smog_fog_*`).
     - **Glowing minerals.** A seeded grid of cells (`mineral_cell_m`)
       holds a mineral in `mineral_chance` of the cells, only where the
       sky visibility is below `mineral_sky_max`. The glow and the hue

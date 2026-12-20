@@ -304,10 +304,9 @@ Each line is a choice that a session made because the plans did not answer it. M
     layers that make ledges. Mesas and towers (5 to 22 m), bridges over
     pits, terraces up to high tunnels, alcoves, chimneys and potholes
     (up to 14 m deep) are in `CaveParams`.
-  - Mikey has not said how dark a cave is. For now it is dim but easy to
-    see (`BfCaves.cave_light` 0.4), with a soft shaft of daylight under
-    each hole and glowing minerals in about a third of the places. Is
-    that right, or must the deep parts be black with only the glow?
+  - Mikey chose "dim but easy to see" (Dec 20, `BfCaves.cave_light`).
+    Some brown haze is fine where it saves GPU time (far walls stop at
+    the haze end). Is the haze end (120 m, 340 m in a cavern) right?
   - The tunnel from the mouth to the hall descends at about 16 degrees.
     If the zone has no room for that, it is steeper (up to 29 degrees
     in seeds 1, 7 and 42, and 42 degrees at most). Tunnels between the
@@ -321,8 +320,8 @@ Each line is a choice that a session made because the plans did not answer it. M
     pits.
 - **Cave light (S-166).** These are first guesses. Mikey: how dark
   should a deep cave be?
-  - A cave with no sky is dim, not black (`dark_level` 0.35), so the
-    bear can see the walls. There is no light on the bear.
+  - A cave with no sky is dim, not black (the rock light), so the bear
+    can see the walls. There is no light on the bear.
   - Glowing minerals are the only light source, until Mikey selects
     others. They are cyan and amber, and they make no light on other
     things.

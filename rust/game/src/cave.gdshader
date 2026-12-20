@@ -2,9 +2,12 @@
 // (linear light): the ground colour near a mouth, the rock colour deeper.
 // The alpha of the vertex colour is the sky visibility (0 to 1). UV.x is
 // the glow of a mineral and UV.y is its hue.
-// The light is the same as outside (Lambert, no specular). The sky
-// visibility goes to AO and also darkens the sun. The cave has its own
-// fog: dark inside, smog colour near the sky.
+// Near a mouth the light is the same as outside (Lambert, no specular),
+// and the sky visibility goes to AO. Deep in a cave (the light pass) the
+// sun and the sky of the zone do not reach: the rock has its own dim
+// light, which is stronger on the tops of shapes and near the camera, so
+// the cliffs and the depth show. The far parts of a big cave go into a
+// dim haze, which also hides where the far walls stop (the haze end).
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled, fog_disabled;
 
@@ -14,25 +17,63 @@ uniform sampler2D grain : source_color, filter_linear_mipmap, repeat_enable;
 uniform float grain_scale = 0.25;
 uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
-// The light of a cave with no sky (AO), so the bear is not in the dark.
-uniform float dark_level : hint_range(0.0, 1.0) = 0.35;
-// The darkness of the caves (the second cave pass): a dim light of the
-// rock itself, so the shapes show where no sun or sky reaches. 0 is
-// black; BfCaves `cave_light`.
+// The share of the sun and the sky of the zone that a wall with no sky
+// gets (the AO floor). Low, so the light of the cave is its own.
+uniform float dark_level : hint_range(0.0, 1.0) = 0.06;
+// The darkness of the caves: the dim light of the rock itself where no
+// sun or sky reaches. 0 is black; BfCaves `cave_light`.
 uniform vec3 cave_ambient : source_color = vec3(0.62, 0.62, 0.64);
-uniform float cave_light : hint_range(0.0, 2.0) = 0.4;
+uniform float cave_light : hint_range(0.0, 4.0) = 1.0;
+// How much darker the lower faces of a shape are than its tops (0: the
+// same, 1: black under an overhang). The tops of the ledges then show.
+uniform float cave_under_dark : hint_range(0.0, 1.0) = 0.55;
+// A soft light from one side (world direction), so the cliffs get a lit
+// side and a shaded side.
+uniform vec3 cave_key_dir = vec3(0.45, 0.6, 0.35);
+uniform float cave_key_part : hint_range(0.0, 1.0) = 0.35;
+// The light round the camera: near rock is lighter, so the depth shows.
+// At `near_light_m` the extra light is half of `near_light_gain`.
+uniform float near_light_m = 14.0;
+uniform float near_light_gain = 1.2;
 // The daylight that comes down a shaft: a warm light on the patch under
 // a hole (the sky visibility of the cones in `Caves::beam_light`).
 uniform vec3 sky_light : source_color = vec3(1.0, 0.9, 0.75);
-uniform float sky_light_strength : hint_range(0.0, 2.0) = 0.5;
-// The fog of a cave with no sky: the colour and the density (1 / metre).
-uniform vec3 cave_fog_colour : source_color = vec3(0.095, 0.09, 0.088);
-uniform float cave_fog_density = 0.009;
-// BfCaves makes the cave fog thinner in a big chamber (the cave rework).
-uniform float cave_fog_scale = 1.0;
+uniform float sky_light_strength : hint_range(0.0, 4.0) = 1.2;
+// The haze of a cave with no sky: its colour, where it starts and where
+// it is full. 0 in `haze_on` turns it off (the test view).
+uniform vec3 cave_fog_colour : source_color = vec3(0.016, 0.013, 0.011);
+uniform float haze_start_m = 18.0;
+uniform float haze_end_m = 130.0;
+uniform float haze_on : hint_range(0.0, 1.0) = 1.0;
+// How much the camera is in a cave now (0 to 1, smooth; BfCaves). From
+// outside, a mouth has only the smog fog, as the ground around it.
+uniform float camera_in_cave : hint_range(0.0, 1.0) = 1.0;
 // The fog near the sky (the same as the smog fog outside).
 uniform vec3 smog_fog_colour : source_color = vec3(0.74, 0.60, 0.42);
 uniform float smog_fog_density = 0.006;
+// The main rock colour of the mesh (linear light). A wall of this colour
+// gets the family colour; lighter or darker walls keep their tone.
+uniform vec3 rock_base = vec3(0.16, 0.085, 0.05);
+// The colour families of the rock in this zone (linear light): three
+// families, chosen by the recipe weights in BfCaves. A slow noise in
+// the world picks one of them for each part of the caves.
+uniform vec3 family_a = vec3(0.16, 0.085, 0.05);
+uniform vec3 family_b = vec3(0.16, 0.085, 0.05);
+uniform vec3 family_c = vec3(0.16, 0.085, 0.05);
+// 0: each family keeps its own lightness; 1: all families are as light
+// as the main rock.
+uniform float family_level : hint_range(0.0, 1.0) = 0.75;
+// A layer of one family is this many bands thick.
+uniform float family_layers = 4.0;
+// The size of one family region, in metres.
+uniform float family_cell_m = 110.0;
+// 0: the colour of the mesh only, 1: the family colour.
+uniform float family_part : hint_range(0.0, 1.0) = 0.85;
+// Each band of rock gets a small change of tone, each `strata_m` metres.
+uniform float strata_m = 3.5;
+uniform float strata_part : hint_range(0.0, 1.0) = 0.12;
+// Wet patches: darker and a little more saturated.
+uniform float wet_part : hint_range(0.0, 1.0) = 0.35;
 // The glowing minerals: two colours and the strength of the light.
 uniform vec3 mineral_colour_a : source_color = vec3(0.15, 0.85, 0.75);
 uniform vec3 mineral_colour_b : source_color = vec3(0.95, 0.55, 0.15);
@@ -44,40 +85,111 @@ uniform float near_cut_m = 80.0;
 #endif
 
 varying vec2 grain_uv;
+varying vec3 world_pos;
+varying vec3 world_nrm;
+
+// A cheap hash and value noise (0 to 1) for the colour regions, the
+// bands and the wet patches.
+float hash3(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
+	float b = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
+	float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
+	float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
+	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+
+float luma(vec3 c) {
+	return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
 
 void vertex() {
 	// One planar map: the plane that faces the normal most.
 	vec3 n = abs(NORMAL);
 	vec3 p = VERTEX * grain_scale;
 	grain_uv = n.y >= max(n.x, n.z) ? p.xz : (n.x >= n.z ? p.zy : p.xy);
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 
 void fragment() {
+	float dist = length(VERTEX);
 #ifdef FAR_WALLS
-	if (length(VERTEX) < near_cut_m) {
+	if (dist < near_cut_m) {
 		discard;
 	}
 #endif
 	float g = texture(grain, grain_uv).r;
 	float sky = clamp(COLOR.a, 0.0, 1.0);
-	vec3 albedo = COLOR.rgb * mix(1.0, g, grain_strength) * brightness;
-	AO = mix(dark_level, 1.0, sky);
+	// 1 deep in the cave, 0 at a mouth in the open light.
+	float inside = 1.0 - smoothstep(0.35, 0.85, sky);
+
+	// The colour: the mesh colour keeps its tone (layers, cracks), and
+	// deep in a cave its hue comes from the family of this region.
+	vec3 base = COLOR.rgb;
+	float tone = luma(base) / max(luma(rock_base), 0.001);
+	// The families go in thick layers of rock: in height a family
+	// changes only at the edge of a layer (a line on a wall, as in real
+	// rock); across a layer it changes slowly, over `family_cell_m`.
+	float warp = noise3(world_pos * 0.04) * 6.0;
+	float layer = floor((world_pos.y + warp) / (strata_m * family_layers));
+	float r = noise3(vec3(world_pos.x / family_cell_m, layer * 0.37, world_pos.z / family_cell_m));
+	vec3 family = r < 0.5 ? mix(family_a, family_b, smoothstep(0.3, 0.46, r))
+		: mix(family_b, family_c, smoothstep(0.54, 0.7, r));
+	// A light family is made a little darker and a dark one a little
+	// lighter, so no region glows in the dim light.
+	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
+	vec3 rock = mix(base, family * tone, family_part * inside);
+	// The bands: a small change of tone for each band of rock.
+	float band = floor((world_pos.y + warp) / strata_m);
+	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
+	rock *= 1.0 + s * strata_part * inside;
+	// Wet patches.
+	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
+	float l = luma(rock);
+	rock = mix(rock, max(mix(vec3(l), rock, 1.3), vec3(0.0)) * 0.6, wet);
+	vec3 albedo = rock * mix(1.0, g, grain_strength) * brightness;
+
+	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky));
 	AO_LIGHT_AFFECT = 1.0;
+
 	// The glow is a sharp core in a soft halo, in two colours.
 	float glow = UV.x * UV.x;
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
 	vec3 emission = mineral * (glow * mineral_strength + UV.x * 0.4);
-	// The dim light of the rock, less near the sky (the sun lights it
-	// there), and the daylight of a shaft.
-	// The shaft light is for the dim patches under the holes, not for
-	// the open ground at a mouth, which the sun lights.
-	float shaft = sky * (1.0 - smoothstep(0.6, 0.9, sky));
-	emission += albedo * (cave_ambient * cave_light * (1.0 - sky) + sky_light * sky_light_strength * shaft);
-	// The fog: the density and the colour follow the sky visibility.
-	// Only near a mouth does the fog take the smog colour; the dim sky
-	// deep in a cave keeps the cave haze.
-	float near_sky = smoothstep(0.15, 0.7, sky);
-	float fog = 1.0 - exp(-length(VERTEX) * mix(cave_fog_density * cave_fog_scale, smog_fog_density, near_sky));
+
+	// The light of the cave itself: tops lighter than undersides, one
+	// lit side, and more light near the camera.
+	vec3 nw = normalize(world_nrm);
+	float up = nw.y * 0.5 + 0.5;
+	float shape = mix(1.0 - cave_under_dark, 1.0, up);
+	shape *= mix(1.0, 0.55 + 0.9 * max(dot(nw, normalize(cave_key_dir)), 0.0), cave_key_part);
+	float q = dist / max(near_light_m, 0.1);
+	float near = 1.0 + near_light_gain / (1.0 + q * q);
+	emission += albedo * cave_ambient * cave_light * shape * near * inside;
+	// The daylight of a shaft, for the dim patches under the holes, not
+	// for the open ground at a mouth, which the sun lights.
+	float shaft = smoothstep(0.03, 0.3, sky) * (1.0 - smoothstep(0.6, 0.9, sky));
+	emission += albedo * sky_light * sky_light_strength * shaft * mix(0.6, 1.0, up);
+
+	// The haze. In a cave it starts at `haze_start_m` and is full at
+	// `haze_end_m`, where the far walls stop. Only at a mouth (much sky)
+	// does it take the smog colour.
+	float near_sky = smoothstep(0.5, 0.9, sky);
+	float h = clamp((dist - haze_start_m) / max(haze_end_m - haze_start_m, 1.0), 0.0, 1.0);
+	float cave_fog = h * h * (3.0 - 2.0 * h) * haze_on * camera_in_cave;
+	float smog_fog = 1.0 - exp(-dist * smog_fog_density);
+	// From inside a cave, a lit patch far away (under a hole, at a
+	// mouth) gets at least the cave haze, so it does not float in it.
+	float fog = mix(cave_fog, max(smog_fog, cave_fog), near_sky);
 	vec3 fog_colour = mix(cave_fog_colour, smog_fog_colour, near_sky);
 	ALBEDO = albedo * (1.0 - fog);
 	EMISSION = emission * (1.0 - fog) + fog_colour * fog;

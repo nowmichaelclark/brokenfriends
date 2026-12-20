@@ -70,6 +70,85 @@ pub fn register_cave_sky_global() {
     );
 }
 
+/// One colour family of the cave rock (the light pass): a name, the
+/// colour of its main rock (sRGB) and its weight in the recipe of a zone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RockFamily {
+    pub name: &'static str,
+    pub colour: [f32; 3],
+    pub weight: f32,
+}
+
+/// The colour families of the cave rock. A zone takes three of them, by
+/// these weights. The warm brown is the old rock colour.
+pub const ROCK_FAMILIES: [RockFamily; 6] = [
+    RockFamily {
+        name: "warm brown",
+        colour: [0.44, 0.32, 0.25],
+        weight: 0.25,
+    },
+    RockFamily {
+        name: "pale limestone",
+        colour: [0.56, 0.52, 0.45],
+        weight: 0.2,
+    },
+    RockFamily {
+        name: "ochre sandstone",
+        colour: [0.58, 0.40, 0.22],
+        weight: 0.18,
+    },
+    RockFamily {
+        name: "iron red",
+        colour: [0.52, 0.27, 0.19],
+        weight: 0.15,
+    },
+    RockFamily {
+        name: "blue-grey basalt",
+        colour: [0.33, 0.35, 0.39],
+        weight: 0.12,
+    },
+    RockFamily {
+        name: "green-grey slate",
+        colour: [0.36, 0.40, 0.35],
+        weight: 0.1,
+    },
+];
+
+/// Gives the three colour families of a zone: a seeded choice by the
+/// weights, with no family two times.
+pub fn pick_families(seed: u32) -> [RockFamily; 3] {
+    let mut left: Vec<RockFamily> = ROCK_FAMILIES.to_vec();
+    let mut h = seed.wrapping_mul(0x9E37_79B1) ^ 0x5bd1_e995;
+    let mut out = [ROCK_FAMILIES[0]; 3];
+    for slot in out.iter_mut() {
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        h = h.wrapping_mul(0x297A_2D39);
+        h ^= h >> 15;
+        let total: f32 = left.iter().map(|f| f.weight).sum();
+        let mut r = (h & 0xFFFF) as f32 / 65536.0 * total;
+        let mut i = 0;
+        while i + 1 < left.len() && r >= left[i].weight {
+            r -= left[i].weight;
+            i += 1;
+        }
+        *slot = left.remove(i);
+    }
+    out
+}
+
+/// Gives a colour in linear light from sRGB.
+fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
+    c.map(|v| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+
 /// A chunk stays this much longer than its radius, so a chunk at the
 /// edge does not go and come all the time, in metres.
 const KEEP_EXTRA_M: f32 = 16.0;
@@ -224,30 +303,111 @@ pub struct BfCaves {
     #[init(val = 4.0)]
     no_collision_m: f32,
 
-    /// The light of a cave with no sky, 0 (black) to 1. It is the AO
-    /// floor of the cave walls and of the bear.
+    /// The share of the sun and the sky of the zone that a cave wall
+    /// with no sky gets (the AO floor, 0 to 1). The light pass keeps it
+    /// low: deep in a cave the rock has its own light (`cave_light`).
     #[export]
-    #[init(val = 0.35)]
+    #[init(val = 0.06)]
     dark_level: f32,
 
-    /// The colour of the cave fog with no sky (sRGB). A dim haze, a
-    /// little lighter than the rock far away, so the far shapes show
-    /// against it (the second cave pass).
+    /// The colour of the cave haze with no sky (sRGB): a dark brown, so
+    /// the far rock goes dark with distance and the near lit shapes show
+    /// against it (the light pass).
     #[export]
-    #[init(val = Color::from_rgb(0.095, 0.09, 0.088))]
+    #[init(val = Color::from_rgb(0.1, 0.075, 0.055))]
     cave_fog_colour: Color,
 
-    /// The density of the cave fog with no sky, for each metre.
+    /// The cave haze starts this far from the camera, in metres. Nearer
+    /// rock has no haze (the light pass).
     #[export]
-    #[init(val = 0.009)]
-    cave_fog_density: f32,
+    #[init(val = 30.0)]
+    haze_start_m: f32,
 
-    /// How dark the caves are (the second cave pass): the dim light of
-    /// the rock where no sky reaches. 0 is black; about 0.3 is dim but
-    /// easy to see; 1 is bright.
+    /// The cave haze is full at this distance in a small cave, in metres.
     #[export]
-    #[init(val = 0.4)]
+    #[init(val = 120.0)]
+    haze_end_m: f32,
+
+    /// The cave haze is full at this distance in a big cavern, in metres.
+    /// The far walls are not drawn past it, so it also saves GPU time
+    /// (the light pass; the old games hid their draw distance the same
+    /// way).
+    #[export]
+    #[init(val = 340.0)]
+    cavern_haze_end_m: f32,
+
+    /// If this is off, the caves have no haze and the far walls show to
+    /// `far_radius_m`: a clear view to look at the caves in a test.
+    /// `--bf-cave-haze=off` turns it off for one process; the dev menu
+    /// has a switch.
+    #[export]
+    #[init(val = true)]
+    cave_haze: bool,
+
+    /// How dark the caves are: the dim light of the rock where no sky
+    /// reaches. 0 is black; the default is dim but easy to see (Mikey's
+    /// choice, Dec 20); 2 is bright.
+    #[export]
+    #[init(val = 0.8)]
     cave_light: f32,
+
+    /// How much darker the lower faces of the rock are than its tops (0
+    /// to 1), so the ledges and the cliff tops show.
+    #[export]
+    #[init(val = 0.55)]
+    cave_under_dark: f32,
+
+    /// How much one side of the rock is lighter than the other (0 to 1),
+    /// so a cliff has a lit side and a shaded side.
+    #[export]
+    #[init(val = 0.35)]
+    cave_key_part: f32,
+
+    /// The extra light on the rock near the camera: at this distance it
+    /// is half of `near_light_gain`, in metres.
+    #[export]
+    #[init(val = 14.0)]
+    near_light_m: f32,
+
+    /// The extra light on the rock at the camera (0: none, 1: double).
+    #[export]
+    #[init(val = 0.7)]
+    near_light_gain: f32,
+
+    /// The size of one region of rock colour, in metres. Each region
+    /// takes one of the three colour families of the zone.
+    #[export]
+    #[init(val = 110.0)]
+    family_cell_m: f32,
+
+    /// How much the colour families change the rock colour (0: none).
+    #[export]
+    #[init(val = 0.85)]
+    family_part: f32,
+
+    /// How much the families are brought to the lightness of the main
+    /// rock (0: each keeps its own; 1: all the same), so that no region
+    /// glows in the dim light.
+    #[export]
+    #[init(val = 0.75)]
+    family_level: f32,
+
+    /// A layer of one colour family is this many bands of rock thick
+    /// (a band is 3.5 m). In height a family changes only at the edge
+    /// of a layer, so a wall shows lines of other rock.
+    #[export]
+    #[init(val = 4.0)]
+    family_layers: f32,
+
+    /// The change of tone between two bands of rock (0 to 1).
+    #[export]
+    #[init(val = 0.12)]
+    strata_part: f32,
+
+    /// How dark and saturated the wet patches of rock are (0: none).
+    #[export]
+    #[init(val = 0.35)]
+    wet_part: f32,
 
     /// The colour of the dim light of the rock (sRGB, a neutral grey).
     #[export]
@@ -368,14 +528,11 @@ pub struct BfCaves {
     #[init(val = 3.0)]
     far_push_m: f32,
 
-    /// In a big chamber the cave fog is thinner, so the far walls show:
-    /// the fog density is multiplied by this value in a cavern.
-    #[export]
-    #[init(val = 0.35)]
-    cavern_fog_part: f32,
-
     /// How much of a cavern the camera is in now (0 to 1, smooth).
     space: f32,
+    /// How much the camera is in a cave now (0 to 1, smooth). The haze
+    /// of the cave shader follows it.
+    cam_in_cave: f32,
     /// The far chunks of the zone.
     far: HashMap<ChunkKey, Chunk>,
     /// The sky visibility at the bear that the fur shader gets (smooth).
@@ -419,6 +576,8 @@ impl INode3D for BfCaves {
                 self.deep_cut = false;
             } else if *arg == "--bf-cave-far=off" {
                 self.far_view = false;
+            } else if *arg == "--bf-cave-haze=off" {
+                self.cave_haze = false;
             }
         }
         register_cave_sky_global();
@@ -497,6 +656,7 @@ impl BfCaves {
             return;
         };
         self.params = Arc::new(self.mesh_params());
+        self.set_families(world.caves.seed);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
         }
@@ -535,6 +695,25 @@ impl BfCaves {
     #[func]
     pub fn set_caves_enabled(&mut self, on: bool) {
         self.enabled = on;
+    }
+
+    /// Turns the cave haze on or off (the dev menu, `--bf-cave-haze=off`).
+    /// With no haze, the far walls show to `far_radius_m`.
+    #[func]
+    pub fn set_cave_haze_on(&mut self, on: bool) {
+        self.cave_haze = on;
+        let end = self.haze_end_now();
+        let haze = if on { 1.0f32 } else { 0.0 };
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("haze_on", &haze.to_variant());
+            m.set_shader_parameter("haze_end_m", &end.to_variant());
+        }
+    }
+
+    /// Tells if the cave haze is on.
+    #[func]
+    pub fn is_cave_haze_on(&self) -> bool {
+        self.cave_haze
     }
 
     /// Puts the bear on dry ground in front of the nearest cave mouth
@@ -692,6 +871,25 @@ impl BfCaves {
     pub fn tour(&self) -> Option<Tour> {
         let world = self.world.as_ref()?;
         world.caves.tour(&world.ground, TOUR_REACH_M)
+    }
+
+    /// The distance where the cave haze is full now: from `haze_end_m`
+    /// in a small cave to `cavern_haze_end_m` in a big cavern.
+    fn haze_end_now(&self) -> f32 {
+        let small = self.haze_end_m.max(self.haze_start_m + 1.0);
+        let big = self.cavern_haze_end_m.max(small);
+        small + (big - small) * self.space.clamp(0.0, 1.0)
+    }
+
+    /// Gives the three rock colour families of the zone to the materials.
+    fn set_families(&mut self, seed: u32) {
+        let picks = pick_families(seed);
+        for mut m in [self.material(), self.far_material()] {
+            for (name, f) in ["family_a", "family_b", "family_c"].iter().zip(picks) {
+                let c = srgb_to_linear(f.colour);
+                m.set_shader_parameter(*name, &Vector3::new(c[0], c[1], c[2]).to_variant());
+            }
+        }
     }
 
     fn mesh_params(&self) -> CaveMeshParams {
@@ -909,7 +1107,13 @@ impl BfCaves {
         }
         let c = [cam.x, cam.y, cam.z];
         let in_cave = self.far_view && world.caves.in_cave(&world.ground, c);
-        let reach = self.far_radius_m.max(0.0) + FAR_CHUNK_M * 0.87;
+        // Past the haze end the far walls are all haze: they are not drawn.
+        let radius = if self.cave_haze {
+            self.far_radius_m.min(self.haze_end_now())
+        } else {
+            self.far_radius_m
+        };
+        let reach = radius.max(0.0) + FAR_CHUNK_M * 0.87;
         let mut want_jobs: Vec<(f32, ChunkKey)> = Vec::new();
         let mut want_meshes: Vec<(f32, ChunkKey)> = Vec::new();
         for (&key, chunk) in self.far.iter_mut() {
@@ -1083,9 +1287,45 @@ impl BfCaves {
             Vector3::new(f(c.r), f(c.g), f(c.b)).to_variant()
         };
         material.set_shader_parameter("cave_fog_colour", &linear(self.cave_fog_colour));
+        material.set_shader_parameter("haze_start_m", &self.haze_start_m.max(0.0).to_variant());
+        material.set_shader_parameter("haze_end_m", &self.haze_end_now().to_variant());
         material.set_shader_parameter(
-            "cave_fog_density",
-            &self.cave_fog_density.max(0.0).to_variant(),
+            "haze_on",
+            &(if self.cave_haze { 1.0f32 } else { 0.0 }).to_variant(),
+        );
+        material.set_shader_parameter("camera_in_cave", &self.cam_in_cave.to_variant());
+        material.set_shader_parameter(
+            "cave_under_dark",
+            &self.cave_under_dark.clamp(0.0, 1.0).to_variant(),
+        );
+        material.set_shader_parameter(
+            "cave_key_part",
+            &self.cave_key_part.clamp(0.0, 1.0).to_variant(),
+        );
+        material.set_shader_parameter("near_light_m", &self.near_light_m.max(0.1).to_variant());
+        material.set_shader_parameter(
+            "near_light_gain",
+            &self.near_light_gain.max(0.0).to_variant(),
+        );
+        material.set_shader_parameter("family_cell_m", &self.family_cell_m.max(1.0).to_variant());
+        material.set_shader_parameter(
+            "family_part",
+            &self.family_part.clamp(0.0, 1.0).to_variant(),
+        );
+        material.set_shader_parameter("family_layers", &self.family_layers.max(0.5).to_variant());
+        material.set_shader_parameter(
+            "family_level",
+            &self.family_level.clamp(0.0, 1.0).to_variant(),
+        );
+        material.set_shader_parameter(
+            "strata_part",
+            &self.strata_part.clamp(0.0, 1.0).to_variant(),
+        );
+        material.set_shader_parameter("wet_part", &self.wet_part.clamp(0.0, 1.0).to_variant());
+        let base = self.mesh_params().rock_colour;
+        material.set_shader_parameter(
+            "rock_base",
+            &Vector3::new(base[0], base[1], base[2]).to_variant(),
         );
         material.set_shader_parameter("smog_fog_colour", &linear(self.smog_fog_colour));
         material.set_shader_parameter("cave_ambient", &linear(self.cave_ambient));
@@ -1241,6 +1481,7 @@ impl BfCaves {
             node.set_mesh(&mesh);
             node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
             node.set_position(Vector3::new(b.top[0], b.floor_y + h * 0.5, b.top[2]));
+            node.set_instance_shader_parameter("half_height", &(h * 0.5).to_variant());
             self.base_mut().add_child(&node);
             self.beams.push(node);
         }
@@ -1319,8 +1560,25 @@ impl BfCaves {
             &StringName::from(CAVE_SKY_GLOBAL),
             &self.sky_at_bear.to_variant(),
         );
-        // A big chamber has thinner fog, so its far walls show.
+        // A big chamber has its haze end farther away, so its far walls show.
         let c = [cam.x, cam.y, cam.z];
+        let inside = if world.caves.in_cave(&world.ground, c) {
+            1.0
+        } else {
+            0.0
+        };
+        let k_in = 1.0 - (-delta * 4.0).exp();
+        let was = self.cam_in_cave;
+        self.cam_in_cave += (inside - self.cam_in_cave) * k_in;
+        if (inside - self.cam_in_cave).abs() < 1e-3 {
+            self.cam_in_cave = inside;
+        }
+        if self.cam_in_cave != was {
+            let v = self.cam_in_cave.to_variant();
+            self.material().set_shader_parameter("camera_in_cave", &v);
+            self.far_material()
+                .set_shader_parameter("camera_in_cave", &v);
+        }
         let width = if world.caves.in_cave(&world.ground, c) {
             world.caves.chamber_at(c).map_or(0.0, |r| {
                 world.caves.systems[r.system].nodes[r.node].radius_m * 2.0
@@ -1337,11 +1595,11 @@ impl BfCaves {
             } else {
                 space
             };
-            let scale = 1.0 + (self.cavern_fog_part.clamp(0.0, 1.0) - 1.0) * self.space;
+            let end = self.haze_end_now();
             let mut material = self.material();
-            material.set_shader_parameter("cave_fog_scale", &scale.to_variant());
+            material.set_shader_parameter("haze_end_m", &end.to_variant());
             let mut far = self.far_material();
-            far.set_shader_parameter("cave_fog_scale", &scale.to_variant());
+            far.set_shader_parameter("haze_end_m", &end.to_variant());
         }
         // The cut. Stop at once if a mouth is in view; start only in the dark.
         let dark = self.deep_cut
@@ -1414,5 +1672,34 @@ impl BfCaves {
             self.last_no_collision_s = now;
             self.events.push(format!("cave_no_collision:{missing}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pick_families, ROCK_FAMILIES};
+
+    #[test]
+    fn a_zone_gets_three_different_families() {
+        for seed in 0..200u32 {
+            let f = pick_families(seed);
+            assert_ne!(f[0].name, f[1].name);
+            assert_ne!(f[1].name, f[2].name);
+            assert_ne!(f[0].name, f[2].name);
+            assert_eq!(f, pick_families(seed), "the same seed, the same families");
+        }
+    }
+
+    #[test]
+    fn the_first_pick_follows_the_weights() {
+        let mut first = vec![0usize; ROCK_FAMILIES.len()];
+        for seed in 0..6000u32 {
+            let f = pick_families(seed)[0];
+            let i = ROCK_FAMILIES.iter().position(|r| r.name == f.name).unwrap();
+            first[i] += 1;
+        }
+        // The heaviest family comes first more often than the lightest.
+        assert!(first[0] > first[5] * 2, "{first:?}");
+        assert!(first.iter().all(|&n| n > 0), "{first:?}");
     }
 }

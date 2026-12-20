@@ -1,11 +1,11 @@
 # The queue
-Updated: 2026-11-30 (Build: the game uses one recipe, S-219: the caves, the obstacles, the scatter and the smoke edge read the same values; `--bf-recipe=plain|seeded`. S-221 to S-225 are ready. Before: swimming and wet fur, S-163.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-12-20 (Fix: the camera avoids obstacle bodies, S-247; the autoplay gives the same run on each computer, S-250. Before: one recipe for the game, S-219.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are done: the fingerprint test (S-217), the core `recipe.rs` (S-218) and the one recipe for the game (S-219, `--bf-recipe=plain|seeded`). The knob tables are empty, so `seeded` still makes the plain zone.
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
-- **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-171 and S-251. A Fix session for S-212, S-247, S-250, S-253 and S-134 can run at any time.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-256. A worker numbers its new rows from the range in its brief.
+- **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-171 and S-251. A Fix session for S-212, S-253 and S-134 can run at any time.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-258. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -48,6 +48,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-181 | Cut the water to 1.0 ms or less | Sonnet 5.5, medium | **ready** (after S-182) |
 | S-205 | A Cave tour without caves, for the base cost | Sonnet 5.5, medium | **ready** |
 | S-252 | The cost of the swim splash and the wet fur | Sonnet 5.5, low | **ready** |
+| S-256 | The cost of the follow camera after S-247 | Sonnet 5.5, low | **ready** |
 | S-228 | Recipe: cost numbers and the corner test | Sonnet 5.5, medium | waiting on S-220, S-227 |
 
 ## Fix (`/fix`)
@@ -55,11 +56,10 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
 | S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | **ready**: first (before S-201) |
-| S-247 | The follow camera goes into obstacle bodies, and the bear on a climb | Sonnet 5.5, medium | **ready** |
 | S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
+| S-257 | One lost limb still lands differently from run to run | Sonnet 5.5, medium | **ready** (after the cave rework) |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
-| S-250 | The camera-clip count of the autoplay is noisy (11 to 17, the limit is 15) | Sonnet 5.5, medium | **ready** |
 
 ## Tune (`/tune`)
 | # | Row | Model, effort | Status |

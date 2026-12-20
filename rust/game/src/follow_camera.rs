@@ -1,11 +1,14 @@
 //! The third-person camera.
 
 use crate::bear::BEAR_GROUP;
-use crate::motion::{clear_distance, lift_pitch};
+use crate::lost_limb::BEAR_PARTS_LAYER;
+use crate::motion::{body_room, clear_distance, follow_lift, room_pitch, swing_yaw};
 use crate::terrain::TERRAIN_GROUP;
 use godot::classes::input::MouseMode;
 use godot::classes::{
-    Camera3D, ICamera3D, Input, InputEvent, InputEventKey, InputEventMouseMotion,
+    Camera3D, CollisionObject3D, ICamera3D, Input, InputEvent, InputEventKey,
+    InputEventMouseMotion, Object, PhysicsDirectSpaceState3D, PhysicsRayQueryParameters3D,
+    PhysicsShapeQueryParameters3D, SphereShape3D,
 };
 use godot::global::{JoyAxis, Key, MouseButton};
 use godot::prelude::*;
@@ -85,15 +88,53 @@ pub struct BfFollowCamera {
     #[init(val = 6)]
     lift_steps: u32,
 
+    /// The highest pitch that the camera goes up to when the ground or a
+    /// body leaves no room, in degrees. It can be above the highest pitch
+    /// of the player: between stepping stones that stand above the bear,
+    /// only a view from nearly straight above has room (S-247).
+    #[export]
+    #[init(val = 85.0)]
+    lift_max_degrees: f32,
+
     /// How fast the camera comes back down to the pitch of the player
     /// after it went up, in degrees per second. It goes up without delay.
     #[export]
     #[init(val = 60.0)]
     lift_return_degrees: f32,
 
+    /// The camera stays this far from a body of the world (a rock, an
+    /// ash crust, sinking sand, a stepping stone), in metres, beyond the
+    /// corners of its near plane (S-247).
+    #[export]
+    #[init(val = 0.05)]
+    body_clearance_m: f32,
+
+    /// A body of the world never pushes the camera nearer to the look
+    /// point than this, in metres (S-247). If no turn and no pitch has
+    /// room (the bear in a tight place between stepping stones), the
+    /// camera goes into the body and not into the bear.
+    #[export]
+    #[init(val = 0.5)]
+    body_min_distance_m: f32,
+
+    /// How fast the camera turns back behind the player's angle after a
+    /// wall turned it away, in degrees per second (S-247). It turns away
+    /// without delay.
+    #[export]
+    #[init(val = 90.0)]
+    swing_return_degrees: f32,
+
     /// The angle around the bear in radians.
     yaw: f32,
-    /// The extra pitch that the ground needs now, in radians.
+    /// The extra turn around the bear that a wall needs now, in radians
+    /// (S-247: on a climb, no pitch had room behind the bear).
+    swing: f32,
+    /// The physics queries of the camera (S-247). Made in `ready`.
+    cast: Option<Gd<PhysicsShapeQueryParameters3D>>,
+    sphere: Option<Gd<SphereShape3D>>,
+    ray: Option<Gd<PhysicsRayQueryParameters3D>>,
+    /// The extra pitch that the ground or a body needs now, in radians:
+    /// up, or down (S-247).
     lift: f32,
     /// The angle above the bear in radians.
     #[init(val = 0.35)]
@@ -111,6 +152,18 @@ impl ICamera3D for BfFollowCamera {
         // The camera sets its own position in the world.
         self.base_mut().set_as_top_level(true);
         self.current_distance = self.distance;
+        // The camera queries do not see the parts of the bear or areas.
+        let sphere = SphereShape3D::new_gd();
+        let mut cast = PhysicsShapeQueryParameters3D::new_gd();
+        cast.set_shape(&sphere);
+        cast.set_collision_mask(!BEAR_PARTS_LAYER);
+        cast.set_collide_with_areas(false);
+        let mut ray = PhysicsRayQueryParameters3D::new_gd();
+        ray.set_collision_mask(!BEAR_PARTS_LAYER);
+        ray.set_hit_back_faces(false);
+        self.cast = Some(cast);
+        self.sphere = Some(sphere);
+        self.ray = Some(ray);
         Input::singleton().set_mouse_mode(MouseMode::CAPTURED);
     }
 
@@ -159,9 +212,8 @@ impl ICamera3D for BfFollowCamera {
         }
 
         let target = bear.get_global_position() + Vector3::new(0.0, self.look_height, 0.0);
-        let yaw = self.yaw;
-        // The direction from the target to the camera at a pitch.
-        let direction = |pitch: f32| {
+        // The direction from the target to the camera at a yaw and a pitch.
+        let direction = |yaw: f32, pitch: f32| {
             let (sin_yaw, cos_yaw) = yaw.sin_cos();
             let (sin_pitch, cos_pitch) = pitch.sin_cos();
             Vector3::new(sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch)
@@ -170,8 +222,9 @@ impl ICamera3D for BfFollowCamera {
         // Come nearer if the ground is in the way. Near a cave, a ray
         // through the cave field finds the walls and the roof (S-164).
         let mut in_cave = false;
-        let near_cave = tree
-            .get_first_node_in_group(TERRAIN_GROUP)
+        let terrain_node = tree.get_first_node_in_group(TERRAIN_GROUP);
+        let near_cave = terrain_node
+            .clone()
             .map(|mut t| {
                 let at = [
                     target.x.to_variant(),
@@ -182,9 +235,9 @@ impl ICamera3D for BfFollowCamera {
                 t.call("near_cave", &at).booleanize()
             })
             .unwrap_or(false);
-        let terrain = std::cell::RefCell::new(tree.get_first_node_in_group(TERRAIN_GROUP));
-        let room = |pitch: f32| -> f32 {
-            let dir = direction(pitch);
+        let bodies = self.body_query(&bear, terrain_node.as_ref());
+        let terrain = std::cell::RefCell::new(terrain_node);
+        let ground_room = |dir: Vector3| -> f32 {
             let mut terrain = terrain.borrow_mut();
             let Some(terrain) = terrain.as_mut() else {
                 return self.distance;
@@ -223,18 +276,72 @@ impl ICamera3D for BfFollowCamera {
                 )
             }
         };
-        // Go up over the bear if the ground leaves no room behind it.
-        let hi = self.max_pitch_degrees.to_radians().min(1.55);
-        let (needed, _) = lift_pitch(self.pitch, hi, self.lift_steps, self.min_distance_m, room);
-        let needed = (needed - self.pitch).max(0.0);
-        self.lift = if needed >= self.lift {
-            needed
-        } else {
-            (self.lift - self.lift_return_degrees.to_radians() * delta).max(needed)
+        // The ground, and then the bodies of the world on the part of
+        // the line that the ground leaves (S-247).
+        let room = |yaw: f32, pitch: f32| -> f32 {
+            let dir = direction(yaw, pitch);
+            let ground = ground_room(dir);
+            match &bodies {
+                Some(b) if ground > 0.0 => {
+                    let floor = self.body_min_distance_m.clamp(0.0, ground);
+                    b.room(target, dir, ground).max(floor)
+                }
+                _ => ground,
+            }
         };
-        let pitch = (self.pitch + self.lift).min(hi.max(self.pitch));
-        let dir = direction(pitch);
-        let wanted = room(pitch);
+        // Go up over the bear if the ground leaves no room behind it.
+        let hi = self
+            .lift_max_degrees
+            .max(self.max_pitch_degrees)
+            .to_radians()
+            .min(1.55);
+        let lo = self.min_pitch_degrees.to_radians().min(self.pitch);
+        let lifted = |yaw: f32| {
+            room_pitch(
+                self.pitch,
+                hi,
+                lo,
+                self.lift_steps,
+                self.min_distance_m,
+                |p| room(yaw, p),
+            )
+        };
+        // If no pitch has room (a wall on a climb), turn around the bear
+        // to the open side (S-247). Turn back to the player's angle when
+        // there is room on the way back.
+        let back = {
+            let step = self.swing_return_degrees.to_radians() * delta;
+            if self.swing.abs() <= step {
+                0.0
+            } else {
+                self.swing - step * self.swing.signum()
+            }
+        };
+        let mut found = lifted(self.yaw + back);
+        if found.1 >= self.min_distance_m {
+            self.swing = back;
+        } else if back != self.swing && lifted(self.yaw + self.swing).1 >= self.min_distance_m {
+            found = lifted(self.yaw + self.swing);
+        } else {
+            let offsets = SWING_OFFSETS_DEGREES.map(f32::to_radians);
+            let base = self.yaw;
+            if let Some(o) = swing_yaw(&offsets, self.min_distance_m, |o| lifted(base + o).1) {
+                self.swing = o;
+                found = lifted(base + o);
+            } else {
+                self.swing = back;
+            }
+        }
+        let yaw = self.yaw + self.swing;
+        let needed = found.0 - self.pitch;
+        self.lift = follow_lift(
+            self.lift,
+            needed,
+            self.lift_return_degrees.to_radians() * delta,
+        );
+        let pitch = (self.pitch + self.lift).clamp(lo, hi.max(self.pitch));
+        let dir = direction(yaw, pitch);
+        let wanted = room(yaw, pitch);
         self.current_distance = if wanted < self.current_distance {
             wanted
         } else {
@@ -263,7 +370,116 @@ impl ICamera3D for BfFollowCamera {
     }
 }
 
+/// The turns around the bear that the camera tries when a wall leaves no
+/// room at any pitch, in degrees, small ones first (S-247).
+const SWING_OFFSETS_DEGREES: [f32; 9] = [
+    45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0, 157.5, -157.5,
+];
+
+/// The physics queries of one frame: the bodies of the world, without
+/// the bear and without the terrain (the heightmap test covers it).
+struct BodyQuery {
+    space: Gd<PhysicsDirectSpaceState3D>,
+    cast: Gd<PhysicsShapeQueryParameters3D>,
+    ray: Gd<PhysicsRayQueryParameters3D>,
+    radius: f32,
+}
+
+impl BodyQuery {
+    /// The room along `dir` from `target`, up to `wanted` metres. Cost:
+    /// one sphere cast; one more query to name a body that it hits; one
+    /// ray only if the sphere starts in a body. The cave meshes do not
+    /// count: the cave ray covers them, and they come from a thread, so
+    /// their frame depends on the computer (S-250).
+    fn room(&self, target: Vector3, dir: Vector3, wanted: f32) -> f32 {
+        let mut cast = self.cast.clone();
+        let mut space = self.space.clone();
+        let mut exclude = cast.get_exclude();
+        for _ in 0..3 {
+            cast.set_exclude(&exclude);
+            cast.set_transform(Transform3D::new(Basis::IDENTITY, target));
+            cast.set_motion(dir * wanted);
+            let result = space.cast_motion(&cast);
+            let safe = result.get(0).unwrap_or(1.0);
+            let hit_at = result.get(1).unwrap_or(1.0);
+            if safe >= 1.0 {
+                return wanted;
+            }
+            // The body at the hit: a cave mesh is left out, and the cast
+            // goes again.
+            cast.set_transform(Transform3D::new(
+                Basis::IDENTITY,
+                target + dir * wanted * hit_at,
+            ));
+            cast.set_motion(Vector3::ZERO);
+            let rest = space.get_rest_info(&cast);
+            let rid = rest.get("rid").and_then(|v| v.try_to::<Rid>().ok());
+            if let Some(rid) = rid.filter(|_| is_cave_body(&rest)) {
+                exclude.push(rid);
+                continue;
+            }
+            if hit_at > 0.0 {
+                return body_room(Some(safe), None, wanted, self.radius);
+            }
+            let mut ray = self.ray.clone();
+            ray.set_from(target);
+            ray.set_to(target + dir * wanted);
+            ray.set_exclude(&exclude);
+            let hit = space.intersect_ray(&ray);
+            let ray_hit = hit
+                .get("position")
+                .and_then(|v| v.try_to::<Vector3>().ok())
+                .map(|p| (p - target).length());
+            return body_room(None, ray_hit, wanted, self.radius);
+        }
+        wanted
+    }
+}
+
+/// The name of the body in a rest info, for the debug lines.
+fn body_name(rest: &VarDictionary) -> String {
+    rest.get("collider_id")
+        .and_then(|v| v.try_to::<i64>().ok())
+        .and_then(|id| Gd::<Node>::try_from_instance_id(InstanceId::from_i64(id)).ok())
+        .map_or_else(|| "?".into(), |n| n.get_name().to_string())
+}
+
+/// Tells if a rest info names a cave mesh (`CaveBody_...`, `caves.rs`).
+fn is_cave_body(rest: &VarDictionary) -> bool {
+    body_name(rest).starts_with("CaveBody")
+}
+
 impl BfFollowCamera {
+    /// Makes the physics queries of this frame, or `None` before `ready`
+    /// or outside a world.
+    fn body_query(&mut self, bear: &Gd<Node3D>, terrain: Option<&Gd<Node>>) -> Option<BodyQuery> {
+        let space = self.base().get_world_3d()?.get_direct_space_state()?;
+        // The sphere holds the near plane of the camera.
+        let near = self.base().get_near();
+        let half_h = near * (self.base().get_fov().to_radians() * 0.5).tan();
+        let size = self.base().get_viewport()?.get_visible_rect().size;
+        let aspect = if size.y > 0.0 { size.x / size.y } else { 1.78 };
+        let radius = (near * near + half_h * half_h * (1.0 + aspect * aspect)).sqrt()
+            + self.body_clearance_m;
+        let mut sphere = self.sphere.clone()?;
+        sphere.set_radius(radius);
+        let mut exclude = Array::<Rid>::new();
+        if let Ok(body) = bear.clone().try_cast::<CollisionObject3D>() {
+            exclude.push(body.get_rid());
+        }
+        if let Some(rid) = terrain.and_then(terrain_collision_rid) {
+            exclude.push(rid);
+        }
+        let mut cast = self.cast.clone()?;
+        cast.set_exclude(&exclude);
+        Some(BodyQuery {
+            space,
+            cast,
+            ray: self.ray.clone()?,
+            radius,
+        })
+    }
+
     fn turn(&mut self, yaw: f32, pitch: f32) {
         self.yaw += yaw;
         let lo = self.min_pitch_degrees.to_radians();
@@ -286,4 +502,13 @@ impl BfFollowCamera {
         self.yaw = yaw;
         self.pitch = pitch;
     }
+}
+
+/// The physics body of the Terrain3D collision, a child of the terrain
+/// node. The camera leaves it out: the heightmap test is made for it.
+fn terrain_collision_rid(terrain: &Gd<Node>) -> Option<Rid> {
+    let node = terrain.get_node_or_null("Terrain3D")?;
+    let mut collision = node.get("collision").try_to::<Gd<Object>>().ok()?;
+    let rid = collision.call("get_rid", &[]).try_to::<Rid>().ok()?;
+    rid.is_valid().then_some(rid)
 }

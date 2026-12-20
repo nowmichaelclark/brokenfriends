@@ -89,7 +89,7 @@ pub const ROCK_FAMILIES: [RockFamily; 6] = [
     },
     RockFamily {
         name: "pale limestone",
-        colour: [0.56, 0.52, 0.45],
+        colour: [0.55, 0.46, 0.35],
         weight: 0.2,
     },
     RockFamily {
@@ -136,6 +136,27 @@ pub fn pick_families(seed: u32) -> [RockFamily; 3] {
         *slot = left.remove(i);
     }
     out
+}
+
+/// Gives where the cave haze starts and where it is full, in metres, for
+/// a chamber `width` metres wide (0 out of a cave): at least the small
+/// cave values, a part of the width in a cavern, and at most `max_end`.
+pub fn haze_range(
+    width: f32,
+    min_start: f32,
+    min_end: f32,
+    start_per_width: f32,
+    end_per_width: f32,
+    max_end: f32,
+) -> (f32, f32) {
+    let min_start = min_start.max(0.0);
+    let min_end = min_end.max(min_start + 1.0);
+    let end = (width.max(0.0) * end_per_width.max(0.0)).clamp(min_end, max_end.max(min_end));
+    let start = (width.max(0.0) * start_per_width.max(0.0))
+        .min(end * 0.5)
+        .max(min_start)
+        .min(end - 1.0);
+    (start, end)
 }
 
 /// Gives a colour in linear light from sRGB.
@@ -317,23 +338,37 @@ pub struct BfCaves {
     #[init(val = Color::from_rgb(0.1, 0.075, 0.055))]
     cave_fog_colour: Color,
 
-    /// The cave haze starts this far from the camera, in metres. Nearer
-    /// rock has no haze (the light pass).
+    /// The cave haze starts at least this far from the camera, in metres.
+    /// Nearer rock has no haze (the light pass).
     #[export]
     #[init(val = 30.0)]
     haze_start_m: f32,
 
-    /// The cave haze is full at this distance in a small cave, in metres.
+    /// The cave haze is full at least at this distance (small caves), in
+    /// metres.
     #[export]
     #[init(val = 120.0)]
     haze_end_m: f32,
 
-    /// The cave haze is full at this distance in a big cavern, in metres.
-    /// The far walls are not drawn past it, so it also saves GPU time
-    /// (the light pass; the old games hid their draw distance the same
-    /// way).
+    /// In a chamber, the haze starts at this part of its width and is full
+    /// at `haze_end_per_width` of its width, so a bigger cavern shows more
+    /// of itself (Mikey, Dec 20: push the haze back only in large
+    /// caverns, which come in many sizes).
     #[export]
-    #[init(val = 340.0)]
+    #[init(val = 0.3)]
+    haze_start_per_width: f32,
+
+    /// See `haze_start_per_width`.
+    #[export]
+    #[init(val = 1.5)]
+    haze_end_per_width: f32,
+
+    /// The haze is full at this distance at most, in the biggest cavern,
+    /// in metres. The far walls are not drawn past the haze end, so a
+    /// near haze saves GPU time (the old games hid their draw distance
+    /// the same way).
+    #[export]
+    #[init(val = 560.0)]
     cavern_haze_end_m: f32,
 
     /// If this is off, the caves have no haze and the far walls show to
@@ -371,7 +406,7 @@ pub struct BfCaves {
 
     /// The extra light on the rock at the camera (0: none, 1: double).
     #[export]
-    #[init(val = 0.7)]
+    #[init(val = 0.5)]
     near_light_gain: f32,
 
     /// The size of one region of rock colour, in metres. Each region
@@ -398,6 +433,12 @@ pub struct BfCaves {
     #[export]
     #[init(val = 4.0)]
     family_layers: f32,
+
+    /// The part of a layer (0 to 1) over which one colour family blends
+    /// into the next, so a column has no hard painted line.
+    #[export]
+    #[init(val = 0.45)]
+    family_edge: f32,
 
     /// The change of tone between two bands of rock (0 to 1).
     #[export]
@@ -472,6 +513,23 @@ pub struct BfCaves {
     #[init(val = 2.0)]
     mineral_strength: f32,
 
+    /// Within this distance of the camera a mineral glows less, so it
+    /// reads as a glint and not as a bright gem up close, in metres.
+    #[export]
+    #[init(val = 16.0)]
+    mineral_near_m: f32,
+
+    /// The part of its glow that a mineral keeps at the camera (0 to 1).
+    #[export]
+    #[init(val = 0.35)]
+    mineral_near_part: f32,
+
+    /// How small the bright core of a mineral is (1: the whole glow
+    /// area; higher: a smaller core), so a mineral reads as a glint.
+    #[export]
+    #[init(val = 5.0)]
+    mineral_sharpness: f32,
+
     /// The first colour of the minerals (sRGB).
     #[export]
     #[init(val = Color::from_rgb(0.15, 0.85, 0.75))]
@@ -518,7 +576,7 @@ pub struct BfCaves {
     /// The far walls show within this distance of a camera in a cave,
     /// in metres.
     #[export]
-    #[init(val = 380.0)]
+    #[init(val = 560.0)]
     far_radius_m: f32,
 
     /// The far walls are this far behind the near walls, in metres.
@@ -528,8 +586,9 @@ pub struct BfCaves {
     #[init(val = 3.0)]
     far_push_m: f32,
 
-    /// How much of a cavern the camera is in now (0 to 1, smooth).
-    space: f32,
+    /// The width of the chamber of the camera now, in metres (smooth; 0
+    /// out of a cave). The haze distances follow it.
+    room_width_m: f32,
     /// How much the camera is in a cave now (0 to 1, smooth). The haze
     /// of the cave shader follows it.
     cam_in_cave: f32,
@@ -873,12 +932,21 @@ impl BfCaves {
         world.caves.tour(&world.ground, TOUR_REACH_M)
     }
 
-    /// The distance where the cave haze is full now: from `haze_end_m`
-    /// in a small cave to `cavern_haze_end_m` in a big cavern.
+    /// The distances where the cave haze starts and where it is full
+    /// now: they grow with the width of the chamber of the camera.
+    fn haze_now(&self) -> (f32, f32) {
+        haze_range(
+            self.room_width_m,
+            self.haze_start_m,
+            self.haze_end_m,
+            self.haze_start_per_width,
+            self.haze_end_per_width,
+            self.cavern_haze_end_m,
+        )
+    }
+
     fn haze_end_now(&self) -> f32 {
-        let small = self.haze_end_m.max(self.haze_start_m + 1.0);
-        let big = self.cavern_haze_end_m.max(small);
-        small + (big - small) * self.space.clamp(0.0, 1.0)
+        self.haze_now().1
     }
 
     /// Gives the three rock colour families of the zone to the materials.
@@ -1287,7 +1355,7 @@ impl BfCaves {
             Vector3::new(f(c.r), f(c.g), f(c.b)).to_variant()
         };
         material.set_shader_parameter("cave_fog_colour", &linear(self.cave_fog_colour));
-        material.set_shader_parameter("haze_start_m", &self.haze_start_m.max(0.0).to_variant());
+        material.set_shader_parameter("haze_start_m", &self.haze_now().0.to_variant());
         material.set_shader_parameter("haze_end_m", &self.haze_end_now().to_variant());
         material.set_shader_parameter(
             "haze_on",
@@ -1314,6 +1382,10 @@ impl BfCaves {
         );
         material.set_shader_parameter("family_layers", &self.family_layers.max(0.5).to_variant());
         material.set_shader_parameter(
+            "family_edge",
+            &self.family_edge.clamp(0.01, 1.0).to_variant(),
+        );
+        material.set_shader_parameter(
             "family_level",
             &self.family_level.clamp(0.0, 1.0).to_variant(),
         );
@@ -1337,6 +1409,15 @@ impl BfCaves {
         material.set_shader_parameter(
             "smog_fog_density",
             &self.smog_fog_density.max(0.0).to_variant(),
+        );
+        material.set_shader_parameter("mineral_near_m", &self.mineral_near_m.max(0.1).to_variant());
+        material.set_shader_parameter(
+            "mineral_sharpness",
+            &self.mineral_sharpness.max(1.0).to_variant(),
+        );
+        material.set_shader_parameter(
+            "mineral_near_part",
+            &self.mineral_near_part.clamp(0.0, 1.0).to_variant(),
         );
         material.set_shader_parameter("mineral_colour_a", &rgb(self.mineral_colour_a));
         material.set_shader_parameter("mineral_colour_b", &rgb(self.mineral_colour_b));
@@ -1586,20 +1667,19 @@ impl BfCaves {
         } else {
             0.0
         };
-        let target = ((width - 60.0) / 140.0).clamp(0.0, 1.0);
         let k = 1.0 - (-delta * 2.0).exp();
-        let space = self.space + (target - self.space) * k;
-        if (space - self.space).abs() > 1e-4 || (target == 0.0 && self.space != 0.0) {
-            self.space = if (space - target).abs() < 1e-3 {
-                target
+        let next = self.room_width_m + (width - self.room_width_m) * k;
+        if (next - self.room_width_m).abs() > 0.05 || (width == 0.0 && self.room_width_m != 0.0) {
+            self.room_width_m = if (next - width).abs() < 0.5 {
+                width
             } else {
-                space
+                next
             };
-            let end = self.haze_end_now();
-            let mut material = self.material();
-            material.set_shader_parameter("haze_end_m", &end.to_variant());
-            let mut far = self.far_material();
-            far.set_shader_parameter("haze_end_m", &end.to_variant());
+            let (start, end) = self.haze_now();
+            for mut m in [self.material(), self.far_material()] {
+                m.set_shader_parameter("haze_start_m", &start.to_variant());
+                m.set_shader_parameter("haze_end_m", &end.to_variant());
+            }
         }
         // The cut. Stop at once if a mouth is in view; start only in the dark.
         let dark = self.deep_cut
@@ -1677,7 +1757,23 @@ impl BfCaves {
 
 #[cfg(test)]
 mod tests {
-    use super::{pick_families, ROCK_FAMILIES};
+    use super::{haze_range, pick_families, ROCK_FAMILIES};
+
+    #[test]
+    fn the_haze_grows_with_the_room_and_stops_at_the_cap() {
+        let at = |w: f32| haze_range(w, 30.0, 120.0, 0.3, 1.5, 560.0);
+        assert_eq!(at(0.0), (30.0, 120.0), "a tunnel keeps the close haze");
+        assert_eq!(at(60.0), (30.0, 120.0));
+        let (s200, e200) = at(200.0);
+        let (s350, e350) = at(350.0);
+        assert!(e200 > 120.0 && e350 > e200, "{e200} {e350}");
+        assert!(s350 > s200 && s200 >= 30.0);
+        assert_eq!(at(1000.0).1, 560.0, "the cap");
+        for w in [0.0, 50.0, 150.0, 300.0, 800.0] {
+            let (s, e) = at(w);
+            assert!(s < e, "{w}: {s} {e}");
+        }
+    }
 
     #[test]
     fn a_zone_gets_three_different_families() {

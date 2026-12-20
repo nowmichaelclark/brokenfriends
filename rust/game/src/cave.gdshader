@@ -65,6 +65,8 @@ uniform vec3 family_c = vec3(0.16, 0.085, 0.05);
 uniform float family_level : hint_range(0.0, 1.0) = 0.75;
 // A layer of one family is this many bands thick.
 uniform float family_layers = 4.0;
+// The part of a layer over which its family blends into the next one.
+uniform float family_edge : hint_range(0.01, 1.0) = 0.45;
 // The size of one family region, in metres.
 uniform float family_cell_m = 110.0;
 // 0: the colour of the mesh only, 1: the family colour.
@@ -78,6 +80,11 @@ uniform float wet_part : hint_range(0.0, 1.0) = 0.35;
 uniform vec3 mineral_colour_a : source_color = vec3(0.15, 0.85, 0.75);
 uniform vec3 mineral_colour_b : source_color = vec3(0.95, 0.55, 0.15);
 uniform float mineral_strength = 2.0;
+// Within this distance a mineral glows less (`mineral_near_part` of its
+// strength at the camera), in metres.
+uniform float mineral_sharpness = 5.0;
+uniform float mineral_near_m = 16.0;
+uniform float mineral_near_part : hint_range(0.0, 1.0) = 0.35;
 #ifdef FAR_WALLS
 // The far walls show only past this distance from the camera, where the
 // near walls may have no mesh (BfCaves `mesh_radius_m`).
@@ -105,6 +112,12 @@ float noise3(vec3 p) {
 	float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
 	float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
 	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+}
+
+// The colour of the family for a noise value (0 to 1): a, then b, then c.
+vec3 family_of(float r) {
+	return r < 0.5 ? mix(family_a, family_b, smoothstep(0.3, 0.46, r))
+		: mix(family_b, family_c, smoothstep(0.54, 0.7, r));
 }
 
 float luma(vec3 c) {
@@ -139,11 +152,15 @@ void fragment() {
 	// The families go in thick layers of rock: in height a family
 	// changes only at the edge of a layer (a line on a wall, as in real
 	// rock); across a layer it changes slowly, over `family_cell_m`.
-	float warp = noise3(world_pos * 0.04) * 6.0;
-	float layer = floor((world_pos.y + warp) / (strata_m * family_layers));
-	float r = noise3(vec3(world_pos.x / family_cell_m, layer * 0.37, world_pos.z / family_cell_m));
-	vec3 family = r < 0.5 ? mix(family_a, family_b, smoothstep(0.3, 0.46, r))
-		: mix(family_b, family_c, smoothstep(0.54, 0.7, r));
+	// The edge of a layer is wavy and soft (`family_edge` of a layer),
+	// so on a column it does not look like a painted line.
+	float warp = noise3(world_pos * 0.04) * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
+	float lt = (world_pos.y + warp) / (strata_m * family_layers);
+	float layer = floor(lt);
+	float edge = clamp((fract(lt) - (1.0 - family_edge)) / family_edge, 0.0, 1.0);
+	vec2 cell = world_pos.xz / family_cell_m;
+	vec3 family = mix(family_of(noise3(vec3(cell.x, layer * 0.37, cell.y))),
+		family_of(noise3(vec3(cell.x, (layer + 1.0) * 0.37, cell.y))), edge);
 	// A light family is made a little darker and a dark one a little
 	// lighter, so no region glows in the dim light.
 	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
@@ -161,10 +178,14 @@ void fragment() {
 	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky));
 	AO_LIGHT_AFFECT = 1.0;
 
-	// The glow is a sharp core in a soft halo, in two colours.
-	float glow = UV.x * UV.x;
+	// The glow is a small sharp core in a faint halo, in two colours.
+	// The glow of a mineral spans metres of rock (`mineral_radius_m`), so
+	// a soft core would read as a big blurry gem: the core takes only the
+	// middle (`mineral_sharpness`). Near the camera it is dimmer too.
+	float far_g = smoothstep(mineral_near_m * 0.2, mineral_near_m, dist);
+	float glow = pow(UV.x, mineral_sharpness);
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
-	vec3 emission = mineral * (glow * mineral_strength + UV.x * 0.4);
+	vec3 emission = mineral * (glow * mineral_strength + UV.x * UV.x * 0.25) * mix(mineral_near_part, 1.0, far_g);
 
 	// The light of the cave itself: tops lighter than undersides, one
 	// lit side, and more light near the camera.

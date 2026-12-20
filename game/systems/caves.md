@@ -140,12 +140,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     step].
   - **Far walls** (cave rework). A chamber 120 m wide or more
     (`far_min_width_m`) has far chunks: 128 m, with 4 m voxels and no
-    minerals. They show within 380 m of a camera in a cave
+    minerals. They show within 560 m of a camera in a cave
     (`far_radius_m`), 1.5 m behind the near walls (`far_push_m`), so a
-    near chunk hides them. In a big chamber the haze end is farther
-    (`cavern_haze_end_m`), and no far chunk past the haze end is drawn
-    (the light pass). The far walls
-    leave out the rock forms and show only past 80 m (`FAR_WALLS` in
+    near chunk hides them. No far chunk past the haze end is drawn,
+    so a bigger cavern draws more of them (the light pass). The far
+    walls leave out the rock forms and show only past 80 m (`FAR_WALLS` in
     the shader). `--bf-cave-far=off` turns them off for one process.
   - **Near the camera.** Wall chunks within 96 m of the camera get a
     mesh (`mesh_radius_m`). The meshes cast no shadows. If the camera is
@@ -175,12 +174,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       light (`cave_light`, 0 is black): the tops of shapes are lighter
       than the undersides (`cave_under_dark`), one side is lighter
       (`cave_key_part`) and the rock near the camera is lighter
-      (`near_light_m`, `near_light_gain`). The haze starts at
-      `haze_start_m` (30 m) and is full at `haze_end_m` (120 m) in a
-      small cave or `cavern_haze_end_m` (340 m) in a cavern, in a dim
-      brown (`cave_fog_colour`), only while the camera is in a cave. `--bf-cave-haze=off` or the dev menu
-      item "Cave haze" turns the haze off for a clear test view; then
-      the far walls show to `far_radius_m`.
+      (`near_light_m`, `near_light_gain`). The haze grows with the
+      chamber of the camera: it starts at 30% of its width (at least `haze_start_m`,
+      30 m) and is full at 150% (at least `haze_end_m`, 120 m; at most
+      `cavern_haze_end_m`, 560 m), in a dim brown (`cave_fog_colour`),
+      only while the camera is in a cave. Mikey (Dec 20): push the haze
+      back only in large caverns, which come in many sizes.
+      `--bf-cave-haze=off` or the dev menu item "Cave haze" turns the
+      haze off for a clear test view; then the far walls show to
+      `far_radius_m`.
     - Rock colour: a zone takes three of six colour families
       (`ROCK_FAMILIES` in `caves.rs`, by weight). The shader gives each
       thick layer of rock (`family_layers` bands) a family from a slow
@@ -201,7 +203,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       holds a mineral in `mineral_chance` of the cells, only where the
       sky visibility is below `mineral_sky_max`. The glow and the hue
       (cyan or amber) are in the first UV of the mesh. There is no real
-      light: the shader makes only the emission.
+      light: the shader makes only the emission. Within 16 m of the
+      camera a mineral glows less (`mineral_near_m`, `mineral_near_part`),
+      so up close it is a glint, not a bright gem.
     - **The bear.** `BfCaves` reads the sky visibility at the bear each
       frame (smooth, only near a cave) and writes the global uniform
       `bf_cave_sky`. The fur shader reads it for `AO`. The water gets

@@ -183,6 +183,22 @@ pub fn walk_scale(state: WaterState, viscosity: f32, p: &SwimParams) -> f32 {
     }
 }
 
+/// Tells if a tumbling bear has fallen into water deep enough to swim:
+/// the middle of its body is under the surface (`torso_y`), and the
+/// water there is at least `swim_in_m` deep. The tumble then ends and the
+/// bear floats at the surface (2026-12-20: on seed 1 a ragdoll that
+/// landed in lake #32 sank 17 m to the bed, and the bear got up there).
+pub fn tumble_ends_in_water(torso_y: f32, level: f32, depth: f32, p: &SwimParams) -> bool {
+    depth >= p.swim_in_m && torso_y < level
+}
+
+/// Gives the height of the feet of a bear that floats at the surface
+/// after a tumble or a teleport into water (`float_line` below it), or
+/// the height that it has if it is already higher.
+pub fn surface_feet_y(feet_y: f32, level: f32, line: f32) -> f32 {
+    feet_y.max(level - line)
+}
+
 /// Gives the depth of the feet of a floating bear below the surface.
 /// `wet` is the average wet value of the parts (0 to 1). A dense body
 /// (mud, tar) holds the bear higher.
@@ -749,5 +765,23 @@ mod tests {
         // A short push does not report.
         let mut t = StuckTimer::default();
         assert!(!(0..120).any(|_| t.update(1.0 / 60.0, true, 3.0)));
+    }
+
+    #[test]
+    fn a_tumble_into_deep_water_ends_at_the_surface() {
+        let p = SwimParams::default();
+        // Lake #32 of seed 1: level 17.5 m, 17 m deep where the bear sank.
+        assert!(tumble_ends_in_water(17.0, 17.5, 17.0, &p));
+        // Above the surface, or in shallow water: the tumble goes on.
+        assert!(!tumble_ends_in_water(18.0, 17.5, 17.0, &p));
+        assert!(!tumble_ends_in_water(17.4, 17.5, 0.1, &p));
+        let line = float_line(0.0, 1.0, &p);
+        let feet = surface_feet_y(0.8, 17.5, line);
+        assert!((feet - (17.5 - line)).abs() < 1e-4);
+        // The feet then are deep enough to start a swim.
+        let state = classify(Some(16.7), 17.5 - feet, false, line, &p);
+        assert_eq!(state, WaterState::Swim);
+        // A bear already above the float line keeps its height.
+        assert_eq!(surface_feet_y(18.0, 17.5, line), 18.0);
     }
 }

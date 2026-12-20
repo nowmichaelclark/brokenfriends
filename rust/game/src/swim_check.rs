@@ -13,8 +13,10 @@
 //!   seed has one): the paddle speed is told.
 //! - **river:** the bear drops into the fastest deep river place and
 //!   floats with no push: the current carries it.
+//! - **tumble:** a hard throw from 3 m above the deepest place of the
+//!   lake. The tumble ends at the surface and the bear floats.
 //!
-//! `--bf-swim-kinds=lake,thick,river` runs only these cases; `--bf-swim-trace=1`
+//! `--bf-swim-kinds=lake,thick,river,tumble` runs only these cases; `--bf-swim-trace=1`
 //! prints the bear twice each second. The result goes to the log and to `--bf-swim-out=FILE` (Markdown). The
 //! exit code is 1 if a check fails. The checks are limits, not exact
 //! numbers: they find a bear that does not float, does not get out or
@@ -45,6 +47,10 @@ enum Kind {
     /// The steepest shore of a lake near the centre: the bear is dropped
     /// 3 m from it and pushes at it.
     Steep,
+    /// The deepest place of the lake: a hard throw from 3 m above the
+    /// water. The tumble must end at the surface and the bear swim
+    /// (2026-12-20: on seed 1 the ragdoll sank 17 m to the bed).
+    Tumble,
 }
 
 impl Kind {
@@ -54,6 +60,7 @@ impl Kind {
             Kind::Thick => "thick",
             Kind::River => "river",
             Kind::Steep => "steep",
+            Kind::Tumble => "tumble",
         }
     }
 }
@@ -279,7 +286,13 @@ impl BfSwimCheck {
                         .filter(|s| only.as_ref().is_none_or(|o| o.contains(s.kind.name())))
                         .collect();
                     let _ = writeln!(a.report, "\n## Seed {seed}\n");
-                    for kind in [Kind::Lake, Kind::Thick, Kind::River, Kind::Steep] {
+                    for kind in [
+                        Kind::Lake,
+                        Kind::Thick,
+                        Kind::River,
+                        Kind::Steep,
+                        Kind::Tumble,
+                    ] {
                         if !spots.iter().any(|s| s.kind == kind) {
                             let _ = writeln!(a.report, "- {}: no place in this zone", kind.name());
                         }
@@ -327,7 +340,7 @@ impl BfSwimCheck {
                     a.facts.moved_m = Vector2::new(pos.x - spot.x, pos.z - spot.z).length();
                     a.facts.speed_n = 0;
                     a.facts.speed_sum = 0.0;
-                    if spot.kind == Kind::River {
+                    if matches!(spot.kind, Kind::River | Kind::Tumble) {
                         self.end_case(&mut bear);
                     } else {
                         a.stage = Stage::Paddle { t: 0.0 };
@@ -459,11 +472,16 @@ impl BfSwimCheck {
             return;
         };
         a.facts = Facts::default();
-        // A drop from 0.5 m above the surface tests the fall in.
+        // A drop from 0.5 m above the surface tests the fall in. The
+        // tumble case is a hard throw from 3 m.
+        let above = if spot.kind == Kind::Tumble { 3.0 } else { 0.5 };
         bear.call(
             "go_to",
-            &[Vector3::new(spot.x, spot.level + 0.5, spot.z).to_variant()],
+            &[Vector3::new(spot.x, spot.level + above, spot.z).to_variant()],
         );
+        if spot.kind == Kind::Tumble {
+            bear.call("tumble_now", &[true.to_variant()]);
+        }
         bear.call(
             "set_test_input",
             &[Vector2::ZERO.to_variant(), false.to_variant()],
@@ -527,6 +545,11 @@ impl BfSwimCheck {
                 }
             }
             Kind::Thick => {}
+            Kind::Tumble => {
+                if !f.events.iter().any(|e| e.starts_with("tumble_water")) {
+                    problems.push("the tumble did not end at the water".into());
+                }
+            }
             Kind::Steep => {
                 if f.exit_by == "NOT OUT" {
                     problems.push("did not get out of the water in 150 s".into());
@@ -552,6 +575,9 @@ impl BfSwimCheck {
             f.wet_after_float
         );
         match spot.kind {
+            Kind::Tumble => {
+                let _ = write!(a.report, ", state {} after {FLOAT_S:.0} s", f.end_state);
+            }
             Kind::River => {
                 let _ = write!(
                     a.report,
@@ -656,6 +682,7 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
     if let Some(b) = water.largest_lake_within(RADIUS_M) {
         let at = water.world(b.deepest_sample.0, b.deepest_sample.1);
         out.extend(spot(Kind::Lake, b.number, at));
+        out.extend(spot(Kind::Tumble, b.number, at));
     }
     out.extend(steep_spot(terrain));
     // The thickest body that is not a river, deep enough, near the centre.

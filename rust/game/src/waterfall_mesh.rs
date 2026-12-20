@@ -111,7 +111,7 @@ pub struct FallParams {
     pub smooth_face_m: f32,
     /// A fall lower than this is never a smooth face (see `is_wide`).
     pub wide_min_drop_m: f32,
-    /// The roll of water over a wide lip: its height (plus 0.4 % of the
+    /// The roll of water over a wide lip: its height (plus 1.2 % of the
     /// width, up to `roll_max_m`) and its run past the lip.
     pub roll_m: f32,
     pub roll_max_m: f32,
@@ -174,11 +174,11 @@ impl Default for FallParams {
             bulge_max_m: 1.4,
             smooth_face_m: 20.0,
             wide_min_drop_m: 8.0,
-            roll_m: 0.35,
-            roll_max_m: 1.1,
-            roll_run_m: 2.5,
-            bow_part: 0.08,
-            bow_max_m: 6.0,
+            roll_m: 0.8,
+            roll_max_m: 3.0,
+            roll_run_m: 6.0,
+            bow_part: 0.18,
+            bow_max_m: 14.0,
             spray_max: 24,
             cascade_slope: 0.3,
             cascade_offset_m: 0.15,
@@ -476,7 +476,7 @@ fn add_curtain(
     let g2v2 = 9.81 / (2.0 * v * v);
     let wide = is_wide(f, p);
     // The height of the roll of water over a wide lip.
-    let roll_m = (p.roll_m + f.width_m * 0.004).min(p.roll_max_m);
+    let roll_m = (p.roll_m + f.width_m * 0.012).min(p.roll_max_m);
     let bow_m = (f.height_m * p.bow_part).min(p.bow_max_m);
     let mut wide_lip: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
     let mut lip_ground: Vec<Option<f32>> = vec![None; inner_columns(f.width_m, p) + 2];
@@ -834,19 +834,33 @@ fn add_curtain(
                 let s = ((top[1] - out_y) / f.height_m.max(1.0)).clamp(0.0, 1.0);
                 // Never into the ground in front: then the sheet's foot was
                 // buried and it hung over its pool.
-                let mut bow = bow_m * 4.0 * s * (1.0 - s);
-                for _ in 0..4 {
-                    if ground_at(x + dir[0] * bow, z + dir[1] * bow) < out_y - 0.3 {
+                // The bow goes out in eight steps and stops before the
+                // first one that meets the ground, so it shrinks smoothly
+                // where the ground rises (halving it made a step across the
+                // sheet, 2026-12-20).
+                let want = bow_m * 4.0 * s * (1.0 - s);
+                let mut bow = 0.0;
+                for i in 1..=8 {
+                    let b = want * i as f32 / 8.0;
+                    if ground_at(x + dir[0] * b, z + dir[1] * b) >= out_y - 0.3 {
                         break;
                     }
-                    bow *= 0.5;
+                    bow = b;
                 }
                 x += dir[0] * bow;
                 z += dir[1] * bow;
-                // Ragged sides: the columns next to the edges are half
-                // covered, so the shader's noise tears them.
-                if c == 1 || c + 2 == columns {
-                    cover = cover.min(0.45 + 0.25 * rand(f.number, (row * 7 + c) as u32, 31));
+                // Torn sides: a band of columns at each edge is less and
+                // less covered toward the edge, in tongues a few rows long,
+                // so the shader's noise tears it into ribbons that read from
+                // far (2026-12-20: one torn column did not show at play
+                // distance).
+                let from_edge = c.min(columns - 1 - c);
+                let band = (columns / 8).clamp(2, 5);
+                if from_edge >= 1 && from_edge <= band && s > 0.08 {
+                    let tongue = rand(f.number, ((row / 3) * 7 + c) as u32, 31);
+                    let k = from_edge as f32 / (band + 1) as f32;
+                    let torn = 0.3 + 0.6 * k + 0.35 * (tongue - 0.5) - 0.25 * s;
+                    cover = cover.min(torn.clamp(0.15, 1.0));
                 }
             }
             t.curtain.positions.push([x, out_y, z]);
@@ -882,9 +896,10 @@ fn add_curtain(
             y
         } else if wide {
             let dir = frames[k / columns].1;
-            // The sheet thickens as it falls.
+            // The sheet thickens as it falls, to about four times its
+            // gap at the foot, so it has a body seen from the side.
             let s = ((top[1] - y) / f.height_m.max(1.0)).clamp(0.0, 1.0);
-            let gap = wide_gap * (0.6 + 1.2 * s);
+            let gap = wide_gap * (0.8 + 3.0 * s);
             xb -= dir[0] * gap;
             zb -= dir[1] * gap;
             (y - gap * 0.4)

@@ -286,7 +286,7 @@ pub struct BfSmokeEdge {
     edge: Option<SmokeEdge>,
     /// The smoke that the bear has taken.
     dose: SmokeDose,
-    /// The time in seconds. It counts the physics steps.
+    /// The time since the zone showed, in seconds. It counts the physics steps.
     clock: f64,
     /// The time since the shape went to the GPU, in seconds.
     since_texture: f32,
@@ -396,6 +396,9 @@ impl BfSmokeEdge {
         }
         self.ground_y = ground;
         self.edge = Some(edge);
+        // The wall moves with the time since the zone showed, so a seed
+        // gives the same wall at the same time, also in a replay (S-124).
+        self.clock = 0.0;
         self.dose.reset();
         self.fog_amount = 0.0;
         self.set_fog(0.0);

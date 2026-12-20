@@ -34,6 +34,7 @@ mod overlay;
 mod playtest;
 mod ragdoll;
 mod recorder;
+mod replay;
 mod scatter;
 mod smoke_dose;
 mod smoke_edge;

@@ -7,15 +7,17 @@
 //! - `--count N`: the seeds 1 to N (the nightly job uses 50).
 //! - `--out FILE`: the report (default `audit.md`).
 //! - `--gate`: exit with code 1 if a rule is over its gate.
+//! - `--seeded`: the seeded zones (the recipe), not the plain ones.
 //!
 //! The rules and the limits are in `rust/worldgen/src/audit/mod.rs`.
 
-use bf_worldgen::audit::{audit_seed, report};
+use bf_worldgen::audit::{audit_seed, audit_seeded, report};
 
 fn main() {
     let mut seeds: Vec<u32> = Vec::new();
     let mut out = String::from("audit.md");
     let mut gate = false;
+    let mut seeded = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -41,6 +43,7 @@ fn main() {
             }
             "--out" => out = args.next().expect("--out needs a file"),
             "--gate" => gate = true,
+            "--seeded" => seeded = true,
             other => panic!("unknown option {other}"),
         }
     }
@@ -49,7 +52,11 @@ fn main() {
     }
     let mut audits = Vec::new();
     for seed in seeds {
-        let a = audit_seed(seed);
+        let a = if seeded {
+            audit_seeded(seed)
+        } else {
+            audit_seed(seed)
+        };
         eprintln!(
             "seed {seed}: zone {:.1} s, audit {:.1} s",
             a.zone_s, a.audit_s

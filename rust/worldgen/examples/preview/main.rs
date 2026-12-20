@@ -11,6 +11,9 @@
 //!   (a number for each part, as the game makes the zone) and write no
 //!   images. It ignores `--size` and `--spacing`. Use it to store new
 //!   numbers in `fingerprint.rs` after a change on purpose.
+//! - `--seeded`: the seeded zone of each seed (the recipe and its ground
+//!   palette, `plan/variety.md`), not the plain one.
+//! - `--maps-only`: only the relief and water maps (no caves, no views).
 //!
 //! For each seed, the tool writes four images of the ground:
 //! - `seed_N_height.png`: the heights, 16 bits, black is low.
@@ -52,6 +55,8 @@ fn main() {
     let mut spacing = 1.0f32;
     let mut out = PathBuf::from("preview");
     let mut fingerprint = false;
+    let mut seeded = false;
+    let mut maps_only = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
@@ -61,6 +66,8 @@ fn main() {
             "--spacing" => spacing = value().parse().expect("the spacing must be a number"),
             "--out" => out = PathBuf::from(value()),
             "--fingerprint" => fingerprint = true,
+            "--seeded" => seeded = true,
+            "--maps-only" => maps_only = true,
             other => panic!("unknown option {other}"),
         }
     }
@@ -81,18 +88,34 @@ fn main() {
     }
     std::fs::create_dir_all(&out).expect("could not make the output folder");
 
-    let params = HighlandsParams::default();
     for seed in seeds {
+        let base = bf_worldgen::recipe::Base::default();
+        let recipe = if seeded {
+            bf_worldgen::recipe::ZoneRecipe::seeded(seed, 0, 0, &base)
+        } else {
+            bf_worldgen::recipe::ZoneRecipe::plain(seed, &base)
+        };
+        let params: HighlandsParams = recipe.highlands.clone();
         let start = Instant::now();
         let mut zone = generate(seed, size, spacing, &params);
         let seconds = start.elapsed().as_secs_f32();
+        println!("{} / {}", recipe.describe(), recipe.looks.palette_name());
         print_numbers(&zone, seconds);
+        let colours = zone.ground_colours_in(&recipe.looks.ground);
+        if maps_only {
+            write_relief(
+                &zone,
+                &colours,
+                &out.join(format!("seed_{seed}_relief.png")),
+            );
+            write_water(&zone, &colours, &out.join(format!("seed_{seed}_water.png")));
+            continue;
+        }
         // The caves come before the obstacles, as in the game: they read
         // the heights before the ash crusts dig their pits.
         caves::write_all(&zone, &out);
         print_obstacles(&mut zone);
 
-        let colours = zone.ground_colours();
         write_height(&zone, &out.join(format!("seed_{seed}_height.png")));
         write_relief(
             &zone,

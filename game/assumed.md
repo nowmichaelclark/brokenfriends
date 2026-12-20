@@ -392,3 +392,4 @@ Each line is a choice that a session made because the plans did not answer it. M
   more, or a broad fall 40 m or more) where a reach can take one; seed
   42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
+- **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.

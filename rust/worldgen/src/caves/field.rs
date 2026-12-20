@@ -1213,6 +1213,11 @@ impl Caves {
             if s.is_rock() || s.outside_box(p) {
                 continue;
             }
+            // The cut in front of a hillside mouth (the one slab of air)
+            // is open to the sky.
+            if matches!(s.form, Form::Slab { .. }) && s.base(p) < 0.0 {
+                return 1.0;
+            }
             let b = s.base(p);
             if b >= s.reach_m {
                 continue;

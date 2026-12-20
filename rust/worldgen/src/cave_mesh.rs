@@ -717,11 +717,11 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         };
         let mut t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
         // A flat floor under the open sky (the cut in front of a mouth)
-        // has the dust of the ground on it, not bare rock.
+        // has some dust of the ground on it over the rock.
         if !on_ground {
             let flat = ((nrm[1] - 0.6) / 0.25).clamp(0.0, 1.0);
             let open = ((sky - 0.75) / 0.2).clamp(0.0, 1.0);
-            t *= 1.0 - flat * open;
+            t *= 1.0 - 0.55 * flat * open;
         }
         let top = colour_at(pos[0], pos[2]);
         let rock = if on_ground {

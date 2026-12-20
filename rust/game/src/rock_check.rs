@@ -21,7 +21,8 @@ const MAX_WAIT_S: f32 = 20.0;
 /// The bear is at rest when its speed stays below this for `REST_S`.
 const REST_SPEED: f32 = 0.4;
 const REST_S: f32 = 1.5;
-/// A point deeper than this in the rock (the field) is a fault, in m.
+/// A point deeper than this in the rock (the field), plus 0.6 times the
+/// voxel of the form, is a fault, in m.
 const MAX_IN_ROCK_M: f32 = 0.35;
 
 /// One drop to test.
@@ -212,7 +213,15 @@ impl BfRockCheck {
                     .call("height_at", &[pos.x.to_variant(), pos.z.to_variant()])
                     .to::<f32>();
                 let fell_through = pos.y < ground - 0.6;
-                let ok = deep <= MAX_IN_ROCK_M && !fell_through;
+                // The bear must stay near the form: far away means that
+                // something else moved it (a restart), so the drop was not
+                // tested.
+                let away = (pos.x - d.pos.x).hypot(pos.z - d.pos.z);
+                let moved = away > 60.0;
+                // The collision is the mesh, and Surface Nets puts the mesh
+                // up to about half a voxel from the field.
+                let tolerance = MAX_IN_ROCK_M + 0.6 * rocks.bind().voxel_of(d.form);
+                let ok = deep <= tolerance && !fell_through && !moved;
                 let on_rock = pos.y > ground + 0.6;
                 if !ok {
                     a.failures += 1;
@@ -220,11 +229,13 @@ impl BfRockCheck {
                 a.tested += 1;
                 let _ = writeln!(
                     a.report,
-                    "- {}: {}: at rest after {t:.1} s, {:.1} m below the drop and {:.1} m from it, {} ({:.1} m over the ground), at most {:.2} m into the rock",
+                    "- {}: {} at ({:.0}, {:.0}, {:.0}): at rest after {t:.1} s, {:.1} m below the drop and {away:.1} m from it, {} ({:.1} m over the ground), at most {:.2} m into the rock",
                     if ok { "ok" } else { "FAIL" },
                     d.name,
+                    d.pos.x,
+                    d.pos.y,
+                    d.pos.z,
                     d.pos.y - pos.y,
-                    (pos.x - d.pos.x).hypot(pos.z - d.pos.z),
                     if on_rock { "on the rock" } else { "on the ground" },
                     pos.y - ground,
                     deep.max(0.0),

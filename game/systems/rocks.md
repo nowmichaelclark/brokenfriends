@@ -24,7 +24,7 @@ Mikey asked for rock structures from math, not from models, with much variety be
 
 ## Where a form may stand
 
-Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its exempt radius, its radius and 14 m), an obstacle, the start point (45 m) and the zone edge (200 m). Not over the middle of a dry riverbed (half the reach of the form), except a natural bridge. Not where a cave is less than 1.5 m under its skirt. Forms keep 12 m apart (4 m for a boulder field).
+Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its exempt radius, its radius and 14 m), an obstacle, the start point (45 m). Not over the middle of a dry riverbed (half the reach of the form), except a natural bridge. Not where a cave is less than 1.5 m under its skirt. Forms keep 8 m apart (3 m for a boulder field). The forms stand inside the circle where the smoke front never comes (584 m from the centre in a 2 km zone, `rock_radius`), so the bear can reach each one.
 
 ## In the game (`BfRocks`)
 
@@ -37,6 +37,7 @@ Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its
 
 - `cargo test -p bf-worldgen rocks`: styles differ, the same seed gives the same forms, every kind meshes closed and on the ground, no form in water or at the start.
 - The world audit has five rock rules (`rock_float`, `rock_open_edges`, `rock_wet`, `rock_keep_out`, `rock_triangles`), all with gate 0.
+- The rock check: `godot --headless --path game --fixed-fps 60 -- --bf-test=rock-check --bf-rock-seeds=1,7,42` (`--bf-rock-count=N`, `--bf-rock-out=FILE`) drops the bear onto the tops of the biggest forms. It fails if the bear goes into the rock (more than 0.35 m plus 0.6 voxel into the field), falls through the ground or is moved away. On 2026-12-20: 48 of 48 drops ok on seeds 1, 3, 7, 12, 42, 99; 36 stayed on the rock.
 - `cargo run --release -p bf-worldgen --example rocks -- 1 7 42`: the style, the forms, the triangles and the time of each seed. `--map DIR` writes a map from above with the rocks, `--views N` prints look-tour views, `--list` lists the forms.
 
 ## Known limits

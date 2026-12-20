@@ -306,6 +306,12 @@ impl BfRocks {
             .map_or(f32::MAX, |f| f.field(&r.style.look, p, ground))
     }
 
+    /// The voxel of the near mesh of a form, in metres. The mesh can be
+    /// up to about half of it away from the field (the rock check).
+    pub fn voxel_of(&self, form: usize) -> f32 {
+        self.placed.get(&form).map_or(1.0, |p| p.data.voxel_m)
+    }
+
     /// Makes the collision bodies near the bear now (a test that moves
     /// the bear).
     pub fn bodies_now(&mut self) {

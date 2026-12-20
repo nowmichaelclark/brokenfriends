@@ -49,6 +49,13 @@ pub const EDGE_KEEP_M: f32 = 200.0;
 /// for the Intel GPU; the audit rule `rock_triangles` checks the real
 /// number).
 pub const TRIANGLE_BUDGET: f32 = 320_000.0;
+/// The radius from the zone centre inside which the forms stand: where
+/// the smoke front never comes (`caves::safe_radius`, 584 m in a 2 km
+/// zone), so the bear can reach every form and does not die there.
+pub fn rock_radius(half_size_m: f32) -> f32 {
+    crate::caves::safe_radius(half_size_m, &crate::smoke::SmokeParams::default(), 0.0)
+}
+
 /// The cell of the keep-out map, in metres.
 const KEEP_CELL_M: f32 = 4.0;
 
@@ -629,11 +636,16 @@ impl KeepOut {
                 stamp(m.pos[0], m.pos[2], m.exempt_radius_m + m.radius_m + 14.0);
             }
         }
-        // The smoke edge.
+        // The smoke edge: only the part where the smoke front never comes
+        // (the same circle as the caves), and not near the zone border.
+        let safe = rock_radius(half);
         let edge = (EDGE_KEEP_M / KEEP_CELL_M).ceil() as usize;
         for z in 0..n {
             for x in 0..n {
-                if x < edge || z < edge || x + edge >= n || z + edge >= n {
+                let px = (x as f32 + 0.5) * KEEP_CELL_M - half;
+                let pz = (z as f32 + 0.5) * KEEP_CELL_M - half;
+                let out = (px * px + pz * pz).sqrt() > safe;
+                if out || x < edge || z < edge || x + edge >= n || z + edge >= n {
                     blocked[z * n + x] = true;
                 }
             }
@@ -791,7 +803,7 @@ pub fn place_with(
     let keep = KeepOut::new(zone, caves, obstacles);
     let mut r = Rng::new(zone.seed, 0x50C4);
     let world = zone.heights.world_size();
-    let span = world * 0.5 - EDGE_KEEP_M;
+    let span = rock_radius(world * 0.5).min(world * 0.5 - EDGE_KEEP_M);
     let mut forms: Vec<Form> = Vec::new();
     let mut misses = [0u32; 11];
     let total_w: f32 = style.weights.iter().sum();
@@ -823,7 +835,7 @@ pub fn place_with(
     order.sort();
     for kind in order {
         let mut placed = false;
-        for _try in 0..120 {
+        for _try in 0..200 {
             let (x, z) = if r.f() < style.grouping {
                 let g = groups[r.int(0, groups.len() as u32 - 1) as usize];
                 let spread = r.range(20.0, 160.0);
@@ -856,9 +868,9 @@ pub fn place_with(
                 let dx = f.origin[0] - form.origin[0];
                 let dz = f.origin[2] - form.origin[2];
                 let gap = if kind == Kind::Boulders || f.kind == Kind::Boulders {
-                    4.0
+                    3.0
                 } else {
-                    12.0
+                    8.0
                 };
                 (dx * dx + dz * dz).sqrt() < f.reach_m + form.reach_m + gap
             });

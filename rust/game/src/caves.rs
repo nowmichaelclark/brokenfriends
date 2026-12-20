@@ -30,12 +30,13 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{build_far_chunk, far_chunk_centre, far_chunks, FAR_CHUNK_M};
 use bf_worldgen::caves::{Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::light_3d::Param as LightParam;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::rendering_server::GlobalShaderParameterType;
 use godot::classes::{
     ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, DirectionalLight3D,
-    INode3D, MeshInstance3D, Node3D, Os, RenderingServer, Shader, ShaderMaterial, StaticBody3D,
-    Time,
+    INode3D, Material, MeshInstance3D, Node3D, OmniLight3D, Os, RenderingServer, Shader,
+    ShaderMaterial, StaticBody3D, Time,
 };
 use godot::prelude::*;
 use std::collections::HashMap;
@@ -585,6 +586,14 @@ pub struct BfCaves {
     #[init(val = 0.5)]
     cut_on_delay_s: f32,
 
+    /// When a zone shows, one tiny triangle of each cave material is
+    /// drawn in front of the camera for `WARMUP_FRAMES` frames, so their
+    /// shaders and pipelines compile in the zone load and not in the first
+    /// big cavern (2026-12-20: an 816 ms freeze on seed 2).
+    #[export]
+    #[init(val = true)]
+    shader_warmup: bool,
+
     /// The far view (the cave rework): a chamber at least
     /// `far_min_width_m` wide gets coarse walls (4 m voxels) that show
     /// past `mesh_radius_m`, so a big cavern looks big. They sit
@@ -651,6 +660,10 @@ pub struct BfCaves {
     far_material: Option<Gd<ShaderMaterial>>,
     /// The shafts of light of the zone.
     beams: Vec<Gd<MeshInstance3D>>,
+    /// The warm-up meshes and the frames that they still show.
+    warmup: Vec<Gd<MeshInstance3D>>,
+    warmup_light: Option<Gd<OmniLight3D>>,
+    warmup_frames: u32,
     terrain: Option<Gd<BfTerrain>>,
     /// The chunks under the ground show now (not only the rim chunks).
     inside_shown: bool,
@@ -678,6 +691,8 @@ impl INode3D for BfCaves {
                 self.far_view = false;
             } else if *arg == "--bf-cave-haze=off" {
                 self.cave_haze = false;
+            } else if *arg == "--bf-cave-warmup=off" {
+                self.shader_warmup = false;
             }
         }
         register_cave_sky_global();
@@ -695,6 +710,7 @@ impl INode3D for BfCaves {
 
     fn process(&mut self, _delta: f64) {
         self.receive();
+        self.step_warmup();
         if (!self.enabled || self.world.is_none()) && (self.cut_on || self.sky_at_bear < 1.0) {
             self.reset_light();
         }
@@ -770,6 +786,7 @@ impl BfCaves {
             self.chunks.entry(key).or_default();
         }
         self.make_beams(&world);
+        self.start_warmup();
         for &key in &world.rim_chunks {
             self.chunks.entry(key).or_default().rim = true;
         }
@@ -1723,6 +1740,88 @@ impl BfCaves {
         }
     }
 
+    /// Starts the shader warm-up: one tiny triangle with the vertex format
+    /// of the cave chunks for the near and the far material, and a small
+    /// cone with the light beam material, as children of the camera.
+    fn start_warmup(&mut self) {
+        self.end_warmup();
+        if !self.shader_warmup {
+            return;
+        }
+        let Some(mut camera) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else {
+            return;
+        };
+        let mut materials: Vec<Gd<Material>> =
+            vec![self.material().upcast(), self.far_material().upcast()];
+        if let Some(m) = self
+            .beams
+            .first()
+            .and_then(|b| b.get_mesh())
+            .and_then(|m| m.surface_get_material(0))
+        {
+            materials.push(m);
+        }
+        for (i, material) in materials.iter().enumerate() {
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name(&format!("CaveWarmup_{i}"));
+            if i == 2 {
+                let mut cone = CylinderMesh::new_gd();
+                cone.set_top_radius(0.002);
+                cone.set_bottom_radius(0.004);
+                cone.set_height(0.004);
+                cone.set_radial_segments(4);
+                cone.set_rings(1);
+                cone.set_cap_top(false);
+                cone.set_cap_bottom(false);
+                cone.surface_set_material(0, material);
+                node.set_mesh(&cone);
+                node.set_instance_shader_parameter("half_height", &0.002f32.to_variant());
+            } else {
+                node.set_mesh(&warmup_triangle(material));
+            }
+            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            // Just past the near plane, in the middle of the view.
+            let near = camera.get_near();
+            node.set_position(Vector3::new(0.0, 0.0, -(near + 0.01)));
+            camera.add_child(&node);
+            self.warmup.push(node);
+        }
+        // A small light at the triangles: an orb or a lamp in a cave lights
+        // the walls, and a lit wall uses other pipelines.
+        let mut light = OmniLight3D::new_alloc();
+        light.set_name("CaveWarmupLight");
+        light.set_param(LightParam::RANGE, 0.05);
+        light.set_position(Vector3::new(0.0, 0.0, -(camera.get_near() + 0.005)));
+        camera.add_child(&light);
+        self.warmup_light = Some(light);
+        self.warmup_frames = WARMUP_FRAMES;
+    }
+
+    /// Counts the frames of the warm-up and ends it.
+    fn step_warmup(&mut self) {
+        if self.warmup.is_empty() {
+            return;
+        }
+        if self.warmup_frames == 0 {
+            self.end_warmup();
+        } else {
+            self.warmup_frames -= 1;
+        }
+    }
+
+    fn end_warmup(&mut self) {
+        for mut n in self.warmup.drain(..) {
+            if n.is_instance_valid() {
+                n.queue_free();
+            }
+        }
+        if let Some(mut l) = self.warmup_light.take() {
+            if l.is_instance_valid() {
+                l.queue_free();
+            }
+        }
+    }
+
     fn free_nodes(&mut self) {
         for mut b in self.beams.drain(..) {
             b.queue_free();
@@ -1917,6 +2016,35 @@ impl BfCaves {
             self.events.push(format!("cave_no_collision:{missing}"));
         }
     }
+}
+
+/// The frames that the warm-up meshes show.
+const WARMUP_FRAMES: u32 = 3;
+
+/// One triangle 3 mm wide with the arrays of a cave chunk (positions,
+/// normals, colours, UVs, indices), so the same pipelines compile.
+fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
+    let s = 0.003;
+    let positions = PackedVector3Array::from(&[
+        Vector3::new(-s, -s, 0.0),
+        Vector3::new(s, -s, 0.0),
+        Vector3::new(0.0, s, 0.0),
+    ]);
+    let normals = PackedVector3Array::from(&[Vector3::BACK; 3]);
+    let colours = PackedColorArray::from(&[Color::from_rgba(0.5, 0.5, 0.5, 1.0); 3]);
+    let uvs = PackedVector2Array::from(&[Vector2::ZERO, Vector2::RIGHT, Vector2::DOWN]);
+    let indices = PackedInt32Array::from(&[0, 2, 1]);
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh.surface_set_material(0, material);
+    mesh
 }
 
 /// One step of the deep-cave cut: it turns off at once when `want` is

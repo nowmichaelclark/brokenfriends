@@ -946,6 +946,14 @@ fn chipped(c: V3, r: V3, rng: &mut Rng) -> Part {
 }
 
 /// A unit vector on the ground plane at an angle.
+/// The ground under a local point of a form that stands at `x`, `z` and
+/// is turned by `turn` (the same turn as `Form::to_world`).
+fn ground_local(zone: &Zone, x: f32, z: f32, turn: [f32; 2], px: f32, pz: f32) -> f32 {
+    let [c, s] = turn;
+    zone.heights
+        .sample_world(x + c * px - s * pz, z + s * px + c * pz)
+}
+
 fn dir(a: f32) -> [f32; 2] {
     let (s, c) = sin_cos(a);
     [c, s]
@@ -1261,7 +1269,7 @@ fn make_form(
                     let a = r.range(0.35, 1.0) * area;
                     (d[0] * a, d[1] * a)
                 };
-                let gy = zone.heights.sample_world(x + px, z + pz) - s.low;
+                let gy = ground_local(zone, x, z, turn, px, pz) - s.low;
                 let h = r.range(4.0, 14.0) * k * if i == 0 { 1.3 } else { 1.0 };
                 let r0 = r.range(0.9, 2.2) * k.min(1.5) * (h / 10.0).max(0.6);
                 // The column: three cones, thin at the necks.
@@ -1452,12 +1460,15 @@ fn make_form(
                 let d = dir(r.range(0.0, std::f32::consts::TAU));
                 let a = r.f().sqrt() * area;
                 let (px, pz) = (d[0] * a, d[1] * a);
-                let size_b = r.range(0.5, 2.2) * (1.0 + r.f() * r.f() * 2.0) * k.min(1.5);
-                let gy = zone.heights.sample_world(x + px, z + pz) - s.centre;
+                // Not smaller than two voxels, so the mesh can show it.
+                let size_b = r.range(0.8, 2.2) * (1.0 + r.f() * r.f() * 2.0) * k.min(1.5);
+                let gy = ground_local(zone, x, z, turn, px, pz) - s.centre;
                 let ry = size_b * r.range(0.5, 0.9);
-                // A third of the boulder is under the ground.
+                // A third of the boulder is under the ground, and at least
+                // 0.5 m, so the mesh keeps it (`GROUNDED_M`).
                 let rz = size_b * r.range(0.6, 1.0);
-                parts.push(chipped([px, gy + ry * 0.4, pz], [size_b, ry, rz], r));
+                let cy = gy + (ry * 0.4).min(ry - 0.5);
+                parts.push(chipped([px, cy, pz], [size_b, ry, rz], r));
                 hi = hi.max(gy + ry * 1.4);
             }
             blend = 0.15;

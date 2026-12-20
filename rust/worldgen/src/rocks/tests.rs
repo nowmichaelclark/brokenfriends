@@ -58,9 +58,14 @@ fn every_kind_makes_a_closed_mesh_on_the_ground() {
         );
         assert!(
             m.triangles() > 0,
-            "{} {} has no mesh",
+            "{} {} has no mesh (size {:.1} m, voxel {:.2} m, {} parts, {} loose parts removed, origin {:?})",
             f.kind.name(),
-            f.number
+            f.number,
+            f.size_m,
+            f.voxel_m,
+            f.parts.len(),
+            m.loose_parts,
+            f.origin
         );
         assert_eq!(
             m.box_touches,

@@ -193,14 +193,14 @@ pub const RULES: &[RuleSpec] = &[
     },
     RuleSpec {
         id: "obstacle_in_water",
-        what: "The water depth at an obstacle (stepping stones are made for water \
-               and are not counted)",
+        what: "The water depth at an obstacle (none stands in water since 2026-12-20, \
+               stepping stones too)",
         unit: "m",
         limit: 0.1,
-        gate_count: 235,
-        gate_worst: 241.0,
-        seed_count: 192,
-        seed_worst: 109.0,
+        gate_count: 0,
+        gate_worst: 0.1,
+        seed_count: 0,
+        seed_worst: 0.1,
     },
     RuleSpec {
         id: "cave_open_edge",
@@ -219,7 +219,10 @@ pub const RULES: &[RuleSpec] = &[
         // 2026-12-20, the caves on main: the mesh drops ground surface on
         // steep cliffs, and seam vertices snap to 1/256 m, so both chunks
         // give the same bits. Seeds 1, 7 and 42 give 94 to 100.
-        seed_count: 150,
+        // 2026-12-20, more cave mouths: each seam vertex is made again
+        // from the global cell and its corner values, so both chunks
+        // give the same bits. Seeds 1, 7 and 42 give 16 to 28.
+        seed_count: 50,
         seed_worst: 80.0,
     },
     RuleSpec {
@@ -574,6 +577,15 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
 }
 
 /// Makes the zone of a seed as the game makes it and runs all rules.
+/// Audits the seeded zone of a seed (the recipe, `plan/variety.md`).
+pub fn audit_seeded(seed: u32) -> SeedAudit {
+    let t = Instant::now();
+    let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &crate::recipe::Base::default());
+    let g = crate::fingerprint::game_zone_of(&recipe);
+    let zone_s = t.elapsed().as_secs_f32();
+    audit_zone(seed, &g, zone_s)
+}
+
 pub fn audit_seed(seed: u32) -> SeedAudit {
     let t = Instant::now();
     let g = game_zone(seed);

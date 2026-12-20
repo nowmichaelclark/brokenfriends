@@ -272,13 +272,16 @@ pub fn splash_count(f: &Waterfall, p: &FallParams) -> usize {
     let foot_w = f.widths[f.widths.len() - 1];
     let n = (12.0 + 2.0 * f.height_m + 0.4 * foot_w).round() as usize;
     // A tall or wide fall has the full count.
-    let n = if f.feature == FallFeature::Plain {
+    let n = if !matches!(f.feature, FallFeature::Tall | FallFeature::Wide) {
         n
     } else {
         n.max(p.splash_min)
     };
     n.min(p.splash_max)
 }
+
+/// How high a stream at a cave (`joins.rs`) lies over its bed.
+const STREAM_OFFSET_M: f32 = 0.12;
 
 /// The number of mist cards of a fall: 3 to `mist_max` (more on a wide fall). A thick fall and a low
 /// fall have none.
@@ -457,7 +460,18 @@ fn add_curtain(
     let mut prev_out = vec![f32::MAX; columns];
     let mut prev_d = vec![ds[0]; columns];
     let mut air: Vec<Option<(f32, f32)>> = vec![None; columns];
-    let ground_at = |x: f32, z: f32| heights.sample_world(x, z);
+    // A stream at a cave lies 0.12 m over its bed, not the sheet offset.
+    let ground_offset = if f.feature.of_river() {
+        p.ground_offset_m
+    } else {
+        STREAM_OFFSET_M
+    };
+    // A sink stream (`joins.rs`) pours into a hole: over the hole there
+    // is no ground, so the sheet falls free into it.
+    let ground_at = |x: f32, z: f32| match f.hole {
+        Some([hx, hz, r]) if (x - hx).powi(2) + (z - hz).powi(2) < r * r => bottom[1] - 40.0,
+        _ => heights.sample_world(x, z),
+    };
     // The ribs: a seeded rise for each inner column, 0 to 1.
     let ribs: Vec<f32> = (0..columns).map(|c| rand(f.number, c as u32, 21)).collect();
     // A row reaches at least as far as the rows before and after it, so
@@ -568,8 +582,13 @@ fn add_curtain(
             .fold(f32::MIN, f32::max)
         };
         // The bulge across the sheet: more water in the middle.
-        let bulge =
-            (p.bulge_m + f.width_m * 0.012).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 };
+        // A stream at a cave (`joins.rs`) is shallow water in its bed: no
+        // bulge, and close to the ground.
+        let bulge = if f.feature.of_river() {
+            (p.bulge_m + f.width_m * 0.012).min(p.bulge_max_m) * if f.thick { 1.6 } else { 1.0 }
+        } else {
+            0.0
+        };
         // The end of a joined fall fades into the other sheet.
         let fade_end = if joined && row + 1 == rows { 0.0 } else { 1.0 };
         // The vertices of this row: first all of them, then the free
@@ -594,7 +613,7 @@ fn add_curtain(
             let lying = if past > 0.0 {
                 bottom[1] - p.foot_depth_m * (past / p.foot_overlap_m.max(0.01)).min(1.0)
             } else {
-                (near + p.ground_offset_m)
+                (near + ground_offset)
                     .min(level.max(near + 0.05))
                     .clamp(bottom[1], top[1] + 0.1)
             };
@@ -985,7 +1004,7 @@ mod tests {
             if f.thick {
                 assert_eq!(m, 0);
             }
-            if f.feature != FallFeature::Plain {
+            if matches!(f.feature, FallFeature::Tall | FallFeature::Wide) {
                 assert!(s >= 32);
             }
         }

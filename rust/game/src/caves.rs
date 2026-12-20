@@ -33,14 +33,16 @@ use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::rendering_server::GlobalShaderParameterType;
 use godot::classes::{
-    ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, INode3D,
-    MeshInstance3D, Node3D, Os, RenderingServer, Shader, ShaderMaterial, StaticBody3D, Time,
+    ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, DirectionalLight3D,
+    INode3D, MeshInstance3D, Node3D, Os, RenderingServer, Shader, ShaderMaterial, StaticBody3D,
+    Time,
 };
 use godot::prelude::*;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The group that holds the `BfCaves` node.
 pub const CAVES_GROUP: &str = "bf_caves";
@@ -157,6 +159,22 @@ pub fn haze_range(
         .max(min_start)
         .min(end - 1.0);
     (start, end)
+}
+
+/// Counts one running chunk job, from its start to its end.
+struct JobGuard(Arc<AtomicUsize>);
+
+impl JobGuard {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count.clone())
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Gives a colour in linear light from sRGB.
@@ -560,6 +578,13 @@ pub struct BfCaves {
     #[init(val = 90.0)]
     cut_mouth_view_m: f32,
 
+    /// The cut starts only when its conditions hold this long, in
+    /// seconds. It stops at once. On seed 2 the cut went on and off about
+    /// 30 times in 70 s in Mikey's play (2026-12-20).
+    #[export]
+    #[init(val = 0.5)]
+    cut_on_delay_s: f32,
+
     /// The far view (the cave rework): a chamber at least
     /// `far_min_width_m` wide gets coarse walls (4 m voxels) that show
     /// past `mesh_radius_m`, so a big cavern looks big. They sit
@@ -598,11 +623,27 @@ pub struct BfCaves {
     sky_at_bear: f32,
     /// The deep-cave cut is on now.
     cut_on: bool,
+    /// How long the conditions of the cut have held while it is off, in
+    /// seconds.
+    cut_wait_s: f32,
+    /// The smog fog of the walls near the sky is on (`set_smog_fog_on`).
+    #[init(val = true)]
+    smog_on: bool,
+    /// The fog of the environment that the walls near the sky last got:
+    /// colour (linear), density, height and height density.
+    #[init(val = [f32::NAN; 6])]
+    smog_seen: [f32; 6],
+    /// The sun, for the glow of the smog toward it.
+    sun: Option<Gd<DirectionalLight3D>>,
     world: Option<Arc<CaveWorld>>,
     params: Arc<CaveMeshParams>,
     generation: u64,
     chunks: HashMap<ChunkKey, Chunk>,
     sender: Option<Sender<Built>>,
+    /// The chunk jobs that run on the worker threads now. The game waits
+    /// for them when it quits: a job that still runs when Godot unloads
+    /// the library crashes the process.
+    running: Arc<AtomicUsize>,
     receiver: Option<Receiver<Built>>,
     /// Jobs of all zones that did not finish yet.
     jobs: usize,
@@ -682,15 +723,24 @@ impl INode3D for BfCaves {
         let start = Instant::now();
         self.update(cam, bear);
         self.update_light(&camera, cam, bear, _delta as f32);
+        self.follow_smog();
         self.stats.upload_ms = start.elapsed().as_secs_f32() * 1000.0;
         self.stats.max_upload_ms = self.stats.max_upload_ms.max(self.stats.upload_ms);
         self.watch_bear(bear);
     }
 
     fn exit_tree(&mut self) {
-        // The jobs hold only `Arc`s and a sender. They end by themselves.
+        // The jobs hold only `Arc`s and a sender. They end by themselves,
+        // but the game waits for them (at most 5 s), so none still runs
+        // when Godot unloads the library at the end.
         self.receiver = None;
         self.sender = None;
+        let start = Instant::now();
+        while self.running.load(Ordering::Acquire) > 0 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // A worker thread spins a little in its pool before it sleeps.
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -766,6 +816,94 @@ impl BfCaves {
         for mut m in [self.material(), self.far_material()] {
             m.set_shader_parameter("haze_on", &haze.to_variant());
             m.set_shader_parameter("haze_end_m", &end.to_variant());
+        }
+    }
+
+    /// Turns the smog fog of the walls near the sky on or off. The look
+    /// tour turns it off with the fog of the environment (`--hide fog`),
+    /// so the ground at a mouth does not show paler than the ground
+    /// around it.
+    #[func]
+    pub fn set_smog_fog_on(&mut self, on: bool) {
+        self.smog_on = on;
+        self.smog_seen = [f32::NAN; 6];
+        let density = if on {
+            self.smog_fog_density.max(0.0)
+        } else {
+            0.0
+        };
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("smog_fog_density", &density.to_variant());
+            m.set_shader_parameter("smog_height_density", &0.0f32.to_variant());
+        }
+    }
+
+    /// Gives the walls near the sky the fog of the environment now (the
+    /// atmosphere of the zone sets it, and the smoke at the edge makes it
+    /// thicker), so the rock at a mouth fogs as the ground around it.
+    fn follow_smog(&mut self) {
+        if !self.smog_on {
+            return;
+        }
+        let Some(world) = self.base().get_viewport().and_then(|v| v.find_world_3d()) else {
+            return;
+        };
+        let Some(env) = world.get_environment() else {
+            return;
+        };
+        if !env.is_fog_enabled() {
+            return;
+        }
+        // The fog glows toward the sun (`fog_sun_scatter`), as in the
+        // environment: the sun is the first visible directional light.
+        let scatter = env.get_fog_sun_scatter();
+        if !self.sun.as_ref().is_some_and(|l| l.is_instance_valid()) {
+            self.sun = self
+                .base()
+                .get_tree()
+                .get_root()
+                .find_children_ex("*")
+                .type_("DirectionalLight3D")
+                .recursive(true)
+                .owned(false)
+                .done()
+                .iter_shared()
+                .find_map(|n| n.try_cast::<DirectionalLight3D>().ok());
+        }
+        let sun = self.sun.clone().filter(|l| l.is_visible_in_tree());
+        let (dir, glow) = match sun {
+            Some(l) if scatter > 0.001 => {
+                let z = l.get_global_transform().basis.col_c();
+                let c = l.get_color().srgb_to_linear();
+                let k = l.get_param(godot::classes::light_3d::Param::ENERGY) * scatter;
+                (z, Vector3::new(c.r * k, c.g * k, c.b * k))
+            }
+            _ => (Vector3::UP, Vector3::ZERO),
+        };
+        let c = env.get_fog_light_color().srgb_to_linear();
+        let e = env.get_fog_light_energy();
+        let now = [
+            c.r * e,
+            c.g * e,
+            c.b * e,
+            env.get_fog_density(),
+            env.get_fog_height(),
+            env.get_fog_height_density(),
+        ];
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("sun_dir", &dir.to_variant());
+            m.set_shader_parameter("sun_scatter", &glow.to_variant());
+        }
+        if now == self.smog_seen {
+            return;
+        }
+        self.smog_seen = now;
+        let colour = Vector3::new(now[0], now[1], now[2]).to_variant();
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("smog_fog_colour", &colour);
+            m.set_shader_parameter("smog_fog_density", &now[3].to_variant());
+            m.set_shader_parameter("smog_height", &now[4].to_variant());
+            m.set_shader_parameter("smog_height_density", &now[5].to_variant());
         }
     }
 
@@ -923,6 +1061,11 @@ impl BfCaves {
     /// Gives the numbers now.
     pub fn stats(&self) -> CaveStats {
         self.stats
+    }
+
+    /// Tells if the deep-cave cut is on now.
+    pub fn is_cut_on(&self) -> bool {
+        self.cut_on
     }
 
     /// Gives the camera path of the Cave tour test, or `None` if the
@@ -1174,7 +1317,9 @@ impl BfCaves {
             return;
         }
         let c = [cam.x, cam.y, cam.z];
-        let in_cave = self.far_view && world.caves.in_cave(&world.ground, c);
+        // Near a mouth the eye can look down a tunnel past the near
+        // chunks, so the far walls show there too (not only in a cave).
+        let in_cave = self.far_view && (self.inside_shown || world.caves.in_cave(&world.ground, c));
         // Past the haze end the far walls are all haze: they are not drawn.
         let radius = if self.cave_haze {
             self.far_radius_m.min(self.haze_end_now())
@@ -1251,7 +1396,9 @@ impl BfCaves {
         let params = self.params.clone();
         let generation = self.generation;
         let push = self.far_push_m.max(0.0);
+        let guard = JobGuard::new(&self.running);
         rayon::spawn(move || {
+            let _guard = guard;
             let start = Instant::now();
             let input = ChunkInput {
                 caves: &world.caves,
@@ -1283,7 +1430,9 @@ impl BfCaves {
         let world = world.clone();
         let params = self.params.clone();
         let generation = self.generation;
+        let guard = JobGuard::new(&self.running);
         rayon::spawn(move || {
+            let _guard = guard;
             let start = Instant::now();
             let input = ChunkInput {
                 caves: &world.caves,
@@ -1311,6 +1460,12 @@ impl BfCaves {
         let m = self.make_material(false);
         self.material = Some(m.clone());
         m
+    }
+
+    /// The material of the near rock, for the water in the caves (it
+    /// copies the light and the haze from it).
+    pub fn cave_material(&mut self) -> Gd<ShaderMaterial> {
+        self.material()
     }
 
     /// The material of the far walls: the same shader, which shows
@@ -1687,7 +1842,16 @@ impl BfCaves {
             && world.caves.sky_visibility(&world.ground, c)
                 < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
         let want = dark && !self.mouth_in_view(&world, camera, c);
-        if want != self.cut_on {
+        let (on, wait) = cut_step(
+            self.cut_on,
+            want,
+            self.cut_wait_s,
+            delta,
+            self.cut_on_delay_s,
+        );
+        self.cut_wait_s = wait;
+        if on != self.cut_on {
+            let want = on;
             self.set_cut(want);
             self.events
                 .push(if want { "cave_cut_on" } else { "cave_cut_off" }.to_string());
@@ -1755,9 +1919,55 @@ impl BfCaves {
     }
 }
 
+/// One step of the deep-cave cut: it turns off at once when `want` is
+/// false, and on only after `want` held `delay_s`. Gives the new state and
+/// the time that `want` has held.
+fn cut_step(on: bool, want: bool, wait_s: f32, delta: f32, delay_s: f32) -> (bool, f32) {
+    if !want {
+        return (false, 0.0);
+    }
+    if on {
+        return (true, 0.0);
+    }
+    let wait = wait_s + delta;
+    if wait >= delay_s {
+        (true, 0.0)
+    } else {
+        (false, wait)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{haze_range, pick_families, ROCK_FAMILIES};
+    use super::{cut_step, haze_range, pick_families, ROCK_FAMILIES};
+
+    #[test]
+    fn the_cut_waits_to_start_and_stops_at_once() {
+        let dt = 1.0 / 60.0;
+        // A flicker of the conditions (on 0.2 s, off 0.1 s), as in the
+        // play of seed 2: the cut never starts.
+        let (mut on, mut wait) = (false, 0.0);
+        let mut changes = 0;
+        for frame in 0..(60 * 70) {
+            let want = frame % 18 < 12;
+            let (n, w) = cut_step(on, want, wait, dt, 0.5);
+            if n != on {
+                changes += 1;
+            }
+            (on, wait) = (n, w);
+        }
+        assert_eq!(changes, 0);
+        // Conditions that hold: on after 0.5 s, off in the first frame
+        // that they fail.
+        let (mut on, mut wait) = (false, 0.0);
+        let mut frames = 0;
+        while !on {
+            (on, wait) = cut_step(on, true, wait, dt, 0.5);
+            frames += 1;
+        }
+        assert!((29..=31).contains(&frames), "{frames}");
+        assert_eq!(cut_step(true, false, 0.0, dt, 0.5), (false, 0.0));
+    }
 
     #[test]
     fn the_haze_grows_with_the_room_and_stops_at_the_cap() {

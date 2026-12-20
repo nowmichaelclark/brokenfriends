@@ -10,6 +10,8 @@
 
 [node name="Caves" type="BfCaves" parent="."]
 
+[node name="CaveWater" type="BfCaveWater" parent="."]
+
 [node name="SmokeEdge" type="BfSmokeEdge" parent="."]
 
 [node name="FlyCamera" type="BfFlyCamera" parent="."]
@@ -54,6 +56,8 @@ mouse_filter = 2
 [node name="MouthCheck" type="BfMouthCheck" parent="."]
 
 [node name="DropCheck" type="BfDropCheck" parent="."]
+
+[node name="CaveCameraCheck" type="BfCaveCameraCheck" parent="."]
 
 [node name="RockCheck" type="BfRockCheck" parent="."]
 

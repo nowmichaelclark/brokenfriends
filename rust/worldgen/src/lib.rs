@@ -6,6 +6,7 @@
 
 pub mod audit;
 pub mod cave_mesh;
+pub mod cave_water;
 pub mod caves;
 pub mod detmath;
 pub mod drainage;
@@ -14,6 +15,7 @@ pub mod fall_shape;
 pub mod fingerprint;
 pub mod heightmap;
 pub mod highlands;
+pub mod joins;
 pub mod looks;
 pub mod noise;
 pub mod obstacles;

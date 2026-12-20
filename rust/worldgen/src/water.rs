@@ -15,7 +15,7 @@
 use crate::drainage::{fill_basins, Basin};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
-use crate::recipe::{Dials, Draw, Knob};
+use crate::recipe::{value, Dial, Dials, Draw, Knob};
 pub use crate::rivers::{RiverCell, RiverStep};
 use std::collections::VecDeque;
 
@@ -764,6 +764,82 @@ impl Water {
         })
     }
 
+    /// Gives the water at a world position like `at`, but in a river the
+    /// level is the bilinear mix of the wet samples of the same river
+    /// around the place (the flow is still that of the nearest sample).
+    /// The bear and the camera use it (2026-12-20).
+    ///
+    /// The level of a river sample can step by 0.3 m from one sample to
+    /// the next near a bank. With the nearest sample, a bear that walked
+    /// along a diagonal bank got a new depth at each sample and started
+    /// and ended a swim every metre (Mikey's play, seed 1, river #44).
+    /// The mix gives a level with no steps, as the ground has.
+    pub fn at_smooth(&self, heights: &HeightMap, wx: f32, wz: f32) -> Option<WaterHere<'_>> {
+        let near = self.at_level_of_nearest(wx, wz)?;
+        let body = near.0;
+        let level = match body.kind {
+            WaterKind::River => self.river_level_mix(body, wx, wz).unwrap_or(near.1),
+            _ => near.1,
+        };
+        let depth = level - heights.sample_world(wx, wz);
+        (depth > 0.0).then_some(WaterHere {
+            body,
+            level,
+            depth,
+            flow: near.2,
+        })
+    }
+
+    /// The body, the level and the flow of the nearest sample.
+    fn at_level_of_nearest(&self, wx: f32, wz: f32) -> Option<(&WaterBody, f32, [f32; 2])> {
+        let (x, z) = self.nearest_sample(wx, wz)?;
+        let body = self.body_at_sample(x, z)?;
+        Some(match body.kind {
+            WaterKind::River => {
+                let i = self.river_sample_index(x, z)?;
+                let cell = &self.river_cells[self.river_sample_cell[i] as usize];
+                (body, self.river_sample_level[i], cell.flow)
+            }
+            _ => (body, body.level, [0.0, 0.0]),
+        })
+    }
+
+    /// The bilinear mix of the levels of the four samples around a place
+    /// that are wet samples of the river `body`. `None` if none of them
+    /// has weight.
+    fn river_level_mix(&self, body: &WaterBody, wx: f32, wz: f32) -> Option<f32> {
+        let half = self.size as f32 * 0.5;
+        let (fx, fz) = (wx / self.spacing + half, wz / self.spacing + half);
+        let (x0, z0) = (fx.floor(), fz.floor());
+        if x0 < 0.0 || z0 < 0.0 {
+            return None;
+        }
+        let (tx, tz) = (fx - x0, fz - z0);
+        let (x0, z0) = (x0 as usize, z0 as usize);
+        let mut sum = 0.0f32;
+        let mut weight = 0.0f32;
+        for (dx, dz, w) in [
+            (0, 0, (1.0 - tx) * (1.0 - tz)),
+            (1, 0, tx * (1.0 - tz)),
+            (0, 1, (1.0 - tx) * tz),
+            (1, 1, tx * tz),
+        ] {
+            let (x, z) = (x0 + dx, z0 + dz);
+            if w <= 0.0 || x >= self.size || z >= self.size {
+                continue;
+            }
+            if self.body_at_sample(x, z).map(|b| b.number) != Some(body.number) {
+                continue;
+            }
+            let Some(i) = self.river_sample_index(x, z) else {
+                continue;
+            };
+            sum += self.river_sample_level[i] * w;
+            weight += w;
+        }
+        (weight > 1e-4).then(|| sum / weight)
+    }
+
     /// Gives the nearest sample (x, z) of a world position, if it is in
     /// the zone.
     fn nearest_sample(&self, wx: f32, wz: f32) -> Option<(usize, usize)> {
@@ -1014,14 +1090,55 @@ impl Water {
     }
 }
 
-/// The seeded values of the water (`plan/recipe.md`, S-218). None
-/// yet. The row of the system fills the table. Its main dial is `wet`.
-pub const KNOBS: &[Knob] = &[];
+/// The seeded values of the water (`plan/recipe.md`, `plan/variety.md`).
+/// The main dial is `wet`: a few low lakes at -1, full lakes, many ponds
+/// and many wet rivers at +1. Only the amounts; the looks of the water
+/// stay with the water thread. The ends are a first guess [unverified].
+pub const KNOBS: &[Knob] = &[
+    Knob {
+        name: "water.full_lake_chance",
+        lo: 0.05,
+        hi: 0.7,
+        dial: Dial::Wet,
+        dial_part: 1.0,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.lake_part_min",
+        lo: 0.12,
+        hi: 0.6,
+        dial: Dial::Wet,
+        dial_part: 0.8,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.pond_part",
+        lo: 0.08,
+        hi: 0.7,
+        dial: Dial::Wet,
+        dial_part: 1.0,
+        wobble: 0.3,
+    },
+    Knob {
+        name: "water.wet_min_area_m2",
+        lo: 20_000.0,
+        hi: 160_000.0,
+        dial: Dial::Wet,
+        dial_part: -1.0,
+        wobble: 0.3,
+    },
+];
 
 /// Makes the `WaterParams` of a zone from the base, the dials and the
-/// draws. For now it gives `base` back.
-pub fn seeded(base: &WaterParams, _dials: &Dials, _draw: &Draw) -> WaterParams {
-    base.clone()
+/// draws.
+pub fn seeded(base: &WaterParams, dials: &Dials, draw: &Draw) -> WaterParams {
+    let v = |i: usize, b: f32| value(&KNOBS[i], b, dials, draw);
+    let mut p = base.clone();
+    p.full_lake_chance = v(0, base.full_lake_chance);
+    p.lake_part_min = v(1, base.lake_part_min);
+    p.pond_part = v(2, base.pond_part);
+    p.wet_min_area_m2 = v(3, base.wet_min_area_m2);
+    p
 }
 
 /// Repairs the rules between the values of the water, in a fixed
@@ -1198,6 +1315,48 @@ mod tests {
 mod zone_tests {
     use crate::highlands::{generate, HighlandsParams};
     use crate::water::WaterKind;
+
+    /// The river level that the bear reads has no steps (Mikey's play of
+    /// 2026-12-20: seed 1, river #44 at x 293 to 311, z 181 to 199, the
+    /// swim started and ended every metre along a diagonal bank).
+    #[test]
+    fn the_smooth_river_level_has_no_steps() {
+        let zone = generate(1, 2048, 1.0, &HighlandsParams::default());
+        let (w, h) = (&zone.water, &zone.heights);
+        let (a, b) = ([293.5f32, 181.4], [310.6f32, 198.5]);
+        let n = 400;
+        let mut old_jump = 0.0f32;
+        let mut new_jump = 0.0f32;
+        let mut last: Option<(f32, f32)> = None;
+        for k in 0..=n {
+            let t = k as f32 / n as f32;
+            let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+            let old = w.at(h, x, z).map(|q| q.level);
+            let new = w.at_smooth(h, x, z).map(|q| q.level);
+            if let (Some(o), Some(nw), Some((lo, ln))) = (old, new, last) {
+                old_jump = old_jump.max((o - lo).abs());
+                new_jump = new_jump.max((nw - ln).abs());
+            }
+            last = old.zip(new);
+        }
+        assert!(
+            old_jump > 0.2,
+            "the play place: the nearest level steps ({old_jump})"
+        );
+        assert!(
+            new_jump < 0.05,
+            "the smooth level steps by {new_jump} m in 4 cm"
+        );
+        // On a wet sample the two levels are the same.
+        for (k, &s) in w.river_samples.iter().enumerate().step_by(997) {
+            let (sx, sz) = (s as usize % w.size, s as usize / w.size);
+            let (x, z) = w.world(sx as u32, sz as u32);
+            let (Some(o), Some(nw)) = (w.at(h, x, z), w.at_smooth(h, x, z)) else {
+                continue;
+            };
+            assert!((o.level - nw.level).abs() < 1e-3, "sample {k}");
+        }
+    }
 
     #[test]
     fn the_test_seeds_have_lakes_and_the_rules_hold() {

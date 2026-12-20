@@ -31,6 +31,7 @@ use crate::drainage::flow;
 use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01, hash2};
 use crate::recipe::{Dials, Draw, Knob};
+use crate::water::Water;
 
 /// The original ground above the pit of an ash crust: a square grid of
 /// heights from before the pit was dug.
@@ -329,8 +330,64 @@ impl Zone {
                 }
             }
         }
+        // A rugged seeded zone (`plan/variety.md`) can have no flat place
+        // on the 20 m grid. Then a finer, wider search uses the slope of
+        // the audit (both sides, 4 m). Plain zones do not do this.
+        let slope = |x: f32, z: f32| {
+            ((h(x + 2.0, z) - h(x - 2.0, z)).abs() / 4.0)
+                .max((h(x, z + 2.0) - h(x, z - 2.0)).abs() / 4.0)
+        };
+        if self.fine_start && slope(best.1, best.2) > 0.3 {
+            let mut fine = (slope(best.1, best.2), best.1, best.2);
+            for iz in -35..=35 {
+                for ix in -35..=35 {
+                    let (x, z) = (ix as f32 * 10.0, iz as f32 * 10.0);
+                    // The audit looks for water 3 m around the start.
+                    let wet = (-2..=2).any(|a| {
+                        (-2..=2).any(|b| {
+                            let (dx, dz) = (a as f32 * 1.5, b as f32 * 1.5);
+                            self.water.body_at(x + dx, z + dz).is_some()
+                        })
+                    });
+                    if wet {
+                        continue;
+                    }
+                    let score = slope(x, z) + (x.abs() + z.abs()) * 0.0002;
+                    if score < fine.0 {
+                        fine = (score, x, z);
+                    }
+                }
+            }
+            return (fine.1, fine.2);
+        }
         (best.1, best.2)
     }
+}
+
+/// An obstacle keeps this far from water, past the area that it changes,
+/// in metres.
+pub const WATER_EDGE_M: f32 = 2.0;
+
+/// Tells if water is within `radius` metres of a place: a grid of points
+/// 1.5 m apart over the disk (a river is 3 m wide or more).
+pub fn wet_near(water: &Water, x: f32, z: f32, radius: f32) -> bool {
+    if water.owner.is_empty() {
+        return false;
+    }
+    let step = 1.5f32;
+    let n = (radius / step).ceil() as i32;
+    for iz in -n..=n {
+        for ix in -n..=n {
+            let (dx, dz) = (ix as f32 * step, iz as f32 * step);
+            if dx * dx + dz * dz > radius * radius + 1e-3 {
+                continue;
+            }
+            if water.body_at(x + dx, z + dz).is_some() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Finds the places for all obstacle types. The result has one list for
@@ -726,6 +783,13 @@ pub fn place_obstacles(zone: &mut Zone, params: &ObstacleParams) -> Vec<Obstacle
         });
     }
 
+    // No obstacle in water or at its edge (2026-12-20: the overhead map
+    // found 1,542 of 4,122 obstacles of 12 seeds in lakes, ponds and
+    // rivers; the search only left out dry lake beds).
+    for list in &mut sites {
+        list.retain(|s| !wet_near(&zone.water, s.x, s.z, s.ext + WATER_EDGE_M));
+    }
+
     // (type, place, easy)
     let mut chosen: Vec<(usize, Site, bool)> = Vec::new();
     let fits = |chosen: &[(usize, Site, bool)], kind: usize, s: &Site| {
@@ -1025,6 +1089,27 @@ mod recipe_tests {
 
 #[cfg(test)]
 mod tests {
+    /// No obstacle stands in water or within `WATER_EDGE_M` of it
+    /// (2026-12-20: 1,261 of 4,111 obstacles of seeds 1 to 12 stood in
+    /// water before).
+    #[test]
+    fn obstacles_keep_out_of_water() {
+        for seed in [1, 7, 42] {
+            let g = crate::fingerprint::game_zone(seed);
+            assert!(!g.obstacles.is_empty());
+            for o in &g.obstacles {
+                assert!(
+                    !super::wet_near(&g.zone.water, o.pos[0], o.pos[2], super::WATER_EDGE_M),
+                    "seed {seed}: {} #{} at ({:.0}, {:.0}) is in or at water",
+                    o.kind.name(),
+                    o.id,
+                    o.pos[0],
+                    o.pos[2]
+                );
+            }
+        }
+    }
+
     use super::*;
     use crate::highlands::{generate, HighlandsParams};
     use crate::HeightMap;
@@ -1035,6 +1120,7 @@ mod tests {
         let heights = HeightMap::from_fn(size, 1.0, |x, z| f(x as f32 - half, z as f32 - half));
         Zone {
             seed: 3,
+            fine_start: false,
             heights,
             riverbed: vec![0; size * size],
             lakebed: vec![0; size * size],

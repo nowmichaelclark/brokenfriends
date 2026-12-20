@@ -51,6 +51,13 @@ uniform float camera_in_cave : hint_range(0.0, 1.0) = 1.0;
 // The fog near the sky (the same as the smog fog outside).
 uniform vec3 smog_fog_colour : source_color = vec3(0.74, 0.60, 0.42);
 uniform float smog_fog_density = 0.006;
+// The low smog of the environment: under this height it gets thicker.
+uniform float smog_height = 90.0;
+uniform float smog_height_density = 0.0;
+// The glow of the smog toward the sun: the direction to the sun (world)
+// and the sun colour times its energy and the scatter of the fog.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_scatter = vec3(0.0);
 // The main rock colour of the mesh (linear light). A wall of this colour
 // gets the family colour; lighter or darker walls keep their tone.
 uniform vec3 rock_base = vec3(0.16, 0.085, 0.05);
@@ -207,11 +214,17 @@ void fragment() {
 	float near_sky = smoothstep(0.5, 0.9, sky);
 	float h = clamp((dist - haze_start_m) / max(haze_end_m - haze_start_m, 1.0), 0.0, 1.0);
 	float cave_fog = h * h * (3.0 - 2.0 * h) * haze_on * camera_in_cave;
-	float smog_fog = 1.0 - exp(-dist * smog_fog_density);
+	// The same depth fog and height fog as the environment.
+	float smog_fog = 1.0 - exp(min(0.0, -dist * smog_fog_density));
+	if (abs(smog_height_density) >= 0.0001) {
+		smog_fog = max(smog_fog, 1.0 - exp(min(0.0, (world_pos.y - smog_height) * smog_height_density)));
+	}
 	// From inside a cave, a lit patch far away (under a hole, at a
 	// mouth) gets at least the cave haze, so it does not float in it.
 	float fog = mix(cave_fog, max(smog_fog, cave_fog), near_sky);
-	vec3 fog_colour = mix(cave_fog_colour, smog_fog_colour, near_sky);
+	vec3 view_w = normalize(world_pos - CAMERA_POSITION_WORLD);
+	vec3 smog_colour = smog_fog_colour + sun_scatter * pow(max(dot(view_w, normalize(sun_dir)), 0.0), 8.0);
+	vec3 fog_colour = mix(cave_fog_colour, smog_colour, near_sky);
 	ALBEDO = albedo * (1.0 - fog);
 	EMISSION = emission * (1.0 - fog) + fog_colour * fog;
 }

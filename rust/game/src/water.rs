@@ -173,6 +173,12 @@ pub struct BfWater {
     #[init(val = 0.5)]
     glint: f32,
 
+    /// The most that the sharp glint adds at one pixel, before `glint`
+    /// and the sun light. It also fades out near the camera.
+    #[export]
+    #[init(val = 0.6)]
+    glint_cap: f32,
+
     /// A thin light line where the water meets the ground, so the shore
     /// shows when the water has the colour of the ground, 0 to 1.
     #[export]
@@ -763,7 +769,7 @@ impl BfWater {
         } else {
             self.sun_values()
         };
-        let values: [(&str, Variant); 37] = [
+        let values: [(&str, Variant); 38] = [
             ("sky_colour", self.sky_colour.to_variant()),
             ("sky_reflect", self.sky_reflect.to_variant()),
             ("ripple_layers", self.ripple_layers.clamp(0, 2).to_variant()),
@@ -802,6 +808,7 @@ impl BfWater {
             ("lip_strength", self.lip_strength.to_variant()),
             ("lip_m", self.lip_m.max(0.01).to_variant()),
             ("glint", self.glint.max(0.0).to_variant()),
+            ("glint_cap", self.glint_cap.max(0.0).to_variant()),
             ("opaque_from_m", self.opaque_clarities.to_variant()),
             (
                 "edge_fade_m",

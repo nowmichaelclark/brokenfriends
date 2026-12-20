@@ -983,15 +983,18 @@ fn make_form(
             // get narrower and move a little off centre (benches), a cap
             // that hangs over on some, clefts down the walls, and on some
             // a second, thinner tower beside it.
-            let w = r.range(8.0, 18.0) * k;
-            let h = r.range(16.0, 36.0) * k;
+            let w = r.range(9.0, 20.0) * k;
+            let first = w * r.range(0.75, 0.95);
+            // Between a little lower than wide and a little taller than
+            // wide: a butte is a tower, not a chimney.
+            let h = 2.0 * first * r.range(0.55, 1.3);
             let s = site(zone, x, z, w * 1.6);
             if s.slope > 0.6 || s.high - s.low > h * 0.8 {
                 return None;
             }
             let top_y = h + (s.high - s.low);
             let apron_h = top_y * r.range(0.25, 0.5);
-            let apron_r = w * r.range(1.5, 2.1);
+            let apron_r = w * r.range(1.4, 1.8);
             parts.push(Part::Cone {
                 c: [0.0, -SKIRT_M, 0.0],
                 h: apron_h + SKIRT_M,
@@ -1000,7 +1003,6 @@ fn make_form(
             });
             let stretch = r.range(0.55, 1.0);
             let square = r.range(0.1, 0.6);
-            let first = w * r.range(0.6, 0.8);
             let mut rad = first;
             let mut centre = [0.0f32, 0.0f32];
             let mut y0 = -SKIRT_M;
@@ -1046,9 +1048,9 @@ fn make_form(
                 let f = r.range(1.05, 1.35);
                 parts.push(Part::Column {
                     c: [d[0] * first * f, -SKIRT_M, d[1] * first * stretch * f],
-                    rx: first * r.range(0.3, 0.45),
-                    rz: first * r.range(0.3, 0.45),
-                    h: SKIRT_M + top_y * r.range(0.55, 0.9),
+                    rx: first * r.range(0.25, 0.4),
+                    rz: first * r.range(0.25, 0.4),
+                    h: SKIRT_M + top_y * r.range(0.5, 0.85),
                     taper: r.range(0.15, 0.35),
                     square: square * 0.5,
                 });

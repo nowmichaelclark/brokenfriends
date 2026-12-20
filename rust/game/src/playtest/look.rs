@@ -139,6 +139,27 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "cave_face_1",
+            "Cave mouth face at eye height",
+            "The widest cut of the cave system with the most hillside mouths, at eye height from in front: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_2",
+            "Second cave mouth face at eye height",
+            "The second widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_face_3",
+            "Third cave mouth face at eye height",
+            "The third widest cut of the same system, at eye height: a rock face with a dark opening and rock over it.",
+            true,
+            None,
+        ),
+        spec(
             "cave_rim",
             "Cave mouth rim, close",
             "The lip of a mouth from about 10 m, low. The terrain edge and the rim mesh have the same colour and grain, the edge has no step and no crack, and the opening is dark rock, not a flat grey haze.",
@@ -340,6 +361,9 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "tall_fall" => fall_view(world, 15.0),
                 "cave_mouth" => cave_mouth_view(world),
                 "cave_mouths" => cave_mouths_view(world),
+                "cave_face_1" => cave_face_view(world, 0),
+                "cave_face_2" => cave_face_view(world, 1),
+                "cave_face_3" => cave_face_view(world, 2),
                 "cave_rim" => cave_rim_view(world),
                 "tunnel" => tunnel_view(world),
                 "deep_chamber" => deep_chamber_view(world),
@@ -747,6 +771,66 @@ fn cave_mouths_view(world: &LookWorld) -> Result<Raw, String> {
         eye,
         c,
     )
+}
+
+/// The face of the cut in front of a hillside mouth, at eye height: the
+/// `rank`-th widest cut of the system with the most hillside mouths (or
+/// of the zone, if that system has too few).
+fn cave_face_view(world: &LookWorld, rank: usize) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let hill = |s: &bf_worldgen::caves::CaveSystem| {
+        s.mouths
+            .iter()
+            .filter(|m| m.kind == MouthKind::Hillside)
+            .count()
+    };
+    let Some((si, sys)) = caves
+        .systems
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, s)| hill(s))
+    else {
+        return Err("the zone has no caves".to_string());
+    };
+    let mut cuts: Vec<(usize, &bf_worldgen::caves::MouthCut)> =
+        sys.cuts.iter().map(|c| (si, c)).collect();
+    if cuts.len() <= rank {
+        cuts = caves
+            .systems
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.cuts.iter().map(move |c| (i, c)))
+            .collect();
+    }
+    cuts.sort_by(|a, b| b.1.half_width_m.total_cmp(&a.1.half_width_m));
+    let Some(&(si, c)) = cuts.get(rank) else {
+        return Err("the zone has too few mouth cuts".to_string());
+    };
+    let zone = world.zone;
+    let r = ((c.half_width_m - 1.0) / 1.25).max(1.0);
+    let face = [c.back[0], c.back[1] + r * 0.8, c.back[2]];
+    // The eye is on the line of the cut, out past its front, at eye
+    // height over the ground or the cut floor. The ground of the height
+    // map has no cut, so a line-of-sight test on it would fail.
+    let dist = c.length_m.min(3.0 * r + 8.0);
+    let (ex, ez) = (c.back[0] + c.out[0] * dist, c.back[2] + c.out[1] * dist);
+    let eye = [ex, ground(zone, ex, ez).max(c.back[1]) + 1.7, ez];
+    let hidden = false;
+    let face_h = ground(zone, c.back[0], c.back[2]) - c.back[1];
+    Ok(Raw {
+        place: format!(
+            "cut of cave system {si}: face {face_h:.0} m tall, floor {:.0} m wide and {:.0} m long, seen from {dist:.0} m out at {:.1} m",
+            c.half_width_m * 2.0,
+            c.length_m,
+            eye[1] - ground(zone, eye[0], eye[2]),
+        ),
+        eye,
+        target: face,
+        bear: None,
+        hidden,
+    })
 }
 
 fn cave_mouth_view(world: &LookWorld) -> Result<Raw, String> {
@@ -1992,7 +2076,7 @@ mod tests {
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
         // view, 11 obstacles, the wall, 1 swimming bear, 2 bears, 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 1 + 11 + 1 + 1 + 2 + 1);
+        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 1 + 11 + 1 + 1 + 2 + 1 + 3);
     }
 
     #[test]

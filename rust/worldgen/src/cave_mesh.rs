@@ -705,17 +705,6 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             };
             pos[1] = pos[1].min(h - sink);
         }
-        let t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
-        let top = colour_at(pos[0], pos[2]);
-        let rock = if on_ground {
-            p.rock_colour
-        } else {
-            rock_look(input.caves, pos, nrm, p)
-        };
-        let c = [0, 1, 2].map(|k| top[k] + (rock[k] - top[k]) * t);
-        remap[i] = out.positions.len() as u32;
-        out.positions.push(pos);
-        out.normals.push(nrm);
         let sky = if on_ground {
             1.0
         } else {
@@ -726,6 +715,24 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             ];
             input.caves.sky_visibility(g, q)
         };
+        let mut t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
+        // A flat floor under the open sky (the cut in front of a mouth)
+        // has the dust of the ground on it, not bare rock.
+        if !on_ground {
+            let flat = ((nrm[1] - 0.6) / 0.25).clamp(0.0, 1.0);
+            let open = ((sky - 0.75) / 0.2).clamp(0.0, 1.0);
+            t *= 1.0 - flat * open;
+        }
+        let top = colour_at(pos[0], pos[2]);
+        let rock = if on_ground {
+            p.rock_colour
+        } else {
+            rock_look(input.caves, pos, nrm, p)
+        };
+        let c = [0, 1, 2].map(|k| top[k] + (rock[k] - top[k]) * t);
+        remap[i] = out.positions.len() as u32;
+        out.positions.push(pos);
+        out.normals.push(nrm);
         out.colours.push([c[0], c[1], c[2], sky]);
         // Minerals grow on walls and roofs, not on the floor.
         out.uvs.push(if nrm[1] > 0.6 {

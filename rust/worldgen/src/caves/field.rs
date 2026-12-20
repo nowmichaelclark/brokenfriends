@@ -23,6 +23,9 @@ const RAY_LIPSCHITZ: f32 = 4.0;
 const FLOOR_BUMPS: f32 = 0.3;
 /// The rough bumps of a floor, as a part of the rough bumps of its walls.
 const FLOOR_ROUGH: f32 = 0.3;
+/// The bumps of the cut in front of a hillside mouth, as a part of the
+/// bumps of a tunnel of its width.
+const CUT_BUMPS: f32 = 0.3;
 /// The depth below the ground where the hole test looks for cave air.
 const HOLE_PROBE_M: f32 = 0.25;
 /// The cave value is never smaller than minus this, in metres. Deep air
@@ -470,6 +473,59 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 });
                 along += seg;
             }
+        }
+        // The cuts in front of the hillside mouths: open boxes of air
+        // with a flat floor. They see the sky (a path of 0).
+        for c in &sys.cuts {
+            let w = c.half_width_m;
+            // Small bumps: the floor of the cut is flat enough to walk,
+            // and the rock layers give the walls their look.
+            let noise = (params.tunnel_noise_part * w * CUT_BUMPS).min(params.noise_max_m);
+            let rough = rough_of(params.tunnel_rough_part * CUT_BUMPS, w);
+            let layer = params.strata_depth_m * 0.5;
+            let detail = rough + 0.5 * layer;
+            let reach = FAR_M + 2.0 * k + noise + detail;
+            let t = ((c.top_y - c.back[1]) * 0.5).max(1.0);
+            let out = [c.out[0], 0.0, c.out[1]];
+            let side = [-c.out[1], 0.0, c.out[0]];
+            let a = [
+                c.back[0] + out[0] * t * 0.5,
+                c.back[1] + t,
+                c.back[2] + out[2] * t * 0.5,
+            ];
+            let l = (c.length_m - t).max(0.5);
+            let far = l + t * 0.5;
+            let ends = [
+                [c.back[0], c.back[2]],
+                [a[0] + out[0] * far, a[2] + out[2] * far],
+            ];
+            let grow = w + reach;
+            let (x0, x1) = (ends[0][0].min(ends[1][0]), ends[0][0].max(ends[1][0]));
+            let (z0, z1) = (ends[0][1].min(ends[1][1]), ends[0][1].max(ends[1][1]));
+            shapes.push(Shape {
+                form: Form::Slab {
+                    a,
+                    e: out,
+                    s: side,
+                    u: [0.0, 1.0, 0.0],
+                    len: l,
+                    w,
+                    t,
+                },
+                noise_m: noise,
+                rough_m: rough,
+                layer_m: layer,
+                relief_m: 0.0,
+                detail_m: detail,
+                reach_m: reach,
+                lip: 1.0,
+                lo: [x0 - grow, c.back[1] - reach, z0 - grow],
+                hi: [x1 + grow, c.back[1] + 2.0 * t + reach, z1 + grow],
+                system: sys.index as u16,
+                owner: Owner::Edge,
+                path_a: 0.0,
+                path_b: 0.0,
+            });
         }
         // The hollows: air cylinders that join the chamber air.
         for v in &sys.voids {

@@ -653,6 +653,16 @@ fn floor_under_finds_the_chamber_floor() {
                     .filter(|v| (v.base[0] - p[0]).hypot(v.base[2] - p[2]) < v.radius_top_m + 3.0)
                     .map(|v| v.base[1])
                     .fold(lowest, f32::min);
+                // And a tunnel that goes on under the chamber, down
+                // through its floor.
+                let lowest = sys
+                    .edges
+                    .iter()
+                    .filter(|e| e.kind == EdgeKind::Tunnel)
+                    .flat_map(|e| e.path.iter().zip(&e.radii))
+                    .filter(|(q, r)| (q[0] - p[0]).hypot(q[2] - p[2]) < **r + 6.0 && q[1] < p[1])
+                    .map(|(q, r)| q[1] - r)
+                    .fold(lowest, f32::min);
                 assert!(
                     floor < n.floor_y + 3.0 && floor > lowest - 3.0,
                     "seed {seed}: floor {floor} for a chamber floor at {} (lowest {lowest})",

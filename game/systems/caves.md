@@ -32,6 +32,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       digs a tunnel from a slope to a room. A system also gets up to 2
       sinkholes (small, medium or a wide pit). Side tunnels can leave a wall high above the floor,
       and up to 2 extra tunnels make loops.
+    - **The face of a mouth.** A hillside mouth opens in a rock face, not
+      as a hole in the slope. A cut with a flat dusty floor and steep
+      rock walls goes into the hill (`MouthCut`). The tunnel starts at
+      its back wall, with rock over the opening (`mouth_lip_part`, at
+      least `mouth_lip_min_m`). On ground too gentle for a face within
+      `mouth_cut_max_m`, the mouth opens in the slope as before. The
+      water of a spring leaves from the foot of the face.
     - A **drop hole** (3 to 6 m) opens on the lowest ground over the
       cavern, or over another room 120 m wide or more. The fall to the
       floor is 60 to 240 m.

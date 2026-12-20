@@ -26,7 +26,7 @@
 
 use super::{
     CaveEdge, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind, HookKind, Mouth,
-    MouthKind, NodeKind, RockKind, VoidKind,
+    MouthCut, MouthKind, NodeKind, RockKind, VoidKind,
 };
 use crate::detmath::sin_cos;
 use crate::heightmap::HeightMap;
@@ -242,6 +242,7 @@ struct Draft {
     lobes: Vec<(usize, usize)>,
     rocks: Vec<CaveRock>,
     voids: Vec<CaveVoid>,
+    cuts: Vec<MouthCut>,
     cavern: Option<usize>,
     drop: Option<usize>,
     hooks: Vec<HookDraft>,
@@ -609,27 +610,82 @@ pub(crate) fn build(
     (systems, faults, hooks)
 }
 
-/// Digs the entrance of a hillside mouth into the hill, until the rock
-/// above it is thick. Gives the path (from the outer end), the inner
-/// end and the ground height at the mouth.
-/// A dug entrance: the path from the outer end, the inner end and the
-/// ground height at the mouth.
+/// A dug entrance: the path from the outer end, the inner end, the
+/// ground height at the mouth and the cut in front of it, if it has one.
 struct Entry {
     path: Vec<[f32; 3]>,
     inner: [f32; 3],
     ground: f32,
+    cut: Option<MouthCut>,
 }
 
+/// Finds the cut in front of a hillside mouth: the face is the first
+/// place uphill of the site where the hill stands `lip` over the top of
+/// the tunnel, and the floor goes out from the foot of the face until it
+/// meets the slope. Gives the cut and the distance from the site to the
+/// face, or `None` on ground too gentle for a face.
+fn find_cut(ctx: &Ctx, site: &Site, r0: f32, y_c: f32) -> Option<(MouthCut, f32)> {
+    let p = ctx.p;
+    let up = site.uphill;
+    let at = |s: f32| ctx.land.at(site.x + up[0] * s, site.z + up[1] * s);
+    let lip = (p.mouth_lip_part * r0).max(p.mouth_lip_min_m);
+    let steps = p.mouth_cut_max_m.max(0.0).floor() as i32;
+    let face = (0..=steps)
+        .map(|j| j as f32)
+        .find(|&s| at(s) >= y_c - p.entry_descent * s + r0 + lip)?;
+    // The floor is a little above the bottom of the round tunnel, so the
+    // tunnel floor and the cut floor meet with no step.
+    let floor = y_c - p.entry_descent * face - 0.8 * r0;
+    let length = (1..=120)
+        .map(|j| j as f32)
+        .find(|&k| at(face - k) <= floor + 0.3)?;
+    let front = face - length;
+    if !ctx.safe_at(site.x + up[0] * front, site.z + up[1] * front, r0 + 10.0) {
+        return None;
+    }
+    let w = r0 * p.mouth_cut_width_part + 1.0;
+    let side = [-up[1], up[0]];
+    let mut top = floor;
+    for j in 0..=8 {
+        let s = face - length * j as f32 / 8.0;
+        for f in [-1.0, 0.0, 1.0] {
+            let x = site.x + up[0] * s + side[0] * w * f;
+            let z = site.z + up[1] * s + side[1] * w * f;
+            top = top.max(ctx.land.at(x, z));
+        }
+    }
+    let cut = MouthCut {
+        back: [site.x + up[0] * face, floor, site.z + up[1] * face],
+        out: [-up[0], -up[1]],
+        length_m: length,
+        half_width_m: w,
+        top_y: top + 4.0,
+    };
+    Some((cut, face))
+}
+
+/// Digs the entrance of a hillside mouth into the hill, until the rock
+/// above it is thick. Where the slope is steep enough, the entrance
+/// starts at the face of a cut, so it opens in rock with rock over it.
 fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let p = ctx.p;
     let k = p.smooth_m;
     let ground = ctx.land.at(site.x, site.z);
     let up = site.uphill;
     let y_c = ground + 0.35 * r0;
-    let out = [site.x - up[0] * r0, y_c, site.z - up[1] * r0];
+    let found = find_cut(ctx, site, r0, y_c);
+    // The tunnel starts 1 m out from the face of the cut, or (with no
+    // cut) one radius down the slope from the site.
+    let (start, cut) = match found {
+        Some((cut, face)) => (face - 1.0, Some(cut)),
+        None => (-r0, None),
+    };
+    let y0 = y_c - p.entry_descent * start.max(0.0);
+    let out = [site.x + up[0] * start, y0, site.z + up[1] * start];
     let mut path = vec![out];
+    let base = start.max(0.0);
     for j in 1..=24 {
-        let s = j as f32 * 8.0;
+        let s = base + j as f32 * 8.0;
         let q = [
             site.x + up[0] * s,
             y_c - p.entry_descent * s,
@@ -647,6 +703,7 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
                 path,
                 inner: q,
                 ground,
+                cut,
             });
         }
     }
@@ -667,6 +724,7 @@ fn add_entry(
         path,
         inner,
         ground,
+        cut,
     } = entry;
     let mouth_node = d.joint(path[0], r0);
     let entry = d.joint(inner, r0);
@@ -680,7 +738,20 @@ fn add_entry(
         optional: false,
         path,
     });
-    let exempt = dist2([site.x, site.z], [inner[0], inner[2]]) + ctx.tube_top(r0) + 2.0;
+    let mut exempt = dist2([site.x, site.z], [inner[0], inner[2]]) + ctx.tube_top(r0) + 2.0;
+    // The water of a mouth with a cut leaves from the foot of its face.
+    let mut from = [site.x, ground + 1.0, site.z];
+    if let Some(c) = cut {
+        let front = [
+            c.back[0] + c.out[0] * c.length_m,
+            c.back[2] + c.out[1] * c.length_m,
+        ];
+        let reach =
+            dist2([site.x, site.z], front).max(dist2([site.x, site.z], [c.back[0], c.back[2]]));
+        exempt = exempt.max(reach + c.half_width_m + 2.0);
+        from = [c.back[0], c.back[1] + 1.0, c.back[2]];
+        d.cuts.push(c);
+    }
     d.mouths.push(Mouth {
         pos: [site.x, ground, site.z],
         kind: MouthKind::Hillside,
@@ -695,7 +766,7 @@ fn add_entry(
     d.hooks.push(HookDraft {
         kind: HookKind::Spring,
         system: index,
-        from: [site.x, ground + 1.0, site.z],
+        from,
         to: [site.x - up[0] * (r0 + 8.0), site.z - up[1] * (r0 + 8.0)],
         width_m: r0 * 1.2,
         mouth: Some(d.mouths.len() - 1),
@@ -1104,6 +1175,7 @@ fn build_system(
             mouths: d.mouths,
             rocks: d.rocks,
             voids: d.voids,
+            cuts: d.cuts,
             lobes,
             cavern: d.cavern,
             drop: d.drop,

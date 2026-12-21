@@ -29,12 +29,12 @@ something without Mikey (R29).
 | Plan check | Check `QUEUE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
 | Doc check | Check the size limit of each doc and the frontmatter and paths of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. Simple frontmatter only. |
 | Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
-| Workflow cost | See, for each week, the docs-only commits, the words read before work, and the agenda size | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. Needs the full history. |
+| Workflow cost | See, for each week, the docs-only commits, the words read before work, and the agenda size | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. |
 | Cloud setup | Render in a cloud container | `tools/cloud-setup.sh` (`--build`: library only) | No speed numbers. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Needs `gh`. Exit 1: red. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps only. |
-| Playtest recorder | Read what happened in a play | Always on; the zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |
+| Playtest recorder | Read what happened in a play | The zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |
 | Camera probes | Find where the camera goes into the ground or a shape, or a shape hides the bear | Always on in the recorder (`camera_clip`, "Camera" in `report.md`); autoplay table, `--bf-camera-limit=N` | `in_shape` on Terrain3D can be 1 cm that the eye does not see. |
 | Look tour | One clean picture of each kind of thing (also a mouth lip, `cave_rim`), or of one place (S-245) | `tools/look-tour.sh` (`--seeds`, `--kinds`, `--out`); `--at seed,x,z,yaw,pitch[,height]`, `--bear x,z`, `--mark ZIP,N`; `--hide fog,dust,Water` (parts off) | Needs a window and a GPU. |
 | Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Limits in `look-review-limits.txt`. Misses a change under 50 px. |

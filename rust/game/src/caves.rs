@@ -36,7 +36,7 @@ use godot::classes::rendering_server::GlobalShaderParameterType;
 use godot::classes::{
     ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, DirectionalLight3D,
     INode3D, Material, MeshInstance3D, Node3D, OmniLight3D, Os, RenderingServer, Shader,
-    ShaderMaterial, StaticBody3D, Time,
+    ShaderMaterial, SphereMesh, StaticBody3D, Time,
 };
 use godot::prelude::*;
 use std::collections::HashMap;
@@ -52,6 +52,22 @@ pub const CAVES_GROUP: &str = "bf_caves";
 const CAVE_SHADER: &str = include_str!("cave.gdshader");
 /// The soft shafts of light under the holes (the second cave pass).
 const BEAM_SHADER: &str = include_str!("cave_beam.gdshader");
+/// The dark shell behind the walls (`BfCaves::backstop_sky`). It draws at
+/// the far plane: depth 0 in the Mobile renderer since Godot 4.3
+/// (godotengine.org/article/introducing-reverse-z).
+const BACKSTOP_SHADER: &str = "shader_type spatial;
+render_mode unshaded, cull_disabled, fog_disabled, shadows_disabled;
+uniform vec3 colour = vec3(0.0);
+void vertex() {
+	POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION.z = 1e-7 * POSITION.w;
+}
+void fragment() {
+	ALBEDO = colour;
+}
+";
+/// The radius of the shell mesh. Its depth is the far plane.
+const BACKSTOP_M: f32 = 20.0;
 
 /// The name of the global shader uniform with the sky visibility at the
 /// bear (0 to 1). The fur shader reads it (`global uniform float`).
@@ -602,9 +618,11 @@ pub struct BfCaves {
     #[init(val = true)]
     far_view: bool,
 
-    /// The chambers with far walls are at least this wide, in metres.
+    /// The chambers with far walls are at least this wide, in metres. 0:
+    /// every cave wall has far walls. A room of 112 m with a lobe has
+    /// views longer than `mesh_radius_m`, and a gap there showed the sky.
     #[export]
-    #[init(val = 120.0)]
+    #[init(val = 0.0)]
     far_min_width_m: f32,
 
     /// The far walls show within this distance of a camera in a cave,
@@ -619,6 +637,15 @@ pub struct BfCaves {
     #[export]
     #[init(val = 3.0)]
     far_push_m: f32,
+
+    /// Deep in a cave (a sky visibility below this) a dark shell behind
+    /// all walls hides the sky where no wall is drawn yet.
+    #[export]
+    #[init(val = 0.12)]
+    backstop_sky: f32,
+
+    /// The dark shell behind the walls (`backstop_sky`).
+    backstop: Option<Gd<MeshInstance3D>>,
 
     /// The width of the chamber of the camera now, in metres (smooth; 0
     /// out of a cave). The haze distances follow it.
@@ -1853,6 +1880,7 @@ impl BfCaves {
     /// Gives the light back to the open-air state: the sky uniform is 1,
     /// the terrain shows and the sun makes shadows.
     fn reset_light(&mut self) {
+        self.show_backstop(false, Vector3::ZERO);
         self.sky_at_bear = 1.0;
         RenderingServer::singleton()
             .global_shader_parameter_set(&StringName::from(CAVE_SKY_GLOBAL), &1.0f32.to_variant());
@@ -1877,6 +1905,12 @@ impl BfCaves {
             }
         }
         let tree = self.base().get_tree();
+        // The smoke wall goes far under the ground, also through a room.
+        if let Some(node) = tree.get_first_node_in_group(crate::smoke_edge::SMOKE_GROUP) {
+            if let Ok(mut smoke) = node.try_cast::<Node3D>() {
+                smoke.set_visible(!on);
+            }
+        }
         if let Some(node) = tree.get_first_node_in_group(ATMOSPHERE_GROUP) {
             if let Ok(mut atmosphere) = node.try_cast::<BfAtmosphere>() {
                 atmosphere.bind_mut().set_shadows_cut(on);
@@ -1945,11 +1979,16 @@ impl BfCaves {
             }
         }
         // The cut. Stop at once if a mouth is in view; start only in the dark.
-        let dark = self.deep_cut
-            && world.caves.in_cave(&world.ground, c)
-            && world.caves.sky_visibility(&world.ground, c)
-                < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
-        let want = dark && !self.mouth_in_view(&world, camera, c);
+        let sky_here = if inside > 0.5 {
+            world.caves.sky_visibility(&world.ground, c)
+        } else {
+            1.0
+        };
+        let no_mouth = sky_here < self.backstop_sky.max(self.cut_sky * 2.0)
+            && !self.mouth_in_view(&world, camera, c);
+        self.show_backstop(no_mouth && sky_here < self.backstop_sky, cam);
+        let dark = self.deep_cut && sky_here < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
+        let want = dark && no_mouth;
         let (on, wait) = cut_step(
             self.cut_on,
             want,
@@ -1963,6 +2002,42 @@ impl BfCaves {
             self.set_cut(want);
             self.events
                 .push(if want { "cave_cut_on" } else { "cave_cut_off" }.to_string());
+        }
+    }
+
+    /// Shows or hides the dark shell behind the cave walls. It has the
+    /// colour of the cave haze and stays around the camera. The walls
+    /// hide it, so it costs only the pixels with no wall.
+    fn show_backstop(&mut self, on: bool, cam: Vector3) {
+        if !on {
+            if let Some(b) = &mut self.backstop {
+                b.set_visible(false);
+            }
+            return;
+        }
+        if self.backstop.is_none() {
+            let mut shader = Shader::new_gd();
+            shader.set_code(BACKSTOP_SHADER);
+            let mut material = ShaderMaterial::new_gd();
+            material.set_shader(&shader);
+            let fog = self.material().get_shader_parameter("cave_fog_colour");
+            material.set_shader_parameter("colour", &fog);
+            let mut mesh = SphereMesh::new_gd();
+            mesh.set_radius(BACKSTOP_M);
+            mesh.set_height(BACKSTOP_M * 2.0);
+            mesh.set_radial_segments(16);
+            mesh.set_rings(8);
+            mesh.surface_set_material(0, &material);
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name("CaveBackstop");
+            node.set_mesh(&mesh);
+            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            self.base_mut().add_child(&node);
+            self.backstop = Some(node);
+        }
+        if let Some(b) = &mut self.backstop {
+            b.set_global_position(cam);
+            b.set_visible(true);
         }
     }
 

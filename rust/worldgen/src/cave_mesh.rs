@@ -489,8 +489,13 @@ pub const FAR_VOXEL_M: f32 = FAR_CHUNK_M / (SAMPLES - 2) as f32;
 
 /// Gives the far chunks that hold the walls of the chambers that are at
 /// least `min_width_m` wide. The game shows them past the reach of the
-/// normal chunks, so a big chamber looks big. The list is sorted.
+/// normal chunks, so a big chamber looks big. With `min_width_m` 0 or less,
+/// it gives the far chunks of all cave walls: a small room and its lobes
+/// can also have a view past the normal chunks. The list is sorted.
 pub fn far_chunks(caves: &Caves, min_width_m: f32) -> Vec<ChunkKey> {
+    if min_width_m <= 0.0 {
+        return caves.wall_blocks(FAR_CHUNK_M);
+    }
     let mut keys = std::collections::BTreeSet::new();
     let to_key = |v: f32| (v / FAR_CHUNK_M).floor() as i32;
     for sys in &caves.systems {
@@ -552,6 +557,12 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         if pos[1] > h - 2.0 * FAR_VOXEL_M {
             continue;
         }
+        // On a cliff the ground surface is far under the height of its
+        // column. It is in the rock of the cave field: it goes, or the
+        // sunlit cliff shows inside a cave as a pale sheet.
+        if input.caves.cave_value(pos) > FAR_VOXEL_M {
+            continue;
+        }
         // A coarse vertex can be up to a voxel off the true wall, so the
         // sky is read one to three voxels out (the most); a point in the
         // rock would read 0 and show as a dark fleck.
@@ -564,6 +575,11 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
                     pos[1] + nrm[1] * d,
                     pos[2] + nrm[2] * d,
                 ];
+                // A point over the ground is outside the hill, past the
+                // rock: it says nothing about the light in the cave.
+                if q[1] >= g.sample_world(q[0], q[2]) {
+                    return 0.0;
+                }
                 input.caves.sky_visibility(g, q)
             })
             .fold(0.0, f32::max);

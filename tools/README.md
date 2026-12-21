@@ -29,7 +29,7 @@ something without Mikey (R29).
 | Plan check | Check `QUEUE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
 | Doc check | Check the size limit of each doc and the frontmatter and paths of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. Simple frontmatter only. |
 | Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
-| Workflow cost | See, for each week, the docs-only commits, the words a session reads before work, and the size of `QUEUE.md` and `rows.md` | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. The newest week is not complete. Needs the full history. |
+| Workflow cost | See, for each week, the docs-only commits, the words read before work, and the agenda size | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. Needs the full history. |
 | Cloud setup | Render in a cloud container | `tools/cloud-setup.sh` (`--build`: library only) | No speed numbers. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Needs `gh`. Exit 1: red. |

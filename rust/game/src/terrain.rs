@@ -14,7 +14,9 @@ use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
 use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::Zone;
 use godot::classes::image::Format;
-use godot::classes::{ClassDb, Image, ImageTexture, InputEvent, InputEventKey, Node3D, Shader};
+use godot::classes::{
+    Camera3D, ClassDb, Image, ImageTexture, InputEvent, InputEventKey, Node3D, Shader,
+};
 use godot::global::Key;
 use godot::prelude::*;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -407,6 +409,7 @@ impl INode3D for BfTerrain {
     }
 
     fn process(&mut self, _delta: f64) {
+        self.follow_camera();
         let Some(receiver) = &self.pending else {
             return;
         };
@@ -1009,6 +1012,41 @@ impl BfTerrain {
         self.apply_look();
         self.apply_draw_distance(node.clone());
         Some(node)
+    }
+
+    /// Keeps the detailed mesh rings around the camera that draws now, and
+    /// the collision around the bear. Terrain3D takes the first camera it
+    /// finds and keeps it. So the fly camera, a cutscene and the look tour
+    /// saw the coarse rings of the bear's camera from close by: 8 m
+    /// pyramids, and holes of sky around the cave mouths.
+    fn follow_camera(&self) {
+        let Some(mut node) = self.terrain.clone().filter(|t| t.is_instance_valid()) else {
+            return;
+        };
+        if let Some(camera) = self
+            .base()
+            .get_viewport()
+            .and_then(|view| view.get_camera_3d())
+        {
+            let now = node.call("get_camera", &[]).try_to::<Gd<Camera3D>>().ok();
+            if now.as_ref() != Some(&camera) {
+                node.call("set_camera", &[camera.to_variant()]);
+            }
+        }
+        if let Some(bear) = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(crate::bear::BEAR_GROUP)
+            .and_then(|bear| bear.try_cast::<Node3D>().ok())
+        {
+            let now = node
+                .call("get_collision_target", &[])
+                .try_to::<Gd<Node3D>>()
+                .ok();
+            if now.as_ref() != Some(&bear) {
+                node.call("set_collision_target", &[bear.to_variant()]);
+            }
+        }
     }
 
     /// Gives the draw distance to Terrain3D as a number of mesh rings.

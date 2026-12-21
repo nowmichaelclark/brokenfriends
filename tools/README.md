@@ -15,7 +15,7 @@ something without Mikey (R29).
 4. **Write each fault of a tool in its "Limits" cell.** Fix it now
    if it is small, else add a row.
 5. **Write a wish** in "Wishes" when you needed a tool that does not
-   exist, in one line. Hygiene makes rows from the wishes.
+   exist, in one line.
 6. A tool for the game is in Rust ("Rust first"). A `tools/` script
    only starts it and reads results.
 7. **Tools for Mikey too.** If Mikey can use a tool, add it to "Tools
@@ -30,6 +30,7 @@ something without Mikey (R29).
 | Doc check | Check the size limit of each doc and the frontmatter and paths of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. Simple frontmatter only. |
 | Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
 | Workflow cost | See, for each week, the docs-only commits, the words a session reads before work, and the size of `QUEUE.md` and `rows.md` | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. The newest week is not complete. Needs the full history. |
+| Cloud setup | Render in a cloud container | `tools/cloud-setup.sh` (`--build`: library only) | No speed numbers. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Needs `gh`. Exit 1: red. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps only. |

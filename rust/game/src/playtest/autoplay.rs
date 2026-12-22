@@ -411,15 +411,18 @@ pub fn smoke_angles(seed: i64) -> Vec<f32> {
 }
 
 /// Chooses the way into the smoke: the first angle where the ground
-/// from 16 m before the front to 20 m after it is walkable (less than
-/// 30 degrees). Gives the angle, the front and whether the ground is
-/// walkable. If no way is walkable, it gives the first angle.
-pub fn smoke_path(h: &HeightMap, fronts: &[(f32, f32)]) -> Option<(f32, f32, bool)> {
+/// from 16 m before the front to 20 m after it is walkable: less than
+/// 30 degrees and dry (a bear swims at 1.3 m/s, so the smoke killed it
+/// before it came out of a lake). Gives the angle, the front and whether
+/// the ground is walkable. If no way is walkable, it gives the first
+/// angle.
+pub fn smoke_path(h: &HeightMap, wet: Wet, fronts: &[(f32, f32)]) -> Option<(f32, f32, bool)> {
     let fronts: Vec<(f32, f32)> = fronts.iter().copied().filter(|f| f.1 > 0.0).collect();
     let walkable = |&(a, front): &(f32, f32)| {
         (-16..=20).all(|i| {
             let r = front + i as f32;
-            slope_deg(h, a.cos() * r, a.sin() * r) < 30.0
+            let p = [a.cos() * r, a.sin() * r];
+            slope_deg(h, p[0], p[1]) < 30.0 && !wet(p)
         })
     };
     match fronts.iter().find(|f| walkable(f)) {
@@ -479,6 +482,9 @@ pub struct Ledge {
     pub drop_m: f32,
 }
 
+/// Tells if a place (x, z) is under water.
+pub type Wet<'a> = &'a dyn Fn([f32; 2]) -> bool;
+
 /// The points of a square grid around `from`, nearest first.
 fn search_points(from: [f32; 2], radius: f32, step: f32) -> Vec<[f32; 2]> {
     let n = (radius / step).ceil() as i32;
@@ -500,8 +506,14 @@ fn search_points(from: [f32; 2], radius: f32, step: f32) -> Vec<[f32; 2]> {
 }
 
 /// Finds the nearest steep face (steeper than `min_deg`, at least
-/// 2.5 m high) with walkable ground below it.
-pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Option<Face> {
+/// 2.5 m high) with walkable dry ground below it.
+pub fn find_face(
+    h: &HeightMap,
+    wet: Wet,
+    from: [f32; 2],
+    radius: f32,
+    min_deg: f32,
+) -> Option<Face> {
     let min_slope = min_deg.to_radians().tan();
     for p in search_points(from, radius, 2.0) {
         let g = gradient(h, p[0], p[1]);
@@ -510,7 +522,7 @@ pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Op
         }
         let up = norm2(g);
         let approach = [p[0] - up[0] * 3.0, p[1] - up[1] * 3.0];
-        if slope_deg(h, approach[0], approach[1]) > 30.0 {
+        if slope_deg(h, approach[0], approach[1]) > 30.0 || wet(approach) {
             continue;
         }
         let above = [p[0] + up[0] * 2.0, p[1] + up[1] * 2.0];
@@ -528,8 +540,16 @@ pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Op
 }
 
 /// Finds the nearest ledge: a walkable edge where the ground 1.5 m
-/// further is at least `min_drop` lower, with flat ground before it.
-pub fn find_ledge(h: &HeightMap, from: [f32; 2], radius: f32, min_drop: f32) -> Option<Ledge> {
+/// further is at least `min_drop` lower, with flat ground before it. The
+/// approach and the edge are dry: a bear in a river swims over the edge
+/// and does not jump.
+pub fn find_ledge(
+    h: &HeightMap,
+    wet: Wet,
+    from: [f32; 2],
+    radius: f32,
+    min_drop: f32,
+) -> Option<Ledge> {
     let dirs: Vec<[f32; 2]> = (0..8)
         .map(|i| {
             let a = i as f32 * TAU / 8.0;
@@ -550,6 +570,10 @@ pub fn find_ledge(h: &HeightMap, from: [f32; 2], radius: f32, min_drop: f32) -> 
             let approach = [p[0] - d[0] * 4.0, p[1] - d[1] * 4.0];
             let back = h.sample_world(approach[0], approach[1]);
             if (back - here).abs() > 1.0 || slope_deg(h, approach[0], approach[1]) > 25.0 {
+                continue;
+            }
+            // Each metre of the run-up.
+            if (0..=4).any(|i| wet([p[0] - d[0] * i as f32, p[1] - d[1] * i as f32])) {
                 continue;
             }
             return Some(Ledge {
@@ -594,6 +618,10 @@ pub const TOUR_LIMB_SETS: [(&str, [bool; 4]); 4] = [
 /// Makes the task of a kind.
 pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
     let here = [ctx.bear[0], ctx.bear[2]];
+    let wet = |p: [f32; 2]| {
+        ctx.water
+            .is_some_and(|w| w.at(ctx.heights, p[0], p[1]).is_some())
+    };
     let mut rng = Rng::new((ctx.seed as u64).wrapping_mul(1_000_003) ^ kind_salt(kind));
     let mut task = Task {
         name: kind.name(),
@@ -622,8 +650,8 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             task.note = format!("to ({:.0}, {:.0})", to[0], to[1]);
         }
         TaskKind::Climb => {
-            let face = find_face(ctx.heights, here, 200.0, 58.0)
-                .or_else(|| find_face(ctx.heights, ctx.start, 400.0, 58.0));
+            let face = find_face(ctx.heights, &wet, here, 200.0, 58.0)
+                .or_else(|| find_face(ctx.heights, &wet, ctx.start, 400.0, 58.0));
             match face {
                 Some(f) => {
                     task.legs = vec![
@@ -646,8 +674,8 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             }
         }
         TaskKind::LedgeJump => {
-            let ledge = find_ledge(ctx.heights, here, 200.0, 1.2)
-                .or_else(|| find_ledge(ctx.heights, ctx.start, 400.0, 1.2));
+            let ledge = find_ledge(ctx.heights, &wet, here, 200.0, 1.2)
+                .or_else(|| find_ledge(ctx.heights, &wet, ctx.start, 400.0, 1.2));
             match ledge {
                 Some(l) => {
                     task.legs = vec![
@@ -725,7 +753,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             }
             None => task.note = "no obstacle in the zone".into(),
         },
-        TaskKind::Smoke => match smoke_path(ctx.heights, ctx.smoke_fronts) {
+        TaskKind::Smoke => match smoke_path(ctx.heights, &wet, ctx.smoke_fronts) {
             None => task.note = "no smoke wall".into(),
             Some((a, front, flat)) => {
                 let out = [a.cos(), a.sin()];
@@ -743,10 +771,11 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                         z: start[1],
                     },
                     Leg::Idle { seconds: 0.5 },
-                    // The front moves up to 0.35 m/s, so the points have a margin.
+                    // The front moves up to 0.35 m/s, so the points have a
+                    // margin. The bear stands at the last one for 12 s.
                     go(front + 10.0, 9.0),
                     go(front - 14.0, 11.0),
-                    go(front + 8.0, 9.0),
+                    go(front + 18.0, 13.0),
                     // Stand in the smoke until the bear dies.
                     Leg::UntilDeath {
                         dir: [0.0, 0.0],
@@ -759,7 +788,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                     "angle {:.0} deg, front {:.0} m{}",
                     a.to_degrees(),
                     front,
-                    if flat { "" } else { ", steep" }
+                    if flat { "" } else { ", steep or wet" }
                 );
             }
         },
@@ -1786,6 +1815,9 @@ mod tests {
         h
     }
 
+    /// A zone with no water.
+    const DRY: fn([f32; 2]) -> bool = |_| false;
+
     /// A zone with a step down: 5 m high for x < 20, 0 m after that.
     fn ledge_zone() -> HeightMap {
         let size = 256;
@@ -1848,22 +1880,29 @@ mod tests {
     #[test]
     fn finds_the_wall() {
         let h = wall_zone();
-        let face = find_face(&h, [-30.0, 0.0], 100.0, 58.0).expect("a face");
+        let face = find_face(&h, &DRY, [-30.0, 0.0], 100.0, 58.0).expect("a face");
         assert!(face.dir[0] > 0.9, "into the wall is +x: {:?}", face.dir);
         assert!(face.approach[0] < face.face[0]);
         assert!(slope_deg(&h, face.approach[0], face.approach[1]) < 30.0);
         // No face on flat ground.
         let flat = HeightMap::new(128, 1.0);
-        assert!(find_face(&flat, [0.0, 0.0], 50.0, 58.0).is_none());
+        assert!(find_face(&flat, &DRY, [0.0, 0.0], 50.0, 58.0).is_none());
+        // A lake at the foot of the face.
+        assert!(find_face(&h, &|_| true, [-30.0, 0.0], 100.0, 58.0).is_none());
     }
 
     #[test]
     fn finds_the_ledge() {
         let h = ledge_zone();
-        let l = find_ledge(&h, [0.0, 0.0], 100.0, 1.2).expect("a ledge");
+        let l = find_ledge(&h, &DRY, [0.0, 0.0], 100.0, 1.2).expect("a ledge");
         assert!(l.dir[0] > 0.9, "the jump goes to +x: {:?}", l.dir);
         assert!(l.drop_m >= 1.2);
         assert!(l.approach[0] < l.edge[0]);
+        // A river along the ledge: the bot takes the part that is dry.
+        let river = |p: [f32; 2]| p[1] < 12.0;
+        let l = find_ledge(&h, &river, [0.0, 0.0], 100.0, 1.2).expect("a dry ledge");
+        assert!(l.edge[1] >= 12.0 && l.approach[1] >= 12.0, "{l:?}");
+        assert!(find_ledge(&h, &|_| true, [0.0, 0.0], 100.0, 1.2).is_none());
     }
 
     #[test]
@@ -2107,11 +2146,14 @@ mod tests {
         // -x (angle pi).
         let h = wall_zone();
         let fronts = [(0.0, 14.0), (std::f32::consts::PI, 14.0)];
-        let (a, front, flat) = smoke_path(&h, &fronts).unwrap();
+        let (a, front, flat) = smoke_path(&h, &DRY, &fronts).unwrap();
         assert!(flat && (a - std::f32::consts::PI).abs() < 1e-6 && front == 14.0);
         let steep = [(0.0, 14.0)];
-        assert_eq!(smoke_path(&h, &steep), Some((0.0, 14.0, false)));
-        assert_eq!(smoke_path(&h, &[]), None);
+        assert_eq!(smoke_path(&h, &DRY, &steep), Some((0.0, 14.0, false)));
+        assert_eq!(smoke_path(&h, &DRY, &[]), None);
+        // A lake on the flat side: no way is walkable and dry.
+        let lake = |p: [f32; 2]| p[0] < -15.0;
+        assert_eq!(smoke_path(&h, &lake, &fronts), Some((0.0, 14.0, false)));
         assert_eq!(smoke_angles(7).len(), SMOKE_ANGLES);
     }
 

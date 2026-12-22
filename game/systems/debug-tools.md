@@ -87,7 +87,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     through the thorns and over the teeth, and waits under the rocks), the smoke
     edge (in, out, in again, then stand until death), the limb sets
     one leg, no legs and one arm, and three tasks in water and caves
-    (S-171, S-204; `playtest/autoplay_places.rs` finds the places):
+    (S-171, S-204; `playtest/autoplay_places.rs` finds the places). The
+    face, the ledge and the way into the smoke are on dry ground:
     - **swim:** from a dry bank across still water (8 to 40 m, 18 m if
       it can) and out on the low bank on the other side.
     - **cave:** from the hillside mouth with the shortest way, down the

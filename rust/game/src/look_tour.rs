@@ -149,6 +149,20 @@ impl INode for BfLookTour {
     }
 }
 
+/// Tells if the tour makes the view of a kind. A word of the filter that
+/// ends with `*` takes all kinds that start with it (`rock_*`). With no
+/// filter, the foot and far views of the rock forms are left out, so the
+/// full tour stays short.
+fn wanted(filter: &[String], kind: &str) -> bool {
+    if filter.is_empty() {
+        return !(kind.starts_with("rock_") && (kind.ends_with("_foot") || kind.ends_with("_far")));
+    }
+    filter.iter().any(|w| match w.strip_suffix('*') {
+        Some(start) => kind.starts_with(start),
+        None => w == kind,
+    })
+}
+
 /// Shows or hides a canvas node. Gives the visibility before.
 fn set_shown(node: &Gd<Node>, shown: bool) -> bool {
     if let Ok(mut item) = node.clone().try_cast::<CanvasItem>() {
@@ -431,6 +445,10 @@ impl BfLookTour {
             .node(CAVES_GROUP)
             .and_then(|c| c.try_cast::<BfCaves>().ok())
             .map_or(0, |c| c.bind().stats().queue);
+        let rocks_built = self
+            .node(crate::rocks::ROCKS_GROUP)
+            .and_then(|n| n.try_cast::<crate::rocks::BfRocks>().ok())
+            .is_none_or(|n| n.bind().is_ready());
         let settle = self.settle_seconds.max(0.0);
         let max_extra = self.max_extra_seconds.max(0.0);
 
@@ -463,7 +481,7 @@ impl BfLookTour {
                 Phase::Settle { left, waited } => {
                     *left -= delta;
                     *waited += delta;
-                    let streaming = generating || cave_queue > 0;
+                    let streaming = generating || cave_queue > 0 || !rocks_built;
                     if *left <= 0.0 && (!streaming || *waited > settle + max_extra) {
                         a.phase = Phase::Shoot;
                     }
@@ -515,6 +533,7 @@ impl BfLookTour {
             zone,
             caves: cave_world.as_ref().map(|w| &w.caves),
             obstacles: t.obstacles(),
+            rocks: t.rocks().map(|r| r.as_ref()),
             start,
         };
         let seed = zone.seed as i64;
@@ -539,7 +558,7 @@ impl BfLookTour {
         }
         a.queue = picks
             .iter()
-            .filter(|p| a.free.is_some() || a.filter.is_empty() || a.filter.contains(&p.kind))
+            .filter(|p| a.free.is_some() || wanted(&a.filter, &p.kind))
             .filter_map(|p| p.view.clone())
             .rev()
             .collect();

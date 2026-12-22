@@ -29,8 +29,13 @@
 //! This layer does not change the heightmap, the water, the caves or the
 //! scatter, so the zone fingerprint does not move.
 
+pub mod columns;
+pub mod kinds;
 pub mod mesh;
 pub mod sdf;
+pub mod shapes;
+pub mod strata;
+pub mod views;
 
 use crate::caves::Caves;
 use crate::detmath::sin_cos;
@@ -38,9 +43,13 @@ use crate::highlands::Zone;
 use crate::looks::GroundPalette;
 use crate::noise::hash2;
 use crate::obstacles::Obstacle;
-use crate::recipe::{Mode, ZoneRecipe};
+use crate::recipe::{Dial, Mode, ZoneRecipe};
 use crate::scatter::{exclusions, ScatterParams};
-use sdf::{add, length, normalize, scale, sub, Look, Part, V3};
+use kinds::{Ctx, Draft, Route};
+use rayon::prelude::*;
+use sdf::{add, length, normalize, sub, Fabric, Look, Part, V3};
+use shapes::Shape;
+use strata::Strata;
 
 /// The form goes this far below the ground, so no crack shows.
 pub const SKIRT_M: f32 = 2.0;
@@ -77,10 +86,30 @@ pub enum Kind {
     Tor,
     Balanced,
     Boulders,
+    Columns,
+    Amphitheatre,
+    Fins,
+    Yardangs,
+    StoneForest,
+    Dome,
+    Dyke,
+    Concretions,
+    StoneCircle,
+    Gyroid,
+    Lattice,
+    Ribs,
+    Helix,
+    Knot,
 }
 
+/// The number of kinds.
+pub const KINDS: usize = 25;
+/// The kinds of the first build. The plain recipe has only these, so the
+/// plain zones of the tests and the bot keep their mix.
+const FIRST_KINDS: usize = 11;
+
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; KINDS] = [
         Kind::Mesa,
         Kind::Butte,
         Kind::Arch,
@@ -92,6 +121,20 @@ impl Kind {
         Kind::Tor,
         Kind::Balanced,
         Kind::Boulders,
+        Kind::Columns,
+        Kind::Amphitheatre,
+        Kind::Fins,
+        Kind::Yardangs,
+        Kind::StoneForest,
+        Kind::Dome,
+        Kind::Dyke,
+        Kind::Concretions,
+        Kind::StoneCircle,
+        Kind::Gyroid,
+        Kind::Lattice,
+        Kind::Ribs,
+        Kind::Helix,
+        Kind::Knot,
     ];
 
     pub fn name(self) -> &'static str {
@@ -107,7 +150,70 @@ impl Kind {
             Kind::Tor => "tor",
             Kind::Balanced => "balanced rock",
             Kind::Boulders => "boulder field",
+            Kind::Columns => "basalt columns",
+            Kind::Amphitheatre => "amphitheatre",
+            Kind::Fins => "fins",
+            Kind::Yardangs => "yardangs",
+            Kind::StoneForest => "stone forest",
+            Kind::Dome => "dome",
+            Kind::Dyke => "dyke",
+            Kind::Concretions => "concretions",
+            Kind::StoneCircle => "stone circle",
+            Kind::Gyroid => "gyroid",
+            Kind::Lattice => "lattice shell",
+            Kind::Ribs => "ribs",
+            Kind::Helix => "helix spire",
+            Kind::Knot => "knot",
         }
+    }
+
+    /// Tells if the kind is one that no real place on Earth has. Such
+    /// kinds come more often in a strange world.
+    pub fn is_strange(self) -> bool {
+        matches!(
+            self,
+            Kind::Gyroid | Kind::Lattice | Kind::Ribs | Kind::Helix | Kind::Knot
+        )
+    }
+
+    /// The place in the order of the placement: the kinds that need the
+    /// most room or the flattest ground come first.
+    fn rank(self) -> u8 {
+        match self {
+            Kind::Mesa | Kind::Dome | Kind::Fins => 0,
+            Kind::Butte
+            | Kind::Amphitheatre
+            | Kind::Yardangs
+            | Kind::Dyke
+            | Kind::StoneForest
+            | Kind::Columns => 1,
+            Kind::StoneCircle
+            | Kind::Ribs
+            | Kind::Gyroid
+            | Kind::Lattice
+            | Kind::Knot
+            | Kind::Helix
+            | Kind::Arch
+            | Kind::Bridge => 2,
+            Kind::Hoodoos | Kind::Spire => 3,
+            Kind::Shelf | Kind::Ledges => 4,
+            Kind::Tor | Kind::Balanced | Kind::Concretions => 5,
+            Kind::Boulders => 6,
+        }
+    }
+
+    /// The kinds that need wide flat ground and still look right at half
+    /// the size. Fins and yardangs do not: their lanes keep one width.
+    fn can_be_smaller(self) -> bool {
+        matches!(
+            self,
+            Kind::Mesa | Kind::Dome | Kind::Butte | Kind::Amphitheatre | Kind::StoneCircle
+        )
+    }
+
+    /// The name in file names and in the kinds of the look tour.
+    pub fn slug(self) -> String {
+        self.name().replace(' ', "_")
     }
 
     fn index(self) -> usize {
@@ -173,6 +279,24 @@ impl Palette {
             dust,
         }
     }
+
+    /// The colour of the rock at a place `u` of the table of the layers
+    /// (1 is one period): the same as the texture of the shader.
+    pub fn layer(&self, strata: &Strata, u: f32) -> [f32; 3] {
+        let i = ((u - u.floor()) * strata::TABLE_N as f32) as usize;
+        self.layer_at(strata, i.min(strata::TABLE_N - 1))
+    }
+
+    /// The colour of one sample of the table.
+    pub fn layer_at(&self, strata: &Strata, i: usize) -> [f32; 3] {
+        let (soft, tone) = (strata.soft[i], strata.tone[i]);
+        let mut c = [0.0; 3];
+        for k in 0..3 {
+            let base = self.hard[k] + (self.soft[k] - self.hard[k]) * soft;
+            c[k] = (base * (1.0 + 0.16 * tone)).clamp(0.0, 1.0);
+        }
+        c
+    }
 }
 
 /// The rock style of a world: what the seed chose.
@@ -182,7 +306,7 @@ pub struct RockStyle {
     /// The number of forms that the placement tries to put.
     pub target: u32,
     /// The weight of each kind, in the order of [`Kind::ALL`].
-    pub weights: [f32; 11],
+    pub weights: [f32; KINDS],
     /// Multiplies the size of the forms.
     pub size_scale: f32,
     /// The part of the forms near a group centre (0 to 1).
@@ -244,16 +368,19 @@ impl RockStyle {
         Self::for_world(
             recipe.zone_seed(),
             recipe.dials.wild,
+            recipe.dials.get(Dial::Strange),
             plain,
             &recipe.looks.ground,
             recipe.looks.palette_name(),
         )
     }
 
-    /// The style from a seed, a wildness (0 to 1) and the ground colours.
+    /// The style from a seed, a wildness (0 to 1), a strangeness (-1 to 1)
+    /// and the ground colours.
     pub fn for_world(
         seed: u32,
         wild: f32,
+        strange: f32,
         plain: bool,
         ground: &GroundPalette,
         ground_name: &'static str,
@@ -287,19 +414,57 @@ impl RockStyle {
             Temper::Wild => [0.6, 0.6, 1.0, 0.7, 1.2, 0.7, 0.7, 0.8, 0.8, 0.6, 0.8],
             Temper::Extraordinary => [0.7, 0.8, 1.4, 0.9, 1.3, 1.3, 0.6, 0.7, 0.6, 1.0, 0.6],
         };
-        let mut weights = [0.0; 11];
+        let mut weights = [0.0; KINDS];
         for (w, b) in weights.iter_mut().zip(base) {
             // A random factor squared: some kinds are rare or missing in
-            // a world, others are common. The plain recipe keeps all kinds.
+            // a world, others are common. The plain recipe keeps all kinds
+            // of the first build.
             let f = r.f();
             let f = if plain {
                 1.0
-            } else if f < 0.2 {
+            } else if f < 0.38 {
                 0.0
             } else {
                 f * f * 2.0
             };
             *w = b * f;
+        }
+        if !plain {
+            // The second set of kinds, from its own dice: columns,
+            // amphitheatre, fins, yardangs, stone forest, dome, dyke,
+            // concretions, stone circle, gyroid, lattice, ribs, helix, knot.
+            let more: [f32; KINDS - FIRST_KINDS] = match temper {
+                Temper::Plain => [
+                    0.2, 0.0, 0.0, 0.3, 0.0, 0.3, 0.3, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                ],
+                Temper::Mundane => [
+                    0.6, 0.2, 0.4, 0.5, 0.4, 0.6, 0.6, 0.5, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0,
+                ],
+                Temper::Wild => [
+                    0.9, 0.5, 0.9, 0.7, 0.8, 0.5, 0.6, 0.5, 0.4, 0.35, 0.3, 0.45, 0.4, 0.3,
+                ],
+                Temper::Extraordinary => [
+                    0.8, 0.7, 0.8, 0.5, 0.9, 0.4, 0.5, 0.4, 0.5, 1.0, 0.9, 1.0, 1.0, 0.9,
+                ],
+            };
+            let mut d = Rng::new(seed, 0x2ED5);
+            for (i, b) in more.into_iter().enumerate() {
+                let f = d.f();
+                let f = if f < 0.42 { 0.0 } else { f * f * 2.0 };
+                let odd = if Kind::ALL[FIRST_KINDS + i].is_strange() {
+                    0.6 + 0.8 * strange.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                weights[FIRST_KINDS + i] = b * f * odd;
+            }
+            // One or two kinds are the mark of the world.
+            let live: Vec<usize> = (0..KINDS).filter(|i| weights[*i] > 0.0).collect();
+            for _ in 0..2 {
+                if !live.is_empty() {
+                    weights[live[d.int(0, live.len() as u32 - 1) as usize]] *= 2.5;
+                }
+            }
         }
         // At least two kinds.
         if weights.iter().filter(|w| **w > 0.0).count() < 2 {
@@ -323,6 +488,9 @@ impl RockStyle {
             Temper::Wild => 1.1,
             Temper::Extraordinary => 1.4,
         };
+        let mut lay = Rng::new(seed, 0x1A7E);
+        let joint_dir = dir(lay.range(0.0, std::f32::consts::TAU));
+        let wind_dir = dir(lay.range(0.0, std::f32::consts::TAU));
         let layered = r.f() < 0.88;
         let jointed = r.f() < 0.65;
         let look = Look {
@@ -333,8 +501,16 @@ impl RockStyle {
             flute: if r.f() < 0.7 { r.range(0.25, 0.6) } else { 0.0 },
             flute_m: r.range(1.5, 4.5),
             strata_m: if layered { r.range(0.3, 1.1) } else { 0.0 },
-            layer_m: r.range(0.9, 3.2),
-            dip: [r.range(-0.08, 0.08), r.range(-0.08, 0.08)],
+            strata: Strata::new(
+                seed ^ 0x57A7,
+                r.range(0.9, 3.2),
+                {
+                    // Wilder worlds have steeper layers.
+                    let k = if plain { 1.0 } else { 1.0 + 2.5 * wild };
+                    [r.range(-0.08, 0.08) * k, r.range(-0.08, 0.08) * k]
+                },
+                if plain { 0.2 } else { wild },
+            ),
             joint_m: if jointed { r.range(0.15, 0.55) } else { 0.0 },
             joint_cell_m: r.range(2.5, 7.0),
             joint_stretch: if r.f() < 0.3 {
@@ -342,6 +518,8 @@ impl RockStyle {
             } else {
                 r.range(0.8, 1.4)
             },
+            joint_dir,
+            wind_dir,
         };
         Self {
             temper,
@@ -397,6 +575,8 @@ pub struct Form {
     pub turn: [f32; 2],
     /// The parts, in the local frame.
     pub parts: Vec<Part>,
+    /// The box of the parts.
+    parts_box: (V3, V3),
     /// The holes, in the local frame.
     pub holes: Vec<Part>,
     /// The radius of the smooth union of the parts.
@@ -414,10 +594,55 @@ pub struct Form {
     /// A bend of the footprint on the ground plane, in metres (mesas and
     /// buttes: their outline is not a rounded square).
     pub plan_warp_m: f32,
+    /// Half of the thinnest part that must stay whole: the look cuts at
+    /// most a part of it away, and the voxels are not bigger.
+    pub thin_m: f32,
+    pub fabric: Fabric,
+    /// Places (local X and Z) where the rock must stand in the ground.
+    pub feet: Vec<[f32; 2]>,
+    /// The bench that winds up a tower.
+    pub route: Option<Route>,
+    /// Basalt columns: prisms in place of the parts.
+    pub columns: Option<columns::Columns>,
     pub seed: u32,
 }
 
+/// How far the edge of the fillet lies under the ground.
+fn fillet_sink(voxel_m: f32) -> f32 {
+    FILLET_SINK_M.max(0.4 * voxel_m)
+}
+
+/// The length of a flat vector. Not `hypot`: it comes from the C library,
+/// so it can differ from one system to the next.
+pub(super) fn flat(x: f32, z: f32) -> f32 {
+    (x * x + z * z).sqrt()
+}
+
+/// The ground under a point.
+#[derive(Clone, Copy, Debug)]
+pub struct Under {
+    /// Its height.
+    pub y: f32,
+    /// The upright part of its normal (1: flat). The height over a slope
+    /// times this is the distance to the slope.
+    pub up: f32,
+}
+
 impl Form {
+    /// Tells if a scatter prop touches the form or its fillet.
+    fn holds(&self, look: &Look, i: &crate::scatter::Instance) -> bool {
+        let half = 0.5 * i.scale[0].max(i.scale[2]);
+        if flat(self.origin[0] - i.pos[0], self.origin[2] - i.pos[2]) > self.reach_m + half + 1.0 {
+            return false;
+        }
+        // A big rock needs all of its width; a pebble may lie at the foot.
+        let room = half * 1.1 + (0.4 * self.fillet_m).min(0.6);
+        [0.1f32, 0.6].iter().any(|t| {
+            let p = [i.pos[0], i.pos[1] + t * i.scale[1], i.pos[2]];
+            self.shape(look, p, self.voxel_m) < room
+        })
+    }
+
     /// From world to local (the turn and the move).
     pub fn to_local(&self, w: V3) -> V3 {
         let d = sub(w, self.origin);
@@ -434,17 +659,33 @@ impl Form {
         )
     }
 
+    /// The voxel of the far mesh: a thin form keeps smaller voxels, so no
+    /// part of it goes away at the change of the meshes.
+    pub fn far_voxel_m(&self) -> f32 {
+        (self.voxel_m * mesh::FAR_VOXEL)
+            .min(self.thin_m * 0.85)
+            .min(2.2)
+            .max(self.voxel_m * 1.3)
+    }
+
     /// The distance field of the form without the ground, at a world
-    /// point.
-    pub fn shape(&self, look: &Look, w: V3) -> f32 {
+    /// point, as a mesh with voxels of `voxel_m` can show it (0: all of
+    /// it).
+    pub fn shape(&self, look: &Look, w: V3, voxel_m: f32) -> f32 {
+        if let Some(c) = &self.columns {
+            return c.distance(self.to_local(w));
+        }
         // Far from the parts, the warp and the look cannot make rock:
         // give the plain distance (it is only used for its sign).
-        let reach = look.reach(self.size_m) + self.plan_warp_m + self.blend_m + self.fillet_m + 1.0;
-        let plain = self.parts_distance(self.to_local(w));
-        if plain > reach {
-            return plain;
+        let reach = self.look_reach(look) + self.blend_m + self.fillet_m + 1.0;
+        let far = self.box_distance(self.to_local(w));
+        if far > reach {
+            return far;
         }
         let mut warp = look.warp_of(w, self.size_m, self.seed);
+        for v in &mut warp {
+            *v *= self.fabric.warp;
+        }
         if self.plan_warp_m > 0.0 {
             // A 2D warp of x and z only: the walls stay upright.
             let f = 1.0 / (self.size_m * 0.45);
@@ -457,43 +698,102 @@ impl Form {
         let l = self.to_local(add(w, warp));
         let mut d = f32::MAX;
         for p in &self.parts {
+            // A part whose box is farther than the best one cannot change
+            // the union.
+            let (lo, hi) = p.aabb();
+            let out = [
+                (lo[0] - l[0]).max(l[0] - hi[0]).max(0.0),
+                (l[1] - hi[1]).max(0.0),
+                (lo[2] - l[2]).max(l[2] - hi[2]).max(0.0),
+            ];
+            if length(out) * 0.8 > d.max(0.0) + self.blend_m + 0.5 {
+                continue;
+            }
             d = sdf::smin(d, p.distance(l), self.blend_m);
         }
         for h in &self.holes {
             d = sdf::smax(d, -h.distance(l), self.blend_m * 0.5);
         }
         // The look acts only near the surface, so far points stay cheap.
-        if d < look.reach(self.size_m) + 1.0 {
-            d += look.rough_of(w, self.size_m, self.seed) + look.strata(w) + look.joints(w);
+        if d.abs() < reach {
+            let cap = 0.24 * self.thin_m;
+            let f = &self.fabric;
+            // What the weather takes away: never more than `cap`, so a
+            // neck or a leg stays whole and a tower is not a string of
+            // beads.
+            let mut cut = 0.0;
+            if f.strata > 0.0 {
+                cut += f.strata * look.strata_recess(w, voxel_m);
+            }
+            if f.joints > 0.0 {
+                cut += f.joints * look.joints(w, voxel_m);
+            }
+            if f.flute > 0.0 {
+                cut += f.flute * look.flutes(w, self.size_m, voxel_m);
+            }
+            d += cut * cap / (cut + cap);
+            if f.rough > 0.0 {
+                let bumps = f.rough * look.rough_of(w, self.size_m, self.seed, voxel_m);
+                d += bumps.clamp(-0.5 * self.thin_m, 0.2 * self.thin_m);
+            }
+            if let Some(route) = &self.route {
+                d += route.recess(l);
+            }
         }
         d
     }
 
-    /// The distance to the parts without the holes and the look.
-    fn parts_distance(&self, l: V3) -> f32 {
-        let mut d = f32::MAX;
-        for p in &self.parts {
-            d = d.min(p.distance(l));
+    /// The distance to the box of all parts (never more than the distance
+    /// to the nearest part).
+    fn box_distance(&self, l: V3) -> f32 {
+        let (lo, hi) = self.parts_box;
+        length([
+            (lo[0] - l[0]).max(l[0] - hi[0]).max(0.0),
+            (l[1] - hi[1]).max(0.0),
+            (lo[2] - l[2]).max(l[2] - hi[2]).max(0.0),
+        ])
+    }
+
+    /// The most that the look moves the surface.
+    fn look_reach(&self, look: &Look) -> f32 {
+        look.reach(self.size_m) + self.plan_warp_m
+    }
+
+    /// The fillet that a mesh with voxels of `voxel_m` can show. A strip of
+    /// less than 2.2 voxels becomes a row of teeth: then the walls go
+    /// straight into the ground.
+    pub fn fillet(&self, voxel_m: f32) -> f32 {
+        if self.fillet_m < 2.2 * voxel_m {
+            0.0
+        } else {
+            self.fillet_m
         }
-        d
     }
 
     /// The field of the form with the ground: the fillet, the skirt and
-    /// the cut under it. Negative in rock. `ground` gives the ground
-    /// height at (x, z).
-    pub fn field(&self, look: &Look, w: V3, ground: f32) -> f32 {
-        let d = self.shape(look, w);
-        let k = self.fillet_m;
-        let above = w[1] - ground + FILLET_SINK_M;
+    /// the cut under it. Negative in rock.
+    pub fn field(&self, look: &Look, w: V3, ground: Under, voxel_m: f32) -> f32 {
+        let d = self.shape(look, w, voxel_m);
+        if self.columns.is_some() {
+            return d.max(ground.y - SKIRT_M - w[1]);
+        }
+        let k = self.fillet(voxel_m);
+        // The distance to the ground, not the height over it: on a steep
+        // slope the height made long spikes of rock (2026-12-21).
+        // The edge of the fillet is a crease that the mesh rounds by a part
+        // of a voxel. It must stay under the ground, or it comes out as a
+        // row of teeth.
+        let sink = fillet_sink(voxel_m);
+        let above = (w[1] - ground.y) * ground.up + sink;
         let joined = sdf::smin(d, above, k).max(d - k);
         // Nothing below the skirt.
-        joined.max(ground - SKIRT_M - w[1])
+        joined.max((ground.y - SKIRT_M - w[1]) * ground.up)
     }
 
     /// The box that holds the form, in world space: (low corner, high
     /// corner), without the ground part.
     pub fn bounds(&self, look: &Look) -> (V3, V3) {
-        let pad = look.reach(self.size_m) + self.plan_warp_m + self.blend_m + 1.0;
+        let pad = self.look_reach(look) + self.blend_m + 1.0;
         let r = self.reach_m.max(self.parts_radius()) + pad;
         let (lo, hi) = self.parts_aabb();
         (
@@ -510,23 +810,15 @@ impl Form {
         )
     }
 
-    /// A rough guess of the near triangles of the form (Surface Nets
-    /// makes about two triangles for each voxel face on the surface).
-    pub fn triangle_guess(&self) -> f32 {
-        let (lo, hi) = self.parts_aabb();
-        let w = (hi[0] - lo[0]).max(0.0);
-        let d = (hi[2] - lo[2]).max(0.0);
-        let h = self.top_m.max(1.0);
-        // The surface of the box without its bottom, times a fill part.
-        let area = (w * d + 2.0 * h * (w + d)) * 0.4;
-        2.0 * area / (self.voxel_m * self.voxel_m)
-    }
-
     /// The local box of all parts.
     pub fn parts_aabb(&self) -> (V3, V3) {
+        self.parts_box
+    }
+
+    fn make_box(parts: &[Part]) -> (V3, V3) {
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
-        for p in &self.parts {
+        for p in parts {
             let (a, b) = p.aabb();
             for k in 0..3 {
                 lo[k] = lo[k].min(a[k]);
@@ -551,7 +843,50 @@ pub struct Rocks {
     pub style: RockStyle,
     pub forms: Vec<Form>,
     /// The number of tries of each kind that found no place.
-    pub misses: [u32; 11],
+    pub misses: [u32; KINDS],
+}
+
+impl Rocks {
+    /// Leaves out the scatter props that stand in a form or on the foot of
+    /// one (they would be cut by it, or hang under it).
+    pub fn clear_props(&self, props: &mut Vec<crate::scatter::Instance>) {
+        let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        for i in props.iter() {
+            for (k, v) in [i.pos[0], i.pos[2]].into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
+        }
+        let near: Vec<&Form> = self
+            .forms
+            .iter()
+            .filter(|f| {
+                let r = f.reach_m + 3.0;
+                let (x, z) = (f.origin[0], f.origin[2]);
+                x + r > lo[0] && x - r < hi[0] && z + r > lo[1] && z - r < hi[1]
+            })
+            .collect();
+        if near.is_empty() {
+            return;
+        }
+        props.retain(|i| !near.iter().any(|f| f.holds(&self.style.look, i)));
+    }
+
+    /// The form that a prop stands in, if there is one, and how deep the
+    /// middle of the prop is in it (metres).
+    pub fn prop_depth(&self, i: &crate::scatter::Instance) -> f32 {
+        self.forms
+            .iter()
+            .filter(|f| flat(f.origin[0] - i.pos[0], f.origin[2] - i.pos[2]) < f.reach_m + 3.0)
+            .map(|f| {
+                -f.shape(
+                    &self.style.look,
+                    [i.pos[0], i.pos[1] + 0.4 * i.scale[1], i.pos[2]],
+                    f.voxel_m,
+                )
+            })
+            .fold(f32::MIN, f32::max)
+    }
 }
 
 /// The keep-out map: the distance to the nearest place where no rock may
@@ -779,12 +1114,16 @@ fn roof_is_thick(zone: &Zone, caves: Option<&Caves>, x: f32, z: f32, r: f32) -> 
         return true;
     };
     let h = &zone.heights;
-    for i in 0..9 {
+    // The middle and rings at most 8 m apart: a cave can lie under the
+    // middle of a wide mesa.
+    let rings = (r / 8.0).ceil().max(1.0) as i32;
+    for i in 0..=8 * rings {
         let (px, pz) = if i == 0 {
             (x, z)
         } else {
             let (s, c) = sin_cos(i as f32 * (std::f32::consts::PI / 4.0));
-            (x + c * r, z + s * r)
+            let q = r * ((i - 1) / 8 + 1) as f32 / rings as f32;
+            (x + c * q, z + s * q)
         };
         let g = h.sample_world(px, pz);
         for depth in [SKIRT_M + 1.0, SKIRT_M + 4.0] {
@@ -795,6 +1134,12 @@ fn roof_is_thick(zone: &Zone, caves: Option<&Caves>, x: f32, z: f32, r: f32) -> 
     }
     true
 }
+
+/// The tries to find a place for a form at its full size.
+const TRIES: u32 = 200;
+/// The more tries for a big kind, from 0.9 down to 0.5 of the size. In
+/// steep highlands no mesa found a place in 16 worlds (2026-12-21).
+const SMALLER_TRIES: u32 = 600;
 
 /// Makes the rock forms of a zone. The same zone gives the same forms.
 pub fn place(
@@ -819,7 +1164,7 @@ pub fn place_with(
     let world = zone.heights.world_size();
     let span = rock_radius(world * 0.5).min(world * 0.5 - EDGE_KEEP_M);
     let mut forms: Vec<Form> = Vec::new();
-    let mut misses = [0u32; 11];
+    let mut misses = [0u32; KINDS];
     let total_w: f32 = style.weights.iter().sum();
     if total_w <= 0.0 || style.target == 0 {
         return Rocks {
@@ -846,10 +1191,20 @@ pub fn place_with(
         }
         order.push(kind);
     }
-    order.sort();
+    order.sort_by_key(|k| (k.rank(), *k));
     for kind in order {
         let mut placed = false;
-        for _try in 0..200 {
+        let tries = if kind.can_be_smaller() {
+            TRIES + SMALLER_TRIES
+        } else {
+            TRIES
+        };
+        let mut small = style.clone();
+        for try_ in 0..tries {
+            if try_ >= TRIES {
+                let t = (try_ - TRIES) as f32 / SMALLER_TRIES as f32;
+                small.size_scale = style.size_scale * (0.9 - 0.4 * t);
+            }
             let (x, z) = if r.f() < style.grouping {
                 let g = groups[r.int(0, groups.len() as u32 - 1) as usize];
                 let spread = r.range(20.0, 160.0);
@@ -861,7 +1216,23 @@ pub fn place_with(
             let number = forms.len() as u32;
             let seed = hash2(number as i32, kind.index() as i32, zone.seed ^ 0xF0F0);
             let mut fr = Rng::new(seed, 1);
-            let Some(form) = make_form(kind, zone, &style, x, z, number, seed, &mut fr) else {
+            // The free radius, before the slow work of a form.
+            let room = forms
+                .iter()
+                .map(|f| flat(f.origin[0] - x, f.origin[2] - z) - f.reach_m)
+                .fold(keep.room(x, z), f32::min)
+                - 3.0;
+            if room <= 0.0 {
+                continue;
+            }
+            let cx = Ctx {
+                zone,
+                style: &small,
+                x,
+                z,
+                room,
+            };
+            let Some(form) = make_form(kind, &cx, number, seed, &mut fr) else {
                 continue;
             };
             let room = keep.room(form.origin[0], form.origin[2]);
@@ -902,19 +1273,50 @@ pub fn place_with(
             misses[kind.index()] += 1;
         }
     }
-    // The triangle budget of the zone: when the forms would make too
-    // many near triangles, all voxels grow by the same factor.
-    let est: f32 = forms.iter().map(Form::triangle_guess).sum();
-    if est > TRIANGLE_BUDGET {
-        let k = (est / TRIANGLE_BUDGET).sqrt();
-        for f in &mut forms {
-            f.voxel_m *= k;
-        }
-    }
+    fit_budget(&mut forms, &style.look, zone);
     Rocks {
         style,
         forms,
         misses,
+    }
+}
+
+/// Keeps the near triangles of the zone inside `TRIANGLE_BUDGET`. When the
+/// forms would make too many, the voxels grow, but not over the size that
+/// the thinnest part of a form needs. If that is not enough, the last
+/// forms (the small ones) go.
+fn fit_budget(forms: &mut Vec<Form>, look: &Look, zone: &Zone) {
+    let ground = mesh::Ground {
+        heights: &zone.heights,
+        colours: &[],
+    };
+    let counts: Vec<f32> = forms
+        .par_iter()
+        .map(|f| mesh::count_triangles(f, look, &ground))
+        .collect();
+    let mut k = 1.0f32;
+    let grow = |f: &Form, k: f32| {
+        if f.columns.is_some() {
+            1.0
+        } else {
+            k.min((0.75 * f.thin_m / f.voxel_m).max(1.0))
+        }
+    };
+    let total = |forms: &[Form], k: f32| -> f32 {
+        forms
+            .iter()
+            .zip(&counts)
+            .map(|(f, c)| c / (grow(f, k) * grow(f, k)))
+            .sum()
+    };
+    while total(forms, k) > TRIANGLE_BUDGET && k < 2.0 {
+        k *= 1.05;
+    }
+    while total(forms, k) > TRIANGLE_BUDGET && forms.len() > 1 {
+        forms.pop();
+    }
+    for f in forms.iter_mut() {
+        f.voxel_m *= grow(f, k);
     }
 }
 
@@ -962,16 +1364,14 @@ fn dir(a: f32) -> [f32; 2] {
 /// Makes one form of a kind near (x, z), or `None` if the ground there
 /// does not suit it.
 #[allow(clippy::too_many_arguments)]
-fn make_form(
-    kind: Kind,
-    zone: &Zone,
-    style: &RockStyle,
-    x: f32,
-    z: f32,
-    number: u32,
-    seed: u32,
-    r: &mut Rng,
-) -> Option<Form> {
+fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Option<Form> {
+    let &Ctx {
+        zone, style, x, z, ..
+    } = cx;
+    if kind.index() >= FIRST_KINDS {
+        let d = kinds::build(kind, cx, r)?;
+        return Some(finish(kind, number, seed, [x, d.y, z], d));
+    }
     let k = style.size_scale;
     let yaw = r.range(0.0, std::f32::consts::TAU);
     let mut turn = dir(yaw);
@@ -980,6 +1380,10 @@ fn make_form(
     let blend;
     let fillet;
     let mut plan_warp = 0.0;
+    let thin;
+    let mut fabric = Fabric::ALL;
+    let mut feet: Vec<[f32; 2]> = Vec::new();
+    let mut route = None;
     let reach;
     let top;
     let size;
@@ -1036,7 +1440,9 @@ fn make_form(
                 if i + 1 < tiers {
                     rad *= shrink;
                 }
-                y0 = y1 - 0.4;
+                // Well into the tier below, so the weather does not cut
+                // between them.
+                y0 = y1 - 2.5;
             }
             // The cap: a hard layer a little wider than the top tier.
             if r.f() < 0.6 {
@@ -1056,8 +1462,8 @@ fn make_form(
                 let f = r.range(1.05, 1.35);
                 parts.push(Part::Column {
                     c: [d[0] * first * f, -SKIRT_M, d[1] * first * stretch * f],
-                    rx: first * r.range(0.25, 0.4),
-                    rz: first * r.range(0.25, 0.4),
+                    rx: first * r.range(0.34, 0.48),
+                    rz: first * r.range(0.34, 0.48),
                     h: SKIRT_M + top_y * r.range(0.5, 0.85),
                     taper: r.range(0.15, 0.35),
                     square: square * 0.5,
@@ -1070,7 +1476,7 @@ fn make_form(
                 holes.push(Part::TurnedBox {
                     c: [d[0] * first, top_y - half * 0.8, d[1] * first * stretch],
                     axes: [[-d[1], 0.0, d[0]], [0.0, 1.0, 0.0], [d[0], 0.0, d[1]]],
-                    h: [r.range(0.5, 1.2) * k.sqrt(), half, first * 0.3],
+                    h: [r.range(0.5, 1.2) * k.sqrt(), half, first * 0.2],
                     round: 0.3,
                 });
             }
@@ -1079,6 +1485,19 @@ fn make_form(
             reach = apron_r + fillet + w * 0.35;
             top = top_y;
             size = w.max(h);
+            thin = (rad * stretch * 0.6).min(2.2);
+            feet.push([0.0, 0.0]);
+            route = Some(Route {
+                c: [0.0, 0.0],
+                // One turn or a little more: a bench, not a screw.
+                pitch: (top_y * r.range(0.6, 0.95)).max(8.0),
+                width: r.range(1.0, 1.5),
+                side: if r.f() < 0.5 { 1.0 } else { -1.0 },
+                phase: r.range(0.0, std::f32::consts::TAU),
+                end: f32::INFINITY,
+                // Not into the second tower: it is thin.
+                out: first,
+            });
             plan_warp = w * r.range(0.1, 0.25);
             origin[1] = s.low;
         }
@@ -1144,113 +1563,197 @@ fn make_form(
             reach = rx.max(rz) * (1.0 + talus) + fillet + w * 0.35;
             top = h + (s.high - s.low);
             size = w.max(h);
+            thin = 4.0;
+            if h > 12.0 {
+                route = Some(Route {
+                    c: [0.0, 0.0],
+                    // A mesa is wide: half a turn goes to the top.
+                    pitch: h * r.range(1.3, 1.9),
+                    width: r.range(1.3, 2.0),
+                    side: if r.f() < 0.5 { 1.0 } else { -1.0 },
+                    phase: r.range(0.0, std::f32::consts::TAU),
+                    end: f32::INFINITY,
+                    out: f32::INFINITY,
+                });
+            }
             plan_warp = w * r.range(0.15, 0.35);
             origin[1] = s.low;
         }
         Kind::Arch => {
-            let span = r.range(8.0, 22.0) * k;
-            let s = site(zone, x, z, span);
+            let half = r.range(6.0, 16.0) * k;
+            let s = site(zone, x, z, half);
             if s.slope > 0.75 {
                 return None;
             }
-            let small = r.range(0.26, 0.42) * span;
-            let depth = small * r.range(1.1, 2.4);
-            let sink = r.range(0.08, 0.35) * span;
-            // Some arches lean a little to one side.
-            let lean = r.range(-0.2, 0.2) * span;
-            // Turn the arch so its two feet are at about the same height
-            // (along the slope): try 8 turns from the random one.
             let g = |t: [f32; 2], lx: f32| zone.heights.sample_world(x + t[0] * lx, z + t[1] * lx);
-            let mut best = (f32::MAX, turn, 0.0, 0.0);
-            for i in 0..8 {
-                let t = dir(yaw + i as f32 * std::f32::consts::PI / 8.0);
-                let (g1, g2) = (g(t, lean - span), g(t, lean + span));
-                if (g1 - g2).abs() < best.0 {
-                    best = ((g1 - g2).abs(), t, g1, g2);
+            // The arch goes along the joints of the zone if the ground
+            // lets it; if not, along the turn whose feet are the most
+            // level.
+            let joint = style.look.joint_dir;
+            let mut best = (f32::MAX, turn);
+            for i in 0..12 {
+                let t = if i == 0 {
+                    joint
+                } else {
+                    dir(yaw + i as f32 * std::f32::consts::PI / 12.0)
+                };
+                let step = (g(t, -half) - g(t, half)).abs();
+                let cost = if i == 0 { step * 0.5 } else { step };
+                if cost < best.0 {
+                    best = (cost, t);
                 }
             }
-            let (step, t, g1, g2) = best;
-            if step > span * 0.5 {
+            turn = best.1;
+            let base = g(turn, -half).min(g(turn, half));
+            let step = (g(turn, -half) - g(turn, half)).abs();
+            let high = half * r.range(0.75, 1.5);
+            let foot_r = half * r.range(0.2, 0.3);
+            let neck = (foot_r * r.range(0.4, 0.65)).max(0.8);
+            // Not over the crest, and with an opening of 3 m or more.
+            let mid = g(turn, 0.0) - base;
+            if step > half * 0.6 || high - neck - mid < 3.0 {
                 return None;
             }
-            turn = t;
-            // The origin is at the lower foot. The ring passes the feet at
-            // `-sink`, so both feet are in the ground.
-            let base = g1.min(g2);
-            // The opening under the arch, over the higher foot: at least
-            // 3 m.
-            if span - small * 0.5 - sink - step < 3.0 {
-                return None;
+            let wide = r.range(1.1, 2.0);
+            let lean = r.range(-0.25, 0.25) * half;
+            let mut arcs = vec![(turn, 0.0f32, half)];
+            // A double arch: a second one from the same foot.
+            if r.f() < 0.35 {
+                arcs.push((
+                    dir(r.range(0.45, 1.1) * if r.f() < 0.5 { 1.0 } else { -1.0 }),
+                    1.0,
+                    half * r.range(0.6, 0.85),
+                ));
             }
-            parts.push(Part::Torus {
-                c: [lean, -sink, 0.0],
-                big: span,
-                small,
-                depth,
-            });
-            // The feet are thicker.
-            for (side, gy) in [(-1.0, g1), (1.0, g2)] {
-                parts.push(Part::Ellipsoid {
-                    c: [lean + side * span, gy - base, 0.0],
-                    r: [small * 1.1, small * 1.6, depth * 0.75],
-                });
+            let power = r.range(2.0, 3.2);
+            let mut hi: f32 = 0.0;
+            for (n, (t, second, len)) in arcs.iter().enumerate() {
+                // The first arch runs along local X. The second starts at
+                // its foot at -X and turns away by `t`.
+                let at = |u: f32| -> [f32; 2] {
+                    if *second > 0.0 {
+                        let d = (u + 1.0) * len;
+                        [-half + t[0] * d, t[1] * d]
+                    } else {
+                        [u * half, 0.0]
+                    }
+                };
+                let gl = |p: [f32; 2]| ground_local(zone, x, z, turn, p[0], p[1]) - base;
+                let (g0, g1) = (gl(at(-1.0)), gl(at(1.0)));
+                if n > 0 && ((g1 - g0).abs() > len * 0.7 || gl(at(0.0)) > high * 0.4) {
+                    continue;
+                }
+                let rise = high * len / half;
+                let m = 18;
+                let mut pts = Vec::new();
+                for (u, y) in [(-1.0, g0), (1.0, g1)] {
+                    // The foot goes 1.8 m into its own ground.
+                    let p = at(u);
+                    let foot = [p[0], y - 1.8, p[1], foot_r * 1.1];
+                    if u < 0.0 {
+                        pts.push(foot);
+                        for i in 0..=m {
+                            let v = i as f32 / m as f32 * 2.0 - 1.0;
+                            let p = at(v);
+                            let a = v.abs();
+                            let arc = 1.0 - crate::detmath::pow(a.max(1e-4), power);
+                            let gy = g0 + (g1 - g0) * (v + 1.0) * 0.5;
+                            pts.push([
+                                p[0] + lean * arc * 0.5,
+                                gy + rise * arc,
+                                p[1],
+                                neck + (foot_r - neck) * a * a * a,
+                            ]);
+                        }
+                    } else {
+                        pts.push(foot);
+                    }
+                    feet.push(p);
+                }
+                hi = hi.max(g0.max(g1) + rise + neck);
+                parts.push(Part::Shape(Shape::Tube { pts, wide }));
             }
-            blend = small * 0.4;
-            fillet = small * 0.6;
-            reach = span + small + fillet + lean.abs();
-            top = span - sink + small * 0.5;
-            size = span;
+            // The local Z of a tube that turns away is not across it.
+            blend = foot_r * 0.4;
+            fillet = (foot_r * 0.7).min(2.2);
+            reach = half + foot_r * wide + fillet;
+            top = hi;
+            size = half;
+            thin = neck * 0.9;
+            fabric.warp = 0.8;
+            fabric.flute = 0.3;
+            fabric.joints = 0.6;
             origin[1] = base;
         }
         Kind::Bridge => {
             // A slab over a dip of the ground: a gully between two
             // higher banks.
             let len = r.range(14.0, 34.0) * k;
-            let mut best: Option<(f32, [f32; 2], f32, f32, f32)> = None;
+            let mut best: Option<(f32, [f32; 2])> = None;
             let gc = zone.heights.sample_world(x, z);
-            for i in 0..8 {
-                let d = dir(i as f32 * std::f32::consts::PI / 8.0);
-                let g1 = zone
-                    .heights
-                    .sample_world(x + d[0] * len * 0.5, z + d[1] * len * 0.5);
-                let g2 = zone
-                    .heights
-                    .sample_world(x - d[0] * len * 0.5, z - d[1] * len * 0.5);
+            let g = |d: [f32; 2], l: f32| zone.heights.sample_world(x + d[0] * l, z + d[1] * l);
+            for i in 0..12 {
+                let d = dir(i as f32 * std::f32::consts::PI / 12.0);
+                let (g1, g2) = (g(d, len * 0.5), g(d, -len * 0.5));
                 let dip = g1.min(g2) - gc;
-                if dip > 3.0 && (g1 - g2).abs() < len * 0.3 && best.is_none_or(|b| dip > b.0) {
-                    best = Some((dip, d, g1, g2, gc));
+                if dip > 4.0 && (g1 - g2).abs() < len * 0.25 && best.is_none_or(|b| dip > b.0) {
+                    best = Some((dip, d));
                 }
             }
-            let (dip, d, g1, g2, _) = best?;
+            let (dip, d) = best?;
             turn = d;
-            let thick = r.range(1.4, 3.0) * k.min(1.5);
-            let wide = r.range(3.0, 7.0) * k.min(1.5);
-            // The local X runs along the span. The slab goes from
-            // (-L/2, g2) to (L/2, g1), a little into each bank.
-            let y1 = g1 - gc;
-            let y2 = g2 - gc;
-            let a = [-len * 0.5 - thick, y2, 0.0];
-            let b = [len * 0.5 + thick, y1, 0.0];
-            let along = normalize(sub(b, a));
-            let up = normalize(sdf::cross([0.0, 0.0, 1.0], along));
-            let mid = scale(add(a, b), 0.5);
-            let half_len = length(sub(b, a)) * 0.5;
-            parts.push(Part::TurnedBox {
-                c: add(mid, scale(up, thick * 0.3)),
-                axes: [along, up, [0.0, 0.0, 1.0]],
-                h: [half_len, thick * 0.5 + 0.6, wide * 0.5],
-                round: thick * 0.4,
-            });
-            // The underside is an arch.
-            holes.push(Part::Ellipsoid {
-                c: [0.0, mid[1] - thick * 0.6 - dip * 0.2, 0.0],
-                r: [len * 0.42, dip * 0.55, wide * 2.0],
-            });
-            blend = thick * 0.4;
-            fillet = 1.5;
-            reach = half_len + wide + fillet;
-            top = y1.max(y2) + thick;
-            size = len * 0.5;
+            let mid_r = r.range(1.3, 2.0) * k.min(1.4);
+            // The local X runs along the span. The tube starts 2 m under
+            // the ground of one bank and ends 2 m under the other one.
+            let camber = r.range(0.4, 1.4);
+            let (ga, gb) = (g(d, -len * 0.5) - gc, g(d, len * 0.5) - gc);
+            let m = 14;
+            let mut pts = vec![[
+                -len * 0.5 - 2.5,
+                g(d, -len * 0.5 - 2.5) - gc - 2.0,
+                0.0,
+                mid_r * 1.7,
+            ]];
+            let mut hi: f32 = 0.0;
+            for i in 0..=m {
+                let v = i as f32 / m as f32 * 2.0 - 1.0;
+                let line = ga + (gb - ga) * (v + 1.0) * 0.5;
+                // The top of the slab is level with the banks.
+                let rad = mid_r * (1.0 + 0.7 * v * v);
+                let y = line + camber * (1.0 - v * v) - rad * 0.75;
+                pts.push([v * len * 0.5, y, 0.0, rad]);
+                hi = hi.max(y + rad);
+            }
+            pts.push([
+                len * 0.5 + 2.5,
+                g(d, len * 0.5 + 2.5) - gc - 2.0,
+                0.0,
+                mid_r * 1.7,
+            ]);
+            // The ground must stay under the slab: a bridge that lies on
+            // the bank for half its way is no bridge.
+            let open = (1..m)
+                .filter(|i| {
+                    let p = pts[*i as usize + 1];
+                    p[1] - p[3] > g(d, p[0]) - gc + 1.0
+                })
+                .count();
+            if open < 6 {
+                return None;
+            }
+            let wide = r.range(1.5, 2.4);
+            feet.push([-len * 0.5 - 1.5, 0.0]);
+            feet.push([len * 0.5 + 1.5, 0.0]);
+            parts.push(Part::Shape(Shape::Tube { pts, wide }));
+            blend = 0.5;
+            fillet = 1.2;
+            reach = len * 0.5 + 5.0 + mid_r;
+            top = hi;
+            size = (len * 0.4).min(10.0) + dip * 0.1;
+            thin = mid_r * 0.9;
+            fabric.warp = 0.5;
+            fabric.flute = 0.0;
+            fabric.joints = 0.6;
             origin[1] = gc;
         }
         Kind::Hoodoos => {
@@ -1272,28 +1775,37 @@ fn make_form(
                 let gy = ground_local(zone, x, z, turn, px, pz) - s.low;
                 let h = r.range(4.0, 14.0) * k * if i == 0 { 1.3 } else { 1.0 };
                 let r0 = r.range(0.9, 2.2) * k.min(1.5) * (h / 10.0).max(0.6);
-                // The column: three cones, thin at the necks.
+                // The column: one tube, thin at the necks. A stack of cones
+                // that only touch has a field near 0 at each joint, so the
+                // weather cut it through there.
                 let mut y = gy - SKIRT_M;
                 let mut rad = r0 * 1.3;
                 let steps = [0.0, 0.35, 0.7, 1.0];
+                let mut pts = vec![[px, y, pz, rad]];
                 for w in steps.windows(2) {
                     let seg = (w[1] - w[0]) * (h + SKIRT_M);
-                    let next = r0 * r.range(0.45, 1.05);
-                    parts.push(Part::Cone {
-                        c: [px, y, pz],
-                        h: seg,
-                        r0: rad,
-                        r1: next,
-                    });
+                    let next = (r0 * r.range(0.6, 1.05)).max(0.95);
                     y += seg;
                     rad = next;
+                    pts.push([px, y, pz, rad]);
                 }
+                parts.push(Part::Shape(Shape::Tube { pts, wide: 1.0 }));
                 // The cap rock, wider than the neck.
                 let cap = r.range(1.1, 1.8) * r0;
                 let (cy, cz) = (cap * r.range(0.35, 0.6), cap * r.range(0.8, 1.1));
                 parts.push(chipped([px, y + cap * 0.25, pz], [cap, cy, cz], r));
+                // A seat: a plane can cut the underside of the cap away.
+                parts.push(Part::Ellipsoid {
+                    c: [px, y, pz],
+                    r: [rad * 1.15, cap * 0.45, rad * 1.15],
+                });
                 tallest = tallest.max(y - gy + cap);
+                feet.push([px, pz]);
             }
+            thin = 0.85;
+            fabric.warp = 0.5;
+            fabric.rough = 0.7;
+            fabric.joints = 0.4;
             blend = 0.5;
             fillet = 1.2;
             reach = area + 4.0 + fillet;
@@ -1313,27 +1825,38 @@ fn make_form(
             let segs = r.int(2, 4);
             let mut cx = 0.0;
             let mut cz = 0.0;
+            let mut pts = vec![[cx, y, cz, rad]];
             for i in 0..segs {
                 let seg = (h + SKIRT_M) / segs as f32;
                 let next = rad * r.range(0.5, 0.85);
-                let next = if i + 1 == segs { next * 0.35 } else { next };
-                parts.push(Part::Cone {
-                    c: [cx, y, cz],
-                    h: seg,
-                    r0: rad,
-                    r1: next.max(0.3),
-                });
+                // A blunt tip: a needle of 0.3 m went away in the far mesh.
+                let next = if i + 1 == segs { next * 0.45 } else { next }.max(1.0);
                 y += seg;
-                rad = next.max(0.3);
+                rad = next;
                 // A bend at each joint.
-                cx += r.range(-0.3, 0.3) * rad;
-                cz += r.range(-0.3, 0.3) * rad;
+                cx += r.range(-0.4, 0.4) * rad;
+                cz += r.range(-0.4, 0.4) * rad;
+                pts.push([cx, y, cz, rad]);
             }
+            // One tube, for the same reason as the hoodoos.
+            parts.push(Part::Shape(Shape::Tube { pts, wide: 1.0 }));
             blend = 0.8;
             fillet = 1.5;
             reach = r0 * 1.5 + fillet + 2.0;
             top = h;
             size = r0 * 3.0;
+            thin = (r0 * 0.4).min(0.9);
+            feet.push([0.0, 0.0]);
+            route = Some(Route {
+                c: [0.0, 0.0],
+                pitch: (h * r.range(0.4, 0.65)).max(7.0),
+                width: (r0 * 0.22).clamp(0.6, 1.0),
+                side: if r.f() < 0.5 { 1.0 } else { -1.0 },
+                phase: r.range(0.0, std::f32::consts::TAU),
+                // Not in the thin tip.
+                end: h * 0.6,
+                out: f32::INFINITY,
+            });
             origin[1] = s.centre;
         }
         Kind::Shelf | Kind::Ledges => {
@@ -1341,44 +1864,73 @@ fn make_form(
             if s.slope < 0.7 || s.slope > 3.0 {
                 return None;
             }
-            // The local X runs along the slope (the contour), the local
-            // Z runs downhill.
+            // The local X runs along the contour, the local +Z runs
+            // uphill (`Shape::Bench`).
             turn = [-s.down[1], s.down[0]];
-            let n = if kind == Kind::Shelf { 1 } else { r.int(3, 6) };
+            let n = if kind == Kind::Shelf { 1 } else { r.int(4, 7) };
             let len = if kind == Kind::Shelf {
-                r.range(6.0, 16.0) * k
+                r.range(6.0, 13.0) * k
             } else {
-                r.range(12.0, 30.0) * k
+                r.range(6.0, 11.0) * k
             };
-            let out = if kind == Kind::Shelf {
-                r.range(3.0, 7.0) * k.min(1.4)
-            } else {
-                r.range(1.2, 3.0) * k.min(1.4)
-            };
-            let thick = r.range(1.0, 2.2) * k.min(1.4);
-            let step = r.range(3.0, 7.0) * k.min(1.4);
+            let step = r.range(2.2, 3.6) * k.min(1.3);
+            let thick = r.range(0.7, 1.2) * k.min(1.4);
+            let (mut lo_u, mut hi_u) = (0.0f32, 0.0f32);
             let mut hi: f32 = 0.0;
-            let run = step / s.slope.max(0.7);
+            let mut up_at = 0.0;
+            let mut most_out: f32 = 0.0;
             for i in 0..n {
-                // Each ledge sits higher up the slope. The local +Z runs
-                // uphill, so a ledge at `u` is `u` metres up the slope.
-                let u = i as f32 * run;
-                let wx = x - s.down[0] * u;
-                let wz = z - s.down[1] * u;
-                let gy = zone.heights.sample_world(wx, wz) - s.centre;
-                let shrink = 1.0 - i as f32 * 0.08;
-                parts.push(Part::RoundBox {
-                    c: [r.range(-0.15, 0.15) * len, gy, u - out * 0.3],
-                    h: [len * 0.5 * shrink, thick * 0.5, out + 2.0],
-                    round: thick * 0.45,
-                });
-                hi = hi.max(gy + thick);
+                // Each ledge is `step` higher than the last one and to its
+                // other side, so the ledges are a way up in zigzag.
+                let goal = i as f32 * step;
+                let shift = if n == 1 {
+                    0.0
+                } else {
+                    len * 0.33 * if i % 2 == 0 { 1.0 } else { -1.0 } + r.range(-0.1, 0.1) * len
+                };
+                let gl = |u: f32| ground_local(zone, x, z, turn, shift, u) - s.centre;
+                let from = up_at;
+                while gl(up_at) < goal && up_at < from + 7.0 {
+                    up_at += 0.25;
+                }
+                if gl(up_at) < goal {
+                    // The slope ends here: the way up ends too.
+                    break;
+                }
+                let gy = gl(up_at);
+                let half = len * 0.5 * r.range(0.75, 1.1);
+                let out = if kind == Kind::Shelf {
+                    r.range(2.5, 4.5) * k.min(1.4)
+                } else {
+                    r.range(1.3, 2.2) * k.min(1.3)
+                };
+                parts.push(Part::Shape(Shape::Bench {
+                    c: [shift, gy + 0.1, up_at],
+                    half,
+                    out,
+                    thick,
+                }));
+                feet.push([shift, up_at]);
+                lo_u = lo_u.min(up_at - out);
+                hi_u = hi_u.max(up_at + 2.0);
+                hi = hi.max(gy);
+                most_out = most_out.max(out);
             }
-            blend = thick * 0.5;
-            fillet = 0.8;
-            reach = len * 0.5 + out + 3.0 + n as f32 * run;
+            if kind == Kind::Ledges && parts.len() < 3 {
+                return None;
+            }
+            blend = 0.35;
+            fillet = 0.6;
+            reach = flat(len + 1.0, hi_u.max(-lo_u)) + 1.5;
             top = hi + 1.0;
-            size = len * 0.4;
+            size = 5.0;
+            thin = thick * 0.6;
+            fabric.warp = 0.35;
+            fabric.flute = 0.0;
+            fabric.joints = 0.5;
+            // The top of a ledge stays flat.
+            fabric.rough = 0.5;
+            fabric.strata = 0.4;
             origin[1] = s.centre;
         }
         Kind::Tor => {
@@ -1407,17 +1959,23 @@ fn make_form(
                         (hy + extra) * 0.5,
                         size_now * r.range(0.35, 0.5),
                     ],
-                    round: hy * 0.35,
+                    round: hy * 0.28,
                 });
-                y += hy + extra;
-                size_now *= r.range(0.6, 0.9);
-                cx += r.range(-0.25, 0.25) * size_now;
-                cz += r.range(-0.25, 0.25) * size_now;
+                // The blocks sit 0.35 of their height in each other, so no
+                // block comes loose.
+                y += hy * 0.65 + extra;
+                size_now *= r.range(0.72, 0.95);
+                cx += r.range(-0.18, 0.18) * size_now;
+                cz += r.range(-0.18, 0.18) * size_now;
             }
             blend = 0.25;
             fillet = 0.8;
             reach = w * 0.8 + fillet + 1.0;
             top = y + 0.5;
+            thin = (size_now * 0.35).clamp(0.6, 2.0);
+            feet.push([0.0, 0.0]);
+            fabric.warp = 0.5;
+            fabric.rough = 0.6;
             size = w;
             origin[1] = s.centre;
         }
@@ -1429,12 +1987,9 @@ fn make_form(
                 return None;
             }
             let base = -SKIRT_M - (s.centre - s.low);
-            let neck_f = r.range(0.4, 0.65);
+            let neck_f = r.range(0.5, 0.75);
             let br = r.range(1.6, 3.2) * ped_r;
-            // The neck is at least two voxels wide, so the mesh does not
-            // break there and lose the top stone as a loose part.
-            let voxel = (br * 1.5 * 0.075).clamp(0.4, 2.0);
-            let neck = (ped_r * neck_f).max(voxel * 2.0).min(ped_r * 1.2);
+            let neck = (ped_r * neck_f).max(0.8);
             parts.push(Part::Cone {
                 c: [0.0, base, 0.0],
                 h: ped_h - base,
@@ -1457,6 +2012,11 @@ fn make_form(
             reach = br + off.abs() + fillet + 1.0;
             top = ped_h + by * 1.9;
             size = br * 1.5;
+            thin = neck * 0.9;
+            feet.push([0.0, 0.0]);
+            fabric.warp = 0.45;
+            fabric.joints = 0.5;
+            fabric.flute = 0.3;
             origin[1] = s.centre;
         }
         Kind::Boulders => {
@@ -1487,31 +2047,71 @@ fn make_form(
             reach = area + 7.0;
             top = hi + 0.5;
             size = 2.0;
+            thin = 0.7;
+            fabric.strata = 0.35;
+            fabric.joints = 0.4;
             origin[1] = s.centre;
         }
+        // The second set is in `kinds.rs`.
+        _ => return None,
     }
-    let voxel = (size * 0.075).clamp(0.4, 2.0);
+    Some(finish(
+        kind,
+        number,
+        seed,
+        origin,
+        Draft {
+            y: origin[1],
+            turn,
+            parts,
+            holes,
+            blend,
+            fillet,
+            plan_warp,
+            reach,
+            top,
+            size,
+            thin,
+            fabric,
+            feet,
+            route,
+            columns: None,
+        },
+    ))
+}
+
+/// Makes the form of a draft: the voxel, the box and the full reach.
+fn finish(kind: Kind, number: u32, seed: u32, origin: V3, d: Draft) -> Form {
+    let voxel = (d.size * 0.075)
+        .clamp(0.38, 1.5)
+        .min((0.75 * d.thin).max(0.38));
     let mut form = Form {
         kind,
         number,
         origin,
-        turn,
-        parts,
-        holes,
-        blend_m: blend,
-        fillet_m: fillet,
-        reach_m: reach,
-        top_m: top,
-        size_m: size,
+        turn: d.turn,
+        parts_box: Form::make_box(&d.parts),
+        parts: d.parts,
+        holes: d.holes,
+        blend_m: d.blend,
+        fillet_m: d.fillet,
+        reach_m: d.reach,
+        top_m: d.top,
+        size_m: d.size,
         voxel_m: voxel,
-        plan_warp_m: plan_warp,
+        plan_warp_m: d.plan_warp,
+        thin_m: d.thin,
+        fabric: d.fabric,
+        feet: d.feet,
+        route: d.route,
+        columns: d.columns,
         seed,
     };
     // The reach holds all parts (a wide cap rock can stand out of the
     // circle of its group), so the spacing and the keep-out see them.
-    form.reach_m = form.reach_m.max(form.parts_radius() + fillet);
+    form.reach_m = form.reach_m.max(form.parts_radius() + form.fillet_m);
     form.top_m = form.top_m.max(form.parts_aabb().1[1]);
-    Some(form)
+    form
 }
 
 #[cfg(test)]

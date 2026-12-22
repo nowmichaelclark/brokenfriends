@@ -4,31 +4,48 @@
 
 use super::{Acc, Finding, Place};
 use crate::fingerprint::GameZone;
-use crate::rocks::mesh::mesh_form;
-use crate::rocks::place;
+use crate::heightmap::HeightMap;
+use crate::rocks::mesh::{far_mesh, near_mesh, Ground, RockMesh};
+use crate::rocks::Rocks;
 use rayon::prelude::*;
 
 pub(super) fn run(
     g: &GameZone,
+    rocks: &Rocks,
     facts: &mut Vec<(&'static str, String)>,
 ) -> Vec<(&'static str, Finding)> {
     let zone = &g.zone;
     let h = &zone.heights;
-    let rocks = place(zone, Some(&g.caves), &g.obstacles, &g.recipe);
     facts.push(("rocks", rocks.style.summary()));
+    let colours = zone.ground_colours_in(&g.recipe.looks.ground);
+    let ground = Ground {
+        heights: h,
+        colours: &colours,
+    };
     let meshes: Vec<_> = rocks
         .forms
         .par_iter()
-        .map(|f| mesh_form(f, &rocks.style.look, &rocks.style.palette, h, f.voxel_m))
+        .map(|f| {
+            let (look, palette) = (&rocks.style.look, &rocks.style.palette);
+            (
+                near_mesh(f, look, palette, &ground),
+                far_mesh(f, look, palette, &ground),
+            )
+        })
         .collect();
     let mut float = Acc::new("rock_float");
     let mut open = Acc::new("rock_open_edges");
     let mut wet = Acc::new("rock_wet");
     let mut keep = Acc::new("rock_keep_out");
     let mut tris = Acc::new("rock_triangles");
+    let mut gap = Acc::new("rock_foot_gap");
+    let mut lost = Acc::new("rock_lost_part");
+    let mut step = Acc::new("rock_far_step");
+    let mut seam = Acc::new("rock_seam");
+    let mut buried = Acc::new("rock_buried");
     let mut total = 0usize;
     let (sx, sz) = zone.start_point();
-    for (f, m) in rocks.forms.iter().zip(&meshes) {
+    for (f, (m, far)) in rocks.forms.iter().zip(&meshes) {
         let at = |note: String| Place {
             x: f.origin[0],
             z: f.origin[2],
@@ -56,6 +73,34 @@ pub(super) fn run(
             })
             .count();
         wet.see(wet_feet as f32, || at("wet foot".into()));
+        for (k, foot) in f.feet.iter().enumerate() {
+            let w = f.to_world([foot[0], 0.0, foot[1]]);
+            let p = [w[0], h.sample_world(w[0], w[2]) - 0.3, w[2]];
+            let d = f.shape(&rocks.style.look, p, f.voxel_m);
+            gap.see(d.max(0.0), || at(format!("foot {k}")));
+        }
+        lost.see(m.loose_biggest_m, || {
+            at(format!("{} parts dropped", m.loose_parts))
+        });
+        let (near_box, near_top) = over_ground(m, h);
+        let (far_box, _) = over_ground(far, h);
+        let move_m = near_box
+            .iter()
+            .zip(&far_box)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        step.see(move_m, || at(format!("far voxel {:.2} m", far.voxel_m)));
+        let line = m
+            .positions
+            .iter()
+            .zip(&m.colours)
+            .filter(|(p, _)| (p[1] - h.sample_world(p[0], p[2])).abs() < 0.05)
+            .map(|(_, c)| c[3])
+            .fold(0.0, f32::max);
+        seam.see(line, || at("on the ground line".into()));
+        buried.see((0.75 - near_top).max(0.0), || {
+            at(format!("{near_top:.2} m over the ground"))
+        });
         // The room of the start point and of each mouth.
         let mut overlap = 0.0f32;
         let mut what = String::from("none");
@@ -91,5 +136,40 @@ pub(super) fn run(
         wet.finish(),
         keep.finish(),
         tris.finish(),
+        gap.finish(),
+        lost.finish(),
+        step.finish(),
+        seam.finish(),
+        buried.finish(),
     ]
+}
+
+/// The box of the vertices more than 0.5 m over the ground (low X, Z, high
+/// X, Y, Z), and the most height over the ground.
+fn over_ground(m: &RockMesh, h: &HeightMap) -> ([f32; 5], f32) {
+    let mut b = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    let mut most = 0.0f32;
+    for p in &m.positions {
+        let above = p[1] - h.sample_world(p[0], p[2]);
+        most = most.max(above);
+        if above > 0.5 {
+            b = [
+                b[0].min(p[0]),
+                b[1].min(p[2]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+                b[4].max(p[2]),
+            ];
+        }
+    }
+    if most <= 0.5 {
+        b = [0.0; 5];
+    }
+    (b, most)
 }

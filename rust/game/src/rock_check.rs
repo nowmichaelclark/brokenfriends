@@ -11,7 +11,7 @@
 
 use crate::bear::BEAR_GROUP;
 use crate::rocks::{BfRocks, ROCKS_GROUP};
-use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use crate::terrain::TERRAIN_GROUP;
 use godot::classes::{INode, Os};
 use godot::prelude::*;
 use std::fmt::Write as _;
@@ -194,10 +194,8 @@ impl BfRockCheck {
                 let d = &a.drops[a.drop_index];
                 let inside = {
                     let r = rocks.bind();
-                    let t = terrain.clone().try_cast::<BfTerrain>().ok();
-                    let ground = t.as_ref().map_or(0.0, |t| t.bind().height_at(pos.x, pos.z));
                     // The middle of the bear, 0.2 m over its feet.
-                    -r.field_at(d.form, [pos.x, pos.y + 0.2, pos.z], ground)
+                    -r.field_at(d.form, [pos.x, pos.y + 0.2, pos.z])
                 };
                 *deep = deep.max(inside);
                 if speed < REST_SPEED && *t > 1.0 {

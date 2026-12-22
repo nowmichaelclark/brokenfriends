@@ -623,39 +623,32 @@ fn even_out(runs: &mut [Vec<Drop>]) {
     }
 }
 
-/// `true` if the river mesh or a lake draws the water at a place. Near a
-/// quad that the river mesh leaves out for the sheet (`Waterfall::covers`)
-/// it is `false`, so the two meshes always overlap a little.
-pub fn river_draws(f: &Waterfall, water: &Water, x: f32, z: f32, reach: i32) -> bool {
+/// `true` if the river mesh or a lake draws the water at a place, and for
+/// `reach` cells around it: the river mesh leaves out each triangle with a
+/// corner in `Water::river_sample_fall`. So the two meshes always overlap a
+/// little.
+pub fn river_draws(water: &Water, x: f32, z: f32, reach: i32) -> bool {
     let d = water.spacing;
     let half = water.size as f32 * 0.5;
     let (gx, gz) = ((x / d + half).floor(), (z / d + half).floor());
-    for dz in -reach..=reach {
-        for dx in -reach..=reach {
-            let (qx, qz) = (gx + dx as f32, gz + dz as f32);
-            let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, 0);
-            for (cx, cz) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                let (wx, wz) = ((qx + cx - half) * d, (qz + cz - half) * d);
-                if let Some((a, b)) = water.nearest_sample(wx, wz) {
-                    if let Some(l) = water.level_at_sample(a, b) {
-                        (lo, hi) = (lo.min(l), hi.max(l));
-                        wet += 1;
-                    }
-                }
-            }
-            if wet == 0 {
-                if dx == 0 && dz == 0 {
+    let (mut wet, size) = (0, water.size);
+    for dz in -reach..=reach + 1 {
+        for dx in -reach..=reach + 1 {
+            let (wx, wz) = ((gx + dx as f32 - half) * d, (gz + dz as f32 - half) * d);
+            let Some((a, b)) = water.nearest_sample(wx, wz) else {
+                continue;
+            };
+            if let Ok(k) = water.river_samples.binary_search(&((b * size + a) as u32)) {
+                if water.river_sample_fall[k] {
                     return false;
                 }
-                continue;
             }
-            let (mx, mz) = ((qx + 0.5 - half) * d, (qz + 0.5 - half) * d);
-            if f.covers(mx, mz, (hi - lo) / d) {
-                return false;
+            if (0..=1).contains(&dx) && (0..=1).contains(&dz) {
+                wet += u32::from(water.owner[b * size + a] != 0);
             }
         }
     }
-    true
+    wet > 0
 }
 
 /// How far the edge of the sheet goes on past its width into the bank, for
@@ -815,7 +808,7 @@ pub fn sheet_of(
             // leaves its water out, the sheet is the water.
             if !w.air && w.lying > 0.0 {
                 let off = fr.level(x, z).is_none_or(|l| (l - w.y).abs() > 0.8);
-                if off || (f.feature.of_river() && !river_draws(f, water, x, z, 1)) {
+                if off || (f.feature.of_river() && !river_draws(water, x, z, 1)) {
                     w.lying = 0.0;
                 }
                 if off {

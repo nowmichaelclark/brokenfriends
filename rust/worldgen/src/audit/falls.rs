@@ -184,7 +184,7 @@ fn check_holes(r: &mut Rules, water: &Water, f: &Waterfall, s: &Sheet) {
         while n <= 0.7 * q.half {
             let ([x, z], _) = c.place(at, n);
             if seen.insert(key(x, z)) {
-                let open = !drawn.contains(&key(x, z)) && !river_draws(f, water, x, z, 0);
+                let open = !drawn.contains(&key(x, z)) && !river_draws(water, x, z, 0);
                 if open && std::env::var("BF_HOLES").is_ok() {
                     eprintln!(
                         "hole fall {} s {at:.1} n {n:.1} half {:.1}",

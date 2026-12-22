@@ -731,7 +731,7 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
         .iter()
         .filter(|c| c.foam < 0.5 && calm(c))
         .filter_map(|c| {
-            let at = water.world(c.sample.0, c.sample.1);
+            let at = (c.at[0], c.at[1]);
             let here = water.at(&zone.heights, at.0, at.1)?;
             (near(at.0, at.1) && here.depth >= 0.3).then_some((c, at))
         })

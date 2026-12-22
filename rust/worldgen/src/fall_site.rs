@@ -36,7 +36,7 @@
 use crate::fall_shape::{FallShapeParams, Shaped};
 use crate::heightmap::HeightMap;
 use crate::noise::gradient_noise;
-use crate::water::{rand, Water, WaterKind, WaterParams};
+use crate::water::{rand, RiverEdge, Water, WaterKind, WaterParams};
 use crate::waterfalls::Waterfall;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -687,7 +687,25 @@ pub(crate) fn build_sites(
     let mut ground = shaped.ground;
     // The width of the river itself. The stamps of a wide fall are wider.
     let (natural, (coarse, step)) = (shaped.natural, shaped.cells);
-    let river_width = |s: (u32, u32)| natural[s.1 as usize / step * coarse + s.0 as usize / step];
+    // The width that the old stamps cut.
+    let stamped = shaped.width;
+    // The water of the channel at each cell, before the sites change it.
+    let channel_width: Vec<f32> = water.river_cells.iter().map(|c| c.width_m).collect();
+    let cell_sample: Vec<(u32, u32)> = water.river_cells.iter().map(|c| c.sample).collect();
+    let coarse_at = |c: u32| {
+        let s = cell_sample[c as usize];
+        s.1 as usize / step * coarse + s.0 as usize / step
+    };
+    let stamp_width = |c: u32| stamped[coarse_at(c)];
+    // `true` where an old stamp is wider than the river.
+    let is_wide = |c: u32| stamp_width(c) > natural[coarse_at(c)] * 1.15 + 0.5;
+    let river_width = |c: u32| {
+        if is_wide(c) {
+            natural[coarse_at(c)]
+        } else {
+            channel_width[c as usize]
+        }
+    };
     // The cells of each fall, with those that lie between its steps.
     let mut chains: Vec<Vec<u32>> = water
         .falls
@@ -940,12 +958,9 @@ pub(crate) fn build_sites(
                     }
                     out.push(c);
                     at = c;
-                    let cell = &water.river_cells[c as usize];
                     // Also over the rest of the wide stamps.
-                    let wide = cell.width_m > river_width(cell.sample) * 1.15 + 0.5
-                        || natural_bed.contains_key(&c);
-                    if wide {
-                        pad = stamp_reach(cell.width_m);
+                    if is_wide(c) || natural_bed.contains_key(&c) {
+                        pad = stamp_reach(stamp_width(c));
                     }
                     // A short way on to a site that is made: they join.
                     if run >= reach && pad <= 0.0 && free.is_none() {
@@ -976,14 +991,14 @@ pub(crate) fn build_sites(
         done[k] = true;
         let raw_of = |c: u32| {
             let cell = &water.river_cells[c as usize];
-            let (x, z) = water.world(cell.sample.0, cell.sample.1);
+            let [x, z] = cell.at;
             let bed = natural_bed.get(&c).copied().unwrap_or(cell.bed);
             Raw {
                 x,
                 z,
                 level: bed + cell.level - cell.bed,
                 bed,
-                width: cell.width_m,
+                width: stamp_width(c),
                 cell: c,
             }
         };
@@ -1173,12 +1188,12 @@ pub(crate) fn build_sites(
         // How fast a spring gets wide: it has the width of the river at the
         // end of the course.
         let spring = {
-            let own = river_width(water.river_cells[pts_line[m - 1].cell as usize].sample);
+            let own = river_width(pts_line[m - 1].cell);
             ((own - 1.4) / ((m - lip) as f32 * COURSE_STEP_M * 0.8).max(1.0)).clamp(0.08, 0.5)
         };
         let mut pts = dirs;
         for i in 0..m {
-            let own = river_width(water.river_cells[pts_line[i].cell as usize].sample);
+            let own = river_width(pts_line[i].cell);
             let s = (i as f32 - lip as f32) * COURSE_STEP_M;
             let w = if i < lip {
                 // From the lake at full width, else a funnel.
@@ -1235,8 +1250,7 @@ pub(crate) fn build_sites(
         let stamp: Vec<f32> = pts_line
             .iter()
             .map(|r| {
-                let own = river_width(water.river_cells[r.cell as usize].sample);
-                if r.width > own * 1.15 + 0.5 || natural_bed.contains_key(&r.cell) {
+                if is_wide(r.cell) || natural_bed.contains_key(&r.cell) {
                     stamp_reach(r.width)
                 } else {
                     0.0
@@ -1270,10 +1284,7 @@ pub(crate) fn build_sites(
         for &c in &mine {
             // The other sites start from what this one made.
             natural_bed.remove(&c);
-            let (x, z) = {
-                let s = water.river_cells[c as usize].sample;
-                water.world(s.0, s.1)
-            };
+            let [x, z] = water.river_cells[c as usize].at;
             let near = course.project(x, z).unwrap_or_else(|| {
                 // Just past an end of the line.
                 let (a, b) = (&course.pts[0], &course.pts[course.pts.len() - 1]);
@@ -1302,9 +1313,7 @@ pub(crate) fn build_sites(
         .collect();
     crate::waterfalls::choose_features(&mut falls, wp);
     water.falls = falls;
-    water.river_samples = wet.keys().copied().collect();
-    water.river_sample_cell = wet.values().map(|v| v.0).collect();
-    water.river_sample_level = wet.values().map(|v| v.1).collect();
+    write_samples(water, heights, &wet);
     // A bridge without a course has no bed.
     for c in bridges {
         let next = water.river_cells[c as usize].next;
@@ -1326,7 +1335,7 @@ fn bridge(water: &mut Water) -> Vec<u32> {
     for c in cells.iter().filter(|c| c.next != u32::MAX) {
         fed[c.next as usize] = true;
     }
-    let place = |i: usize| water.world(cells[i].sample.0, cells[i].sample.1);
+    let place = |i: usize| (cells[i].at[0], cells[i].at[1]);
     let dry = |i: usize| {
         let (x, z) = place(i);
         still_near(water, x, z, LAKE_NEAR_M).is_none()
@@ -1869,6 +1878,113 @@ fn lake_beside(water: &Water, x: usize, z: usize, size: usize) -> Option<f32> {
         }
     }
     None
+}
+
+/// Writes the wet samples of the rivers, their shores and the samples that
+/// the sheets of the falls draw.
+///
+/// The river mesh (`water_mesh.rs`) draws each triangle of wet samples that
+/// has no corner in `river_sample_fall`: this is the joint of the river and
+/// the sheet at the lip and at the foot. It cuts the shore between a wet and
+/// a dry sample with the level in `river_edge`.
+fn write_samples(water: &mut Water, heights: &HeightMap, wet: &BTreeMap<u32, (u32, f32)>) {
+    let size = water.size;
+    let mut old: HashMap<u32, (u32, f32, [f32; 2], f32)> = HashMap::new();
+    for (k, &s) in water.river_samples.iter().enumerate() {
+        old.insert(
+            s,
+            (
+                water.river_sample_cell[k],
+                water.river_sample_level[k],
+                water.river_sample_flow[k],
+                water.river_sample_foam[k],
+            ),
+        );
+    }
+    let same = |s: u32, v: &(u32, f32)| {
+        old.get(&s)
+            .filter(|o| o.0 == v.0 && (o.1 - v.1).abs() < 1e-4)
+    };
+    let samples: Vec<u32> = wet.keys().copied().collect();
+    let mut flow = Vec::with_capacity(samples.len());
+    let mut foam = Vec::with_capacity(samples.len());
+    for (&s, v) in wet {
+        let c = &water.river_cells[v.0 as usize];
+        let (f, w) = same(s, v).map_or((c.flow, c.foam), |o| (o.2, o.3));
+        flow.push(f);
+        foam.push(w);
+    }
+    // The steepest way from a sample to its neighbours.
+    let slope = |s: u32, l: f32| {
+        [1i64, -1, size as i64, -(size as i64)]
+            .iter()
+            .filter_map(|d| wet.get(&u32::try_from(s as i64 + d).ok()?))
+            .fold(0.0f32, |a, v| a.max((v.1 - l).abs()))
+            / water.spacing
+    };
+    let mut fall = vec![false; samples.len()];
+    let half = size as f32 * 0.5;
+    for f in water.falls.iter().filter(|f| f.feature.of_river()) {
+        let [x0, z0, x1, z1] = f.course.bounds(3.0);
+        let at = |v: f32| (v / water.spacing + half).clamp(0.0, size as f32 - 1.0) as usize;
+        for z in at(z0)..=at(z1) {
+            let (a, b) = ((z * size + at(x0)) as u32, (z * size + at(x1)) as u32);
+            let first = samples.partition_point(|&s| s < a);
+            for k in first..samples.len() {
+                let s = samples[k];
+                if s > b {
+                    break;
+                }
+                let (x, z) = water.world(s % size as u32, s / size as u32);
+                fall[k] = fall[k] || f.covers(x, z, slope(s, wet[&s].1));
+            }
+        }
+    }
+    // The shores: an old one stays where the site did not change the water.
+    let mut edge: BTreeMap<u32, RiverEdge> = BTreeMap::new();
+    let near = |i: u32| {
+        let k = size as i64;
+        [1, -1, k, -k, k + 1, k - 1, 1 - k, -k - 1]
+            .into_iter()
+            .filter_map(move |d| u32::try_from(i as i64 + d).ok())
+    };
+    for e in &water.river_edge {
+        let i = e.sample;
+        if water.owner[i as usize] == 0
+            && near(i)
+                .filter_map(|j| Some((j, wet.get(&j)?)))
+                .all(|(j, v)| same(j, v).is_some())
+        {
+            edge.insert(i, *e);
+        }
+    }
+    for (&s, v) in wet {
+        if same(s, v).is_some() {
+            continue;
+        }
+        for i in near(s) {
+            let Some(&0) = water.owner.get(i as usize) else {
+                continue;
+            };
+            let l = v.1.min(heights.data[i as usize] - 0.02);
+            let new = RiverEdge {
+                sample: i,
+                body: water.river_cells[v.0 as usize].body as u16,
+                level: l,
+            };
+            let e = edge.entry(i).or_insert(new);
+            e.level = e.level.max(l).min(heights.data[i as usize] - 0.02);
+        }
+    }
+    water.river_edge = edge.into_values().collect();
+    water.river_sample_cell = wet.values().map(|v| v.0).collect();
+    water.river_sample_level = wet.values().map(|v| v.1).collect();
+    water.river_samples = samples;
+    water.river_sample_flow = flow;
+    water.river_sample_foam = foam;
+    water.river_sample_fall = fall;
+    // The strips of `Waterfall::ends` are not used with a course.
+    water.river_meet.clear();
 }
 
 /// Counts the samples, the box and the deepest place of each river again,

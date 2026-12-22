@@ -1971,7 +1971,7 @@ impl BfBear {
             return;
         };
         let from_ragdoll = self.ragdoll.as_mut().and_then(|r| r.detach(limb));
-        let (transform, linear, angular) = from_ragdoll.unwrap_or_else(|| {
+        let (mut transform, linear, angular) = from_ragdoll.unwrap_or_else(|| {
             let v = model
                 .bind()
                 .thread_velocity(limb, 1.0 / 60.0)
@@ -1981,6 +1981,8 @@ impl BfBear {
         let Some(mut parent) = self.base().get_parent() else {
             return;
         };
+        transform.origin.y +=
+            lost_limb::lift_out_of_floor(&def.collider, &transform, |p| self.ground_height(p));
         let owner = self.base().clone().upcast::<PhysicsBody3D>();
         let spec = LostLimbSpec {
             limb,

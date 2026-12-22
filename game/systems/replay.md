@@ -67,6 +67,8 @@ things had to be the same for that:
   game, so the wall moved with the time of the zone load. It now starts
   at 0 at each zone (`BfSmokeEdge::on_zone`).
 
-Not measured yet: a replay on another computer than the play, and a
-replay in another build. Both can drift [unverified]. The report names
-the build of the tape and of the replay.
+A replay in another build is exact if the bear moves by the same rules:
+a tape of 82 s (seed 5, wander) was exact in a build with another follow
+camera (2026-12-22). A build that changes the movement or the world
+drifts. Not measured yet: a replay on another computer than the play
+[unverified]. The report names the build of the tape and of the replay.

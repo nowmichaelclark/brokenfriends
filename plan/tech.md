@@ -244,8 +244,11 @@ Cloud containers usually have no GPU, and some have no Vulkan.
   two seeds takes about 6 min on 4 cores. The pictures use the Mobile
   renderer, but speed numbers mean nothing.
 - Lavapipe does not protect memory. A shader that reads outside an array
-  crashes it (signal 11 in an `llvmpipe` thread), while a GPU gives a
-  safe value [unverified]. So clamp each array index in a shader, also
+  crashes it (signal 11 in an `llvmpipe` thread). A GPU is not safe
+  either (corrected): without `robustBufferAccess`, such a read is
+  undefined and can end the program [checked: Vulkan Guide, "Robustness",
+  https://docs.vulkan.org/guide/latest/robustness.html, 2026-12-22]. So
+  clamp each array index in a shader, also
   where the value is masked later (`region_map_index` in
   `terrain_light.gdshader`).
 - The old way, `--rendering-method gl_compatibility`, looks different

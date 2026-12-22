@@ -680,8 +680,8 @@ impl BfScatter {
                 ShadowCastingSetting::OFF
             });
             // The chunk is one node. Godot measures its distance from the
-            // middle [unverified], so the end of the range gets half the
-            // diagonal of the chunk.
+            // middle of its box (see `VIEW_MARGIN_META`), so the end of
+            // the range gets half the diagonal of the chunk.
             let max_m = self.range_m(class);
             let margin = chunk_m * 0.71;
             node.add_to_group(VIEW_RANGED_GROUP);

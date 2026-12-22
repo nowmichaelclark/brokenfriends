@@ -12,6 +12,7 @@ struct Scatter {
     float: Acc,
     buried: Acc,
     wet: Acc,
+    inside: Acc,
     props: u64,
 }
 
@@ -21,6 +22,7 @@ impl Scatter {
             float: Acc::new("scatter_float"),
             buried: Acc::new("scatter_buried"),
             wet: Acc::new("scatter_under_water"),
+            inside: Acc::new("rock_prop_inside"),
             props: 0,
         }
     }
@@ -28,6 +30,7 @@ impl Scatter {
 
 pub(super) fn run(
     g: &GameZone,
+    forms: &crate::rocks::Rocks,
     facts: &mut Vec<(&'static str, String)>,
 ) -> Vec<(&'static str, Finding)> {
     let zone = &g.zone;
@@ -49,7 +52,10 @@ pub(super) fn run(
     let total = jobs
         .par_iter()
         .fold(Scatter::new, |mut s, &(class, cx, cz)| {
-            for i in chunk_instances(zone, params, &excl, class, cx, cz) {
+            let mut props = chunk_instances(zone, params, &excl, class, cx, cz);
+            // As `BfScatter` does it.
+            forms.clear_props(&mut props);
+            for i in props {
                 s.props += 1;
                 let [x, y, z] = i.pos;
                 let r = 0.5 * i.scale[0].max(i.scale[2]) * PARAMS.footprint_part;
@@ -72,6 +78,8 @@ pub(super) fn run(
                 let mid = h.sample_world(x, z);
                 s.buried
                     .see(mid - top, || place(&format!("ground {mid:.2}")));
+                s.inside
+                    .see(forms.prop_depth(&i).max(0.0), || place("in a rock form"));
                 if let Some(w) = zone.water.at(h, x, z) {
                     s.wet.see(w.level - top, || {
                         place(&format!("water level {:.2}", w.level))
@@ -84,6 +92,7 @@ pub(super) fn run(
             a.float.merge(b.float);
             a.buried.merge(b.buried);
             a.wet.merge(b.wet);
+            a.inside.merge(b.inside);
             a.props += b.props;
             a
         });
@@ -121,6 +130,7 @@ pub(super) fn run(
         total.float.finish(),
         total.buried.finish(),
         total.wet.finish(),
+        total.inside.finish(),
         o_float.finish(),
         o_buried.finish(),
         o_wet.finish(),

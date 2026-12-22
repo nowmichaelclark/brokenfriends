@@ -17,7 +17,8 @@
 
 use bf_worldgen::fingerprint::{game_zone, game_zone_of};
 use bf_worldgen::recipe::{Base, ZoneRecipe};
-use bf_worldgen::rocks::mesh::{mesh_form, RockMesh, FAR_VOXEL};
+use bf_worldgen::rocks::mesh::{far_mesh, near_mesh, Ground, RockMesh};
+use bf_worldgen::rocks::views::{view, Which};
 use bf_worldgen::rocks::{place, Form, Kind, Rocks};
 use rayon::prelude::*;
 use std::path::PathBuf;
@@ -62,25 +63,19 @@ fn main() {
         let t = Instant::now();
         let rocks = place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe);
         let place_s = t.elapsed().as_secs_f32();
+        let colours = g.zone.ground_colours_in(&g.recipe.looks.ground);
+        let ground = Ground {
+            heights: &g.zone.heights,
+            colours: &colours,
+        };
         let t = Instant::now();
         let meshes: Vec<(RockMesh, RockMesh)> = rocks
             .forms
             .par_iter()
             .map(|f| {
-                let near = mesh_form(
-                    f,
-                    &rocks.style.look,
-                    &rocks.style.palette,
-                    &g.zone.heights,
-                    f.voxel_m,
-                );
-                let far = mesh_form(
-                    f,
-                    &rocks.style.look,
-                    &rocks.style.palette,
-                    &g.zone.heights,
-                    f.voxel_m * FAR_VOXEL,
-                );
+                let (look, palette) = (&rocks.style.look, &rocks.style.palette);
+                let near = near_mesh(f, look, palette, &ground);
+                let far = far_mesh(f, look, palette, &ground);
                 (near, far)
             })
             .collect();
@@ -108,8 +103,6 @@ fn main() {
             counts,
             rocks.misses
         );
-        let guess: f32 = rocks.forms.iter().map(|f| f.triangle_guess()).sum();
-        println!("  guess {:.0}k", guess / 1000.0);
         println!(
             "  near {tris} tris (biggest {biggest}), far {far_tris} tris; loose parts removed {loose}; box touches {touches}; open edges {open}"
         );
@@ -117,7 +110,7 @@ fn main() {
         if let Some(dir) = &map {
             std::fs::create_dir_all(dir).expect("folder");
             let path = dir.join(format!("seed_{seed}_rock_map.png"));
-            write_map(&g, &meshes, &path);
+            write_map(&g, &rocks, &meshes, &path);
             println!("  map: {}", path.display());
         }
         if list {
@@ -192,87 +185,34 @@ fn pick_views(
         if out.len() >= n {
             break;
         }
-        let f = &rocks.forms[i];
         if meshes[i].0.triangles() == 0 {
             continue;
         }
-        let c = [f.origin[0], f.origin[1], f.origin[2]];
-        let r = (f.reach_m - f.fillet_m).max(3.0);
-        let tall = f.top_m.max(2.0);
-        // Try directions; take the one with dry ground and a clear line.
-        let mut best: Option<(f32, String)> = None;
-        for k in 0..16 {
-            let a = k as f32 * std::f32::consts::TAU / 16.0;
-            let dist = r * 1.5 + tall * 0.6 + 6.0;
-            let (cx, cz) = (c[0] + a.cos() * dist, c[2] + a.sin() * dist);
-            if g.zone.water.body_at(cx, cz).is_some() {
-                continue;
-            }
-            let ground = h.sample_world(cx, cz);
-            let target = [c[0], c[1] + tall * 0.45, c[2]];
-            // The lowest eye that sees the target over the ground (1 m
-            // of room) and over the other forms.
-            let mut eye: f32 = ground + (tall * 0.3).clamp(3.0, 12.0);
-            for s in 1..60 {
-                let t = s as f32 / 60.0 * 0.92;
-                let p = [cx + (target[0] - cx) * t, cz + (target[2] - cz) * t];
-                let mut top = h.sample_world(p[0], p[1]) + 1.0;
-                for (j, o) in rocks.forms.iter().enumerate() {
-                    if j == i {
-                        continue;
-                    }
-                    let d = ((o.origin[0] - p[0]).powi(2) + (o.origin[2] - p[1]).powi(2)).sqrt();
-                    if d < o.reach_m {
-                        top = top.max(o.origin[1] + o.top_m + 1.0);
-                    }
-                }
-                // eye + (target - eye) * t >= top
-                eye = eye.max((top - target[1] * t) / (1.0 - t));
-            }
-            let eye_h = eye - ground;
-            if eye_h > 30.0 {
-                continue;
-            }
-            let clear = -eye_h;
-            // Prefer the sun behind the camera (the first renders showed
-            // the sun toward -x -z of the camera at +x +z).
-            let sun = (-(a.cos() * 0.5 + a.sin() * 0.6)).max(0.0) * 30.0;
-            let score = clear + sun;
-            let vx = target[0] - cx;
-            let vz = target[2] - cz;
-            let yaw = (-vx).atan2(-vz).to_degrees();
-            let horiz = (vx * vx + vz * vz).sqrt();
-            let pitch = (target[1] - eye).atan2(horiz).to_degrees();
-            // A steep look down shows mostly ground; a steep look up
-            // shows mostly sky.
-            if !(-30.0..=20.0).contains(&pitch) {
-                continue;
-            }
-            let spec = format!(
-                "{} {} {}: {},{:.0},{:.0},{:.0},{:.0},{:.1}",
-                f.kind.name().replace(' ', "_"),
-                f.number,
-                format_args!("{:.0}x{:.0}m", r * 2.0, tall),
-                g.zone.seed,
-                cx,
-                cz,
-                yaw,
-                pitch,
-                eye_h
-            );
-            if best.as_ref().is_none_or(|b| score > b.0) {
-                best = Some((score, spec));
-            }
-        }
-        if let Some((_, s)) = best {
-            out.push(s);
-        }
+        let f = &rocks.forms[i];
+        let v = view(&g.zone, rocks, i, Which::Whole);
+        let d = [
+            v.target[0] - v.eye[0],
+            v.target[1] - v.eye[1],
+            v.target[2] - v.eye[2],
+        ];
+        out.push(format!(
+            "{} {}: {},{:.0},{:.0},{:.0},{:.0},{:.1}",
+            f.kind.slug(),
+            f.number,
+            g.zone.seed,
+            v.eye[0],
+            v.eye[2],
+            (-d[0]).atan2(-d[2]).to_degrees(),
+            d[1].atan2(d[0].hypot(d[2])).to_degrees(),
+            v.eye[1] - h.sample_world(v.eye[0], v.eye[2]),
+        ));
     }
     out
 }
 
 fn write_map(
     g: &bf_worldgen::fingerprint::GameZone,
+    rocks: &Rocks,
     meshes: &[(RockMesh, RockMesh)],
     path: &std::path::Path,
 ) {
@@ -297,8 +237,8 @@ fn write_map(
                 let k = iz as usize * n + ix as usize;
                 if p[1] > rock_top[k] && p[1] > h.sample_world(p[0], p[2]) + 0.3 {
                     rock_top[k] = p[1];
-                    let c = m.colours[i as usize];
-                    rock_col[k] = [c[0], c[1], c[2]];
+                    rock_col[k] =
+                        m.flat_colour(i as usize, &rocks.style.look, &rocks.style.palette);
                 }
             }
         }

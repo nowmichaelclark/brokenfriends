@@ -880,6 +880,13 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         } else {
             rock_look(input.caves, input.ground, pos, nrm, p)
         };
+        // Rock in the open light has the colour of its world: the ground
+        // colour above it, a little darker, with the tone of the rock.
+        // Deep in the cave the rock has its own colours.
+        let t = smoothstep(0.4, 0.95, sky) * p.world_colour_part.clamp(0.0, 1.0);
+        let grey = |c: [f32; 3]| 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+        let tone = 0.8 * (grey(c) / grey(p.rock_colour).max(1e-3)).clamp(0.7, 1.3);
+        let c = [0, 1, 2].map(|k| c[k] + (top[k] * tone - c[k]) * t);
         remap[i] = out.positions.len() as u32;
         out.positions.push(pos);
         out.normals.push(nrm);

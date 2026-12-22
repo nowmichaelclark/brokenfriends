@@ -221,7 +221,11 @@ void fragment() {
 	shape *= mix(1.0, 0.55 + 0.9 * max(dot(nw, normalize(cave_key_dir)), 0.0), cave_key_part);
 	float q = dist / max(near_light_m, 0.1);
 	float near = 1.0 + near_light_gain / (1.0 + q * q);
-	emission += albedo * cave_ambient * cave_light * shape * near * inside;
+	// Under the lip of a mouth the sun does not come, and the light of the
+	// cave starts deeper. The bright ground below throws light up there:
+	// without it, the lip was a dark band with teeth.
+	float bounce = 0.8 * (1.0 - smoothstep(-0.35, 0.25, nw.y));
+	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce);
 	// The daylight of a shaft, for the dim patches under the holes, not
 	// for the open ground at a mouth, which the sun lights.
 	float shaft = smoothstep(0.03, 0.3, sky) * (1.0 - smoothstep(0.6, 0.9, sky));

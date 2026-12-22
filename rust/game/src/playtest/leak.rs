@@ -14,6 +14,8 @@ use bf_worldgen::HeightMap;
 pub const DEEP_M: f32 = 1.5;
 /// The rays stop at this distance, in metres.
 pub const REACH_M: f32 = 700.0;
+/// How deep the far terrain can cut a crest, as a part of its distance.
+pub const COARSE_PART: f32 = 0.02;
 
 /// The camera of a picture.
 #[derive(Clone, Copy, Debug)]
@@ -72,9 +74,12 @@ pub fn deep_at(
             return None;
         }
         let above = p[1] - ground.sample_world(p[0], p[2]);
-        if above < -DEEP_M {
+        // The far terrain is made of coarse triangles, which cut the top of
+        // a crest. So far away a leak must be deeper in the rock.
+        let deep = DEEP_M.max(t * COARSE_PART);
+        if above < -deep {
             let air = caves.map_or(above, |c| c.air_value(ground, p));
-            if air < -DEEP_M {
+            if air < -deep {
                 return Some(t);
             }
         }

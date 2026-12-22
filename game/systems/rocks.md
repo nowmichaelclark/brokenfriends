@@ -51,6 +51,6 @@ Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its
 
 ## Known limits
 
-- `rock_foot_light` still fails on seeded seeds 21, 30, 41 and 45 (9 forms on 47 seeds). Big voxels on a thin leg or in a dent can give striped shadows there.
+- `rock_foot_light` still fails on seeded seeds 21, 30, 41 and 45 (9 forms on 40 seeds). Big voxels on a thin leg or in a dent can give striped shadows there.
 - The zone fingerprint does not include the rocks. The test `the_same_seed_gives_the_same_forms` checks that they repeat.
 - Speed on the Intel GPU is not measured. The near triangles of a zone stay near 290k (`TRIANGLE_BUDGET`): the voxels grow first, then the last forms go. Most of them are beyond 220 m, where the far mesh draws.

@@ -688,7 +688,23 @@ pub(crate) fn build_sites(
     // The width of the river itself. The stamps of a wide fall are wider.
     let (natural, (coarse, step)) = (shaped.natural, shaped.cells);
     let river_width = |s: (u32, u32)| natural[s.1 as usize / step * coarse + s.0 as usize / step];
-    let mut chains: Vec<Vec<u32>> = water.falls.iter().map(|f| f.cells.clone()).collect();
+    // The cells of each fall, with those that lie between its steps.
+    let mut chains: Vec<Vec<u32>> = water
+        .falls
+        .iter()
+        .map(|f| {
+            let last = *f.cells.last().unwrap_or(&u32::MAX);
+            let mut row = vec![f.cells[0]];
+            while row[row.len() - 1] != last {
+                let next = water.river_cells[row[row.len() - 1] as usize].next;
+                if next == u32::MAX {
+                    return f.cells.clone();
+                }
+                row.push(next);
+            }
+            row
+        })
+        .collect();
     let size = heights.size;
     let half_size = size as f32 * 0.5;
     let spacing = heights.spacing;
@@ -991,10 +1007,28 @@ pub(crate) fn build_sites(
         }
         let lip_raw = line.len();
         line.extend(ids.iter().map(|&c| raw_of(c)));
-        let foot_raw = line.len() - 1;
+        let mut foot_raw = line.len() - 1;
         line.extend(down_ids.iter().map(|&c| raw_of(c)));
         if let End::Side(c) = end_at {
             line.push(raw_of(c));
+        }
+        // A river from the side ends where it comes to the channel of the
+        // other site, on the water that is there.
+        if matches!(end_at, End::Side(_)) {
+            let at = |r: &Raw| {
+                let (x, z) = water.nearest_sample(r.x, r.z)?;
+                Some(z as usize * size + x as usize)
+            };
+            let meets = (lip_raw + 1..line.len()).find_map(|i| {
+                let j = at(&line[i]).filter(|&j| taken[j])?;
+                wet.get(&(j as u32)).map(|w| (i, heights.data[j], w.1))
+            });
+            if let Some((i, bed, level)) = meets {
+                line.truncate(i + 1);
+                foot_raw = foot_raw.min(i);
+                let last = &mut line[i];
+                (last.bed, last.level) = (bed.min(last.bed.max(bed - 0.3)), level);
+            }
         }
         // The river ends in a lake: the line goes on over the lake, so the
         // pool and the foam are on it.
@@ -1136,6 +1170,12 @@ pub(crate) fn build_sites(
         }
         let up_ramp = (lip as f32 * COURSE_STEP_M).max(1.0);
         let down_ramp = ((m - 1 - foot) as f32 * COURSE_STEP_M).max(1.0);
+        // How fast a spring gets wide: it has the width of the river at the
+        // end of the course.
+        let spring = {
+            let own = river_width(water.river_cells[pts_line[m - 1].cell as usize].sample);
+            ((own - 1.4) / ((m - lip) as f32 * COURSE_STEP_M * 0.8).max(1.0)).clamp(0.08, 0.5)
+        };
         let mut pts = dirs;
         for i in 0..m {
             let own = river_width(water.river_cells[pts_line[i].cell as usize].sample);
@@ -1156,7 +1196,8 @@ pub(crate) fn build_sites(
                 foot_w + (own - foot_w) * t
             };
             let w = if source {
-                0.8 + (w - 0.8).max(0.0) * smooth(s / 9.0)
+                // A spring: it takes in more water all the way down.
+                w.min(1.4 + spring * s.max(0.0))
             } else {
                 w
             };
@@ -1684,7 +1725,7 @@ fn shape(
             let fade = 5.0 + 0.4 * out.max(0.0);
             let bed = 1.0 - smooth((out - 0.8) / 2.5);
             let begin = if site.source {
-                smooth((s - start + 1.0) / 1.5)
+                (smooth((s - start + 1.0) / 1.5) * bed).max(smooth((s - start) / fade))
             } else {
                 smooth((s - start) / fade).max(if site.met.0 { bed } else { 0.0 })
             };
@@ -1770,7 +1811,9 @@ fn shape(
                 water.owner[i] = water.river_cells[site.cells[k] as usize].body as u16 + 1;
             } else if let Some((cell, level)) = had {
                 let own = site.mine.contains(&cell);
-                if own && (out > 0.0 || q.water <= new) && (ends > 0.5 || (site.source && s < 6.0))
+                if own
+                    && (out > 0.0 || q.water <= new)
+                    && (ends > 0.5 || (site.source && s < 0.5 * (start + end)))
                 {
                     // The old bed of this reach is dry now.
                     wet.remove(&(i as u32));

@@ -374,6 +374,23 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
         if ground == f32::MIN {
             return (f32::MIN, false);
         }
+        // The water joins over small rocks: it feels the mean of the rock
+        // that is a little to its sides.
+        let side = 0.12 * fr.across(k, 1.0).abs();
+        let beside = |d: f32| {
+            let ([x, z], _) = c.place(s, fr.across(k, u) + d);
+            fr.ground(x, z)
+        };
+        let ground = if u.abs() < 0.8 && fr.steep_in[k] <= 0.0 {
+            let (a, b) = (beside(side), beside(-side));
+            if (a - b).abs() < 3.0 {
+                0.5 * ground + 0.25 * (a + b)
+            } else {
+                ground
+            }
+        } else {
+            ground
+        };
         let over = if fr.steep_in[k] > 0.0 {
             p.over_river_m
         } else {
@@ -539,7 +556,8 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
 
 /// Pulls the water of each column toward its neighbours: a sheet of water
 /// holds together, so one column does not fly past a gap while the next one
-/// lands on a ledge. Water on rock only goes up, and at most `LIFT_M`.
+/// lands on a ledge. Water on rock only goes up: at most `LIFT_M`, or more
+/// where the water beside it still falls.
 fn even_out(runs: &mut [Vec<Drop>]) {
     const LIFT_M: f32 = 0.25;
     let steps = runs[0].len();
@@ -550,24 +568,51 @@ fn even_out(runs: &mut [Vec<Drop>]) {
             continue;
         }
         let first: Vec<f32> = runs.iter().map(|r| r[k].y).collect();
+        let air: Vec<bool> = runs.iter().map(|r| r[k].air).collect();
         for _ in 0..8 {
             for (y, r) in line.iter_mut().zip(runs.iter()) {
                 *y = r[k].y;
             }
             for j in 0..n {
-                let (a, b) = (line[j.saturating_sub(1)], line[(j + 1).min(n - 1)]);
-                let mean = 0.5 * line[j] + 0.25 * (a + b);
+                let (l, m) = (j.saturating_sub(1), (j + 1).min(n - 1));
+                let mean = 0.5 * line[j] + 0.25 * (line[l] + line[m]);
                 let w = &mut runs[j][k];
+                let hangs = air[l] || air[m];
                 if w.air {
                     w.y = mean;
+                } else if hangs {
+                    w.y = mean.max(first[j]);
                 } else if w.lying < 0.5 {
                     w.y = mean.clamp(first[j], first[j] + LIFT_M);
                 }
             }
         }
+        for (j, r) in runs.iter_mut().enumerate() {
+            // Water that hangs from its neighbours is not on the pool.
+            if !air[j] && r[k].y > first[j] + 0.1 {
+                r[k].lying = 0.0;
+                r[k].air = true;
+            }
+        }
     }
-    // Free water never goes up.
+    // Fast water goes over a small ledge in a round line: it only comes up.
+    const ROUND_M: f32 = 0.45;
     for r in runs.iter_mut() {
+        let first: Vec<f32> = r.iter().map(|w| w.y).collect();
+        let mut line = first.clone();
+        for _ in 0..6 {
+            let was = line.clone();
+            for k in 1..steps.saturating_sub(1) {
+                if r[k].lying < 0.5 {
+                    let mean = 0.5 * was[k] + 0.25 * (was[k - 1] + was[k + 1]);
+                    line[k] = mean.clamp(first[k], first[k] + ROUND_M);
+                }
+            }
+        }
+        for (w, y) in r.iter_mut().zip(line) {
+            w.y = y;
+        }
+        // Free water never goes up.
         for k in 1..steps {
             if r[k].air && r[k - 1].air {
                 r[k].y = r[k].y.min(r[k - 1].y);
@@ -609,6 +654,45 @@ pub fn river_draws(f: &Waterfall, water: &Water, x: f32, z: f32, reach: i32) -> 
         }
     }
     true
+}
+
+/// How far the edge of the sheet goes on past its width into the bank, for
+/// each side and row, and `true` if it meets the ground there. Free water
+/// has no bank. The reach changes slowly along the sheet, so one row never
+/// sticks out alone.
+fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, bool)>; 2] {
+    const STEPS: usize = 7;
+    [(-1.0f32, 0), (1.0, runs.len() - 1)].map(|(side, j)| {
+        let need: Vec<Option<f32>> = ks
+            .iter()
+            .map(|&k| {
+                let w = &runs[j][k];
+                if w.air || w.lying >= 0.5 {
+                    return None;
+                }
+                (0..=STEPS).map(|i| i as f32 * 0.3).find_map(|more| {
+                    let n = fr.across(k, side) + side * more;
+                    let ([x, z], _) = fr.f.course.place(fr.sigma(k), n);
+                    (fr.ground(x, z) > w.y - 0.04).then_some(more + 0.15)
+                })
+            })
+            .collect();
+        let mut reach: Vec<f32> = need.iter().map(|n| n.unwrap_or(0.0)).collect();
+        let far = |a: usize, b: usize| {
+            let arc = (ks[b] - ks[a]) as f32 * STEP_M;
+            0.8 * arc.hypot(runs[j][ks[a]].y - runs[j][ks[b]].y)
+        };
+        for r in 1..reach.len() {
+            reach[r] = reach[r].min(reach[r - 1] + far(r - 1, r));
+        }
+        for r in (1..reach.len()).rev() {
+            reach[r - 1] = reach[r - 1].min(reach[r] + far(r - 1, r));
+        }
+        need.iter()
+            .zip(reach)
+            .map(|(n, m)| (m, n.is_some_and(|n| m > n - 0.1)))
+            .collect()
+    })
 }
 
 /// Makes the sheet of a fall. `None` if it has no steep water.
@@ -699,6 +783,7 @@ pub fn sheet_of(
     // even across it at the lip.
     let lip_k = (((0.0 - fr.from) / STEP_M).round() as usize).min(fr.steps);
     let last = ks.len() - 1;
+    let banks = bank_reach(&fr, &runs, &ks);
     for (r, &k) in ks.iter().enumerate() {
         let s = fr.sigma(k);
         let at = c.at(s);
@@ -712,9 +797,15 @@ pub fn sheet_of(
             } else {
                 at.pool * smooth(w.since.min(w.calm) / 3.5) * w.lying
             };
-            let n = fr.across(k, u) + u * spread;
-            let ([x, z], _) = c.place(s, n);
+            let mut n = fr.across(k, u) + u * spread;
             let mut edge = f32::from(j > 0 && j < columns - 1);
+            // The side of water on rock goes on into the bank.
+            if edge == 0.0 {
+                let (more, meets) = banks[usize::from(j > 0)][r];
+                n += u.signum() * more;
+                edge = f32::from(u8::from(meets));
+            }
+            let ([x, z], _) = c.place(s, n);
             if r == 0 || (r == last && f.feature.of_river()) {
                 edge = 0.0;
             }
@@ -759,6 +850,7 @@ fn add_sheet(t: &mut Surface, f: &Waterfall, s: &Sheet) {
         linear(f.colour[2]),
     ];
     let flags = FLAG_GLOW * f32::from(u8::from(f.glow)) + FLAG_THICK * f32::from(u8::from(f.thick));
+    let mut normals = vec![[0.0f32; 3]; rows * cols];
     for r in 0..rows {
         for j in 0..cols {
             let i = r * cols + j;
@@ -781,9 +873,38 @@ fn add_sheet(t: &mut Surface, f: &Waterfall, s: &Sheet) {
             } else {
                 n = [0.0, 1.0, 0.0];
             }
+            normals[i] = n;
+        }
+    }
+    // White water has no sharp folds: the light goes softly over a ledge.
+    for _ in 0..2 {
+        let was = normals.clone();
+        for r in 0..rows {
+            for j in 0..cols {
+                let mut n = [0.0f32; 3];
+                for (r, j, k) in [
+                    (r, j, 2.0f32),
+                    (r.saturating_sub(1), j, 1.0),
+                    ((r + 1).min(rows - 1), j, 1.0),
+                    (r, j.saturating_sub(1), 1.0),
+                    (r, (j + 1).min(cols - 1), 1.0),
+                ] {
+                    let m = was[r * cols + j];
+                    n = [n[0] + m[0] * k, n[1] + m[1] * k, n[2] + m[2] * k];
+                }
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if len > 1e-3 {
+                    normals[r * cols + j] = n.map(|v| v / len);
+                }
+            }
+        }
+    }
+    for r in 0..rows {
+        for j in 0..cols {
+            let i = r * cols + j;
             let w = &s.water[i];
             t.positions.push(s.positions[i]);
-            t.normals.push(n);
+            t.normals.push(normals[i]);
             t.colours.push([tint[0], tint[1], tint[2], s.edge[i]]);
             t.uvs.push([s.across[i], w.time]);
             t.uvs2.push([w.speed, s.rows[r]]);

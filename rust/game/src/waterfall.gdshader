@@ -91,8 +91,8 @@ void fragment() {
 	float threads = max(a.b, b.b * 0.8);
 	// Clumps: the water comes in surges, so white and clear water lie side
 	// by side, and the sheet has light and dark parts at all distances.
-	float clump = smoothstep(0.3, 0.68, big.r * 0.6 + a.r * 0.4);
-	white *= mix(0.45 + 0.65 * clump, 1.0, lying);
+	float clump = smoothstep(0.34, 0.66, big.r * 0.75 + a.r * 0.25);
+	white *= mix(0.42 + 0.56 * clump, 1.0, lying);
 	// White water: first thin threads, then clumps, then nearly all.
 	float fall_white = smoothstep(0.66 - 0.62 * white, 1.02 - 0.62 * white, soft + threads * (0.10 + 0.22 * white));
 	float n_pool = pool.r * 0.65 + pool.b * 0.35;
@@ -102,7 +102,7 @@ void fragment() {
 	float open = broken * 0.75;
 	float full = smoothstep(open - 0.16, open + 0.10, soft * 0.75 + a.a * 0.25 + 0.04 + threads * 0.12);
 	full = mix(1.0, full, smoothstep(0.0, 0.12, broken));
-	float body = mix(0.80, 0.97, froth) * full * (1.0 - lying);
+	float body = mix(mix(0.88, 0.99, thick), 0.98, froth) * full * (1.0 - lying);
 	float alpha = max(body, froth * foam_strength * mix(full, 1.0, lying));
 	// The sides are uneven, never a cut line.
 	float side = edge - 0.55 * (1.0 - edge) * (0.3 + soft);
@@ -114,7 +114,10 @@ void fragment() {
 	vec3 water = tint * mix(1.15, 1.45, smoothstep(2.0, 9.0, speed)) + vec3(0.015);
 	water *= 0.82 + 0.36 * soft;
 	float relief = smoothstep(0.28, 0.7, soft);
-	vec3 foam = foam_colour * mix(0.44 + 0.46 * relief + 0.16 * clump, 0.80 + 0.24 * n_pool, lying);
+	vec3 foam = foam_colour * mix(0.36 + 0.42 * relief + 0.30 * clump, 0.80 + 0.24 * n_pool, lying);
+	// Thick water makes no white foam: only lighter folds.
+	water *= 1.0 + thick * (0.7 * relief - 0.25);
+	foam = mix(foam, tint * (1.1 + 0.9 * relief) + vec3(0.05), 0.72 * thick);
 	vec3 col = mix(water, foam, froth);
 	// The light. White water spreads it, so it is soft on foam.
 	vec3 n = normalize(nrm);

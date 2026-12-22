@@ -28,6 +28,7 @@
 mod build;
 mod field;
 mod landing;
+pub mod mouths;
 pub(crate) mod noise3;
 #[cfg(test)]
 mod tests;

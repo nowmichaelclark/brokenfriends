@@ -10,11 +10,13 @@
 //!
 //! The air value also holds the ground surface. Terrain3D draws the
 //! ground, so a chunk keeps the ground part of its mesh only at the cave
-//! mouths: in the hole cells, in the band around them and in a ring of
-//! `ring` cells more. The ring goes under the terrain edge, so no crack
-//! shows. The vertices in the ring sink a few centimetres, so the
-//! terrain hides them.
+//! mouths. One shared line (`crate::caves::mouths`, the edge value) cuts
+//! the terrain there. The mesh follows the ground from the cave to the
+//! line, with the normal and the colour of the terrain. Past the line it
+//! goes on under the terrain and bends down (the skirt), so no crack and no
+//! sky shows, also where a coarse ring of the terrain is off the ground.
 
+use crate::caves::mouths::{along, porch_m, way_in, EdgeMap, CUT_M};
 use crate::caves::Caves;
 use crate::HeightMap;
 use fast_surface_nets::ndshape::{RuntimeShape, Shape as _};
@@ -54,14 +56,16 @@ pub struct CaveMeshParams {
     /// A vertex that is less than this below the ground, with a normal
     /// that points up, is a part of the ground surface, in metres.
     pub ground_eps_m: f32,
-    /// The vertices of the ring under the terrain edge go down this far,
-    /// in metres.
+    /// The mesh lies this far under the ground at the line where the
+    /// terrain is cut, in metres.
     pub rim_sink_m: f32,
+    /// The skirt past the line goes down this far under the terrain.
+    pub skirt_m: f32,
+    /// How much the rock in the open light at a mouth takes the ground
+    /// colour of its world (0 to 1).
+    pub world_colour_part: f32,
     /// The colour of the cave rock (linear light).
     pub rock_colour: [f32; 3],
-    /// The colour changes from the ground colour to the rock colour in
-    /// this depth below the ground, in metres.
-    pub colour_depth_m: f32,
     /// The sky visibility is read this far from the wall, along the
     /// normal, in metres (a point on the wall itself is in the rock).
     pub sky_probe_m: f32,
@@ -91,9 +95,10 @@ impl Default for CaveMeshParams {
     fn default() -> Self {
         Self {
             ground_eps_m: 0.6,
-            rim_sink_m: 0.08,
+            rim_sink_m: 0.02,
+            skirt_m: 2.0,
+            world_colour_part: 0.85,
             rock_colour: [0.16, 0.085, 0.05],
-            colour_depth_m: 4.0,
             sky_probe_m: 0.5,
             mineral_cell_m: 4.0,
             mineral_chance: 0.05,
@@ -124,6 +129,10 @@ pub struct RimMap {
     /// The samples with a distance of `ring` or less (x, z).
     cells: Vec<(u32, u32)>,
 }
+
+/// The width of the ring of a [`RimMap`] around the cut samples, in samples:
+/// the skirt of the cave mesh under the terrain ends inside it.
+pub const RIM_RING: u8 = 5;
 
 /// "Far from a mouth" in a [`RimMap`].
 pub const FAR: u8 = 255;
@@ -206,9 +215,14 @@ pub struct ChunkMesh {
     pub positions: Vec<[f32; 3]>,
     /// The normals, length 1, pointing into the air.
     pub normals: Vec<[f32; 3]>,
-    /// The vertex colours (linear light). The alpha is the sky
-    /// visibility (0 to 1).
+    /// The rock colours of the vertices (linear light). The alpha is the
+    /// sky visibility (0 to 1).
     pub colours: Vec<[f32; 4]>,
+    /// The colour of the ground above each vertex (linear light) and the
+    /// depth of the vertex under the ground in metres. The shader mixes the
+    /// ground colour and the rock colour for each pixel, so the edge of the
+    /// ground follows the height and not the triangles.
+    pub grounds: Vec<[f32; 4]>,
     /// The first UV is the glow of a mineral (0 to 1) and its hue (0 to
     /// 1). The shader does not use it for a texture.
     pub uvs: Vec<[f32; 2]>,
@@ -407,7 +421,55 @@ pub struct ChunkInput<'a> {
     /// The colour map of the ground (sRGB), one colour for each sample.
     pub colours: &'a [[u8; 3]],
     pub rim: &'a RimMap,
+    pub edge: &'a EdgeMap,
     pub params: &'a CaveMeshParams,
+}
+
+/// The skirt starts to bend down at this edge value: the cells of the
+/// terrain that have no collision (a corner is cut) end before it.
+const SKIRT_FROM_M: f32 = 1.6;
+/// The skirt ends at this edge value.
+const SKIRT_TO_M: f32 = 3.6;
+
+/// How far the ground part of the mesh lies under the ground at an edge
+/// value, in metres.
+pub fn skirt_depth(edge: f32, p: &CaveMeshParams) -> f32 {
+    let t = ((edge - SKIRT_FROM_M) / (SKIRT_TO_M - SKIRT_FROM_M)).clamp(0.0, 1.0);
+    p.rim_sink_m + p.skirt_m * t * t
+}
+
+fn smoothstep(a: f32, b: f32, v: f32) -> f32 {
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The normal of the terrain mesh at a place: the normals of the four
+/// samples around it (`terrain_light.gdshader`), mixed.
+fn terrain_normal(g: &HeightMap, x: f32, z: f32) -> [f32; 3] {
+    let half = g.size as f32 * 0.5;
+    let (fx, fz) = (x / g.spacing + half, z / g.spacing + half);
+    let (ix, iz) = (fx.floor(), fz.floor());
+    let (tx, tz) = (fx - ix, fz - iz);
+    let mut n = [0.0f32; 3];
+    for (dx, dz, w) in [
+        (0, 0, (1.0 - tx) * (1.0 - tz)),
+        (1, 0, tx * (1.0 - tz)),
+        (0, 1, (1.0 - tx) * tz),
+        (1, 1, tx * tz),
+    ] {
+        let (cx, cz) = (ix as isize + dx, iz as isize + dz);
+        let h = g.get(cx, cz);
+        let v = unit([h - g.get(cx + 1, cz), g.spacing, h - g.get(cx, cz + 1)]);
+        for k in 0..3 {
+            n[k] += v[k] * w;
+        }
+    }
+    unit(n)
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
+    v.map(|c| c / l)
 }
 
 /// Makes the mesh of one chunk. It runs on a worker thread.
@@ -518,6 +580,14 @@ pub fn far_chunks(caves: &Caves, min_width_m: f32) -> Vec<ChunkKey> {
     keys.into_iter().collect()
 }
 
+/// The rock at the edge of a mouth shows as if it were this deep, in
+/// metres (`ChunkMesh::grounds`).
+const BARE_LIP_M: f32 = 2.0;
+
+/// At this depth under the ground (in metres) and deeper, a vertex has only
+/// the rock colour. The largest depth in [`ChunkMesh::grounds`].
+pub const ALL_ROCK_M: f32 = 4.0;
+
 /// Gives the centre of a far chunk.
 pub fn far_chunk_centre(key: ChunkKey) -> [f32; 3] {
     key.map(|k| (k as f32 + 0.5) * FAR_CHUNK_M)
@@ -572,11 +642,12 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
             pos[1] - nrm[1] * push_m,
             pos[2] - nrm[2] * push_m,
         ];
-        let c = rock_look(input.caves, pos, nrm, p);
+        let c = rock_look(input.caves, input.ground, pos, nrm, p);
         remap[i] = out.positions.len() as u32;
         out.positions.push(back);
         out.normals.push(nrm);
         out.colours.push([c[0], c[1], c[2], sky]);
+        out.grounds.push([c[0], c[1], c[2], ALL_ROCK_M]);
         // No minerals: at 4 m a glow would be a large flat patch.
         out.uvs.push([0.0, 0.0]);
     }
@@ -596,7 +667,13 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
 /// Gives the rock colour of a cave vertex: the colour of its rock layer,
 /// a little darker in the folds of the rough rock, and darker in a crack
 /// or a corner, where the rock around hides the light.
-pub fn rock_look(caves: &Caves, pos: [f32; 3], nrm: [f32; 3], p: &CaveMeshParams) -> [f32; 3] {
+pub fn rock_look(
+    caves: &Caves,
+    ground: &HeightMap,
+    pos: [f32; 3],
+    nrm: [f32; 3],
+    p: &CaveMeshParams,
+) -> [f32; 3] {
     let (layer, frac, ridge) = caves.rock_layer(pos);
     let colour_of = |l: i32| {
         let pick = (cell_hash([l, 0, 0], 11 ^ caves.seed) * 4.0) as usize;
@@ -615,7 +692,9 @@ pub fn rock_look(caves: &Caves, pos: [f32; 3], nrm: [f32; 3], p: &CaveMeshParams
     let flat = ((nrm[1] - 0.5) / 0.35).clamp(0.0, 1.0);
     let base = [0, 1, 2].map(|k| wall[k] + (p.rock_colour[k] - wall[k]) * flat * 0.8);
     let fold = 0.88 + 0.12 * ridge;
-    // The open air along the normal at 1.5 m and 4 m (1: all open).
+    // The open air along the normal at 1.5 m and 4 m (1: all open). The
+    // open air over the ground counts too: without it the lip of a mouth
+    // was dark, with teeth (S-253).
     let open = [1.5_f32, 4.0]
         .iter()
         .map(|&d| {
@@ -624,7 +703,7 @@ pub fn rock_look(caves: &Caves, pos: [f32; 3], nrm: [f32; 3], p: &CaveMeshParams
                 pos[1] + nrm[1] * d,
                 pos[2] + nrm[2] * d,
             ];
-            (-caves.cave_value(q) / d).clamp(0.0, 1.0)
+            (caves.air_value(ground, q) / d).clamp(0.0, 1.0)
         })
         .sum::<f32>()
         * 0.5;
@@ -696,25 +775,38 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     best
 }
 
-/// Keeps the ground part of a raw mesh only near the mouths, sinks the
-/// ring and gives the colours.
+/// Keeps the ground part of a raw mesh only near the mouths, joins it to
+/// the terrain and gives the colours.
 pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> ChunkMesh {
     let p = input.params;
     let g = input.ground;
     let size = g.size;
     let half = size as f32 * 0.5;
+    // The colour map, mixed as the texture filter of the terrain does.
     let colour_at = |x: f32, z: f32| -> [f32; 3] {
         if input.colours.len() != size * size {
             return p.rock_colour;
         }
-        let ix = ((x / g.spacing + half).round() as isize).clamp(0, size as isize - 1) as usize;
-        let iz = ((z / g.spacing + half).round() as isize).clamp(0, size as isize - 1) as usize;
-        let c = input.colours[iz * size + ix];
-        [
-            linear(c[0] as f32 / 255.0),
-            linear(c[1] as f32 / 255.0),
-            linear(c[2] as f32 / 255.0),
-        ]
+        let top = size as f32 - 1.001;
+        let fx = (x / g.spacing + half).clamp(0.0, top);
+        let fz = (z / g.spacing + half).clamp(0.0, top);
+        let (ix, iz) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - ix as f32, fz - iz as f32);
+        let get =
+            |x: usize, z: usize| input.colours[z * size + x].map(|c| linear(c as f32 / 255.0));
+        let c = [
+            get(ix, iz),
+            get(ix + 1, iz),
+            get(ix, iz + 1),
+            get(ix + 1, iz + 1),
+        ];
+        let w = [
+            (1.0 - tx) * (1.0 - tz),
+            tx * (1.0 - tz),
+            (1.0 - tx) * tz,
+            tx * tz,
+        ];
+        [0, 1, 2].map(|k| (0..4).map(|i| c[i][k] * w[i]).sum())
     };
     let ring = input.rim.ring();
     let mut out = ChunkMesh {
@@ -726,7 +818,6 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
     for (i, (&pos, &nrm)) in raw.positions.iter().zip(&raw.normals).enumerate() {
         let h = g.sample_world(pos[0], pos[2]);
         let near_ground = pos[1] > h - p.ground_eps_m;
-        let on_ground = near_ground && nrm[1] > 0.2;
         let d = input.rim.at(pos[0], pos[2]);
         // Away from the rims, all of the ground surface goes, also where
         // the ground is steep: the terrain draws it. (Before the cave
@@ -735,65 +826,76 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         if near_ground && d > ring {
             continue;
         }
-        // On a steep slope (a waterfall cliff) a vertex of the ground
-        // surface can be metres under the height of its column, so the
-        // test above misses it. A vertex in the rock of the cave field is
-        // ground surface, not cave wall: it goes too.
-        if d > ring && input.caves.cave_value(pos) > p.ground_eps_m {
+        // The distance to the cave air. A vertex in the rock of the cave
+        // field is ground surface, not cave wall, however steep the
+        // ground is.
+        let rock = input.caves.cave_value(pos);
+        if d > ring && rock > p.ground_eps_m {
             continue;
         }
-        let mut pos = pos;
-        if on_ground {
+        // The part of the ground in this vertex: 0 on the lip and the
+        // walls, 1 from about a metre into the rock.
+        let flat = if d > ring {
+            0.0
+        } else {
+            smoothstep(0.35, CUT_M * 0.85, rock)
+        };
+        let on_ground = flat > 0.5;
+        let edge = input.edge.at(pos[0], pos[2]);
+        if on_ground && edge >= SKIRT_TO_M {
+            continue;
+        }
+        let (mut pos, mut nrm) = (pos, nrm);
+        if flat > 0.0 {
             out.has_rim = true;
-            // The terrain edge is at the first ring: a small sink there
-            // keeps the step small; the full sink is under the terrain.
-            // A vertex that Surface Nets put above the terrain goes under
-            // it too (S-186): the audit rule `cave_rim_step`.
-            if d == 1 {
-                let sink = p.rim_sink_m * 0.125;
-                pos[1] = (pos[1] - sink).min(h - sink);
-            } else if d >= 2 {
-                pos[1] = (pos[1] - p.rim_sink_m).min(h - p.rim_sink_m);
-            }
-        } else if near_ground && (1..=ring).contains(&d) {
-            // A steep vertex of the ring (the lip of a wide pit or of a
-            // shaft on a slope) also stays under the terrain edge.
-            let sink = if d == 1 {
-                p.rim_sink_m * 0.125
-            } else {
-                p.rim_sink_m
-            };
-            pos[1] = pos[1].min(h - sink);
+            pos[1] += (h - skirt_depth(edge, p) - pos[1]) * flat;
+            let n = terrain_normal(g, pos[0], pos[2]);
+            nrm = unit([0, 1, 2].map(|k| nrm[k] + (n[k] - nrm[k]) * flat));
         }
         let sky = if on_ground {
             1.0
         } else {
-            let q = [
-                pos[0] + nrm[0] * p.sky_probe_m,
-                pos[1] + nrm[1] * p.sky_probe_m,
-                pos[2] + nrm[2] * p.sky_probe_m,
-            ];
-            input.caves.sky_visibility(g, q)
+            // A probe can end in the rock on the other side of a crack and
+            // read 0 (a dark fleck), so near the ground it is the best of
+            // three.
+            let probes: &[f32] = if h - pos[1] < 12.0 {
+                &[1.0, 2.0, 3.0]
+            } else {
+                &[1.0]
+            };
+            let s = probes
+                .iter()
+                .map(|k| {
+                    let d = p.sky_probe_m * k;
+                    input
+                        .caves
+                        .sky_visibility(g, [0, 1, 2].map(|i| pos[i] + nrm[i] * d))
+                })
+                .fold(0.0, f32::max);
+            s + (1.0 - s) * flat
         };
-        let mut t = ((h - pos[1]) / p.colour_depth_m.max(0.01)).clamp(0.0, 1.0);
-        // A flat floor under the open sky (the cut in front of a mouth)
-        // has some dust of the ground on it over the rock.
-        if !on_ground {
-            let flat = ((nrm[1] - 0.6) / 0.25).clamp(0.0, 1.0);
-            let open = ((sky - 0.75) / 0.2).clamp(0.0, 1.0);
-            t *= 1.0 - 0.55 * flat * open;
-        }
         let top = colour_at(pos[0], pos[2]);
-        let rock = if on_ground {
+        let c = if on_ground {
             p.rock_colour
         } else {
-            rock_look(input.caves, pos, nrm, p)
+            rock_look(input.caves, input.ground, pos, nrm, p)
         };
-        let c = [0, 1, 2].map(|k| top[k] + (rock[k] - top[k]) * t);
         remap[i] = out.positions.len() as u32;
         out.positions.push(pos);
         out.normals.push(nrm);
         out.colours.push([c[0], c[1], c[2], sky]);
+        // The lip is bare rock: the wear at the edge takes the soil away.
+        // So the crease of the lip lies in one colour, and the line of the
+        // soil is out on the even ground, where the mesh is smooth.
+        let bare = if d > ring {
+            0.0
+        } else {
+            BARE_LIP_M * (1.0 - rock.max(0.0) / 1.2).max(0.0)
+        };
+        let depth = ((h - pos[1]) * (1.0 - flat))
+            .max(bare)
+            .clamp(0.0, ALL_ROCK_M);
+        out.grounds.push([top[0], top[1], top[2], depth]);
         // Minerals grow on walls and roofs, not on the floor.
         out.uvs.push(if nrm[1] > 0.6 {
             [0.0, 0.0]
@@ -825,7 +927,9 @@ pub struct CaveWorld {
     pub ground: HeightMap,
     /// The colour map of the ground (sRGB).
     pub colours: Vec<[u8; 3]>,
-    /// The hole mask (`Caves::hole_mask`): 2 in a hole, 1 in its band.
+    /// The edge value of the ground at the mouths: the line that cuts it.
+    pub edge: EdgeMap,
+    /// The hole mask of the terrain: 1 for each sample that is cut.
     pub mask: Vec<u8>,
     pub rim: RimMap,
     /// The chunks that can have a cave wall, sorted.
@@ -838,23 +942,49 @@ pub struct CaveWorld {
 }
 
 impl CaveWorld {
-    /// Makes the data. `ring` is the width of the ring under the terrain
-    /// edge, in samples.
-    pub fn new(
-        caves: Caves,
-        ground: HeightMap,
-        colours: Vec<[u8; 3]>,
-        band_cells: usize,
-        ring: u8,
-    ) -> Self {
-        let mask = caves.hole_mask(&ground, band_cells);
-        let rim = RimMap::new(&mask, ground.size, ground.spacing, ring);
+    /// Makes the data.
+    pub fn new(caves: Caves, ground: HeightMap, colours: Vec<[u8; 3]>) -> Self {
+        let edge = EdgeMap::new(&caves, &ground);
+        let mask = edge.mask();
+        let rim = RimMap::new(&mask, ground.size, ground.spacing, RIM_RING);
         let wall_chunks = caves.wall_blocks(CHUNK_M);
         let mut rim_chunks: Vec<ChunkKey> = Vec::new();
         for (x, z) in rim.cells() {
-            let h = ground.sample_world(x, z);
-            for dy in [-1.0, 0.0, 1.0] {
-                rim_chunks.push(chunk_of([x, h + dy, z]));
+            // The ground of the cells around the sample, and the skirt.
+            let s = ground.spacing;
+            let near = [(0.0, 0.0), (s, 0.0), (-s, 0.0), (0.0, s), (0.0, -s)]
+                .map(|(dx, dz)| ground.sample_world(x + dx, z + dz));
+            let lo = near.iter().copied().fold(f32::INFINITY, f32::min) - 3.0;
+            let hi = near.iter().copied().fold(f32::NEG_INFINITY, f32::max) + 1.0;
+            for ky in chunk_of([x, lo, z])[1]..=chunk_of([x, hi, z])[1] {
+                let k = chunk_of([x, lo, z]);
+                rim_chunks.push([k[0], ky, k[2]]);
+            }
+        }
+        // The first part of the way in: an eye far away sees it too.
+        for sys in &caves.systems {
+            for m in &sys.mouths {
+                let way = way_in(sys, m);
+                let mut s = 0.0;
+                while s <= porch_m(m.radius_m) + 2.0 {
+                    let Some((c, _, r)) = along(&way, s) else {
+                        break;
+                    };
+                    let (lo, hi) = (
+                        chunk_of(c.map(|v| v - r - 2.0)),
+                        chunk_of(c.map(|v| v + r + 2.0)),
+                    );
+                    for z in lo[2]..=hi[2] {
+                        for y in lo[1]..=hi[1] {
+                            for x in lo[0]..=hi[0] {
+                                if wall_chunks.binary_search(&[x, y, z]).is_ok() {
+                                    rim_chunks.push([x, y, z]);
+                                }
+                            }
+                        }
+                    }
+                    s += 4.0;
+                }
             }
         }
         rim_chunks.sort_unstable();
@@ -868,6 +998,7 @@ impl CaveWorld {
             caves,
             ground,
             colours,
+            edge,
             mask,
             rim,
             wall_chunks,
@@ -1037,7 +1168,8 @@ mod zone_tests {
         let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
         let g = &zone.heights;
         let mask = caves.hole_mask(g, 2);
-        let rim = RimMap::new(&mask, g.size, g.spacing, 2);
+        let edge = EdgeMap::new(&caves, g);
+        let rim = RimMap::new(&edge.mask(), g.size, g.spacing, RIM_RING);
         let colours = zone.ground_colours();
         let params = CaveMeshParams::default();
         let input = ChunkInput {
@@ -1045,6 +1177,7 @@ mod zone_tests {
             ground: g,
             colours: &colours,
             rim: &rim,
+            edge: &edge,
             params: &params,
         };
         let mouth = caves

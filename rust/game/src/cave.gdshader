@@ -101,6 +101,10 @@ uniform float near_cut_m = 80.0;
 varying vec2 grain_uv;
 varying vec3 world_pos;
 varying vec3 world_nrm;
+// The ground above the wall: its colour, and the depth of the wall under it
+// in metres (at most GROUND_DEPTH_M).
+varying vec4 ground;
+const float GROUND_DEPTH_M = 4.0;
 
 // A cheap hash and value noise (0 to 1) for the colour regions, the
 // bands and the wet patches.
@@ -138,6 +142,13 @@ void vertex() {
 	grain_uv = n.y >= max(n.x, n.z) ? p.xz : (n.x >= n.z ? p.zy : p.xy);
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	// The colour is stored as its square root (8 bits hold dark tones better).
+	ground = vec4(CUSTOM0.rgb * CUSTOM0.rgb, CUSTOM0.a * GROUND_DEPTH_M);
+	// On the ground of a mouth the grain lies as on the terrain, also on a
+	// steep slope.
+	if (ground.a < 0.05) {
+		grain_uv = p.xz;
+	}
 }
 
 void fragment() {
@@ -155,6 +166,15 @@ void fragment() {
 	// The colour: the mesh colour keeps its tone (layers, cracks), and
 	// deep in a cave its hue comes from the family of this region.
 	vec3 base = COLOR.rgb;
+	// The ground colour goes over the lip and ends about a metre down. A
+	// flat floor under the open sky keeps some of its dust.
+	vec3 nw = normalize(world_nrm);
+	if (ground.a < GROUND_DEPTH_M - 0.01) {
+		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
+		float bare = smoothstep(0.12, 1.3, edge_m);
+		float dust = smoothstep(0.55, 0.9, nw.y) * smoothstep(0.7, 0.95, sky);
+		base = mix(ground.rgb, base, bare * (1.0 - 0.6 * dust));
+	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
 	// The families go in thick layers of rock: in height a family
 	// changes only at the edge of a layer (a line on a wall, as in real
@@ -196,7 +216,6 @@ void fragment() {
 
 	// The light of the cave itself: tops lighter than undersides, one
 	// lit side, and more light near the camera.
-	vec3 nw = normalize(world_nrm);
 	float up = nw.y * 0.5 + 0.5;
 	float shape = mix(1.0 - cave_under_dark, 1.0, up);
 	shape *= mix(1.0, 0.55 + 0.9 * max(dot(nw, normalize(cave_key_dir)), 0.0), cave_key_part);
@@ -211,7 +230,8 @@ void fragment() {
 	// The haze. In a cave it starts at `haze_start_m` and is full at
 	// `haze_end_m`, where the far walls stop. Only at a mouth (much sky)
 	// does it take the smog colour.
-	float near_sky = smoothstep(0.5, 0.9, sky);
+	// From outside, the smog is in front of the whole mouth.
+	float near_sky = max(smoothstep(0.5, 0.9, sky), 1.0 - camera_in_cave);
 	float h = clamp((dist - haze_start_m) / max(haze_end_m - haze_start_m, 1.0), 0.0, 1.0);
 	float cave_fog = h * h * (3.0 - 2.0 * h) * haze_on * camera_in_cave;
 	// The same depth fog and height fog as the environment.

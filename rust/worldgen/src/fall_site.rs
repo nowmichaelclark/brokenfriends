@@ -754,6 +754,8 @@ pub(crate) fn build_sites(
     order.sort_by(|&a, &b| wish(b).total_cmp(&wish(a)).then(a.cmp(&b)));
     let mut gone = vec![false; chains.len()];
     let mut done = vec![false; chains.len()];
+    // The river cells that a site has made.
+    let mut made: HashSet<u32> = HashSet::new();
     // The samples of the channels that are made: no other site changes them.
     let mut taken = vec![false; size * size];
     // All wet river samples: (cell, level). The sites change them.
@@ -797,7 +799,36 @@ pub(crate) fn build_sites(
     }
 
     let mut falls = std::mem::take(&mut water.falls);
+    // A river that joins a fall from the side comes after that fall: it
+    // runs down into the bed that is there.
+    let joins_side = |k: usize| -> Option<usize> {
+        let mut at = *chains[k].last()?;
+        loop {
+            let c = water.river_cells[at as usize].next;
+            if c == u32::MAX {
+                return None;
+            }
+            if let Some(&o) = in_chain.get(&c).filter(|&&o| o != k && !gone[o]) {
+                let main = chains[o][0] == c && up_main[c as usize] == at;
+                return (!main).then_some(o);
+            }
+            at = c;
+        }
+    };
+    let mut sorted: Vec<usize> = Vec::new();
+    let mut placed = vec![false; chains.len()];
     for k in order {
+        let mut row = vec![k];
+        while let Some(o) = joins_side(row[row.len() - 1]).filter(|o| !row.contains(o)) {
+            row.push(o);
+        }
+        for o in row.into_iter().rev() {
+            if !std::mem::replace(&mut placed[o], true) {
+                sorted.push(o);
+            }
+        }
+    }
+    for k in sorted {
         if gone[k] {
             continue;
         }
@@ -819,33 +850,58 @@ pub(crate) fn build_sites(
         };
         // A wide fall takes in the falls that are closer than `take`.
         let walk =
-            |first: u32, reach: f32, take: f32, next: &dyn Fn(u32) -> u32| -> (Vec<u32>, bool) {
+            |first: u32, reach: f32, take: f32, next: &dyn Fn(u32) -> u32| -> (Vec<u32>, End) {
                 let mut out: Vec<u32> = Vec::new();
                 let (mut at, mut run) = (first, 0.0f32);
+                // How far the wide stamps still reach along the river.
+                let mut pad = 0.0f32;
+                // The length where the site could end.
+                let mut free: Option<usize> = None;
                 loop {
                     let c = next(at);
-                    if c == u32::MAX {
-                        return (out, true);
+                    if c == u32::MAX || (free.is_some() && run > reach.max(MEET_M) + MEET_M) {
+                        return match free {
+                            Some(n) => {
+                                out.truncate(n);
+                                (out, End::Free)
+                            }
+                            None => (out, End::River),
+                        };
+                    }
+                    if made.contains(&c) {
+                        return (out, End::Side(c));
                     }
                     run += run_of(at, c);
+                    pad -= run_of(at, c);
                     if let Some(&o) = in_chain.get(&c) {
                         if o != k && !gone[o] && (run > take || done[o]) {
                             // The other half is its part, if its own line comes
                             // here: not if this river joins it from the side.
                             let comes = water.river_cells[at as usize].next != c
                                 || (chains[o][0] == c && up_main[c as usize] == at);
-                            let keep = if comes { out.len() / 2 } else { out.len() };
-                            out.truncate(keep);
-                            return (out, false);
+                            if !comes {
+                                return (out, End::Side(c));
+                            }
+                            if let Some(n) = free {
+                                out.truncate(n);
+                                return (out, End::Free);
+                            }
+                            out.truncate(out.len() / 2 + 1);
+                            return (out, End::Met);
                         }
                     }
                     out.push(c);
                     at = c;
                     let cell = &water.river_cells[c as usize];
                     // Also over the rest of the wide stamps.
-                    let wide = cell.width_m > river_width(cell.sample) * 1.15 + 0.5;
-                    if run >= reach && !wide {
-                        return (out, false);
+                    let wide = cell.width_m > river_width(cell.sample) * 1.15 + 0.5
+                        || natural_bed.contains_key(&c);
+                    if wide {
+                        pad = stamp_reach(cell.width_m);
+                    }
+                    // A short way on to a site that is made: they join.
+                    if run >= reach && pad <= 0.0 && free.is_none() {
+                        free = Some(out.len());
                     }
                 }
             };
@@ -853,10 +909,11 @@ pub(crate) fn build_sites(
         let up_len = (wide * p.ramp_up_widths).clamp(8.0, p.ramp_max_m);
         let down_len = (wide * p.ramp_down_widths + f.height_m * 0.3).clamp(12.0, p.ramp_max_m);
         let take = if wide >= WIDE_M { wide * 0.5 } else { 0.0 };
-        let (ups_ids, from_source) = walk(ids[0], up_len, take, &|c| up_main[c as usize]);
+        let (ups_ids, start_at) = walk(ids[0], up_len, take, &|c| up_main[c as usize]);
+        let from_source = start_at == End::River;
         let foot_id = *ids.last().unwrap();
-        let (down_ids, to_mouth) = if f.joins.is_some() {
-            (Vec::new(), false)
+        let (down_ids, end_at) = if f.joins.is_some() {
+            (Vec::new(), End::Free)
         } else {
             walk(foot_id, down_len, take, &|c| {
                 water.river_cells[c as usize].next
@@ -867,6 +924,7 @@ pub(crate) fn build_sites(
                 gone[o] |= o != k;
             }
         }
+        let to_mouth = end_at == End::River;
         done[k] = true;
         let raw_of = |c: u32| {
             let cell = &water.river_cells[c as usize];
@@ -882,6 +940,9 @@ pub(crate) fn build_sites(
             }
         };
         let mut line: Vec<Raw> = ups_ids.iter().rev().map(|&c| raw_of(c)).collect();
+        if let End::Side(c) = start_at {
+            line.insert(0, raw_of(c));
+        }
         // A source that is a lake: the line starts in the lake.
         let mut lake_above = None;
         if from_source {
@@ -900,6 +961,9 @@ pub(crate) fn build_sites(
         line.extend(ids.iter().map(|&c| raw_of(c)));
         let foot_raw = line.len() - 1;
         line.extend(down_ids.iter().map(|&c| raw_of(c)));
+        if let End::Side(c) = end_at {
+            line.push(raw_of(c));
+        }
         // The river ends in a lake: the line goes on over the lake, so the
         // pool and the foam are on it.
         if to_mouth {
@@ -940,6 +1004,10 @@ pub(crate) fn build_sites(
             let mut b: Vec<f32> = pts_line.iter().map(|r| r.bed).collect();
             for i in 1..b.len() {
                 b[i] = b[i].min(b[i - 1]);
+            }
+            // Out of a lake: the bed is below the lake.
+            if let Some(l) = lake_above {
+                b.iter_mut().for_each(|b| *b = b.min(l - 0.5));
             }
             b
         };
@@ -1091,7 +1159,17 @@ pub(crate) fn build_sites(
             .copied()
             .collect();
         // How far the river stamps cut to each side of the line.
-        let stamp: Vec<f32> = pts_line.iter().map(|r| r.width * 0.8 + 7.0).collect();
+        let stamp: Vec<f32> = pts_line
+            .iter()
+            .map(|r| {
+                let own = river_width(water.river_cells[r.cell as usize].sample);
+                if r.width > own * 1.15 + 0.5 || natural_bed.contains_key(&r.cell) {
+                    stamp_reach(r.width)
+                } else {
+                    0.0
+                }
+            })
+            .collect();
         shape(
             heights,
             riverbed,
@@ -1106,11 +1184,16 @@ pub(crate) fn build_sites(
                 cells: &pts_line.iter().map(|r| r.cell).collect::<Vec<_>>(),
                 mine: &mine,
                 source,
+                met: (
+                    matches!(start_at, End::Met | End::Side(_)),
+                    matches!(end_at, End::Met | End::Side(_)),
+                ),
                 size,
                 half_size,
                 spacing,
             },
         );
+        made.extend(&mine);
         // The river cells follow the new bed.
         for &c in &mine {
             // The other sites start from what this one made.
@@ -1119,7 +1202,15 @@ pub(crate) fn build_sites(
                 let s = water.river_cells[c as usize].sample;
                 water.world(s.0, s.1)
             };
-            if let Some((s, n)) = course.project(x, z) {
+            let near = course.project(x, z).unwrap_or_else(|| {
+                // Just past an end of the line.
+                let (a, b) = (&course.pts[0], &course.pts[course.pts.len() - 1]);
+                let (lo, hi) = course.range();
+                let first = (x - a.x).hypot(z - a.z) < (x - b.x).hypot(z - b.z);
+                (if first { lo } else { hi }, 0.0)
+            });
+            {
+                let (s, n) = near;
                 let q = course.at(course.sigma(s, n));
                 let cell = &mut water.river_cells[c as usize];
                 cell.level = q.water;
@@ -1324,6 +1415,28 @@ fn into_lake(water: &Water, line: &[Raw], wide: f32) -> Option<Vec<Raw>> {
     Some(out)
 }
 
+/// Two sites on one river that are closer than this join.
+const MEET_M: f32 = 60.0;
+
+/// How the line of a site ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// On the river, which goes on with its own bed.
+    Free,
+    /// At the course of another fall.
+    Met,
+    /// At this cell of a site that is made before, or of a fall that
+    /// this river joins from the side.
+    Side(u32),
+    /// Where the river starts or ends.
+    River,
+}
+
+/// How far the old stamps of a river of this width cut to each side.
+fn stamp_reach(width: f32) -> f32 {
+    width * 0.8 + 7.0
+}
+
 struct Site<'a> {
     course: &'a Course,
     /// The half width of the old river stamps at each point of the course.
@@ -1337,21 +1450,35 @@ struct Site<'a> {
     mine: &'a HashSet<u32>,
     /// The river comes out of the ground at the start of the course.
     source: bool,
+    /// The course starts or ends where the course of another fall does:
+    /// there it does not fade out.
+    met: (bool, bool),
     size: usize,
     half_size: f32,
     spacing: f32,
 }
 
-/// Takes the old bed of the river out: the stamps of a wide fall made a
-/// flat shelf round its reach, cut into the hill on one side and piled up
-/// on the other. The natural ground comes back, and the old water goes.
-fn restore(
-    heights: &mut HeightMap,
-    water: &mut Water,
-    wet: &mut BTreeMap<u32, (u32, f32)>,
-    (ground, taken): (&[f32], &[bool]),
-    site: &Site,
-) {
+/// Where the old stamps of a wide fall lie: a flat shelf round its reach,
+/// cut into the hill on one side and piled up on the other. The site puts
+/// the natural ground back there (1 is all of it).
+struct Pads {
+    x0: usize,
+    z0: usize,
+    w: usize,
+    part: Vec<f32>,
+}
+
+impl Pads {
+    fn at(&self, x: usize, z: usize) -> f32 {
+        if x < self.x0 || z < self.z0 || x >= self.x0 + self.w {
+            return 0.0;
+        }
+        let i = (z - self.z0) * self.w + x - self.x0;
+        self.part.get(i).copied().unwrap_or(0.0)
+    }
+}
+
+fn pads(site: &Site) -> Pads {
     const EDGE_M: f32 = 4.0;
     let c = site.course;
     let to = |v: f32| v / site.spacing + site.half_size;
@@ -1362,58 +1489,23 @@ fn restore(
     let (x1, z1) = (clamp(to(b[2]) + 1.0), clamp(to(b[3]) + 1.0));
     let w = x1 - x0 + 1;
     let mut part = vec![0.0f32; w * (z1 - z0 + 1)];
-    let m = c.pts.len();
     // A disc for each 2 m of the line.
-    let each = (2.0 / COURSE_STEP_M) as usize;
-    for i in (0..m).step_by(each) {
-        let from_start = if site.source {
-            1.0
-        } else {
-            i as f32 * COURSE_STEP_M / 5.0
-        };
-        let ends = smooth(from_start) * smooth((m - 1 - i) as f32 * COURSE_STEP_M / 5.0);
-        if ends <= 0.0 {
+    for i in (0..c.pts.len()).step_by((2.0 / COURSE_STEP_M) as usize) {
+        if site.stamp[i] <= 0.0 {
             continue;
         }
         let (px, pz) = (to(c.pts[i].x), to(c.pts[i].z));
         let radius = (site.stamp[i] + EDGE_M) / site.spacing;
-        for z in clamp(pz - radius)..=clamp(pz + radius + 1.0) {
-            for x in clamp(px - radius)..=clamp(px + radius + 1.0) {
-                if x < x0 || x > x1 || z < z0 || z > z1 {
-                    continue;
-                }
+        for z in clamp(pz - radius).max(z0)..=clamp(pz + radius + 1.0).min(z1) {
+            for x in clamp(px - radius).max(x0)..=clamp(px + radius + 1.0).min(x1) {
                 let d = (x as f32 - px).hypot(z as f32 - pz) * site.spacing;
-                let k = ends * (1.0 - smooth((d - site.stamp[i]) / EDGE_M));
+                let k = 1.0 - smooth((d - site.stamp[i]) / EDGE_M);
                 let at = &mut part[(z - z0) * w + x - x0];
                 *at = at.max(k);
             }
         }
     }
-    for z in z0..=z1 {
-        for x in x0..=x1 {
-            let k = part[(z - z0) * w + x - x0];
-            let i = z * site.size + x;
-            if k <= 0.0 || taken[i] {
-                continue;
-            }
-            let owner = water.owner[i];
-            if owner != 0 && water.bodies[owner as usize - 1].kind != WaterKind::River {
-                continue;
-            }
-            match wet
-                .get(&(i as u32))
-                .map(|(cell, _)| site.mine.contains(cell))
-            {
-                Some(false) => continue,
-                Some(true) if k > 0.5 => {
-                    wet.remove(&(i as u32));
-                    water.owner[i] = 0;
-                }
-                _ => {}
-            }
-            heights.data[i] += (ground[i] - heights.data[i]) * k;
-        }
-    }
+    Pads { x0, z0, w, part }
 }
 
 /// Shapes the ground of a site and sets its wet samples.
@@ -1438,9 +1530,10 @@ fn shape(
             ground[z * site.size + x] - p.bed
         })
         .fold(0.0f32, f32::max);
-    restore(heights, water, wet, (ground, taken), site);
+    let pads = pads(site);
+    let pad_far = site.stamp.iter().copied().fold(0.0f32, f32::max) + 5.0;
     let reach = (6.0 + 1.6 * deepest / site.wall + 0.15 * c.pts[c.lip].half).clamp(16.0, 80.0);
-    let b = c.bounds(reach);
+    let b = c.bounds(reach.max(pad_far));
     let to = |v: f32| (v / site.spacing + site.half_size).floor() as isize;
     let clamp = |v: isize| v.clamp(0, site.size as isize - 1) as usize;
     let (x0, x1) = (clamp(to(b[0])), clamp(to(b[2]) + 1));
@@ -1452,6 +1545,27 @@ fn shape(
             let x = (ix as f32 - site.half_size) * site.spacing;
             let z = (iz as f32 - site.half_size) * site.spacing;
             let Some((s, n)) = c.project(x, z) else {
+                // The old shelf goes on past the place where two courses
+                // meet.
+                let first = (x - c.pts[0].x).hypot(z - c.pts[0].z);
+                let e = &c.pts[c.pts.len() - 1];
+                let at_start = first < (x - e.x).hypot(z - e.z);
+                let met = if at_start { site.met.0 } else { site.met.1 };
+                let k = pads.at(ix, iz);
+                if met && k > 0.0 && !taken[i] {
+                    let owner = water.owner[i];
+                    let river =
+                        owner == 0 || water.bodies[owner as usize - 1].kind == WaterKind::River;
+                    let had = wet.get(&(i as u32)).map(|(cell, _)| *cell);
+                    if river && had.is_none_or(|cell| site.mine.contains(&cell)) {
+                        heights.data[i] += (ground[i] - heights.data[i]) * k;
+                        if k > 0.5 && had.is_some() {
+                            wet.remove(&(i as u32));
+                            water.owner[i] = 0;
+                        }
+                    }
+                    continue;
+                }
                 // The round end of the old river behind a source is dry: the
                 // water starts as a thread.
                 let p0 = c.pts[0];
@@ -1475,19 +1589,37 @@ fn shape(
             if taken[i] {
                 continue;
             }
-            if out > reach {
+            let pad = pads.at(ix, iz);
+            if out > reach && pad <= 0.0 {
                 continue;
             }
             let still = water.owner[i] != 0
                 && water.bodies[water.owner[i] as usize - 1].kind != WaterKind::River;
-            // The site starts and ends softly.
+            // The site starts and ends softly, over a longer way on its
+            // sides. In the channel it does not, where two courses meet.
+            let fade = 5.0 + 0.4 * out.max(0.0);
+            let bed = 1.0 - smooth((out - 0.8) / 2.5);
             let begin = if site.source {
-                (s - start + 1.0) / 1.5
+                smooth((s - start + 1.0) / 1.5)
             } else {
-                (s - start) / 5.0
+                smooth((s - start) / fade).max(if site.met.0 { bed } else { 0.0 })
             };
-            let ends = smooth(begin) * smooth((end - s) / 5.0);
+            let left = smooth((end - s) / fade).max(if site.met.1 { bed } else { 0.0 });
+            let ends = begin * left;
+            // Where the course goes over into the river's own bed, the old
+            // ground stays.
+            let free =
+                (if site.met.0 { 1.0 } else { begin }) * (if site.met.1 { 1.0 } else { left });
             let old = heights.data[i];
+            // The hill without the old stamps. Not under a side river.
+            let side = wet
+                .get(&(i as u32))
+                .is_some_and(|(cell, _)| !site.mine.contains(cell));
+            let hill = if still || side {
+                old
+            } else {
+                old + (ground[i] - old) * pad
+            };
             // The rough rock of the walls.
             let rough = gradient_noise(x / 13.0, z / 13.0, c.seed ^ 0x20C4).value
                 + 0.35 * gradient_noise(x / 5.0, z / 5.0, c.seed ^ 0x20C5).value;
@@ -1499,9 +1631,13 @@ fn shape(
             let (_, high) = banks(b.bed, b.water, out, wall);
             // The wall goes over into the slope above it in a round edge.
             let round = (0.8 + 0.12 * out).min(3.0) * smooth(out / 2.0);
-            let near = (round - (old - high).abs()).max(0.0);
-            let cut = old.min(high) - near * near / (4.0 * round.max(0.01));
-            let mut new = cut.max(low.min(high));
+            let near = (round - (hill - high).abs()).max(0.0);
+            let cut = hill.min(high) - near * near / (4.0 * round.max(0.01));
+            let mut new = if out > reach {
+                hill
+            } else {
+                cut.max(low.min(high))
+            };
             if out <= 0.0 && q.pool > 0.0 {
                 // A pool is a bowl: less deep to its sides.
                 let u = (n / edge).abs();
@@ -1514,7 +1650,9 @@ fn shape(
                 // A lake keeps its water: its floor only gets deeper.
                 new = new.min(old);
             }
-            new = old + (new - old) * ends;
+            let carved = new;
+            let from = old + (hill - old) * free;
+            new = from + (new - from) * ends;
             // The shore of a lake beside the site keeps its bank.
             if !still && new < old && out > 0.0 {
                 if let Some(l) = lake_beside(water, ix, iz, site.size) {
@@ -1522,7 +1660,10 @@ fn shape(
                 }
             }
             heights.data[i] = new;
-            ground[i] = new;
+            // The next site finds what this one carved, not the old shelf.
+            if out <= reach && ((carved - hill).abs() > 0.05 || out <= 1.6) {
+                ground[i] += (new - ground[i]) * ends;
+            }
             taken[i] = out <= 1.6 && ends > 0.5;
             // Bare rock on the faces and the walls, gravel in the bed.
             let steep = c.steep_at(sigma);

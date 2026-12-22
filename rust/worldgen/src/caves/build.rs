@@ -730,6 +730,7 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let out = [site.x + up[0] * start, y0, site.z + up[1] * start];
     let mut path = vec![out];
     let base = start.max(0.0);
+    let mut in_the_hill = false;
     for j in 1..=24 {
         let s = base + j as f32 * 8.0;
         let q = [
@@ -752,6 +753,13 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
                 cut,
             });
         }
+        // Once the hill covers the tunnel, it must stay covered. Without
+        // this test a tunnel under a ridge came out in the gorge behind it
+        // and went into the next wall, with no mouth on either side.
+        if in_the_hill && roof <= 0.0 {
+            return None;
+        }
+        in_the_hill |= roof > 0.0;
     }
     None
 }

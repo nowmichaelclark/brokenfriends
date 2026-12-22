@@ -774,6 +774,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
     );
 
+    // Each fall shapes its own ground, pools and water (`fall_site.rs`).
+    crate::fall_site::build_sites(
+        &mut heights,
+        &mut riverbed,
+        &mut water,
+        shaped,
+        seed,
+        &params.falls,
+        &params.water,
+    );
+
     Zone {
         seed,
         fine_start: params.fine_start,

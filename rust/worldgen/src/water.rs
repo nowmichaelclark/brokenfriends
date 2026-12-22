@@ -80,6 +80,9 @@ pub struct WaterParams {
     /// reach of short falls and cascades was a patchwork of small
     /// curtains and white quads; now it is one curtain.
     pub fall_join_slope: f32,
+    /// Up to this many river cells (2 m each) of gentle water between two
+    /// drops are a pool of one fall.
+    pub fall_gap_cells: usize,
     /// The tall fall of a zone is at least this high, in metres (S-165).
     pub tall_fall_m: f32,
     /// The wide fall of a zone is at least this wide, in metres: the
@@ -123,6 +126,7 @@ impl Default for WaterParams {
             fall_drop_m: 2.5,
             fall_slope: 1.0,
             fall_join_slope: 0.45,
+            fall_gap_cells: 7,
             tall_fall_m: 40.0,
             wide_fall_m: 30.0,
             wide_min_height_m: 3.0,
@@ -1317,35 +1321,63 @@ mod zone_tests {
     use crate::water::WaterKind;
 
     /// The river level that the bear reads has no steps (Mikey's play of
-    /// 2026-12-20: seed 1, river #44 at x 293 to 311, z 181 to 199, the
-    /// swim started and ended every metre along a diagonal bank).
+    /// 2026-12-20: seed 1, river #44, the swim started and ended every
+    /// metre along a diagonal bank). The falls have their own beds since
+    /// 2026-12-21, which moved that place, so the test now walks diagonals
+    /// over all rivers of the zone. The falls themselves are steps.
     #[test]
     fn the_smooth_river_level_has_no_steps() {
         let zone = generate(1, 2048, 1.0, &HighlandsParams::default());
         let (w, h) = (&zone.water, &zone.heights);
-        let (a, b) = ([293.5f32, 181.4], [310.6f32, 198.5]);
-        let n = 400;
+        let n = 200;
         let mut old_jump = 0.0f32;
         let mut new_jump = 0.0f32;
-        let mut last: Option<(f32, f32)> = None;
-        for k in 0..=n {
-            let t = k as f32 / n as f32;
-            let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-            let old = w.at(h, x, z).map(|q| q.level);
-            let new = w.at_smooth(h, x, z).map(|q| q.level);
-            if let (Some(o), Some(nw), Some((lo, ln))) = (old, new, last) {
-                old_jump = old_jump.max((o - lo).abs());
-                new_jump = new_jump.max((nw - ln).abs());
+        let mut walks = 0;
+        // A place within 3 m of a larger step is on a fall or a rapid.
+        let steep = |x: f32, z: f32| {
+            let mut range = (f32::MAX, f32::MIN);
+            for (dx, dz) in (-3..=3).flat_map(|a| (-3..=3).map(move |b| (a, b))) {
+                if let Some(q) = w.at(h, x + dx as f32, z + dz as f32) {
+                    range = (range.0.min(q.level), range.1.max(q.level));
+                }
             }
-            last = old.zip(new);
+            range.1 - range.0 > 1.2
+        };
+        for &s in w.river_samples.iter().step_by(211) {
+            let (sx, sz) = ((s as usize % w.size) as u32, (s as usize / w.size) as u32);
+            let (x0, z0) = w.world(sx, sz);
+            if steep(x0, z0) {
+                continue;
+            }
+            for turn in [1.0f32, -1.0] {
+                let mut last: Option<(f32, f32)> = None;
+                let (mut old_here, mut new_here) = (0.0f32, 0.0f32);
+                for k in 0..=n {
+                    let d = k as f32 * 4.0 / n as f32;
+                    let (x, z) = (x0 + d, z0 + d * turn);
+                    let old = w.at(h, x, z).map(|q| q.level);
+                    let new = w.at_smooth(h, x, z).map(|q| q.level);
+                    if let (Some(o), Some(nw), Some((lo, ln))) = (old, new, last) {
+                        old_here = old_here.max((o - lo).abs());
+                        new_here = new_here.max((nw - ln).abs());
+                    }
+                    last = old.zip(new);
+                }
+                if !steep(x0 + 4.0, z0 + 4.0 * turn) {
+                    walks += 1;
+                    old_jump = old_jump.max(old_here);
+                    new_jump = new_jump.max(new_here);
+                }
+            }
         }
+        assert!(walks > 200, "only {walks} walks");
         assert!(
             old_jump > 0.2,
-            "the play place: the nearest level steps ({old_jump})"
+            "no place where the nearest level steps ({old_jump})"
         );
         assert!(
             new_jump < 0.05,
-            "the smooth level steps by {new_jump} m in 4 cm"
+            "the smooth level steps by {new_jump} m in 3 cm"
         );
         // On a wet sample the two levels are the same.
         for (k, &s) in w.river_samples.iter().enumerate().step_by(997) {

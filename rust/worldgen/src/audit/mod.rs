@@ -30,6 +30,7 @@
 //! The tool is in `tools/README.md` ("World audit").
 
 mod caves;
+mod falls;
 mod props;
 mod rocks;
 mod start;
@@ -138,6 +139,86 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 2.95,
         seed_count: 25,
         seed_worst: 2.64,
+    },
+    RuleSpec {
+        id: "fall_float",
+        what: "Waterfalls: a visible vertex of a sheet that is not in free fall: its height over the water or the ground there (foam in the air)",
+        unit: "m",
+        limit: 0.7,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_dry_foam",
+        what: "Waterfalls: foam of a pool: the distance to the nearest water (foam on dry ground)",
+        unit: "m",
+        limit: 2.0,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_gap",
+        what: "Waterfalls: the height between the first or the last row of a sheet and the water that it starts from or ends in",
+        unit: "m",
+        limit: 0.4,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_unfed",
+        what: "Waterfalls: the distance from the start of a sheet to the river above it, or how much wider than a thread a stream starts on dry ground",
+        unit: "m",
+        limit: 3.0,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_no_end",
+        what: "Waterfalls: the distance from the end of a sheet to the water below it",
+        unit: "m",
+        limit: 4.0,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_torn",
+        what: "Waterfalls: the height between two places beside each other on a sheet, for each metre between them (torn water)",
+        unit: "m/m",
+        limit: 8.0,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_buried",
+        what: "Waterfalls: the middle half of a sheet under the ground (rock that shows through the water): how deep",
+        unit: "m",
+        limit: 0.1,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "fall_hole",
+        what: "Waterfalls: a place on the course that neither the sheet nor the river mesh draws (a hole in the water): 1 for each",
+        unit: "hole",
+        limit: 0.5,
+        gate_count: u64::MAX,
+        gate_worst: NO,
+        seed_count: u64::MAX,
+        seed_worst: NO,
     },
     RuleSpec {
         id: "scatter_float",
@@ -550,12 +631,18 @@ fn gate_text(n: u64) -> String {
     }
 }
 
+/// Runs only the waterfall rules: quick, for work on the falls.
+pub fn audit_falls(g: &GameZone) -> Vec<(&'static str, Finding)> {
+    falls::run(g, &mut Vec::new())
+}
+
 /// Runs all rules on a zone that was made as the game makes it.
 pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
     let t = Instant::now();
     let mut facts = Vec::new();
     let mut found: Vec<(&'static str, Finding)> = Vec::new();
     found.extend(water::run(g, &mut facts));
+    found.extend(falls::run(g, &mut facts));
     found.extend(props::run(g, &mut facts));
     found.extend(caves::run(g, &mut facts));
     found.extend(start::run(g, &mut facts));

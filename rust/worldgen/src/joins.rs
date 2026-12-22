@@ -21,6 +21,7 @@
 
 use crate::caves::{CaveParams, Caves, HookKind, WaterHook};
 use crate::detmath::sin_cos;
+use crate::fall_site::{Course, FallForm};
 use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01};
@@ -305,6 +306,10 @@ fn stream(
         colour: b.deep_colour,
         feature,
         hole,
+        cells: Vec::new(),
+        form: FallForm::Cascade,
+        unit_flow: 0.05,
+        course: Course::default(),
     })
 }
 
@@ -944,6 +949,9 @@ pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinRe
             _ => report.sinks += 1,
         }
         report.tributaries += f.joins.is_some() as u32;
+        // The line that the sheet follows.
+        let mut f = f;
+        f.course = Course::along(&f.path, &f.widths, CUT_DEPTH_M, zone.seed ^ f.number);
         zone.water.falls.push(f);
     }
     report

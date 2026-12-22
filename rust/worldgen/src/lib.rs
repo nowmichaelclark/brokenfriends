@@ -12,6 +12,7 @@ pub mod detmath;
 pub mod drainage;
 pub mod erosion_filter;
 pub mod fall_shape;
+pub mod fall_site;
 pub mod fingerprint;
 pub mod heightmap;
 pub mod highlands;
@@ -27,6 +28,7 @@ pub mod scatter;
 pub mod smoke;
 pub mod water;
 pub mod water_mesh;
+pub mod waterfall_mesh;
 pub mod waterfalls;
 
 pub use heightmap::HeightMap;

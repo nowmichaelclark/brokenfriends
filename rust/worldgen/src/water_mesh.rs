@@ -151,7 +151,7 @@ impl TileMesh {
 }
 
 /// Changes an sRGB colour part (0 to 1) to linear light.
-fn linear(c: f32) -> f32 {
+pub(crate) fn linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -692,81 +692,17 @@ struct RiverVertex {
     foam: f32,
 }
 
-/// Gives true if the curtain of a fall of this body covers the point
-/// (x, z) in world space: it is within the half width of the fall plus
-/// `margin_m` of the path, or of the part of the path that reaches
-/// `upstream_m` above the lip. Past the foot, the curtain covers only
-/// `upstream_m` more (it goes that far into the pool): a round end of
-/// half the width left a hole in the river below a fall (2026-12-19).
-fn under_curtain(
-    water: &Water,
-    body: usize,
-    x: f32,
-    z: f32,
-    upstream_m: f32,
-    margin_m: f32,
-) -> bool {
+/// Gives true if the sheet of a fall of this body draws the water at
+/// (x, z) in world space, where the river drops `slope` metres for each
+/// metre (`Waterfall::covers`).
+fn under_curtain(water: &Water, body: usize, x: f32, z: f32, slope: f32) -> bool {
     water
         .falls
         .iter()
         // A stream at a cave (`joins.rs`) only touches its river at the
         // bank: the river water stays.
         .filter(|f| f.body as usize == body && f.feature.of_river())
-        .any(|f| {
-            // The half width at each point, as the curtain draws it.
-            let reach_at = |k: usize| {
-                let k = k.saturating_sub(1).min(f.widths.len() - 1);
-                f.widths[k] * 0.5 + margin_m
-            };
-            let top = f.top();
-            // Above the lip (more than `upstream_m` up the river) the
-            // curtain covers nothing. The round joints of a wide fall's
-            // path reached half its width up the river and cut a hole of
-            // 60 m in it (seed 3 river #69, playtest 2026-12-20).
-            let along = (x - top[0]) * f.dir[0] + (z - top[2]) * f.dir[1];
-            if along < -(upstream_m + margin_m) {
-                return false;
-            }
-            let up = [
-                top[0] - f.dir[0] * upstream_m,
-                top[1],
-                top[2] - f.dir[1] * upstream_m,
-            ];
-            let n = f.path.len();
-            let last = f.path[n - 1];
-            let before = f.path[n - 2];
-            let (lx, lz) = (last[0] - before[0], last[2] - before[2]);
-            let ll = (lx * lx + lz * lz).sqrt().max(1e-4);
-            let down = [
-                last[0] + lx / ll * upstream_m,
-                last[1],
-                last[2] + lz / ll * upstream_m,
-            ];
-            // The segments from the start above the lip to the end in the
-            // pool, with a flat end at both.
-            let points: Vec<[f32; 3]> = std::iter::once(up)
-                .chain(f.path.iter().copied())
-                .chain(std::iter::once(down))
-                .collect();
-            let segments = points.len() - 1;
-            points.windows(2).enumerate().any(|(k, w)| {
-                let (a, b) = (w[0], w[1]);
-                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-                let len2 = dx * dx + dz * dz;
-                let raw = if len2 > 1e-6 {
-                    ((x - a[0]) * dx + (z - a[2]) * dz) / len2
-                } else {
-                    0.0
-                };
-                if (k == 0 && raw < 0.0) || (k == segments - 1 && raw > 1.0) {
-                    return false;
-                }
-                let t = raw.clamp(0.0, 1.0);
-                let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
-                let reach = reach_at(k) + (reach_at(k + 1) - reach_at(k)) * t;
-                (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
-            })
-        })
+        .any(|f| f.covers(x, z, slope))
 }
 
 /// Adds the quads of one river. A quad is in the mesh if one of its
@@ -928,7 +864,10 @@ fn add_river(
         let hi = values.iter().map(|v| v.level).fold(f32::MIN, f32::max);
         let steep = hi - lo > p.max_quad_drop_m;
         let (mx, mz) = ((world(x) + world(xe)) * 0.5, (world(z) + world(ze)) * 0.5);
-        if under_curtain(water, index, mx, mz, p.curtain_upstream_m, 0.5) {
+        let run = (world(xe) - world(x))
+            .max(world(ze) - world(z))
+            .max(spacing);
+        if under_curtain(water, index, mx, mz, (hi - lo) / run) {
             continue;
         }
         let tile = tile_of(water, p, world((x + xe) / 2), world((z + ze) / 2));
@@ -1268,22 +1207,28 @@ mod tests {
             colour: [0.3, 0.3, 0.3],
             feature: FallFeature::Plain,
             hole: None,
+            cells: Vec::new(),
+            form: crate::fall_site::FallForm::Plunge,
+            unit_flow: 1.0,
+            course: crate::fall_site::Course::along(
+                &[[0.0, 36.0, 0.0], [4.0, 30.0, 0.0]],
+                &[4.0, 4.0],
+                0.3,
+                1,
+            ),
         });
         let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
-        assert!(all.len() < 23 * 7 + 40);
-        // The quads under the curtain (1.5 m above the lip to 1.5 m past
-        // the foot, 2.5 m to each side) are gone, the others are drawn.
+        // On the fall the quads are the sheet's. Well above the lip, well
+        // below the foot and far to the side the river mesh draws them.
+        let drawn = |x: i32, z: i32| all.binary_search(&(x, z)).is_ok();
         for x in -12..=10 {
             for z in -4..=2 {
-                let (cx, cz) = (x as f32 + 0.5, z as f32 + 0.5);
-                // A box from 1.5 m above the lip to 1.5 m past the foot
-                // (flat ends), the half width plus 0.5 m to each side.
-                let covered = (-1.5..=5.5).contains(&cx) && cz.abs() <= 2.5;
-                assert_eq!(
-                    all.binary_search(&(x, z)).is_ok(),
-                    !covered,
-                    "quad ({x}, {z})"
-                );
+                if (0..4).contains(&x) && (-2..2).contains(&z) {
+                    assert!(!drawn(x, z), "quad ({x}, {z}) lies over the sheet");
+                }
+                if !(-3..7).contains(&x) {
+                    assert!(drawn(x, z), "quad ({x}, {z}) is a hole");
+                }
             }
         }
     }

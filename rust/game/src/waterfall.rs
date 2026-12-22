@@ -1,23 +1,23 @@
 //! `BfWaterfalls` draws the waterfalls of the zone (S-165,
 //! `plan/demo-2.md`, "Waterfalls").
 //!
-//! `bf-worldgen` (`waterfalls.rs`) finds the falls with the rivers.
-//! `waterfall_mesh.rs` makes two surfaces for each tile of the zone: the
-//! curtain (opaque, alpha scissor) and the effects (foam, splash and
-//! mist, blended). `BfWater` makes this node as its child, so
-//! `--bf-water=off` hides the falls too. The command line
-//! `-- --bf-waterfalls=off` hides only the falls, to measure their cost
-//! in a new process.
+//! `bf-worldgen` finds the falls (`waterfalls.rs`), shapes their ground
+//! (`fall_site.rs`) and lets their water run (`waterfall_mesh.rs`). Each
+//! tile of the zone gets two surfaces: the sheet and the effects (splash
+//! and mist), both blended. They draw after the river. `BfWater` makes
+//! this node as its child, so `--bf-water=off` hides the falls too. The
+//! command line `-- --bf-waterfalls=off` hides only the falls, to measure
+//! their cost in a new process.
 //!
 //! The push on the bear is in `BfTerrain::fall_push_at` and `bear.rs`.
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use crate::waterfall_mesh::{build_falls, FallParams, Surface, TileFalls};
+use crate::waterfall_mesh::{build_falls, fall_noise, FallParams, Surface, TileFalls};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::image::Format;
 use godot::classes::light_3d::Param as LightParam;
-use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::mesh::{ArrayCustomFormat, ArrayFormat, ArrayType, PrimitiveType};
 use godot::classes::{
     ArrayMesh, Camera3D, DirectionalLight3D, INode3D, Image, ImageTexture, Material,
     MeshInstance3D, Os, Shader, ShaderMaterial, Texture2D,
@@ -69,42 +69,41 @@ pub struct BfWaterfalls {
     #[init(val = 160.0)]
     splash_far_m: f32,
 
-    /// How much of the foam on the pool shows, 0 to 1.
+    /// How much of the foam shows, 0 to 1.
     #[export]
-    #[init(val = 0.85)]
+    #[init(val = 0.9)]
     foam_strength: f32,
 
-    /// The colour of the foam, the streaks and the mist.
+    /// The colour of the foam, the splash and the mist.
     #[export]
     #[init(val = Color::from_rgb(0.92, 0.90, 0.85))]
     foam_colour: Color,
 
-    /// The width of a streak in the curtain, in metres.
+    /// The width of a strand of falling water, in metres.
     #[export]
-    #[init(val = 1.6)]
-    streak_width_m: f32,
+    #[init(val = 2.6)]
+    strand_m: f32,
 
-    /// The length of a streak in the curtain, in metres.
+    /// How many patterns of the water pass a place each second.
     #[export]
-    #[init(val = 7.0)]
-    streak_length_m: f32,
+    #[init(val = 1.9)]
+    strand_rate: f32,
 
-    /// The curtain lies this far above the ground, in metres.
+    /// How much light comes through the sheet from behind, 0 to 1.
     #[export]
-    #[init(val = FallParams::default().ground_offset_m)]
-    ground_offset_m: f32,
+    #[init(val = 0.45)]
+    through_light: f32,
 
-    /// The width of the curtain at the lip, as a part of its width at the
-    /// foot (the sides taper).
+    /// How uneven the water is across the lip, 0 to 1.
     #[export]
-    #[init(val = FallParams::default().lip_width_part)]
-    lip_width_part: f32,
+    #[init(val = FallParams::default().uneven)]
+    uneven: f32,
 
-    /// The curtain goes on this far past the foot, under the pool, in
-    /// metres.
+    /// How far the foam of a landing goes down the pool, in metres for
+    /// each square root of a metre of drop.
     #[export]
-    #[init(val = FallParams::default().foot_overlap_m)]
-    foot_overlap_m: f32,
+    #[init(val = FallParams::default().foam_reach)]
+    foam_reach: f32,
 
     /// The most mist cards of one fall.
     #[export]
@@ -116,7 +115,7 @@ pub struct BfWaterfalls {
     #[init(val = FallParams::default().splash_max as i32)]
     splash_max: i32,
 
-    curtain_material: Option<Gd<ShaderMaterial>>,
+    sheet_material: Option<Gd<ShaderMaterial>>,
     effects_material: Option<Gd<ShaderMaterial>>,
     sun: Option<Gd<DirectionalLight3D>>,
     tiles: Vec<(Gd<MeshInstance3D>, TileFalls)>,
@@ -180,10 +179,9 @@ impl BfWaterfalls {
         }
         let start = Instant::now();
         let params = FallParams {
-            ground_offset_m: self.ground_offset_m.max(0.0),
-            lip_width_part: self.lip_width_part.clamp(0.1, 1.0),
-            foot_overlap_m: self.foot_overlap_m.max(0.0),
-            mist_max: self.mist_max.clamp(3, 16) as usize,
+            uneven: self.uneven.clamp(0.0, 1.0),
+            foam_reach: self.foam_reach.max(0.0),
+            mist_max: self.mist_max.clamp(0, 64) as usize,
             splash_max: self.splash_max.clamp(0, 256) as usize,
             ..FallParams::default()
         };
@@ -290,15 +288,17 @@ impl BfWaterfalls {
     /// Gives the two materials: the curtain and the effects. They are
     /// made one time.
     fn materials(&mut self) -> (Gd<ShaderMaterial>, Gd<ShaderMaterial>) {
-        if let (Some(c), Some(e)) = (&self.curtain_material, &self.effects_material) {
+        if let (Some(c), Some(e)) = (&self.sheet_material, &self.effects_material) {
             return (c.clone(), e.clone());
         }
         let noise = noise_texture();
-        let make = |define: &str| {
+        let make = |define: &str, priority: i32| {
             let mut shader = Shader::new_gd();
             shader.set_code(&FALL_SHADER.replace("/*DEFINES*/", define));
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
+            // The river draws first, then the sheet, then the effects.
+            material.set_render_priority(priority);
             if let Some(noise) = &noise {
                 material.set_shader_parameter(
                     "noise",
@@ -307,16 +307,16 @@ impl BfWaterfalls {
             }
             material
         };
-        let curtain = make("#define CURTAIN\n");
-        let effects = make("#define EFFECTS\n");
-        self.curtain_material = Some(curtain.clone());
+        let curtain = make("#define SHEET\n", 1);
+        let effects = make("#define EFFECTS\n", 2);
+        self.sheet_material = Some(curtain.clone());
         self.effects_material = Some(effects.clone());
         (curtain, effects)
     }
 
-    /// Gives the light colour of the water: the ambient light and a
-    /// part of the sun.
-    fn light_colour(&mut self) -> Vector3 {
+    /// Gives the direction to the sun, its light and the ambient light, as
+    /// `BfWater` gives them to the river.
+    fn light_values(&mut self) -> (Vector3, Vector3, Vector3) {
         if self.sun.is_none() && self.base().is_inside_tree() {
             self.sun = self
                 .base()
@@ -344,10 +344,13 @@ impl BfWaterfalls {
             Some(sun) if sun.is_instance_valid() => {
                 let c = sun.get_color();
                 let e = sun.get_param(LightParam::ENERGY);
-                // A part of the sun: the curtain faces many ways.
-                ambient + Vector3::new(c.r, c.g, c.b) * e * 0.4
+                (
+                    sun.get_global_transform().basis * Vector3::BACK,
+                    Vector3::new(c.r, c.g, c.b) * e,
+                    ambient,
+                )
             }
-            _ => ambient + Vector3::splat(0.4),
+            _ => (Vector3::UP, Vector3::ONE, ambient),
         }
     }
 
@@ -355,21 +358,21 @@ impl BfWaterfalls {
     /// Remote Inspector shows at once.
     fn apply_look(&mut self) {
         let (mut curtain, mut effects) = self.materials();
-        let light = self.light_colour();
-        let values: [(&str, Variant); 9] = [
-            ("light", light.to_variant()),
+        let (sun_dir, sun_light, ambient) = self.light_values();
+        let values: [(&str, Variant); 13] = [
+            ("sun_dir", sun_dir.to_variant()),
+            ("sun_light", sun_light.to_variant()),
+            ("ambient_light", ambient.to_variant()),
             ("foam_colour", self.foam_colour.to_variant()),
             ("foam_strength", self.foam_strength.to_variant()),
+            ("strand_m", self.strand_m.max(0.1).to_variant()),
+            ("strand_rate", self.strand_rate.to_variant()),
+            ("through_light", self.through_light.to_variant()),
             ("mist_far_m", self.mist_far_m.max(1.0).to_variant()),
             ("mist_alpha", self.mist_alpha.to_variant()),
             ("splash_far_m", self.splash_far_m.max(1.0).to_variant()),
             ("mist_on", f32::from(u8::from(self.mist)).to_variant()),
             ("splash_on", f32::from(u8::from(self.splash)).to_variant()),
-            (
-                "streak_m",
-                Vector2::new(self.streak_width_m.max(0.1), self.streak_length_m.max(0.1))
-                    .to_variant(),
-            ),
         ];
         for (name, value) in values {
             for material in [&mut curtain, &mut effects] {
@@ -411,36 +414,10 @@ fn add_surface(mesh: &mut Gd<ArrayMesh>, s: &Surface, material: &Gd<ShaderMateri
         .iter()
         .map(|p| Vector3::new(p[0], p[1], p[2]))
         .collect();
-    // Smooth normals from the triangles, for the curtain's shape shade
-    // (the shader is unshaded: without them a bowed sheet looked flat
-    // from far, 2026-12-20). Cards and foam do not use them.
-    let mut acc = vec![[0.0f32; 3]; s.positions.len()];
-    for t in s.indices.chunks_exact(3) {
-        let (i, j, k) = (t[0] as usize, t[1] as usize, t[2] as usize);
-        let (a, b, c) = (s.positions[i], s.positions[j], s.positions[k]);
-        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        for q in [i, j, k] {
-            for d in 0..3 {
-                acc[q][d] += n[d];
-            }
-        }
-    }
-    let normals: PackedVector3Array = acc
+    let normals: PackedVector3Array = s
+        .normals
         .iter()
-        .map(|n| {
-            let v = Vector3::new(n[0], n[1], n[2]);
-            if v.length_squared() > 1e-12 {
-                v.normalized()
-            } else {
-                Vector3::UP
-            }
-        })
+        .map(|n| Vector3::new(n[0], n[1], n[2]))
         .collect();
     let colours: PackedColorArray = s
         .colours
@@ -459,17 +436,25 @@ fn add_surface(mesh: &mut Gd<ArrayMesh>, s: &Surface, material: &Gd<ShaderMateri
     arrays.set(ArrayType::TEX_UV2.ord() as usize, &uvs2.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let surface = mesh.get_surface_count();
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    if s.custom.is_empty() {
+        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    } else {
+        let custom: PackedFloat32Array = s.custom.iter().flatten().copied().collect();
+        arrays.set(ArrayType::CUSTOM0.ord() as usize, &custom.to_variant());
+        let four_floats =
+            (ArrayCustomFormat::RGBA_FLOAT.ord() as u64) << ArrayFormat::CUSTOM0_SHIFT.ord();
+        mesh.add_surface_from_arrays_ex(PrimitiveType::TRIANGLES, &arrays)
+            .flags(ArrayFormat::from_ord(four_floats))
+            .done();
+    }
     mesh.surface_set_material(surface, &material.clone().upcast::<Material>());
 }
 
-/// Makes the noise texture: the repeating noise of `bf-worldgen` in one
-/// channel (R8).
+/// Makes the noise texture (`waterfall_mesh::fall_noise`, RGBA).
 fn noise_texture() -> Option<Gd<ImageTexture>> {
     let n = NOISE_SIZE;
-    let height = bf_worldgen::smoke::tile_noise(n, 0xFA11);
-    let bytes = PackedByteArray::from(height.as_slice());
-    let mut image = Image::create_from_data(n as i32, n as i32, false, Format::R8, &bytes)?;
+    let bytes = PackedByteArray::from(fall_noise(n).as_slice());
+    let mut image = Image::create_from_data(n as i32, n as i32, false, Format::RGBA8, &bytes)?;
     image.generate_mipmaps();
     ImageTexture::create_from_image(&image)
 }

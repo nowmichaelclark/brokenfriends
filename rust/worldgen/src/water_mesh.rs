@@ -220,6 +220,11 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
             }
         }
     });
+    // The sheet of a fall starts one sample from the last drawn quad.
+    let mut sheet = vec![false; size * size];
+    for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
+        sheet[s as usize] = f;
+    }
     let mut k = 2;
     while k <= BLOCK_MAX {
         let h = k / 2;
@@ -249,6 +254,9 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
                 for dz in 0..=k {
                     for dx in 0..=k {
                         let j = i + dz * size + dx;
+                        if sheet[j] {
+                            return false;
+                        }
                         let (tx, tz) = (dx as f32 / k as f32, dz as f32 / k as f32);
                         let mix = |v: [f32; 4]| {
                             (v[0] * (1.0 - tx) + v[1] * tx) * (1.0 - tz)

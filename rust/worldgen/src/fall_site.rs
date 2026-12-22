@@ -38,6 +38,7 @@ use crate::heightmap::HeightMap;
 use crate::noise::gradient_noise;
 use crate::water::{rand, RiverEdge, Water, WaterKind, WaterParams};
 use crate::waterfalls::Waterfall;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The distance between two points of a course, in metres.
@@ -665,7 +666,7 @@ fn banks(bed: f32, water: f32, out: f32, wall: f32) -> (f32, f32) {
     // below the site and a wall of rock above it.
     let crest = water.max(bed) + 0.45;
     let bank = bed + (crest - bed) * smooth(out / 1.4);
-    let low = bank - (out - 2.5).max(0.0) * 0.75;
+    let low = bank - (out - 3.5).max(0.0) * 0.55;
     (low, bank + out * wall)
 }
 
@@ -1043,7 +1044,7 @@ pub(crate) fn build_sites(
         }
         // A river from the side ends where it comes to the channel of the
         // other site, on the water that is there.
-        if matches!(end_at, End::Side(_)) {
+        if let End::Side(main) = end_at {
             let at = |r: &Raw| {
                 let (x, z) = water.nearest_sample(r.x, r.z)?;
                 Some(z as usize * size + x as usize)
@@ -1057,6 +1058,20 @@ pub(crate) fn build_sites(
                 foot_raw = foot_raw.min(i);
                 let last = &mut line[i];
                 (last.bed, last.level) = (bed.min(last.bed.max(bed - 0.3)), level);
+                // It goes on into that channel, so its last drop has a place
+                // to land.
+                let from = *last;
+                let to = water.river_cells[main as usize].at;
+                let (dx, dz) = (to[0] - from.x, to[1] - from.z);
+                let l = dx.hypot(dz);
+                if l > 1.0 {
+                    let on = (l + 1.5).min(5.0) / l;
+                    line.push(Raw {
+                        x: from.x + dx * on,
+                        z: from.z + dz * on,
+                        ..from
+                    });
+                }
             }
         }
         // The river ends in a lake: the line goes on over the lake, so the
@@ -1309,7 +1324,10 @@ pub(crate) fn build_sites(
             {
                 let (s, n) = near;
                 let q = course.at(course.sigma(s, n));
+                // A river from the side comes to the new line.
+                let on = course.at(s);
                 let cell = &mut water.river_cells[c as usize];
+                cell.at = [on.x, on.z];
                 cell.level = q.water;
                 cell.bed = q.bed;
                 cell.width_m = 2.0 * q.half;
@@ -1674,6 +1692,8 @@ fn shape(
     let (start, end) = c.range();
     // A thin strip of a lake along the edge of an old stamp goes with the
     // stamp: it would be a slot in the ground.
+    // The dry banks that the site shapes.
+    let mut rims: Vec<u32> = Vec::new();
     let mut strips = Vec::new();
     for iz in z0..=z1 {
         for ix in x0..=x1 {
@@ -1809,9 +1829,9 @@ fn shape(
                     let bed = (0.5 * -e).min((q.water - q.bed).max(0.1) * 0.9);
                     (-(0.5 * -e + 0.35 * e * e), -bed)
                 } else {
-                    let back = (e - 2.0).max(0.0);
+                    let back = (e - 3.0).max(0.0);
                     (
-                        (0.5 * e).min(0.45) - (0.6 + 0.1 * back) * back,
+                        (0.5 * e).min(0.45) - 0.55 * back,
                         0.5 * e + 0.35 * e * e + 0.6 * back * wall,
                     )
                 };
@@ -1832,6 +1852,9 @@ fn shape(
                 }
             }
             heights.data[i] = new;
+            if !still && !side && out > 0.8 && (new - old).abs() > 0.05 {
+                rims.push(i as u32);
+            }
             // The next site finds what this one carved, not the old shelf.
             if out <= reach && ((carved - hill).abs() > 0.05 || out <= 1.6) {
                 ground[i] += (new - ground[i]) * ends;
@@ -1888,6 +1911,41 @@ fn shape(
                     water.owner[i] = 0;
                 }
             }
+        }
+    }
+    smooth_rims(heights, water, edges, &rims);
+}
+
+/// Takes the saw teeth off the dry banks: a crest that crosses the grid of
+/// samples at an angle is high on one sample and low on the next. The bank
+/// stays over the water that it holds.
+fn smooth_rims(heights: &mut HeightMap, water: &Water, edges: &HashMap<u32, f32>, rims: &[u32]) {
+    let size = heights.size;
+    for _ in 0..3 {
+        let new: Vec<(usize, f32)> = rims
+            .par_iter()
+            .map(|&i| i as usize)
+            .filter(|&i| {
+                let (x, z) = (i % size, i / size);
+                water.owner[i] == 0 && x > 0 && z > 0 && x + 1 < size && z + 1 < size
+            })
+            .map(|i| {
+                let h = &heights.data;
+                let sides = h[i - 1] + h[i + 1] + h[i - size] + h[i + size];
+                let corners = h[i - size - 1] + h[i - size + 1] + h[i + size - 1] + h[i + size + 1];
+                let mean = (4.0 * h[i] + 2.0 * sides + corners) / 16.0;
+                // Beside water, the ground stays where the shore needs it.
+                let wet = [i - 1, i + 1, i - size, i + size]
+                    .iter()
+                    .any(|&j| water.owner[j] != 0);
+                let low = edges
+                    .get(&(i as u32))
+                    .map_or(f32::MIN, |l| (l + 0.4).min(h[i]));
+                (i, if wet { h[i] } else { mean.max(low) })
+            })
+            .collect();
+        for (i, h) in new {
+            heights.data[i] = h;
         }
     }
 }

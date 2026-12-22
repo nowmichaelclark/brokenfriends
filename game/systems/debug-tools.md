@@ -133,8 +133,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     name starts so) and `--bf-autoplay-out=<file.md>` (also writes a
     `.json`). The game quits at the end. The exit code is 1 if the
     bear fell through the ground or a zone did not load. Add
-    `--fixed-fps 60`: faster than real time, and the same tour on each
-    computer (S-250: it waits for the zone and cave threads; S-257).
+    `--fixed-fps 60`: faster than real time, and the same report on each
+    run (S-250: it waits for the zone and cave threads; S-257: the world
+    stands still until the run starts, and the rocks and the scatter come
+    at a fixed step). With many seeds in one process, the later seeds
+    can still differ a little (the cave chunks, S-260).
+    `--bf-autoplay-trace=<file>` writes the bear and the node counts of
+    each step: `cmp` on two traces finds the first step that differs.
   - **Cost.** Nothing when it does not run. The search for a face or a
     ledge reads the Rust heightmap once for each task.
 - **`BfDebugOverlay`** shows fps, frame time, draw calls, primitives,

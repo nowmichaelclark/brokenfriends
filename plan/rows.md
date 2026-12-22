@@ -282,12 +282,6 @@ Where: Claude Code. Model: Sonnet 5.5, low.
 
 Where: Claude Code (local). Model: Sonnet 5.5, low.
 
-## S-257
-
-**Fix: one lost limb still lands differently from run to run** (found by S-250). After S-250, the tour of seeds 1, 7 and 42 waits for the zone and the cave threads, and slow and fast computers play the same tour. But in about 1 of 3 runs, `LostRightArm` of seed 1 (task `limb_sets`, near (159, 226, 71)) lands 0.5 m away, and the tours after it differ a little (3 to 5 camera clips; the first GitHub build after the merge, 16487c2, gave 6, one in a shape on seed 7). Possible causes [unverified]: the caves free their bodies in the order of a `HashMap` (`to_free` in `caves.rs`; the order of physics calls changes Jolt), or a rigid body that Jolt does not step the same way. Find the first frame that differs (a trace of the limb in `tools/bot-run.sh`). Done when five tours on one commit give the same text, and the camera limit in `game-build.yml` can go to the count.
-
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
-
 ## S-258
 
 **Speed: the water, the falls, the caves and the rocks again** (S-208). The last GPU numbers are from build 2e2d5f8 (2026-11-15). Since then, the falls went from about 5 000 to between 23 000 and 42 000 triangles for each seed, the caves got caverns up to 380 m wide, far walls and haze, the caves got water, and rock forms (200 000 to 450 000 near triangles in a wild world) stand on the surface. None of this is measured on the Intel GPU. Run the Water view, the Cave tour and the Benchmark, plain and seeded, each in a new process. Also measure the first walk into the big cavern of seed 2: it froze for 816 ms before the shader warm-up of PR 61. Done when the numbers are in `play-notes.md` and each system over its target has a row.
@@ -299,3 +293,9 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 **Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
+
+## S-260
+
+**Fix: the bodies of the cave chunks come in another order in each run** (the last part of S-257). With `--fixed-fps`, the tour of one seed now gives the same report in each run (5 of 5 on seeds 1, 7 and 42). But the bear of seeds 1 and 42 still moves differently in the last digits from one step on. With the three seeds in one process, as in the game build, this grows: seed 42 gave 3, 4 and 5 clips and once a lost arm 0.93 m below the floor. With `--bf-caves=off`, four runs of seed 42 and two runs of the three seeds give the same trace to the last bit, so the cause is in `caves.rs`: the worker threads give the chunks in any order, and the game makes the bodies in that order. Jolt then solves the contacts in another order. With `--fixed-fps`, wait for the chunks of one request, sort them by their key, and only then make the bodies (`rocks.rs` does this in `on_zone_changed`). Read the flag with `autoplay::command_line`: `OS.get_cmdline_args` has no `--fixed-fps`. Check with `--bf-autoplay-trace`. Then lower `--bf-camera-limit` in `game-build.yml` from 10 to the count of the tour.
+
+Where: Claude Code (cloud). Model: Sonnet 5.5, low.

@@ -198,6 +198,8 @@ pub struct BfAutoplay {
     camera_limit: Option<u32>,
     /// Only the tasks with a name that starts so. Empty: all tasks.
     only_tasks: Vec<String>,
+    /// `--bf-autoplay-trace=FILE`: one line for each step (S-257).
+    trace: Option<std::io::BufWriter<std::fs::File>>,
     /// The bear is in a cave (S-171).
     in_cave: bool,
     /// The bear is in the curtain of a fall (S-204), and the time since
@@ -208,8 +210,37 @@ pub struct BfAutoplay {
     active: Option<Active>,
     /// A run from the command line. It starts when the first zone shows.
     pending: Option<(Mode, Vec<i64>, f32, Option<String>)>,
+    /// The nodes that run while the world is on hold before the run, with
+    /// their process modes before that.
+    held_modes: Vec<(Gd<Node>, ProcessMode)>,
     label: Option<Gd<Label>>,
     base: Base<Node>,
+}
+
+/// All the arguments of the process, with those that Godot uses itself.
+///
+/// `Os::get_cmdline_args` leaves out each argument that the engine
+/// reads, so `--fixed-fps` is never in it (Godot 4.7.1). The rocks and
+/// the scatter looked for it there and never found it (S-257).
+pub fn command_line(os: &Gd<Os>) -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .chain(
+            os.get_cmdline_args()
+                .as_slice()
+                .iter()
+                .map(|a| a.to_string()),
+        )
+        .collect()
+}
+
+/// Lets a node run while the tree is paused. Keeps its old mode one time.
+fn keep_awake(mut node: Gd<Node>, saved: &mut Vec<(Gd<Node>, ProcessMode)>) {
+    if saved.iter().any(|(n, _)| *n == node) {
+        return;
+    }
+    saved.push((node.clone(), node.get_process_mode()));
+    node.set_process_mode(ProcessMode::ALWAYS);
 }
 
 #[godot_api]
@@ -234,6 +265,9 @@ impl INode for BfAutoplay {
 
     fn physics_process(&mut self, delta: f64) {
         if self.active.is_none() {
+            if self.pending.is_some() {
+                self.hold_world();
+            }
             self.start_pending();
             return;
         }
@@ -355,6 +389,11 @@ impl BfAutoplay {
                     .map(|t| t.trim().to_string())
                     .filter(|t| !t.is_empty())
                     .collect();
+            } else if let Some(path) = arg.strip_prefix("--bf-autoplay-trace=") {
+                match std::fs::File::create(path) {
+                    Ok(f) => self.trace = Some(std::io::BufWriter::new(f)),
+                    Err(e) => godot_error!("BfAutoplay: no trace in {path}: {e}"),
+                }
             } else if let Some(n) = arg.strip_prefix("--bf-camera-limit=") {
                 self.camera_limit = n.parse().ok();
             } else if let Some(path) = arg.strip_prefix("--bf-autoplay-out=") {
@@ -365,6 +404,59 @@ impl BfAutoplay {
             let seeds = seeds.unwrap_or_else(|| TOUR_SEEDS.to_vec());
             self.pending = Some((mode, seeds, minutes, out));
         }
+    }
+
+    /// Writes the bear and the number of nodes of each system that makes
+    /// bodies (S-257). Two runs of the same tour must give the same file;
+    /// `cmp` finds the first line that differs.
+    fn write_trace(&mut self, pos: Vector3, vel: Vector3, events: &[String]) {
+        use std::io::Write as _;
+        if self.trace.is_none() {
+            return;
+        }
+        let tree = self.base().get_tree();
+        let count = |group: &str| {
+            tree.get_first_node_in_group(group)
+                .map_or(0, |n| n.get_child_count())
+        };
+        let nodes = [
+            count(CAVES_GROUP),
+            count(crate::rocks::ROCKS_GROUP),
+            count(crate::scatter::SCATTER_GROUP),
+            count(OBSTACLES_GROUP),
+        ];
+        let (task, t) = self
+            .active
+            .as_ref()
+            .map_or((0, 0.0), |a| (a.task_index, a.seed_t));
+        if let Some(f) = &mut self.trace {
+            let _ = writeln!(
+                f,
+                "{t:.3} task {task} pos {} {} {} vel {} {} {} caves {} rocks {} scatter {} obstacles {} {}",
+                pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, nodes[0], nodes[1], nodes[2], nodes[3],
+                events.join(" ")
+            );
+        }
+    }
+
+    /// Pauses the world from the first step until the run starts (S-257).
+    /// The first zone takes a different time on each computer and in each
+    /// run. If the bear plays in that time, it stands at another place when
+    /// the zone of the run comes, and the rocks and the scatter make their
+    /// bodies in another order. Jolt then rounds some contacts in another
+    /// way, and after some seconds the bear goes another way.
+    fn hold_world(&mut self) {
+        if !self.held_modes.is_empty() {
+            return;
+        }
+        let Some(terrain) = self.node(TERRAIN_GROUP) else {
+            return;
+        };
+        let mut held = Vec::new();
+        keep_awake(self.to_gd().upcast::<Node>(), &mut held);
+        keep_awake(terrain, &mut held);
+        self.held_modes = held;
+        self.base().get_tree().set_pause(true);
     }
 
     /// Starts the run from the command line when the first zone shows.
@@ -456,12 +548,11 @@ impl BfAutoplay {
         });
         // The bot, the terrain and the caves run while the bot pauses the
         // world for a new zone or for the cave chunks (`wait_for_world`).
-        let mut saved = Vec::new();
+        let mut saved = std::mem::take(&mut self.held_modes);
         let me = self.to_gd().upcast::<Node>();
         let nodes = [Some(me), self.node(TERRAIN_GROUP), self.node(CAVES_GROUP)];
-        for mut node in nodes.into_iter().flatten() {
-            saved.push((node.clone(), node.get_process_mode()));
-            node.set_process_mode(ProcessMode::ALWAYS);
+        for node in nodes.into_iter().flatten() {
+            keep_awake(node, &mut saved);
         }
         if let Some(a) = &mut self.active {
             a.saved_modes = saved;
@@ -609,6 +700,7 @@ impl BfAutoplay {
         let mut events = bear.bind_mut().take_tap_events();
         let state_dict = bear.bind().recorder_state();
         let pos = bear.get_global_position();
+        self.write_trace(pos, bear.get_velocity(), &events);
         // The bear in a cave or not (S-171): the middle of the bear, because
         // the rock starts at its feet.
         for e in &events {

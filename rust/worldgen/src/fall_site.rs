@@ -1692,6 +1692,35 @@ fn shape(
     let (start, end) = c.range();
     // A thin strip of a lake along the edge of an old stamp goes with the
     // stamp: it would be a slot in the ground.
+    // The banks of the lakes and of the other rivers stay as they are.
+    let w = x1 - x0 + 1;
+    let mut other = vec![0.0f32; w * (z1 - z0 + 1)];
+    const BANK_M: isize = 5;
+    for iz in z0..=z1 {
+        for ix in x0..=x1 {
+            let s = (iz * site.size + ix) as u32;
+            let o = water.owner[s as usize];
+            let still = o != 0 && water.bodies[o as usize - 1].kind != WaterKind::River;
+            // Only the shore of a lake counts, not all of it.
+            let shore = still
+                && near8(s, site.size)
+                    .any(|j| water.owner.get(j as usize).is_some_and(|&p| p != o));
+            if !shore && wet.get(&s).is_none_or(|(c, _)| site.mine.contains(c)) {
+                continue;
+            }
+            for (dx, dz) in (-BANK_M..=BANK_M).flat_map(|a| (-BANK_M..=BANK_M).map(move |b| (a, b)))
+            {
+                let (x, z) = (ix as isize + dx, iz as isize + dz);
+                if x < x0 as isize || z < z0 as isize || x > x1 as isize || z > z1 as isize {
+                    continue;
+                }
+                let d = ((dx * dx + dz * dz) as f32).sqrt();
+                let v = &mut other[(z as usize - z0) * w + x as usize - x0];
+                *v = v.max(1.0 - smooth((d - 2.5) / 2.5));
+            }
+        }
+    }
+    let pad_at = |x: usize, z: usize| pads.at(x, z) * (1.0 - other[(z - z0) * w + x - x0]);
     // The dry banks that the site shapes.
     let mut rims: Vec<u32> = Vec::new();
     let mut strips = Vec::new();
@@ -1722,7 +1751,7 @@ fn shape(
                 let e = &c.pts[c.pts.len() - 1];
                 let at_start = first < (x - e.x).hypot(z - e.z);
                 let met = if at_start { site.met.0 } else { site.met.1 };
-                let k = pads.at(ix, iz);
+                let k = pad_at(ix, iz);
                 if met && k > 0.0 && !taken[i] {
                     let owner = water.owner[i];
                     let river =
@@ -1764,7 +1793,7 @@ fn shape(
             if out > reach && pads.at(ix, iz) <= 0.0 {
                 continue;
             }
-            let pad = pads.at(ix, iz);
+            let pad = pad_at(ix, iz);
             let still = water.owner[i] != 0
                 && water.bodies[water.owner[i] as usize - 1].kind != WaterKind::River;
             // The site starts and ends softly, over a longer way on its
@@ -1916,6 +1945,14 @@ fn shape(
     smooth_rims(heights, water, edges, &rims);
 }
 
+/// The eight samples around a sample.
+fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
+    let k = size as i64;
+    [1, -1, k, -k, k + 1, k - 1, 1 - k, -k - 1]
+        .into_iter()
+        .filter_map(move |d| u32::try_from(i as i64 + d).ok())
+}
+
 /// Takes the saw teeth off the dry banks: a crest that crosses the grid of
 /// samples at an angle is high on one sample and low on the next. The bank
 /// stays over the water that it holds.
@@ -2052,12 +2089,7 @@ fn write_samples(
     }
     // The shores: an old one stays where the site did not change the water.
     let mut edge: BTreeMap<u32, RiverEdge> = BTreeMap::new();
-    let near = |i: u32| {
-        let k = size as i64;
-        [1, -1, k, -k, k + 1, k - 1, 1 - k, -k - 1]
-            .into_iter()
-            .filter_map(move |d| u32::try_from(i as i64 + d).ok())
-    };
+    let near = |i: u32| near8(i, size);
     for e in &water.river_edge {
         let i = e.sample;
         if water.owner[i as usize] == 0

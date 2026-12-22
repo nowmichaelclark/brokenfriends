@@ -975,7 +975,10 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                             seed: rng.next_u64(),
                         },
                     ];
-                    task.expect.events = vec!["grab"];
+                    // With one arm, the bear cannot hold the steepest faces.
+                    if limbs[0] && limbs[1] {
+                        task.expect.events = vec!["grab"];
+                    }
                     task.note = format!("face at ({:.0}, {:.0})", f.face[0], f.face[1]);
                 }
                 None => task.note = "no steep face found".into(),

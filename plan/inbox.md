@@ -110,3 +110,4 @@ session sorts them.
 - Zone load: the Terrain3D import runs on the main thread for 150 to 290 ms at each zone change (PR 72).
 - Decisions: `cutscene.rs` and `assumed.md` name R33 (music and scenes in the game), but `decisions.md` has no R33.
 - Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
+- Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.

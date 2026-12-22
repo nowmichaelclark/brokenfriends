@@ -111,9 +111,7 @@ impl Lamps {
                             ((v[0] * n[0] + v[1] * n[1] + v[2] * n[2]) / d * 0.7 + 0.3).max(0.0);
                         let end = 1.0 - d / REACH_M;
                         let k = face * end * end / (d2 + 3.0);
-                        for i in 0..3 {
-                            sum[i] += l.light[i] * k;
-                        }
+                        sum = [0, 1, 2].map(|i| sum[i] + l.light[i] * k);
                     }
                 }
             }

@@ -29,6 +29,7 @@ mod build;
 mod field;
 pub mod forms;
 mod landing;
+pub mod mouths;
 pub(crate) mod noise3;
 #[cfg(test)]
 mod tests;
@@ -962,6 +963,12 @@ impl Caves {
             grid,
             noise_seed,
         };
+        // The bumps of the walls are only known now: each crystal and each
+        // terrace must end in the rock.
+        if forms::settle(&mut caves) {
+            caves.shapes = field::make_shapes(&caves.systems, params);
+            caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
+        }
         caves.hooks = drafts
             .iter()
             .filter_map(|h| caves.check_hook(&zone.heights, h))

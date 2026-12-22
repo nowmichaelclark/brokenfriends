@@ -30,6 +30,7 @@
 //! scatter, so the zone fingerprint does not move.
 
 pub mod mesh;
+pub mod portal;
 pub mod sdf;
 
 use crate::caves::Caves;
@@ -920,7 +921,7 @@ pub fn place_with(
 
 /// An angular stone: an ellipsoid with the half sizes `r`, cut by 5 to 9
 /// random planes. Each plane cuts off 10 % to 35 % of the radius.
-fn chipped(c: V3, r: V3, rng: &mut Rng) -> Part {
+pub(crate) fn chipped(c: V3, r: V3, rng: &mut Rng) -> Part {
     let n = rng.int(5, 9);
     let mut planes = Vec::new();
     for _ in 0..n {

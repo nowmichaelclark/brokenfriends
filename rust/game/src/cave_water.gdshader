@@ -167,7 +167,10 @@ void fragment() {
 			float cloud = texture(ripples, world_pos.xz * 0.043 + vec2(TIME * 0.006, -TIME * 0.004)).z;
 			float body = COLOR.a * COLOR.a * smoothstep(-0.1, 1.6, shore_dist);
 			float pulse = 0.85 + 0.15 * sin(TIME * 0.7 + world_pos.x * 0.21 + world_pos.z * 0.17);
-			vec3 light = COLOR.rgb * (0.15 + body * (0.35 + 1.5 * cloud * cloud));
+			// The clouds have dark water between them, so a large lake is no
+			// flat plate of light.
+			float patches = smoothstep(0.32, 0.72, cloud);
+			vec3 light = COLOR.rgb * (0.12 + body * (0.12 + 0.75 * patches));
 			light += (COLOR.rgb + 0.25) * smoothstep(0.64, 0.8, pattern) * cloud * body * 0.9 * (1.0 - smoothstep(12.0, 40.0, cam_dist));
 			emission += light * glow_strength * pulse * (1.0 + froth);
 		}

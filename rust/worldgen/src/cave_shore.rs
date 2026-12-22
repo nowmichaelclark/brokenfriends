@@ -108,6 +108,22 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
             nodes.insert(q, n);
         }
     }
+    // A point at the end of the grid in open air has no water past it: the
+    // surface fades there, or it ends as a plate.
+    let ends: Vec<(i32, i32)> = nodes
+        .iter()
+        .filter(|(q, n)| {
+            n.0.in_air
+                && (-1..=1).any(|dz| (-1..=1).any(|dx| !nodes.contains_key(&(q.0 + dx, q.1 + dz))))
+        })
+        .map(|(q, _)| *q)
+        .collect();
+    for q in ends {
+        if let Some(n) = nodes.get_mut(&q).filter(|n| n.0.shore_m > OPEN_EDGE_M) {
+            n.0.shore_m = OPEN_EDGE_M;
+            n.0.pos[1] -= 0.25;
+        }
+    }
     let mut out = Surface::default();
     let mut ids: HashMap<Key, u32> = HashMap::new();
     let block = BLOCK_CELLS * sub;

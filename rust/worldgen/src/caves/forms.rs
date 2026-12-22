@@ -201,6 +201,9 @@ pub struct CaveExtra {
     pub beds: Vec<Trench>,
     pub canyons: Vec<Trench>,
     pub basins: Vec<Ball>,
+    /// The clear air over rimstone terraces, and the height of its flat
+    /// floor: the bumps of the wall would bury the steps.
+    pub alcoves: Vec<(Ball, f32)>,
     pub mounds: Vec<Ball>,
     pub chains: Vec<Chain>,
     pub crystals: Vec<Crystal>,
@@ -226,6 +229,10 @@ impl CaveExtra {
         for b in self.basins.iter().chain(&self.mounds) {
             all(&b.at);
             all(&[b.rx, b.hy]);
+        }
+        for (b, y) in &self.alcoves {
+            all(&b.at);
+            all(&[b.rx, b.hy, *y]);
         }
         for c in &self.chains {
             for (q, r) in c.path.iter().zip(&c.radii) {
@@ -401,6 +408,25 @@ impl Gours {
             let s = self.field(x, z) / self.step_m;
             (s > -1.0).then(|| self.at[1] + 1.6 * s * self.step_m)
         })
+    }
+
+    /// Points on the outer end of the sheet.
+    fn outline(&self) -> Vec<[f32; 3]> {
+        let far = 1.4 * self.reach_m;
+        let n = (far / 0.45).ceil() as i32;
+        let mut out = Vec::new();
+        for j in -n..=n {
+            for i in -n..=n {
+                let (x, z) = (self.at[0] + i as f32 * 0.45, self.at[2] + j as f32 * 0.45);
+                let s = self.field(x, z) / self.step_m;
+                if s > -1.0 && s < -0.6 {
+                    if let Some(y) = self.sheet(x, z) {
+                        out.push([x, y, z]);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// The water level of a step.
@@ -793,14 +819,20 @@ fn gours(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> bool
     });
     let e = &mut sys.extra;
     let inward = unit([c.pos[0] - x, 0.0, c.pos[2] - z]);
-    for i in 0..(tall / step).ceil() as i32 {
-        e.pools.push(PoolPlan {
-            at: [x, g.level(i), z],
-            level: g.level(i),
-            gour: Some((g.clone(), i)),
-            note: "a rimstone terrace",
-        });
-    }
+    e.pools.extend(gour_pools(&g));
+    let hy = tall * 1.2 + 5.0;
+    e.alcoves.push((
+        Ball {
+            at: [
+                x + inward[0] * r * 0.42,
+                c.floor_y + tall * 0.6,
+                z + inward[2] * r * 0.42,
+            ],
+            rx: r * 0.72,
+            hy,
+        },
+        c.floor_y,
+    ));
     e.rooms.push(CaveRoom {
         kind: RoomKind::Gours,
         node: ci,
@@ -818,6 +850,85 @@ fn gours(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> bool
     });
     e.gours.push(g);
     true
+}
+
+/// The pools of a fan of terraces, from the lowest step up.
+fn gour_pools(g: &Arc<Gours>) -> Vec<PoolPlan> {
+    (0..(g.height_m / g.step_m).ceil() as i32)
+        .map(|i| PoolPlan {
+            at: [g.at[0], g.level(i), g.at[2]],
+            level: g.level(i),
+            gour: Some((g.clone(), i)),
+            note: "a rimstone terrace",
+        })
+        .collect()
+}
+
+/// A form must go this deep into the rock at its end, in metres.
+const EMBED_M: f32 = 0.12;
+
+/// Checks the exact forms against the finished walls. A crystal whose foot
+/// is in the air gets a longer foot, or it goes. Terraces whose outer end
+/// is in the air (over a pit or a lower floor) get smaller, or they go.
+/// Gives true if something changed.
+pub(super) fn settle(caves: &mut super::Caves) -> bool {
+    let mut changed = false;
+    for si in 0..caves.systems.len() {
+        let extra = &caves.systems[si].extra;
+        if extra.crystals.is_empty() && extra.gours.is_empty() {
+            continue;
+        }
+        let deep = |p: [f32; 3]| caves.wall_value(p) > EMBED_M;
+        let crystals: Vec<Crystal> = extra
+            .crystals
+            .iter()
+            .filter_map(|c| {
+                (0..=8).find_map(|k| {
+                    let more = k as f32;
+                    let longer = Crystal {
+                        foot: add(c.foot, c.dir, -more),
+                        len_m: c.len_m + more,
+                        ..*c
+                    };
+                    longer.foot_ring().into_iter().all(deep).then_some(longer)
+                })
+            })
+            .collect();
+        let gours: Vec<Arc<Gours>> = extra
+            .gours
+            .iter()
+            .filter_map(|g| {
+                let steps = |r: f32| (g.height_m / g.step_m).min((r / 4.4).floor());
+                (0..8)
+                    .map(|k| g.reach_m * (1.0 - 0.07 * k as f32))
+                    .filter(|r| steps(*r) >= 2.0)
+                    .map(|reach_m| Gours {
+                        reach_m,
+                        height_m: steps(reach_m) * g.step_m,
+                        ..(**g).clone()
+                    })
+                    .find(|g| g.outline().into_iter().all(deep))
+                    .map(Arc::new)
+            })
+            .collect();
+        let e = &mut caves.systems[si].extra;
+        if crystals == e.crystals && gours == e.gours {
+            continue;
+        }
+        changed = true;
+        if crystals.is_empty() {
+            e.rooms.retain(|r| r.kind != RoomKind::Crystals);
+        }
+        if gours.is_empty() {
+            e.rooms.retain(|r| r.kind != RoomKind::Gours);
+            e.alcoves.clear();
+        }
+        e.pools.retain(|p| p.gour.is_none());
+        e.pools.extend(gours.iter().flat_map(gour_pools));
+        e.crystals = crystals;
+        e.gours = gours;
+    }
+    changed
 }
 
 /// Adds a cluster of crystals that spread from `foot` round `dir`.
@@ -1391,13 +1502,20 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
     let k = params.smooth_m;
     let system = sys.index as u16;
     let path_of = |p: [f32; 3]| {
-        // The way to the mouth: from the nearest node.
+        // The way to the mouth: over the node that gives the shortest one.
+        // It is never 0: that value marks the open cut in front of a mouth.
         sys.nodes
             .iter()
-            .min_by(|a, b| len(sub(a.pos, p)).total_cmp(&len(sub(b.pos, p))))
-            .map_or(0.0, |n| n.mouth_path_m)
+            .map(|n| n.mouth_path_m + len(sub(n.pos, p)))
+            .fold(f32::INFINITY, f32::min)
+            .clamp(1.0, 1e6)
     };
-    for b in &e.basins {
+    let hollows = e
+        .basins
+        .iter()
+        .map(|b| (b, b.at[1] - b.hy - 2.0, Owner::Edge))
+        .chain(e.alcoves.iter().map(|(b, y)| (b, *y, Owner::Carve)));
+    for (b, floor_y, owner) in hollows {
         let ratio = b.rx / b.hy;
         let noise = 0.1 * b.hy;
         let rough = 0.25;
@@ -1410,7 +1528,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 rx: b.rx,
                 hy: b.hy,
                 ratio,
-                floor_y: b.at[1] - b.hy - 2.0,
+                floor_y,
             },
             noise_m: noise,
             rough_m: rough,
@@ -1422,7 +1540,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             lo: [b.at[0] - side, b.at[1] - b.hy - reach, b.at[2] - side],
             hi: [b.at[0] + side, b.at[1] + b.hy + reach, b.at[2] + side],
             system,
-            owner: Owner::Edge,
+            owner,
             path_a: path,
             path_b: path,
             mat: Mat::Wall,
@@ -1625,6 +1743,15 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
 pub(super) const CARVE_SMOOTH_M: f32 = 0.7;
 
 impl Crystal {
+    /// Points on the edge of the foot, a little outside of it.
+    fn foot_ring(&self) -> Vec<[f32; 3]> {
+        self.faces()
+            .chunks(3)
+            .flat_map(|f| [f[0].0[0], f[0].0[1], f[0].0[2]])
+            .filter(|p| dot(sub(*p, self.foot), self.dir).abs() < 0.01)
+            .collect()
+    }
+
     /// The faces of the crystal: triangles with flat normals, clockwise
     /// seen from the air. The foot has no face (it is in the rock).
     pub fn faces(&self) -> Vec<([[f32; 3]; 3], [f32; 3])> {

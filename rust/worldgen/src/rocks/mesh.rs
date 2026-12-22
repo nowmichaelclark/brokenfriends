@@ -129,6 +129,33 @@ pub fn mesh_form(
     ground: &HeightMap,
     voxel_m: f32,
 ) -> RockMesh {
+    mesh_field(
+        form,
+        look,
+        palette,
+        ground,
+        voxel_m,
+        SKIRT_M,
+        |w, g| form.field(look, w, g),
+        |p| ground.sample_world(p[0], p[2]) - p[1],
+    )
+}
+
+/// The same for any field of a form: `field` gives the value at a point
+/// over the ground height there, `depth` how deep a point is in the ground
+/// (for the test that a part is not loose), and the mesh goes `skirt_m`
+/// under the lowest ground.
+#[allow(clippy::too_many_arguments)]
+pub fn mesh_field(
+    form: &Form,
+    look: &Look,
+    palette: &Palette,
+    ground: &HeightMap,
+    voxel_m: f32,
+    skirt_m: f32,
+    field_at: impl Fn([f32; 3], f32) -> f32,
+    depth: impl Fn([f32; 3]) -> f32,
+) -> RockMesh {
     let (lo, hi) = form.bounds(look);
     let mut v = voxel_m;
     let (nx, nz, x0, z0) = loop {
@@ -152,7 +179,7 @@ pub fn mesh_form(
             gmax = gmax.max(g);
         }
     }
-    let y0 = gmin - SKIRT_M - 2.0 * v;
+    let y0 = gmin - skirt_m - 2.0 * v;
     let ytop = hi[1].max(gmax + 1.0) + 2.0 * v;
     let ny = ((ytop - y0) / v).ceil() as usize + 1;
     let mut field = vec![0.0f32; nx * ny * nz];
@@ -161,7 +188,7 @@ pub fn mesh_form(
         for iy in 0..ny {
             for ix in 0..nx {
                 let w = [x0 + ix as f32 * v, y0 + iy as f32 * v, z0 + iz as f32 * v];
-                let mut f = form.field(look, w, col[iz * nx + ix]);
+                let mut f = field_at(w, col[iz * nx + ix]);
                 let side =
                     ix == 0 || iy == 0 || iz == 0 || ix + 1 == nx || iy + 1 == ny || iz + 1 == nz;
                 if side && f < 0.0 {
@@ -209,10 +236,9 @@ pub fn mesh_form(
     let mut keep = vec![false; raw.positions.len()];
     let mut loose = 0;
     for part in &parts {
-        let grounded = part.iter().any(|&i| {
-            let p = raw.positions[i as usize];
-            p[1] < ground.sample_world(p[0], p[2]) - GROUNDED_M
-        });
+        let grounded = part
+            .iter()
+            .any(|&i| depth(raw.positions[i as usize]) > GROUNDED_M);
         if grounded {
             for &i in part {
                 keep[i as usize] = true;

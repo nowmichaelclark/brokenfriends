@@ -30,6 +30,7 @@
 //! The tool is in `tools/README.md` ("World audit").
 
 mod caves;
+mod mouths;
 mod props;
 mod rocks;
 mod start;
@@ -209,22 +210,13 @@ pub const RULES: &[RuleSpec] = &[
                the rim ring, cut at 64 m",
         unit: "m",
         limit: 0.5,
-        // 2026-12-20, caves past the smoke wall: 50 seeds give 47 at most.
-        gate_count: 100,
-        gate_worst: 80.0,
-        // The cave rework (2026-12-19) makes about 2.5 times the cave
-        // mesh and 3 times the mouths; the seams grow with them.
-        // 2026-12-20: the fall channels (`fall_shape.rs`) move the ground,
-        // so the caves of seed 1 move and its chunk seams give 382 (no
-        // fall within 150 m of the worst seam).
-        // 2026-12-20, the caves on main: the mesh drops ground surface on
-        // steep cliffs, and seam vertices snap to 1/256 m, so both chunks
-        // give the same bits. Seeds 1, 7 and 42 give 94 to 100.
-        // 2026-12-20, more cave mouths: each seam vertex is made again
-        // from the global cell and its corner values, so both chunks
-        // give the same bits. Seeds 1, 7 and 42 give 16 to 28.
-        seed_count: 50,
-        seed_worst: 80.0,
+        // 2026-12-22: 0 on 11 seeds (plain and seeded). Two causes went:
+        // the ground rule took vertices of thin walls (`cave_mesh.rs`), and
+        // an entrance tunnel crossed a gorge (`dig_entry`).
+        gate_count: 0,
+        gate_worst: 0.5,
+        seed_count: 0,
+        seed_worst: 0.5,
     },
     RuleSpec {
         id: "cave_double_face",
@@ -244,6 +236,39 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 10.0,
         seed_count: 30,
         seed_worst: 2.5,
+    },
+    RuleSpec {
+        id: "cave_form_edge",
+        what: "An end of the rimstone sheet or of a crystal that is in the cave air, \
+               not in the rock (a hole shows beside it): its distance from the rock",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "cave_water_edge",
+        what: "An end of a cave water surface in the open air that still shows (a plate \
+               past its shore): its shore value",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "cave_water_ghost",
+        what: "A cave water surface that shows where the bear finds no water: its \
+               distance from the shore",
+        unit: "m",
+        limit: 0.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
     },
     RuleSpec {
         id: "cave_rim_gap",
@@ -267,6 +292,48 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 0.0,
         seed_count: 0,
         seed_worst: 0.0,
+    },
+    RuleSpec {
+        id: "mouth_outline_jag",
+        what: "A point of the line that cuts the terrain at a cave mouth, by the edge value \
+               that the terrain shader reads: how far the line is from an even one",
+        unit: "m",
+        limit: 0.35,
+        // 2026-12-22: 50 seeds give 30 and 0.92 m at most. The hole bits
+        // before gave 158 and 269 on seeds 3 and 5 (seeded), now 1 and 5.
+        gate_count: 60,
+        gate_worst: 1.2,
+        seed_count: 30,
+        seed_worst: 0.95,
+    },
+    RuleSpec {
+        id: "mouth_ring_gap",
+        what: "The same line where the terrain is drawn with triangles of 2, 4 and 8 m: the \
+               open slit between the terrain and the rim mesh, seen from the nearest place \
+               that draws such triangles",
+        unit: "px",
+        limit: 3.0,
+        // 2026-12-22: 50 plain seeds give 111 and 15.1 px at most. Seed 27
+        // (seeded) has 47.8 px at (258, 41), at the foot of a cliff with a
+        // waterfall: not solved, no sky seen there from four sides.
+        gate_count: 150,
+        gate_worst: 50.0,
+        seed_count: 32,
+        seed_worst: 6.0,
+    },
+    RuleSpec {
+        id: "mouth_open_top",
+        what: "The length of the open ground on the line into a hillside mouth, in widths of \
+               the tunnel: a long one is a trench or a pit with no rock over the way in",
+        unit: "widths",
+        limit: 2.5,
+        // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
+        // mouths are over). The shape of the entrances is the next job
+        // (plan/wave-nature.md): lower these gates with it.
+        gate_count: 12,
+        gate_worst: 14.0,
+        seed_count: 8,
+        seed_worst: 12.5,
     },
     RuleSpec {
         id: "start_slope",

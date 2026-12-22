@@ -9,7 +9,7 @@ use super::{Acc, Finding, Place, PARAMS};
 use crate::cave_mesh::{
     build_chunk, CaveMeshParams, CaveWorld, ChunkInput, ChunkKey, CHUNK_M, FAR,
 };
-use crate::fingerprint::{GameZone, HOLE_BAND_CELLS, RIM_RING_CELLS};
+use crate::fingerprint::GameZone;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -20,9 +20,102 @@ fn quantise(p: [f32; 3]) -> Q {
     p.map(|v| (v * 1000.0).round() as i32)
 }
 
+/// The edges of a list of triangles, each from its low to its high end.
+fn edges_of(indices: &[u32], at: impl Fn(u32) -> Q) -> Vec<(Q, Q)> {
+    let mut edges = Vec::with_capacity(indices.len());
+    for t in indices.chunks_exact(3) {
+        let q = [t[0], t[1], t[2]].map(&at);
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            edges.push((q[a].min(q[b]), q[a].max(q[b])));
+        }
+    }
+    edges
+}
+
+/// The edges that only one triangle has, sorted.
+fn open_edges(edges: impl Iterator<Item = (Q, Q)>) -> Vec<(Q, Q)> {
+    let mut all: Vec<(Q, Q)> = edges.collect();
+    all.sort_unstable();
+    all.chunk_by(|a, b| a == b)
+        .filter(|g| g.len() == 1)
+        .map(|g| g[0])
+        .collect()
+}
+
+fn middle(e: (Q, Q)) -> [f32; 3] {
+    [0, 1, 2].map(|k| (e.0[k] + e.1[k]) as f32 * 0.0005)
+}
+
+/// The sheet of rimstone and the feet of crystals end inside the rock. An
+/// end in the air shows as a hole beside them.
+fn form_edges(world: &CaveWorld, data: &[ChunkData]) -> (&'static str, Finding) {
+    let mut acc = Acc::new("cave_form_edge");
+    for e in open_edges(data.iter().flat_map(|d| d.form_edges.iter().copied())) {
+        let p = middle(e);
+        acc.see(-world.caves.wall_value(p), || Place {
+            x: p[0],
+            z: p[2],
+            note: format!("rimstone or crystal ends in the air at y {:.1}", p[1]),
+        });
+    }
+    acc.finish()
+}
+
+/// The surfaces of the cave water: they end in the rock (or fade out), and
+/// where one shows, the bear can swim or wade.
+fn water(world: &CaveWorld) -> [(&'static str, Finding); 2] {
+    let mut edge = Acc::new("cave_water_edge");
+    let mut ghost = Acc::new("cave_water_ghost");
+    let surfaces = world.water.surfaces(&world.caves, &world.ground);
+    for (body, s) in world.water.bodies.iter().zip(&surfaces) {
+        let place = |p: [f32; 3], what: &str| Place {
+            x: p[0],
+            z: p[2],
+            note: format!("{what} of {} at y {:.1}", body.note, p[1]),
+        };
+        let at = |i: u32| &s.vertices[i as usize];
+        let all = edges_of(&s.indices, |i| quantise(at(i).pos));
+        let shore: HashMap<Q, f32> = s
+            .vertices
+            .iter()
+            .map(|v| (quantise(v.pos), v.shore_m))
+            .collect();
+        for e in open_edges(all.into_iter()) {
+            let p = middle(e);
+            let shows = shore[&e.0].min(shore[&e.1]);
+            // A step to each side: one is the water, one is past its end.
+            let l = ((e.1[0] - e.0[0]) as f32).hypot((e.1[2] - e.0[2]) as f32);
+            let n = [(e.1[2] - e.0[2]) as f32 / l, (e.0[0] - e.1[0]) as f32 / l];
+            let bare = [0.8f32, -0.8].iter().any(|k| {
+                let q = [p[0] + n[0] * k, p[1], p[2] + n[1] * k];
+                world.caves.cave_value(q) < -0.1
+                    && world.water.at(q[0], q[1] - 0.05, q[2], 0.3).is_none()
+            });
+            edge.see(if bare { shows } else { 0.0 }, || {
+                place(p, "the open end of the water")
+            });
+        }
+        for v in s.vertices.iter().filter(|v| v.in_air && v.shore_m > 0.0) {
+            let here = world
+                .water
+                .at(v.pos[0], v.pos[1] - 0.05, v.pos[2], 0.3)
+                .is_some();
+            // Under a low roof there is no place for the bear.
+            let up = [v.pos[0], v.pos[1] + 0.8, v.pos[2]];
+            let low = here || world.caves.cave_value(up) >= 0.0;
+            ghost.see(if low { 0.0 } else { v.shore_m }, || {
+                place(v.pos, "water that is not there for the bear, part")
+            });
+        }
+    }
+    [edge.finish(), ghost.finish()]
+}
+
 /// What one chunk gives to the audit.
 struct ChunkData {
     edges: Vec<(Q, Q)>,
+    /// The edges of the exact faces of crystals and rimstone.
+    form_edges: Vec<(Q, Q)>,
     /// The vertices near the rim (x, z).
     rim_vertices: Vec<[f32; 2]>,
     /// The ground vertices of the rim ring: (x, z, height of the vertex
@@ -40,23 +133,28 @@ pub(super) fn run(
     let mut step = Acc::new("cave_rim_step");
     if g.caves.systems.is_empty() {
         facts.push(("caves", "none".into()));
-        return vec![open.finish(), double.finish(), gap.finish(), step.finish()];
+        return vec![
+            open.finish(),
+            double.finish(),
+            gap.finish(),
+            step.finish(),
+            Acc::new("mouth_outline_jag").finish(),
+            Acc::new("mouth_ring_gap").finish(),
+            Acc::new("cave_form_edge").finish(),
+            Acc::new("cave_water_edge").finish(),
+            Acc::new("cave_water_ghost").finish(),
+        ];
     }
     let ground = g.zone.heights.clone();
     let colours = g.zone.ground_colours();
-    let world = CaveWorld::new(
-        g.caves.clone(),
-        ground,
-        colours,
-        HOLE_BAND_CELLS as usize,
-        RIM_RING_CELLS as u8,
-    );
+    let world = CaveWorld::new(g.caves.clone(), ground, colours);
     let params = CaveMeshParams::default();
     let input = ChunkInput {
         caves: &world.caves,
         ground: &world.ground,
         colours: &world.colours,
         rim: &world.rim,
+        edge: &world.edge,
         params: &params,
         water: Some(&world.water),
     };
@@ -73,17 +171,9 @@ pub(super) fn run(
         .par_iter()
         .map(|&key| {
             let m = build_chunk(&input, key);
-            let mut edges = Vec::with_capacity(m.indices.len());
-            for t in m.indices.chunks_exact(3) {
-                let q = [t[0], t[1], t[2]].map(|i| quantise(m.positions[i as usize]));
-                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-                    edges.push(if q[a] <= q[b] {
-                        (q[a], q[b])
-                    } else {
-                        (q[b], q[a])
-                    });
-                }
-            }
+            let (walls, forms) = m.indices.split_at(m.wall_indices);
+            let edges = edges_of(walls, |i| quantise(m.positions[i as usize]));
+            let form_edges = edges_of(forms, |i| quantise(m.positions[i as usize]));
             let rim_vertices = m
                 .positions
                 .iter()
@@ -103,6 +193,7 @@ pub(super) fn run(
                 .collect();
             ChunkData {
                 edges,
+                form_edges,
                 rim_vertices,
                 ring_steps,
             }
@@ -143,10 +234,13 @@ pub(super) fn run(
                 let r = v.rem_euclid(CHUNK_M);
                 !(1.5..=CHUNK_M - 1.5).contains(&r)
             });
+            // At a mouth the ground part of the mesh ends under the terrain:
+            // past the line that cuts it, and past the cells that have no
+            // collision there (1.5 m).
             let value = if d == FAR {
                 PARAMS.max_distance_m
             } else {
-                (f32::from(d) - f32::from(ring) - 1.0).max(0.0) * spacing
+                (1.5 - world.edge.at(mid[0], mid[2])).max(0.0)
             };
             if value > 0.5 {
                 open_far += 1;
@@ -189,7 +283,7 @@ pub(super) fn run(
     let half = size as f32 * 0.5;
     let mut holes = 0u32;
     for (i, &m) in world.mask.iter().enumerate() {
-        if m != 2 {
+        if m == 0 {
             continue;
         }
         holes += 1;
@@ -222,5 +316,9 @@ pub(super) fn run(
             });
         }
     }
-    vec![open.finish(), double.finish(), gap.finish(), step.finish()]
+    let mut found = vec![open.finish(), double.finish(), gap.finish(), step.finish()];
+    found.extend(super::mouths::run(&world));
+    found.push(form_edges(&world, &data));
+    found.extend(water(&world));
+    found
 }

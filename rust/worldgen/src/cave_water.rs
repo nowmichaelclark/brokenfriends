@@ -33,7 +33,7 @@
 //! `cos`, `exp` or `powf` from the standard library.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::cave_light::Lamps;
@@ -313,6 +313,15 @@ pub struct WaterCell {
     pub sky: f32,
 }
 
+/// A cell that is only in part water (see `CaveWater::strip`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Strip {
+    body: u32,
+    level: f32,
+    floor: f32,
+    flow: [f32; 2],
+}
+
 /// One pool or stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveBody {
@@ -416,6 +425,10 @@ pub struct CaveWater {
     pub stats: BTreeMap<&'static str, u32>,
     /// The wet cells: (cell) -> (body, index in its `cells`).
     index: HashMap<(i32, i32), Vec<(u32, u32)>>,
+    /// The water beside the wet cells, up to the rock: the middle of such a
+    /// cell is in the rock or on the bank, but a part of it is open water.
+    /// (The body, its level, the floor, the flow.)
+    strip: HashMap<(i32, i32), Vec<Strip>>,
 }
 
 /// A seeded number from 0 to 1.
@@ -1274,8 +1287,65 @@ impl CaveWater {
             }
         }
         out.rebuild_index();
+        out.find_strips(caves, ground);
         out.lamps = Lamps::new(caves, &out);
         out
+    }
+
+    /// Finds the open water in the ring cells of each body.
+    fn find_strips(&mut self, caves: &Caves, ground: &HeightMap) {
+        self.strip.clear();
+        let cell = self.cell_m;
+        for b in &self.bodies {
+            let wet: HashSet<(i32, i32)> =
+                b.cells.iter().filter(|c| c.1.wet).map(|c| c.0).collect();
+            let ring: HashMap<(i32, i32), WaterCell> =
+                b.cells.iter().filter(|c| !c.1.wet).copied().collect();
+            // All cells beside a wet one, with its level.
+            let mut beside: BTreeMap<(i32, i32), WaterCell> = BTreeMap::new();
+            for (c, w) in b.cells.iter().filter(|c| c.1.wet) {
+                for d in N8 {
+                    let q = (c.0 + d.0, c.1 + d.1);
+                    if !wet.contains(&q) {
+                        let free = WaterCell {
+                            floor: f32::NAN,
+                            ..*w
+                        };
+                        let w = ring.get(&q).copied().unwrap_or(free);
+                        beside.entry(q).or_insert(w);
+                    }
+                }
+            }
+            for (c, w) in &beside {
+                if b.gour.is_none() && w.floor < w.level - 0.4 {
+                    // Past an open end: the surface does not show there.
+                    continue;
+                }
+                let floor = N8
+                    .iter()
+                    .filter_map(|d| {
+                        let x = (c.0 as f32 + 0.42 * d.0 as f32) * cell;
+                        let z = (c.1 as f32 + 0.42 * d.1 as f32) * cell;
+                        if b.gour
+                            .as_ref()
+                            .is_some_and(|(g, i)| g.shore(*i, x, z) < 0.05)
+                        {
+                            return None;
+                        }
+                        caves.floor_below(ground, [x, w.level, z], 60.0)
+                    })
+                    .filter(|f| *f < w.level - 0.05)
+                    .fold(f32::INFINITY, f32::min);
+                if floor.is_finite() {
+                    self.strip.entry(*c).or_default().push(Strip {
+                        body: b.number,
+                        level: w.level,
+                        floor,
+                        flow: w.flow,
+                    });
+                }
+            }
+        }
     }
 
     fn rebuild_index(&mut self) {
@@ -1297,9 +1367,8 @@ impl CaveWater {
             (x / self.cell_m).round() as i32,
             (z / self.cell_m).round() as i32,
         );
-        let list = self.index.get(&c)?;
         let mut best: Option<(f32, CaveWaterHere)> = None;
-        for &(b, i) in list {
+        for &(b, i) in self.index.get(&c).into_iter().flatten() {
             let body = &self.bodies[b as usize];
             let w = body.cells[i as usize].1;
             let floor = if w.floor.is_finite() {
@@ -1322,6 +1391,21 @@ impl CaveWater {
                     },
                 ));
             }
+        }
+        if best.is_none() {
+            let strips = self.strip.get(&c).into_iter().flatten();
+            best = strips
+                .filter(|s| y <= s.level + above_m && y >= s.floor - 0.5)
+                .map(|s| {
+                    let here = CaveWaterHere {
+                        body: &self.bodies[s.body as usize],
+                        level: s.level,
+                        depth: s.level - s.floor,
+                        flow: s.flow,
+                    };
+                    ((y - s.level).abs(), here)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
         }
         best.map(|(_, h)| h)
     }

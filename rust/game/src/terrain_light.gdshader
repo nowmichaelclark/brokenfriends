@@ -7,6 +7,10 @@
 // What it does, for the R15 budget on integrated graphics:
 // - The vertex shader makes the height and the normal (3 height reads).
 // - The fragment shader reads only the colour map and one grain texture.
+// - The alpha of the colour map is the edge value of the cave mouths
+//   (bf-worldgen, caves/mouths.rs): under one half, the pixel is cut. The
+//   opening then has one smooth outline on all rings. The vertex shader
+//   reads no hole bit: a hole vertex took whole triangles of 8 m away.
 // - Lambert light and no specular. The ground is dry dust and rock.
 // No texture blend, no control map in the fragment, no displacement.
 // Mesh tessellation must be 0.
@@ -41,13 +45,16 @@ group_uniforms;
 group_uniforms broken_friends;
 // How much of the grain texture shows (0 = none, 1 = all of it).
 uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
+// How far the shadow test moves out from a triangle that is not parallel to
+// its smooth normal, in metres at a right angle between them.
+uniform float face_shadow_lift_m = 0.8;
 group_uniforms;
 
 varying vec3 v_vertex;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
-// clamp, a place outside (or a NaN from a hole vertex) reads memory
+// clamp, a place outside (or a NaN from a vertex with no region) reads memory
 // outside the array. A real GPU gives a safe value there, but the Mesa
 // software renderer (lavapipe) of the cloud screenshots crashes.
 int region_map_index(ivec2 pos) {
@@ -123,13 +130,9 @@ void vertex() {
 	UV = v_vertex.xz * _vertex_density;
 	UV2 = fma(UV, vec2(_region_texel_size), vec2(0.5 * _region_texel_size));
 
-	ivec3 v_region = get_index_coord(start_pos);
-	uint control = floatBitsToUint(texelFetch(_control_maps, v_region, 0)).r;
-	bool hole = bool(control >> 2u & 0x1u);
-
 	vec3 w_normal = vec3(0.0, 1.0, 0.0);
 	if (!(CAMERA_VISIBLE_LAYERS == _mouse_layer) &&
-			(hole || (_background_mode == 0u && is_none_bg(UV)))) {
+			_background_mode == 0u && is_none_bg(UV)) {
 		v_vertex.x = 0. / 0.;
 	} else {
 		float h, u, v;
@@ -156,7 +159,27 @@ void vertex() {
 void fragment() {
 	vec2 uv2 = UV2; // A built-in cannot go into a const parameter.
 	vec3 region_uv = get_index_uv(uv2);
-	vec3 colour = region_uv.z > -1.0 ? texture(_color_maps, region_uv).rgb : vec3(0.5);
+	// `region_uv` jumps at the border of a region. The GPU then took a tiny
+	// mip level there: a thin dotted line. `uv2` has no jump.
+	vec2 dx = dFdx(uv2) * _region_size;
+	vec2 dy = dFdy(uv2) * _region_size;
+	float mip = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8));
+	vec4 colour = region_uv.z > -1.0 ? textureLod(_color_maps, region_uv, mip) : vec4(0.5);
+	if (colour.a < 0.5) {
+		discard;
+	}
 	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
-	ALBEDO = colour * mix(1.0, grain, grain_strength);
+	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
+	// Godot moves the shadow test along the smooth normal, and more on a
+	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
+	// little, so it lay in its own shadow: a dark shard. It gets the rest
+	// here, along its own face. On even ground the two normals agree.
+	vec3 n = normalize(NORMAL);
+	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	face = dot(face, n) < 0.0 ? -face : face;
+	// In the near half of the shadow map (to 10 m) a pixel is small, and a
+	// large lift shows as lit triangles in a shadow: it has a cap.
+	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
+		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
+	LIGHT_VERTEX = VERTEX + face * lift_m;
 }

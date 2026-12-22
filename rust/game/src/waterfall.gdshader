@@ -37,7 +37,7 @@ uniform float foam_strength = 0.9;
 // How wide a strand is, in metres, and how many patterns pass a place each
 // second.
 uniform float strand_m = 2.6;
-uniform float strand_rate = 1.9;
+uniform float strand_rate = 0.42;
 // How much light comes through the sheet from behind.
 uniform float through_light = 0.45;
 // The sheet comes toward the camera by this part of its distance (at most
@@ -81,7 +81,7 @@ void fragment() {
 	// The pattern of the falling water: across the sheet and in time.
 	float rate = strand_rate * mix(1.0, 0.25, thick);
 	float t = (UV.y - TIME) * rate;
-	vec4 big = texture(noise, vec2(UV.x / (strand_m * 3.7) + 0.31, t * 0.31));
+	vec4 big = texture(noise, vec2(UV.x / (strand_m * 3.7) + 0.31, t * 0.43));
 	float x = UV.x + (big.g - 0.5) * 0.9;
 	vec4 a = texture(noise, vec2(x / strand_m, t));
 	vec4 b = texture(noise, vec2(x / (strand_m * 0.43) + 0.37, t * 1.63 + 0.2));

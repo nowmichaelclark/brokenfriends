@@ -86,7 +86,7 @@ pub struct BfWaterfalls {
 
     /// How many patterns of the water pass a place each second.
     #[export]
-    #[init(val = 1.9)]
+    #[init(val = 0.42)]
     strand_rate: f32,
 
     /// How much light comes through the sheet from behind, 0 to 1.

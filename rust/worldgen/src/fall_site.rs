@@ -688,6 +688,7 @@ pub(crate) fn build_sites(
     let mut ground = shaped.ground;
     // The hills before the rivers.
     let hills = ground.clone();
+    shallow_arms(water, heights, riverbed, &hills);
     // The width of the river itself. The stamps of a wide fall are wider.
     let (natural, (coarse, step)) = (shaped.natural, shaped.cells);
     // The width that the old stamps cut.
@@ -1401,6 +1402,15 @@ pub(crate) fn build_sites(
     }
     shave(water, heights);
     slope_shores(water, heights);
+    // The deep pool of a fall in a lake is the floor of the lake.
+    for (i, bed) in riverbed.iter_mut().enumerate() {
+        let o = water.owner[i] as usize;
+        if o != 0 && water.bodies[o - 1].kind != WaterKind::River {
+            if water.bodies[o - 1].level - heights.data[i] > ARM_M + 0.05 {
+                *bed = 0;
+            }
+        }
+    }
     recount(water, heights);
 }
 
@@ -2104,7 +2114,7 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
 /// Gives the hills back where a river cut deep and no water is near: the
 /// flat half disc above the lip of a wide fall, its trench, and the slot of
 /// a dry channel through a hill.
-fn close_dry_cuts(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
+fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
     /// The walls beside the water stay for this far, and go over into the
     /// hill in the next metres.
     const KEEP_M: f32 = 9.0;
@@ -2119,6 +2129,7 @@ fn close_dry_cuts(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], h
         let o = water.owner[i] as usize;
         o != 0 && water.bodies[o - 1].kind != WaterKind::River
     };
+    let before = heights.data.clone();
     let river = |i: usize| water.owner[i] != 0 && !lake(i);
     let far = far_from(river, n, sp, KEEP_M + OVER_M + 3.0);
     let rim = {
@@ -2144,6 +2155,61 @@ fn close_dry_cuts(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], h
             *h += cut * k;
             *bed = (f32::from(*bed) * (1.0 - k)) as u8;
         });
+    // The old cut also filled some shallow water of the lakes: they flow
+    // back over the ground that went down.
+    let mut open: Vec<usize> = (0..n * n).filter(|&i| lake(i)).collect();
+    let mut k = 0;
+    while k < open.len() {
+        let id = water.owner[open[k]];
+        let level = water.bodies[id as usize - 1].level;
+        for j in near8(open[k] as u32, n).map(|j| j as usize) {
+            if j < n * n
+                && water.owner[j] == 0
+                && heights.data[j] < before[j] - 0.01
+                && heights.data[j] < level
+            {
+                water.owner[j] = id;
+                // The floor of a lake, not a riverbed.
+                riverbed[j] = 0;
+                open.push(j);
+            }
+        }
+        k += 1;
+    }
+    let owner = &water.owner;
+    water.river_edge.retain(|e| owner[e.sample as usize] == 0);
+    fill_dry_pits(water, heights, riverbed, hills);
+}
+
+/// The deepest that a river digs under the level of its lake, in metres.
+const ARM_M: f32 = 1.5;
+
+/// Gives a shallow floor to the arm of a lake that lies in the cut of a
+/// river: the river dug it as deep as if no lake was there.
+fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: &[f32]) {
+    for (i, h) in heights.data.iter_mut().enumerate() {
+        let o = water.owner[i] as usize;
+        if o != 0 && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
+            *h = h.max(hills[i].min(water.bodies[o - 1].level - ARM_M));
+        }
+    }
+}
+
+/// Raises the dry ground of a cut that has no way out any more to the level
+/// where it runs over, but not over the hill that was there.
+fn fill_dry_pits(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
+    let wet: Vec<bool> = water.owner.iter().map(|&o| o != 0).collect();
+    let over = crate::drainage::fill_basins(&heights.data, water.size, 0.001, Some(&wet));
+    for (i, (&over, &hill)) in over.iter().zip(hills).enumerate() {
+        let h = heights.data[i];
+        let y = over.min(hill);
+        if !wet[i] && y > h + 0.05 {
+            heights.data[i] = y;
+            if hill <= over {
+                riverbed[i] = 0;
+            }
+        }
+    }
 }
 
 /// Takes the walls that are one sample thick out of the ground, and the
@@ -2396,6 +2462,7 @@ fn seal(water: &mut Water, heights: &mut HeightMap) {
         .flat_map(|(&s, _)| near8(s, size).chain([s]))
         .collect();
     let mut up: BTreeMap<u32, f32> = BTreeMap::new();
+    let mut beside: BTreeMap<u32, f32> = BTreeMap::new();
     let mut dam: Vec<(usize, u32)> = Vec::new();
     // Each dry sample beside a river knows its level.
     let mut new: BTreeMap<u32, (u16, f32)> = BTreeMap::new();
@@ -2437,9 +2504,14 @@ fn seal(water: &mut Water, heights: &mut HeightMap) {
                     n < size * size && water.owner[n] == 0 && heights.data[n] < l - THIN_M
                 });
                 let over = if thin { DAM_M } else { OVER_M };
-                if !steep && ground < l + over && ground > l - MOST_M {
-                    let u = up.entry(j).or_insert(ground);
-                    *u = u.max(l + DAM_M);
+                if ground < l + over && ground > l - MOST_M {
+                    if !steep {
+                        let u = up.entry(j).or_insert(ground);
+                        *u = u.max(l + DAM_M);
+                    }
+                    // But no bank is under the lowest water beside it.
+                    let low = beside.entry(j).or_insert(l);
+                    *low = low.min(l);
                 }
             }
             low |= to != 0
@@ -2452,6 +2524,10 @@ fn seal(water: &mut Water, heights: &mut HeightMap) {
     }
     for (j, y) in up {
         heights.data[j as usize] = y;
+    }
+    for (j, l) in beside {
+        let h = &mut heights.data[j as usize];
+        *h = h.max(l + 0.05);
     }
     for e in &mut water.river_edge {
         if let Some(&l) = fresh.get(&e.sample) {

@@ -835,8 +835,89 @@ fn shows(w: &Drop) -> f32 {
     (1.0 - w.lying).max(w.white)
 }
 
+/// The time of the water at each point of the sheet, for the streaks. Each
+/// column has its own time, and one column that waits on a ledge is behind
+/// for the rest of the fall: the streaks between it and the next column then
+/// lie across the sheet. So the sheet has one time: a part from the height,
+/// for water that falls, and a part from the row, for water that runs flat.
+/// Two points at the same height then have nearly the same time.
+fn clock(s: &Sheet) -> Vec<f32> {
+    /// The slowest water of the streaks, in m/s: a pool does not stop them.
+    const SLOW: f32 = 1.0;
+    /// The height of one step of the table, in metres.
+    const BIN_M: f32 = 0.5;
+    let (cols, rows) = (s.columns, s.rows.len());
+    if cols == 0 || rows == 0 {
+        return Vec::new();
+    }
+    let top = s.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+    let low = s.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+    let bins = ((top - low) / BIN_M) as usize + 2;
+    // The seconds for a metre of height, and the metres that gave them.
+    let mut down = vec![(0.0f32, 0.0f32); bins];
+    let mut flat = vec![0.0f32; rows];
+    for r in 1..rows {
+        for j in 0..cols {
+            let (i, up) = (r * cols + j, (r - 1) * cols + j);
+            let (p, q) = (s.positions[i], s.positions[up]);
+            let v = (0.5 * (s.water[i].speed + s.water[up].speed)).max(SLOW);
+            let run = (p[0] - q[0]).hypot(p[2] - q[2]);
+            let fall = (q[1] - p[1]).max(0.0);
+            let d = run.hypot(fall).max(1e-4);
+            flat[r] += d / v * (run / d) * (run / d) / cols as f32;
+            let (a, b) = (
+                ((top - q[1]) / BIN_M) as usize,
+                ((top - p[1]) / BIN_M) as usize,
+            );
+            for bin in &mut down[a..=b.max(a)] {
+                bin.0 += fall / d / v * fall;
+                bin.1 += fall;
+            }
+        }
+    }
+    // Heights that no water falls through take the step before.
+    let mut last = 0.0;
+    let mut rate: Vec<f32> = down
+        .iter()
+        .map(|&(sum, w)| {
+            if w > 0.01 {
+                last = sum / w;
+            }
+            last
+        })
+        .collect();
+    for line in [&mut rate, &mut flat] {
+        for _ in 0..6 {
+            let was = line.clone();
+            for k in 0..was.len() {
+                let (a, b) = (k.saturating_sub(1), (k + 1).min(was.len() - 1));
+                line[k] = 0.5 * was[k] + 0.25 * (was[a] + was[b]);
+            }
+        }
+    }
+    let sums = |line: &[f32], k: f32| -> Vec<f32> {
+        let mut t = 0.0;
+        let mut out = Vec::with_capacity(line.len() + 1);
+        out.push(0.0);
+        for v in line {
+            t += v * k;
+            out.push(t);
+        }
+        out
+    };
+    let (fell, ran) = (sums(&rate, BIN_M), sums(&flat, 1.0));
+    (0..rows * cols)
+        .map(|i| {
+            let h = (top - s.positions[i][1]) / BIN_M;
+            let k = (h as usize).min(bins - 1);
+            fell[k] + (fell[k + 1] - fell[k]) * (h - k as f32) + ran[i / cols + 1]
+        })
+        .collect()
+}
+
 /// Adds the triangles of a sheet to a surface.
 fn add_sheet(t: &mut Surface, f: &Waterfall, s: &Sheet) {
+    let time = clock(s);
     let base = t.positions.len() as i32;
     let (rows, cols) = (s.rows.len(), s.columns);
     let tint = [
@@ -901,7 +982,7 @@ fn add_sheet(t: &mut Surface, f: &Waterfall, s: &Sheet) {
             t.positions.push(s.positions[i]);
             t.normals.push(normals[i]);
             t.colours.push([tint[0], tint[1], tint[2], s.edge[i]]);
-            t.uvs.push([s.across[i], w.time]);
+            t.uvs.push([s.across[i], time[i]]);
             t.uvs2.push([w.speed, s.rows[r]]);
             t.custom.push([w.white, w.broken, w.lying, flags]);
         }

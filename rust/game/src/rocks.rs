@@ -24,7 +24,8 @@ use crate::view_distance::{
 };
 use bf_worldgen::heightmap::HeightMap;
 use bf_worldgen::rocks::mesh::{mesh_form, RockMesh, FAR_VOXEL};
-use bf_worldgen::rocks::{place, Rocks};
+use bf_worldgen::rocks::portal::{self, Portal};
+use bf_worldgen::rocks::{place, Form, Rocks};
 use godot::classes::base_material_3d::Flags;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -48,6 +49,10 @@ const ROCK_GRIP: f32 = 0.9;
 
 /// The time between two looks for collision bodies, in seconds.
 const BODY_SECONDS: f64 = 0.25;
+
+/// The far mesh of the rock at a cave mouth has voxels this many times
+/// bigger. Smaller than `FAR_VOXEL`: the brow must not lose its opening.
+const PORTAL_FAR_VOXEL: f32 = 2.0;
 
 /// The meshes of one form.
 struct Built {
@@ -93,6 +98,12 @@ pub struct BfRocks {
     #[init(val = true)]
     shadows: bool,
 
+    /// Rock around each cave mouth (`bf_worldgen::rocks::portal`): brows,
+    /// arches, blocks. Off: this part is not finished.
+    #[export]
+    #[init(val = false)]
+    mouth_rocks: bool,
+
     /// The number of forms that get their nodes in one frame.
     #[export]
     #[init(val = 3)]
@@ -100,6 +111,9 @@ pub struct BfRocks {
 
     terrain: Option<Gd<BfTerrain>>,
     rocks: Option<Rocks>,
+    /// The rock around the cave mouths. Its forms have the numbers after
+    /// the forms of `rocks`.
+    portals: Vec<Portal>,
     placed: HashMap<usize, Placed>,
     receiver: Option<Receiver<Built>>,
     /// The mesh jobs that run on the worker threads now, and the flag that
@@ -216,12 +230,13 @@ impl BfRocks {
         let Some(terrain) = self.terrain.clone() else {
             return;
         };
-        let (rocks, ground) = {
+        let (rocks, portals, ground, caves) = {
             let t = terrain.bind();
             let Some(zone) = t.zone() else {
                 return;
             };
-            let caves = t.cave_world().map(|w| &w.caves);
+            let world = t.cave_world();
+            let caves = world.as_ref().map(|w| &w.caves);
             // The recipe of the zone; the plain recipe if there is none.
             let plain;
             let recipe = match t.recipe() {
@@ -236,15 +251,29 @@ impl BfRocks {
             };
             (
                 place(zone, caves, t.obstacles(), recipe),
+                caves
+                    .filter(|_| self.mouth_rocks)
+                    .map_or_else(Vec::new, |c| portal::place(zone, c, t.obstacles(), recipe)),
                 Arc::new(zone.heights.clone()),
+                world.cloned(),
             )
         };
         let forms = Arc::new(rocks.forms.clone());
+        let count = rocks.forms.len() + portals.len();
+        self.portals.clone_from(&portals);
         let look = Arc::new(rocks.style.look.clone());
         let palette = rocks.style.palette;
         self.rocks = Some(rocks);
         self.generation = self.generation.wrapping_add(1);
-        let build = move |i: usize, forms: &[bf_worldgen::rocks::Form], ground: &HeightMap| {
+        let build = move |i: usize, forms: &[Form], ground: &HeightMap| {
+            if let (Some(p), Some(w)) = (portals.get(i.wrapping_sub(forms.len())), &caves) {
+                let v = p.form.voxel_m;
+                return Built {
+                    index: i,
+                    near: p.mesh(&palette, &w.caves, ground, v),
+                    far: p.mesh(&palette, &w.caves, ground, v * PORTAL_FAR_VOXEL),
+                };
+            }
             let f = &forms[i];
             Built {
                 index: i,
@@ -254,7 +283,7 @@ impl BfRocks {
         };
         if self.fixed_fps {
             // All at once: the same frame on each computer.
-            let built: Vec<Built> = (0..forms.len())
+            let built: Vec<Built> = (0..count)
                 .into_par_iter()
                 .map(|i| build(i, &forms, &ground))
                 .collect();
@@ -272,7 +301,7 @@ impl BfRocks {
             let _guard = guard;
             // The nearest forms to the start first would be better; the
             // order of the zone is good enough, as all take a few seconds.
-            (0..forms.len()).into_par_iter().for_each_with(tx, |tx, i| {
+            (0..count).into_par_iter().for_each_with(tx, |tx, i| {
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
@@ -307,8 +336,9 @@ impl BfRocks {
         };
         let bodies = self.placed.values().filter(|p| p.body.is_some()).count();
         GString::from(&format!(
-            "{} forms ({} built), {} near tris, {} bodies; {}",
+            "{} forms, {} cave mouths ({} built), {} near tris, {} bodies; {}",
             rocks.forms.len(),
+            self.portals.len(),
             self.placed.len(),
             self.triangles,
             bodies,
@@ -342,7 +372,7 @@ impl BfRocks {
     pub fn all_built(&self) -> bool {
         self.rocks
             .as_ref()
-            .is_some_and(|r| self.placed.len() == r.forms.len())
+            .is_some_and(|r| self.placed.len() == r.forms.len() + self.portals.len())
     }
 
     /// The style of the zone in one line.
@@ -429,6 +459,7 @@ impl BfRocks {
             }
         }
         self.rocks = None;
+        self.portals.clear();
         self.receiver = None;
         self.waiting.clear();
         self.triangles = 0;
@@ -449,15 +480,15 @@ impl BfRocks {
         let Some(rocks) = &self.rocks else {
             return;
         };
-        let Some(form) = rocks.forms.get(b.index) else {
-            return;
+        let (form, kind) = match rocks.forms.get(b.index) {
+            Some(f) => (f, f.kind.name()),
+            None => match self.portals.get(b.index - rocks.forms.len()) {
+                Some(p) => (&p.form, p.kind.name()),
+                None => return,
+            },
         };
         let (centre, reach) = ([form.origin[0], form.origin[2]], form.reach_m);
-        let name = format!(
-            "Rock_{}_{}",
-            form.kind.name().replace(' ', "_"),
-            form.number
-        );
+        let name = format!("Rock_{}_{}", kind.replace(' ', "_"), form.number);
         let near_m = self.near_range_m.max(10.0);
         let view = self.view_distance();
         let margin = reach;

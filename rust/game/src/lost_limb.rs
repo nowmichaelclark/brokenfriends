@@ -4,6 +4,7 @@
 //! again when it touches it.
 
 use crate::bear_shape::PartId;
+use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use crate::tumble::{BodyDef, Collider};
 use godot::classes::rigid_body_3d::FreezeMode;
 use godot::classes::{
@@ -50,8 +51,9 @@ impl IRigidBody3D for BfLostLimb {
         } else {
             self.rest = 0.0;
         }
+        let caught = self.catch_under_floor();
         // At rest, or after a long time: the limb becomes static.
-        if self.rest > 0.6 || self.age > 20.0 {
+        if caught || self.rest > 0.6 || self.age > 20.0 {
             self.base_mut().set_freeze_mode(FreezeMode::STATIC);
             self.base_mut().set_freeze_enabled(true);
             self.base_mut().set_physics_process(false);
@@ -77,6 +79,34 @@ impl BfLostLimb {
 impl BfLostLimb {
     pub fn limb(&self) -> usize {
         self.limb
+    }
+
+    /// Puts a limb that fell through the ground back on it. The terrain
+    /// has collision only near the camera, so a limb that still slides
+    /// when the bear goes far away falls out of the world. Cost: one or
+    /// two floor lookups in each step until the limb is at rest.
+    fn catch_under_floor(&mut self) -> bool {
+        let at = self.base().get_global_position();
+        let floor = {
+            let Some(terrain) = self
+                .base()
+                .get_tree()
+                .get_first_node_in_group(TERRAIN_GROUP)
+                .and_then(|n| n.try_cast::<BfTerrain>().ok())
+            else {
+                return false;
+            };
+            let t = terrain.bind();
+            t.floor_at(at.x, at.y, at.z) - t.floor_slack_at(at.x, at.y, at.z)
+        };
+        if !fell_through(at.y, floor) {
+            return false;
+        }
+        let up = Vector3::new(at.x, floor + CAUGHT_ABOVE_M, at.z);
+        self.base_mut().set_global_position(up);
+        self.base_mut().set_linear_velocity(Vector3::ZERO);
+        self.base_mut().set_angular_velocity(Vector3::ZERO);
+        true
     }
 }
 
@@ -161,8 +191,21 @@ pub struct LostLimbSpec {
 /// of the bear. A larger number is no limb in the ground: the point is in
 /// the rock beside a cave, where the "floor" is the ground far above.
 const MAX_LIFT_M: f32 = 0.4;
+/// A limb this far under the floor fell through it, in metres. A limb that
+/// slides can be 0.04 m under the bilinear floor.
+const FELL_THROUGH_M: f32 = 0.25;
+/// A caught limb lies this far above the floor, in metres: about the
+/// radius of an arm.
+const CAUGHT_ABOVE_M: f32 = 0.03;
 /// The gap between a lifted limb and the floor, in metres.
 const LIFT_GAP_M: f32 = 0.01;
+
+/// Tells if a limb at the height `y` fell through a floor. A floor far
+/// above is the ground over a cave (see `MAX_LIFT_M`), or the limb fell
+/// for so long that nobody can tell where it was: it stays.
+fn fell_through(y: f32, floor: f32) -> bool {
+    floor.is_finite() && (FELL_THROUGH_M..3.0).contains(&(floor - y))
+}
 
 /// How far a body must go up so that its shape is above the floor, in
 /// metres. `floor` gives the height of the floor under a point.
@@ -251,6 +294,15 @@ mod tests {
             lift_out_of_floor(&arm(), &at(10.0 + lift + 1e-4), slope),
             0.0
         );
+    }
+
+    #[test]
+    fn only_a_limb_a_little_under_the_floor_fell_through() {
+        assert!(fell_through(9.6, 10.0));
+        assert!(!fell_through(9.95, 10.0), "a limb that slides");
+        assert!(!fell_through(10.5, 10.0), "a limb in the air");
+        assert!(!fell_through(10.0, 60.0), "the ground over a cave");
+        assert!(!fell_through(10.0, f32::NEG_INFINITY), "no floor");
     }
 
     #[test]

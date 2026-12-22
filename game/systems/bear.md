@@ -207,7 +207,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
     A limb that comes off inside the ground (a bear that drags itself up
-    a slope) starts above it. Else it falls out of the world.
+    a slope) starts above it. The terrain has collision only near the
+    camera, so a limb that slides when the bear goes far away can fall
+    through. It goes back on the ground and stays there.
   - **Sew a limb on.** Stand still on a lost limb for 1 s. The seam is
     new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.

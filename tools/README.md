@@ -39,7 +39,7 @@ something without Mikey (R29).
 | Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Limits in `look-review-limits.txt`. Misses a change under 50 px. |
 | Marks | See the moment that Mikey names | Back button or F9 | One picture, 10 s of samples. |
 | Benchmark, Draw distance | Compare speed on a fixed path | `-- --bf-test=benchmark`, `--bf-test=draw-distance`, with `--gpu-index 0` | Noise about 0.5 ms. Valid only with no build running. |
-| Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off` | One view of each kind. Can select a small fall. |
+| Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. Can select a small fall. |
 | Cave tour | Measure and see the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Swim check | Drop the bear in a lake, a thick body and a river: float, wet fur, exit, drying, current | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. Fixed push, no gamepad. No fall within 16 m of a river place. Exit 1 on a fault. |
 | Mouth, drop, cave cam | Mouth line; shaft drops; chamber camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera` | 1;3;1 min |
@@ -56,7 +56,6 @@ Details: `game/systems/debug-tools.md` and `check-tools.md`.
 
 | Tool | Row |
 |---|---|
-| Water sweep (GPU ms for many settings) | S-182 |
 | Recipe audit (ranges, promises, corners) | S-227 |
 | Corner recipes and cost numbers (worst recipe speed) | S-228 |
 

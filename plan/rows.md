@@ -106,12 +106,6 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-182
-
-**Build: a water sweep script.** `tools/water-sweep.sh` runs the Water view once for each setting in a list, each in a new process, alternates "water off" between them, and writes one table of GPU ms (average of the 3 seeds, off subtracted). The noise of one run is about 0.5 ms, so each setting runs 3 times.
-
-Where: Claude Code (local). Model: Sonnet 5.5, low.
-
 ## S-183
 
 **Build: why a lake view without water costs 14.5 ms.** The Water view without water is 2 ms above the Benchmark (12.5 ms). Find the cause (the bed under the lake, the open view, the far smog) with probes. Idea: draw the opaque water before the terrain, so that the bed under it is not shaded.

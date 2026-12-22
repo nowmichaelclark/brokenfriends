@@ -414,21 +414,30 @@ pub fn smoke_angles(seed: i64) -> Vec<f32> {
 /// from 16 m before the front to 20 m after it is walkable: less than
 /// 30 degrees and dry (a bear swims at 1.3 m/s, so the smoke killed it
 /// before it came out of a lake). Gives the angle, the front and whether
-/// the ground is walkable. If no way is walkable, it gives the first
-/// angle.
+/// the ground is walkable. If no way is walkable in full (rugged worlds),
+/// it gives the angle with the fewest bad metres. A wet metre counts as
+/// two: the bear can slide down a steep one, but a lake stops the task.
 pub fn smoke_path(h: &HeightMap, wet: Wet, fronts: &[(f32, f32)]) -> Option<(f32, f32, bool)> {
-    let fronts: Vec<(f32, f32)> = fronts.iter().copied().filter(|f| f.1 > 0.0).collect();
-    let walkable = |&(a, front): &(f32, f32)| {
-        (-16..=20).all(|i| {
-            let r = front + i as f32;
-            let p = [a.cos() * r, a.sin() * r];
-            slope_deg(h, p[0], p[1]) < 30.0 && !wet(p)
-        })
+    let bad_metres = |a: f32, front: f32| -> u32 {
+        (-16..=20)
+            .map(|i| {
+                let r = front + i as f32;
+                let p = [a.cos() * r, a.sin() * r];
+                2 * u32::from(wet(p)) + u32::from(slope_deg(h, p[0], p[1]) >= 30.0)
+            })
+            .sum()
     };
-    match fronts.iter().find(|f| walkable(f)) {
-        Some(&(a, front)) => Some((a, front, true)),
-        None => fronts.first().map(|&(a, front)| (a, front, false)),
+    let mut best: Option<(f32, f32, u32)> = None;
+    for &(a, front) in fronts.iter().filter(|f| f.1 > 0.0) {
+        let bad = bad_metres(a, front);
+        if best.is_none_or(|b| bad < b.2) {
+            best = Some((a, front, bad));
+        }
+        if bad == 0 {
+            break;
+        }
     }
+    best.map(|(a, front, bad)| (a, front, bad == 0))
 }
 
 fn len2(v: [f32; 2]) -> f32 {
@@ -2154,6 +2163,10 @@ mod tests {
         // A lake on the flat side: no way is walkable and dry.
         let lake = |p: [f32; 2]| p[0] < -15.0;
         assert_eq!(smoke_path(&h, &lake, &fronts), Some((0.0, 14.0, false)));
+        // A pond of 2 m there is not as bad as the wall.
+        let pond = |p: [f32; 2]| (-20.0..-18.0).contains(&p[0]);
+        let (a, _, flat) = smoke_path(&h, &pond, &fronts).unwrap();
+        assert!(!flat && (a - std::f32::consts::PI).abs() < 1e-6, "{a}");
         assert_eq!(smoke_angles(7).len(), SMOKE_ANGLES);
     }
 

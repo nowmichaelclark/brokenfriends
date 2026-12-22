@@ -40,6 +40,9 @@ const REGION_MAP_SIZE: i32 = 32;
 /// The hole bit of the Terrain3D control map (bit 3).
 const HOLE_BIT: u32 = 1 << 2;
 
+/// No obstacle stands this near to the hole of a mouth, in samples.
+const MOUTH_PAD_CELLS: usize = 4;
+
 /// The side of the grain texture of the ground, in pixels.
 const GRAIN_SIZE: i32 = 64;
 
@@ -327,18 +330,6 @@ pub struct BfTerrain {
     #[init(val = true)]
     recipe_seeded: bool,
 
-    /// The band of hole cells around each cave mouth, in samples. The
-    /// cave mesh follows the ground in the band.
-    #[export]
-    #[init(val = 2)]
-    hole_band_cells: i32,
-
-    /// The ring of cave mesh under the terrain edge at a mouth, in
-    /// samples. It hides the cracks.
-    #[export]
-    #[init(val = 2)]
-    rim_ring_cells: i32,
-
     /// How far Terrain3D draws, in metres (set by `BfViewDistance`).
     /// Terrain3D draws rings of mesh around the camera. This value
     /// sets the number of rings. Zero means the default of the addon.
@@ -465,8 +456,6 @@ impl BfTerrain {
         let size = self.sample_count();
         let spacing = self.vertex_spacing.max(0.25);
         let caves_on = self.caves_enabled;
-        let band = self.hole_band_cells.clamp(0, 8) as usize;
-        let ring = self.rim_ring_cells.clamp(1, 8) as u8;
         let recipe = Arc::new(self.make_recipe(seed));
         let (sender, receiver) = channel();
         self.join_worker();
@@ -477,12 +466,12 @@ impl BfTerrain {
                 obstacles,
                 caves,
                 mut cave_seconds,
-            } = make_world(&recipe, size, spacing, caves_on, band + ring as usize);
+            } = make_world(&recipe, size, spacing, caves_on, MOUTH_PAD_CELLS);
             let colours = zone.ground_colours_in(&recipe.looks.ground);
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
-                Arc::new(CaveWorld::new(c, ground, colours.clone(), band, ring))
+                Arc::new(CaveWorld::new(c, ground, colours.clone()))
             });
             cave_seconds += cave_start.elapsed().as_secs_f32();
             let seconds = start.elapsed().as_secs_f32();
@@ -1157,12 +1146,19 @@ impl BfTerrain {
         }
         let heights = Image::create_from_data(size, size, false, Format::RF, &bytes);
 
-        // The colour image: red, green, blue. Alpha changes the roughness
-        // (128 is no change).
+        // The colour image: red, green, blue. Alpha is the edge value of the
+        // cave mouths (`bf_worldgen::caves::mouths`): the light shader cuts
+        // the ground where it is under one half.
+        let edge = self.cave_world.as_ref().map(|w| &w.edge.bytes);
         let mut bytes = PackedByteArray::new();
         bytes.resize(colours.len() * 4);
-        for (dst, c) in bytes.as_mut_slice().chunks_exact_mut(4).zip(&colours) {
-            dst.copy_from_slice(&[c[0], c[1], c[2], 128]);
+        for (i, (dst, c)) in bytes
+            .as_mut_slice()
+            .chunks_exact_mut(4)
+            .zip(&colours)
+            .enumerate()
+        {
+            dst.copy_from_slice(&[c[0], c[1], c[2], edge.map_or(255, |e| e[i])]);
         }
         let colour_map = Image::create_from_data(size, size, false, Format::RGBA8, &bytes);
         let (Some(heights), Some(colour_map)) = (heights, colour_map) else {
@@ -1171,8 +1167,8 @@ impl BfTerrain {
         };
 
         // The control image: the bits of a 32-bit integer in each float.
-        // Only the hole bit is set, in the holes of the cave mouths and
-        // their band (S-164).
+        // Only the hole bit is set, for the samples that the edge value cuts:
+        // the collision then has no cell that the picture cuts (S-164).
         let control = self.cave_world.as_ref().and_then(|world| {
             let mut bytes = PackedByteArray::new();
             bytes.resize(world.mask.len() * 4);

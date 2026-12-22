@@ -55,6 +55,45 @@ fn place(f: &Waterfall, x: f32, z: f32, y: f32) -> Place {
     }
 }
 
+/// Neighbour samples of the ground (1 m apart) with a great step between
+/// them: a slab of ground that stands on its edge.
+fn sheer(zone: &crate::highlands::Zone) -> Acc {
+    let mut acc = Acc::new("ground_sheer");
+    let (h, size) = (&zone.heights, zone.heights.size);
+    let half = (size - 1) as f32 * 0.5;
+    for i in 0..size * size {
+        let (gx, gz) = (i % size, i / size);
+        let mut step = 0.0f32;
+        if gx + 1 < size {
+            step = (h.data[i] - h.data[i + 1]).abs();
+        }
+        if gz + 1 < size {
+            step = step.max((h.data[i] - h.data[i + size]).abs());
+        }
+        acc.see(step, || {
+            let (x, z) = (
+                (gx as f32 - half) * h.spacing,
+                (gz as f32 - half) * h.spacing,
+            );
+            let near = zone
+                .water
+                .falls
+                .iter()
+                .flat_map(|f| f.course.pts.iter().map(move |p| (f.number, p)))
+                .map(|(k, p)| ((p.x - x).hypot(p.z - z), k))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            Place {
+                x,
+                z,
+                note: near.map_or(String::from("no fall"), |(d, k)| {
+                    format!("ground {:.1} m, {d:.0} m from fall {k}", h.data[i])
+                }),
+            }
+        });
+    }
+    acc
+}
+
 struct Rules {
     float: Acc,
     dry_foam: Acc,
@@ -212,6 +251,7 @@ pub(super) fn run(
         hole: Acc::new("fall_hole"),
     };
     let water = &zone.water;
+    let sheer = sheer(&zone);
     let mut drawn = 0;
     for f in &water.falls {
         if let Some(s) = sheet_of(f, water, &zone.heights, &p) {
@@ -230,7 +270,7 @@ pub(super) fn run(
         format!("{} ({drawn} drawn) on {rivers} rivers", water.falls.len()),
     ));
     [
-        r.float, r.dry_foam, r.gap, r.unfed, r.no_end, r.torn, r.buried, r.hole,
+        r.float, r.dry_foam, r.gap, r.unfed, r.no_end, r.torn, r.buried, r.hole, sheer,
     ]
     .into_iter()
     .map(Acc::finish)

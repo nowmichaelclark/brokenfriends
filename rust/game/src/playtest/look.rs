@@ -48,7 +48,7 @@ pub struct KindSpec {
     pub max_brightness: Option<f32>,
 }
 
-fn spec(id: &str, title: &str, must: &str, still: bool, max: Option<f32>) -> KindSpec {
+pub(super) fn spec(id: &str, title: &str, must: &str, still: bool, max: Option<f32>) -> KindSpec {
     KindSpec {
         id: id.to_string(),
         title: title.to_string(),
@@ -286,6 +286,7 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
     ];
+    out.extend(super::look_mouths::kinds());
     for name in KIND_NAMES {
         out.push(spec(
             &format!("obstacle_{name}"),
@@ -384,7 +385,7 @@ pub struct LookWorld<'a> {
     pub start: [f32; 3],
 }
 
-fn ground(zone: &Zone, x: f32, z: f32) -> f32 {
+pub(super) fn ground(zone: &Zone, x: f32, z: f32) -> f32 {
     zone.heights.sample_world(x, z)
 }
 
@@ -453,7 +454,8 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 }
                 id => match id.strip_prefix("obstacle_") {
                     Some(name) => obstacle_view(world, name),
-                    None => Err("unknown kind".to_string()),
+                    None => super::look_mouths::view(world, id)
+                        .unwrap_or_else(|| Err("unknown kind".to_string())),
                 },
             };
             match result {
@@ -481,12 +483,12 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
 }
 
 /// A view before it gets its kind and seed.
-struct Raw {
-    place: String,
-    eye: [f32; 3],
-    target: [f32; 3],
-    bear: Option<[f32; 3]>,
-    hidden: bool,
+pub(super) struct Raw {
+    pub place: String,
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub bear: Option<[f32; 3]>,
+    pub hidden: bool,
 }
 
 fn raw(place: String, eye: [f32; 3], target: [f32; 3]) -> Result<Raw, String> {
@@ -1047,7 +1049,7 @@ fn fall_side_view(world: &LookWorld, k: usize, view: &str) -> Result<Raw, String
 // ----- Caves ------------------------------------------------------------
 
 /// The widest hillside mouth, as the Cave tour finds it.
-fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
+pub(super) fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
     let mut best: Option<(usize, &bf_worldgen::caves::Mouth)> = None;
     for (si, sys) in caves.systems.iter().enumerate() {
         for m in &sys.mouths {
@@ -1819,7 +1821,7 @@ pub fn sees(zone: &Zone, eye: [f32; 3], p: [f32; 3]) -> bool {
 /// distance `dist` (first along `dir`, then 45 degrees more each time)
 /// and tries each height of `lifts` above the ground. Gives the eye and
 /// false, or the first eye and true (hidden) if no eye sees them.
-fn eye_that_sees(
+pub(super) fn eye_that_sees(
     zone: &Zone,
     centre: [f32; 2],
     dir: [f32; 2],
@@ -2254,7 +2256,13 @@ pub struct ViewResult {
     pub file: String,
     /// The bear was this far from its place at the shot, in metres (0 if no bear).
     pub bear_error_m: f32,
+    /// The pixels that show sky through rock (`--bf-look-leak`), if the
+    /// test ran.
+    pub leak_px: Option<usize>,
 }
+
+/// The most leaking pixels of a good picture.
+const LEAK_LIMIT_PX: usize = 40;
 
 /// Checks the numbers of a view against its kind. Gives a list of
 /// problems (empty if all is well).
@@ -2278,6 +2286,9 @@ pub fn check(spec: &KindSpec, r: &ViewResult) -> Vec<String> {
         out.push(
             "HIDDEN: the ground hides the subject from every eye that the tour tried".to_string(),
         );
+    }
+    if let Some(px) = r.leak_px.filter(|&px| px > LEAK_LIMIT_PX) {
+        out.push(format!("LEAK: {px} px show sky through rock"));
     }
     if r.bear_error_m > 1.0 {
         out.push(format!(
@@ -2369,6 +2380,7 @@ pub fn make_json(picks: &[(i64, Vec<Pick>)], results: &[ViewResult], specs: &[Ki
                 "width": r.size.0,
                 "height": r.size.1,
                 "file": r.file,
+                "leak_px": r.leak_px,
                 "checks": spec.map(|s| check(s, r)).unwrap_or_default(),
             })
         })
@@ -2446,10 +2458,11 @@ mod tests {
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
         // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
-        // 1 wide view, 3 more cave views, the lip and the foot of a fall.
+        // 1 wide view, the lip and the foot of a fall, 4 far mouths and 3 sinkhole
+        // views (look_mouths.rs).
         assert_eq!(
             k.len(),
-            9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 3 + 2
+            9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 2 + 3 + 4 + 3
         );
     }
 
@@ -2620,6 +2633,7 @@ mod tests {
             size: (1920, 1080),
             file: "a.png".into(),
             bear_error_m: 0.0,
+            leak_px: None,
         };
         assert!(check(deep, &r).is_empty());
         r.brightness = 140.0;

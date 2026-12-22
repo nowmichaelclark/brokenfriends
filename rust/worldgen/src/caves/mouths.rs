@@ -1,0 +1,280 @@
+//! The seam between the ground and the caves (wave "nature", mouths).
+//!
+//! One shared curve cuts the ground at each mouth: the line where the cave
+//! air comes nearer than [`CUT_M`] to the ground surface. The **edge
+//! value** of a heightmap sample is its distance to that line on the
+//! ground plane: negative at a mouth, positive on whole ground.
+//!
+//! - The game puts the value in the alpha of the ground colour map. The
+//!   terrain shader leaves out each pixel with a negative value, so the
+//!   opening has the same smooth outline on every ring of the terrain.
+//! - A sample with a negative value has the hole bit, so the collision of
+//!   the terrain has no cell that the picture cuts.
+//! - The cave mesh (`crate::cave_mesh`) draws the ground from the cave to
+//!   the line. Past the line it goes on under the terrain (a skirt), so no
+//!   sky shows where a coarse ring is higher or lower than the ground.
+
+use super::{CaveSystem, Caves, Mouth, NodeKind};
+use crate::heightmap::HeightMap;
+
+/// The ground is cut where the cave air is nearer to it than this, in
+/// metres. The lip is worn round (`LIP_ROUND_M`), and it lies inside the
+/// line: at the line the mesh is on the ground again.
+pub const CUT_M: f32 = 1.6;
+/// The edge value goes from minus this to plus this, in metres.
+pub const EDGE_RANGE_M: f32 = 4.0;
+/// The steps of the stored value for each metre.
+const STEPS: f32 = 127.5 / EDGE_RANGE_M;
+
+/// The edge value of each heightmap sample, as a byte: 0 to 127 is cut,
+/// 128 to 255 is ground.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeMap {
+    pub size: usize,
+    pub spacing: f32,
+    pub bytes: Vec<u8>,
+}
+
+/// The byte of an edge value. It keeps the sign.
+pub fn encode(value: f32) -> u8 {
+    if value < 0.0 {
+        (127.5 + value * STEPS).round().clamp(0.0, 127.0) as u8
+    } else {
+        (127.5 + value * STEPS).round().clamp(128.0, 255.0) as u8
+    }
+}
+
+/// The edge value of a byte.
+pub fn decode(byte: u8) -> f32 {
+    (byte as f32 - 127.5) / STEPS
+}
+
+impl EdgeMap {
+    /// Makes the map from the caves and the final ground.
+    pub fn new(caves: &Caves, ground: &HeightMap) -> Self {
+        let size = ground.size;
+        let mut bytes = vec![255u8; size * size];
+        for m in caves.mouths() {
+            let reach = m.exempt_radius_m + CUT_M + EDGE_RANGE_M;
+            let patch = Patch::new(caves, ground, [m.pos[0], m.pos[2]], reach);
+            patch.write(&mut bytes, size);
+        }
+        Self {
+            size,
+            spacing: ground.spacing,
+            bytes,
+        }
+    }
+
+    /// The edge value at a place: the same linear mix of four samples as
+    /// the texture filter of the terrain shader.
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        let half = self.size as f32 * 0.5;
+        let top = self.size as f32 - 1.001;
+        let fx = (x / self.spacing + half).clamp(0.0, top);
+        let fz = (z / self.spacing + half).clamp(0.0, top);
+        let (ix, iz) = (fx as usize, fz as usize);
+        let (tx, tz) = (fx - ix as f32, fz - iz as f32);
+        let get = |x: usize, z: usize| decode(self.bytes[z * self.size + x]);
+        let a = get(ix, iz) * (1.0 - tx) + get(ix + 1, iz) * tx;
+        let b = get(ix, iz + 1) * (1.0 - tx) + get(ix + 1, iz + 1) * tx;
+        a * (1.0 - tz) + b * tz
+    }
+
+    /// The hole mask of the control map: 1 for each sample that is cut.
+    pub fn mask(&self) -> Vec<u8> {
+        self.bytes.iter().map(|&b| u8::from(b < 128)).collect()
+    }
+}
+
+/// The way into the cave from a mouth: the points and the radius of the
+/// tunnel (or the shaft), from the outer end to the first chamber.
+pub fn way_in(system: &CaveSystem, mouth: &Mouth) -> Vec<([f32; 3], f32)> {
+    let mut out: Vec<([f32; 3], f32)> = Vec::new();
+    let mut node = mouth.node;
+    for _ in 0..8 {
+        let Some(e) = system
+            .edges
+            .iter()
+            .find(|e| e.a == node && e.path.len() > 1)
+        else {
+            break;
+        };
+        if system.nodes[e.b].kind == NodeKind::Chamber {
+            break;
+        }
+        let skip = usize::from(!out.is_empty());
+        out.extend(
+            e.path
+                .iter()
+                .copied()
+                .zip(e.radii.iter().copied())
+                .skip(skip),
+        );
+        node = e.b;
+    }
+    out
+}
+
+/// The point, the direction (length 1) and the radius `s` metres along a
+/// way in, or at its end. `None` for a way with no length.
+pub fn along(way: &[([f32; 3], f32)], s: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+    let mut left = s.max(0.0);
+    let mut last = None;
+    for w in way.windows(2) {
+        let (a, b) = (w[0].0, w[1].0);
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if l < 1e-3 {
+            continue;
+        }
+        let t = (left / l).min(1.0);
+        let at = [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t];
+        last = Some((at, d.map(|v| v / l), w[0].1 + (w[1].1 - w[0].1) * t));
+        if left <= l {
+            return last;
+        }
+        left -= l;
+    }
+    last
+}
+
+/// The game always shows the first part of the way in of a mouth, this
+/// long, in metres. Behind it a dark cap closes the way for an eye that is
+/// far away.
+pub fn porch_m(radius_m: f32) -> f32 {
+    3.0 * radius_m + 6.0
+}
+
+/// The samples around one mouth.
+struct Patch {
+    x0: usize,
+    z0: usize,
+    nx: usize,
+    nz: usize,
+    spacing: f32,
+    /// The distance to the cave air minus [`CUT_M`], made a little smooth.
+    value: Vec<f32>,
+}
+
+impl Patch {
+    fn new(caves: &Caves, ground: &HeightMap, at: [f32; 2], reach: f32) -> Self {
+        let size = ground.size;
+        let half = size as f32 * 0.5;
+        let spacing = ground.spacing;
+        let index =
+            |w: f32| ((w / spacing + half).round() as isize).clamp(0, size as isize - 1) as usize;
+        let (x0, x1) = (index(at[0] - reach), index(at[0] + reach));
+        let (z0, z1) = (index(at[1] - reach), index(at[1] + reach));
+        let (nx, nz) = (x1 - x0 + 1, z1 - z0 + 1);
+        let mut value = Vec::with_capacity(nx * nz);
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let p = [
+                    (x as f32 - half) * spacing,
+                    ground.get(x as isize, z as isize),
+                    (z as f32 - half) * spacing,
+                ];
+                value.push(caves.cave_value(p) - CUT_M);
+            }
+        }
+        // One light blur (1, 2, 1): a bump of one sample makes no tooth.
+        for (step, n) in [(1usize, nx), (nx, nz)] {
+            let old = value.clone();
+            for i in 0..value.len() {
+                let k = if step == 1 { i % nx } else { i / nx };
+                if k > 0 && k + 1 < n {
+                    value[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
+                }
+            }
+        }
+        Self {
+            x0,
+            z0,
+            nx,
+            nz,
+            spacing,
+            value,
+        }
+    }
+
+    /// The pieces of the zero line, in samples of the patch (marching
+    /// squares).
+    fn line(&self) -> Vec<[[f32; 2]; 2]> {
+        let mut out = Vec::new();
+        for z in 0..self.nz.saturating_sub(1) {
+            for x in 0..self.nx.saturating_sub(1) {
+                let corner = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)];
+                let v = corner.map(|(x, z)| self.value[z * self.nx + x]);
+                let mut cross = Vec::with_capacity(4);
+                for i in 0..4 {
+                    let j = (i + 1) % 4;
+                    if (v[i] < 0.0) != (v[j] < 0.0) {
+                        let t = v[i] / (v[i] - v[j]);
+                        let (a, b) = (corner[i], corner[j]);
+                        cross.push([
+                            a.0 as f32 + (b.0 as f32 - a.0 as f32) * t,
+                            a.1 as f32 + (b.1 as f32 - a.1 as f32) * t,
+                        ]);
+                    }
+                }
+                for pair in cross.chunks_exact(2) {
+                    out.push([pair[0], pair[1]]);
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes the edge values of the patch into the map of the zone.
+    fn write(&self, bytes: &mut [u8], size: usize) {
+        let far = EDGE_RANGE_M / self.spacing;
+        let mut dist = vec![far; self.value.len()];
+        for [a, b] in self.line() {
+            let lo = |k: usize| (a[k].min(b[k]) - far).floor().max(0.0) as usize;
+            let hi = |k: usize, n: usize| ((a[k].max(b[k]) + far).ceil() as usize).min(n - 1);
+            for z in lo(1)..=hi(1, self.nz) {
+                for x in lo(0)..=hi(0, self.nx) {
+                    let d = &mut dist[z * self.nx + x];
+                    *d = d.min(segment_distance([x as f32, z as f32], a, b));
+                }
+            }
+        }
+        for z in 0..self.nz {
+            for x in 0..self.nx {
+                let i = z * self.nx + x;
+                // A sample on the line keeps the sign of its value.
+                let d = (dist[i] * self.spacing).max(0.02);
+                let byte = encode(if self.value[i] < 0.0 { -d } else { d });
+                let j = (z + self.z0) * size + x + self.x0;
+                bytes[j] = bytes[j].min(byte);
+            }
+        }
+    }
+}
+
+fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let ap = [p[0] - a[0], p[1] - a[1]];
+    let l2 = (ab[0] * ab[0] + ab[1] * ab[1]).max(1e-12);
+    let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / l2).clamp(0.0, 1.0);
+    let d = [ap[0] - ab[0] * t, ap[1] - ab[1] * t];
+    (d[0] * d[0] + d[1] * d[1]).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_byte_keeps_the_sign_and_the_value() {
+        for i in -400..=400 {
+            let v = i as f32 * 0.01;
+            let b = encode(v);
+            assert_eq!(b < 128, v < 0.0, "{v}");
+            assert!((decode(b) - v).abs() <= 0.02, "{v} {}", decode(b));
+        }
+        assert_eq!(encode(99.0), 255);
+        assert_eq!(encode(-99.0), 0);
+    }
+}

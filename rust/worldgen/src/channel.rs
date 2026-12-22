@@ -79,16 +79,9 @@ pub struct ChannelParams {
     /// The river reaches this far past the line where a curtain starts, in
     /// metres, so that the mesh can cut it on that line.
     pub meet_m: f32,
-    /// The pool at the foot of a fall: its depth is `pool_depth_m` plus
-    /// this part of the drop, up to `pool_depth_max_m`. (A real plunge
-    /// pool gets deeper with the drop.)
-    pub pool_depth_m: f32,
-    pub pool_per_drop: f32,
-    pub pool_depth_max_m: f32,
-    /// The pool is this long: this part of the width plus this part of the
-    /// drop, at least 4 m.
+    /// The round end of a river at a lip or a foot is this long: this part
+    /// of the width, at least 3 m.
     pub pool_width_part: f32,
-    pub pool_drop_part: f32,
 }
 
 impl Default for ChannelParams {
@@ -113,11 +106,7 @@ impl Default for ChannelParams {
             lip_flat_m: 4.0,
             funnel_slope: 0.55,
             meet_m: 1.6,
-            pool_depth_m: 0.5,
-            pool_per_drop: 0.14,
-            pool_depth_max_m: 3.0,
             pool_width_part: 0.25,
-            pool_drop_part: 0.4,
         }
     }
 }

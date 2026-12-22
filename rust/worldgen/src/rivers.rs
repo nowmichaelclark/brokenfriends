@@ -1199,9 +1199,8 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
             let (dx, dz) = (nodes[i].at[0] - o.at[0], nodes[i].at[1] - o.at[1]);
             let len = dx.hypot(dz).max(1e-3);
             let away = [dx / len, dz / len];
-            // The drop of the fall.
             let id = pools.len() as u32;
-            let (mut at, mut drop) = (i, 0.0f32);
+            let mut at = i;
             loop {
                 if nodes[at].fall && (!down || at != i) {
                     ends.push((at, down, id));
@@ -1216,23 +1215,13 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
                 {
                     break;
                 }
-                drop += (nodes[at].level - nodes[next].level).abs();
                 at = next;
             }
             let line = walk(nodes, i, down);
             let half = nodes[i].curtain_m.max(0.5);
-            let (want, depth) = if down {
-                (
-                    (ch.pool_width_part * 2.0 * half + ch.pool_drop_part * drop)
-                        .clamp(4.0, FALL_REACH_M),
-                    (ch.pool_depth_m + ch.pool_per_drop * drop).min(ch.pool_depth_max_m),
-                )
-            } else {
-                (
-                    (ch.pool_width_part * 2.0 * half).clamp(3.0, FALL_REACH_M),
-                    nodes[i].depth_m,
-                )
-            };
+            // At a foot this is only the round start of the river: the
+            // plunge pool is part of the fall (`fall_site.rs`).
+            let want = (ch.pool_width_part * 2.0 * half).clamp(3.0, FALL_REACH_M);
             // Not where the river is already far lower or higher, and not
             // past the end of the river.
             let len_m = line
@@ -1267,7 +1256,7 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
                 away,
                 half_m: half,
                 len_m,
-                depth_m: depth,
+                depth_m: nodes[i].depth_m,
                 levels,
                 flow: nodes[i].flow,
                 foam: nodes[i].foam,

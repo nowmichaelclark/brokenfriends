@@ -41,8 +41,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       The width wobbles with noise. Where two rivers meet, the shores
       join with a round corner. A river takes the level of a lake over
       7 m. It gets thin at a spring and where it ends on dry ground.
-    - **At a fall** the river has a pool (half an oval) at the lip and at
-      the foot. The pool and the curtain end on one line
+    - **At a fall** the river has a round end (half an oval) at the lip and
+      at the foot. The deep plunge pool belongs to the fall's site. The pool and the curtain end on one line
       (`Waterfall::ends`), and the mesh cuts the sheet there. A river that
       ends on a cliff over a lake gets a last fall down to it.
     - A drop of more than 0.5 m from one cell to the next is a rapid. A
@@ -182,7 +182,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       They shrink away beyond `splash_far_m` and `mist_far_m`.
     - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
       air, foam on dry ground, gaps, no source, no end, tears, rock
-      through the water, holes.
+      through the water, holes. `ground_sheer` counts slabs of ground.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.
     - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,

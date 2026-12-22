@@ -25,7 +25,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SEEDS: "1,2,3,5,7,11,42,99"
-      MINUTES: "4"
+      MINUTES: "6"
     steps:
       - name: Download the latest Linux build
         run: |

@@ -72,15 +72,9 @@ Where: Mikey's TUF laptop. Model: Mikey.
 
 Where: Session chat (cloud worker). Model: Sonnet 5.5, high.
 
-## S-171
-
-**Build: autoplay for water and caves** (`diagnostics.md`, "Autoplay"). Tour tasks: swim across a lake, get out at a bank, go into the nearest mouth, reach a chamber, stand in a fall. Caves in the nightly wander. Parallel: S-168 to S-170.
-
-Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
-
 ## S-172
 
-**Build: obstacles with water and caves** (R23). No obstacles in water or hole cells, a crumbling floor that drops the bear into a cave, stepping stones across rivers. Parallel: S-168 to S-171.
+**Build: obstacles with water and caves** (R23). No obstacles in water or hole cells, a crumbling floor that drops the bear into a cave, stepping stones across rivers.
 
 **State (2026-12-22).** The first part is done: no obstacle stands in water or within 2 m of it (PR 57), and none at a cave mouth (S-164). Left: the crumbling floor and the stepping stones across rivers.
 
@@ -157,12 +151,6 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 **Build: the bear in a fall** (R11, R12, R18). Tune `fall_push_accel` from the recorder events `fall_in` and `fall_out`. Add the tumble, the wet parts and the splash on the bear when it stands in a curtain, and a spray when it enters the pool.
 
 Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
-
-## S-204
-
-**Build: falls in the autoplay** (`diagnostics.md`, "Autoplay"). Add the tour task "stand in a fall" (go to the foot of the tallest fall within 580 m, then climb into the curtain). Count `fall_in` events in the report.
-
-Where: Session chat (cloud worker). Model: Sonnet 5.5, low.
 
 ## S-205
 
@@ -305,3 +293,9 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 **Speed: the water, the falls, the caves and the rocks again** (S-208). The last GPU numbers are from build 2e2d5f8 (2026-11-15). Since then, the falls went from about 5 000 to between 23 000 and 42 000 triangles for each seed, the caves got caverns up to 380 m wide, far walls and haze, the caves got water, and rock forms (200 000 to 450 000 near triangles in a wild world) stand on the surface. None of this is measured on the Intel GPU. Run the Water view, the Cave tour and the Benchmark, plain and seeded, each in a new process. Also measure the first walk into the big cavern of seed 2: it froze for 816 ms before the shader warm-up of PR 61. Done when the numbers are in `play-notes.md` and each system over its target has a row.
 
 Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
+
+## S-259
+
+**Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above.
+
+Where: Claude Code (local). Model: Sonnet 5.5, medium.

@@ -128,14 +128,14 @@ playtest.
 **Modes**
 - **Tour:** a fixed list of tasks for each seed. Walk to points far
   away, climb the nearest steep faces, jump at ledges, visit one
-  obstacle of each type, go into the smoke edge, and try each limb
-  set (two legs, one leg, no legs, one arm).
+  obstacle of each type, go into the smoke edge, try each limb set,
+  swim across a lake, go down to a cave chamber, and stand in a fall.
 - **Wander:** random but seeded stick and button input for some
-  minutes. It finds places where the bear gets stuck, falls through
+  minutes, one third of it in caves. It finds places where the bear gets stuck, falls through
   the ground, or shakes.
 
 **Where it runs**
-- **GitHub, after each push:** a short tour (about 3.5 minutes) on 3
+- **GitHub, after each push:** a short tour (about 5 minutes) on 3
   seeds, headless. The build fails if the game crashes, prints errors,
   or if the bear falls through the ground. "Stuck" and "climb loop"
   counts go into the build log.

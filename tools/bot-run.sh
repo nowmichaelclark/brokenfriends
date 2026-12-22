@@ -6,6 +6,7 @@
 #   tools/bot-run.sh --mode tour --seeds 7
 #   tools/bot-run.sh --seeds 1,2,3,5,7,11,42,99 --minutes 4 --jobs 4 --out playtests/bot-report.md
 #   tools/bot-run.sh --recipe seeded     (the seeded worlds, plan/variety.md)
+#   tools/bot-run.sh --mode tour --tasks swim,cave,fall   (only these tasks)
 #
 # It needs the Godot of tools/check.sh (run that one time first) and
 # builds the debug library. The report has "Stuck spots and broken
@@ -23,6 +24,7 @@ minutes="2"
 jobs="3"
 out="${root}/playtests/bot-report.md"
 recipe="plain"
+tasks=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -32,6 +34,7 @@ while [[ $# -gt 0 ]]; do
     --jobs) jobs="$2"; shift 2 ;;
     --out) out="$(realpath -m "$2")"; shift 2 ;;
     --recipe) recipe="$2"; shift 2 ;;
+    --tasks) tasks="$2"; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -64,6 +67,7 @@ run_one() {
   set +e
   timeout 3600 "${godot_bin}" --headless --path "${root}/game" --fixed-fps 60 -- \
     --bf-autoplay="${mode}" --bf-autoplay-seeds="${seed}" --bf-autoplay-minutes="${minutes}" \
+    --bf-autoplay-tasks="${tasks}" \
     --bf-autoplay-out="${work}/${seed}.md" --bf-tape="${work}/${seed}.tape" \
     --bf-recipe="${recipe}" \
     >"${work}/${seed}.log" 2>&1
@@ -72,7 +76,7 @@ run_one() {
   echo "seed ${seed}: exit code $(cat "${work}/${seed}.code")"
 }
 export -f run_one
-export godot_bin root mode minutes work recipe
+export godot_bin root mode minutes work recipe tasks
 
 start=$(date +%s)
 tr ',' '\n' <<<"${seeds}" | xargs -P "${jobs}" -I{} bash -c 'run_one "$@"' _ {}

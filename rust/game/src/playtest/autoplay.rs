@@ -8,8 +8,11 @@
 //! seeded random input of "wander" and the report. The Godot node is
 //! `crate::autoplay::BfAutoplay`.
 
+use super::autoplay_places as places;
 use super::camera::CameraCounts;
 use super::physics_check::{Spot, SpotKind};
+use bf_worldgen::cave_mesh::CaveWorld;
+use bf_worldgen::water::Water;
 use bf_worldgen::HeightMap;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -193,6 +196,8 @@ pub fn start_height(ground: f32, water: f32) -> f32 {
 pub enum Request {
     /// Put the bear on the ground at (x, z) (`BfBear::go_to`).
     Teleport { x: f32, z: f32 },
+    /// Put the bear on a cave floor (S-171).
+    TeleportTo([f32; 3]),
     /// Give the bear these limbs: left arm, right arm, left leg, right leg.
     Limbs([bool; 4]),
 }
@@ -202,12 +207,22 @@ pub enum Request {
 pub enum Leg {
     /// Put the bear on the ground at (x, z).
     Teleport { x: f32, z: f32 },
+    /// Put the bear on a cave floor (x, y, z).
+    TeleportTo([f32; 3]),
     /// Give the bear a set of limbs.
     Limbs([bool; 4]),
     /// Move to a point. A jump comes when the bear does not move for a
     /// time. Done near the point or after `max_s`.
     Go {
         to: [f32; 2],
+        jog: bool,
+        near: f32,
+        max_s: f32,
+    },
+    /// Move along the points of a way (S-171), with a jump as in `Go`. Done near
+    /// the last point or after `max_s`.
+    Follow {
+        points: Vec<[f32; 3]>,
         jog: bool,
         near: f32,
         max_s: f32,
@@ -240,7 +255,8 @@ pub enum Leg {
 impl Leg {
     fn name(&self) -> &'static str {
         match self {
-            Leg::Teleport { .. } => "teleport",
+            Leg::Teleport { .. } | Leg::TeleportTo(_) => "teleport",
+            Leg::Follow { .. } => "follow",
             Leg::Limbs(_) => "limbs",
             Leg::Go { .. } => "go",
             Leg::Climb { .. } => "climb",
@@ -268,8 +284,16 @@ pub enum TaskKind {
     Smoke,
     /// Move with each set of limbs.
     Limbs,
+    /// Swim across a lake and get out on the other bank (S-171).
+    Swim,
+    /// Go into a cave mouth and down to a chamber (S-171).
+    Cave,
+    /// Go into the curtain of the tallest fall (S-204).
+    Fall,
     /// A part of a wander run: a teleport and random input.
     Wander(u32),
+    /// The same in a chamber of a cave (S-171).
+    WanderCave(u32),
 }
 
 impl TaskKind {
@@ -281,7 +305,11 @@ impl TaskKind {
             TaskKind::Obstacle(i) => format!("obstacle_{}", i + 1),
             TaskKind::Smoke => "smoke_edge".into(),
             TaskKind::Limbs => "limb_sets".into(),
+            TaskKind::Swim => "swim".into(),
+            TaskKind::Cave => "cave".into(),
+            TaskKind::Fall => "fall".into(),
             TaskKind::Wander(i) => format!("wander_{}", i + 1),
+            TaskKind::WanderCave(i) => format!("wander_cave_{}", i + 1),
         }
     }
 }
@@ -292,6 +320,7 @@ pub fn tour_tasks() -> Vec<TaskKind> {
     v.extend((0..bf_worldgen::obstacles::KIND_COUNT as u8).map(TaskKind::Obstacle));
     v.push(TaskKind::Smoke);
     v.push(TaskKind::Limbs);
+    v.extend([TaskKind::Swim, TaskKind::Cave, TaskKind::Fall]);
     v
 }
 
@@ -299,10 +328,16 @@ pub fn tour_tasks() -> Vec<TaskKind> {
 /// new random place.
 pub const WANDER_CHUNK_S: f32 = 40.0;
 
-/// The tasks of a wander run of `minutes` on one seed.
+/// The tasks of a wander run of `minutes` on one seed. Each third task is
+/// in a cave (S-171).
 pub fn wander_tasks(minutes: f32) -> Vec<TaskKind> {
     let n = ((minutes.max(0.1) * 60.0) / WANDER_CHUNK_S).ceil() as u32;
-    (0..n).map(TaskKind::Wander).collect()
+    (0..n)
+        .map(|i| match i % 3 {
+            2 => TaskKind::WanderCave(i / 3),
+            _ => TaskKind::Wander(i - i / 3),
+        })
+        .collect()
 }
 
 /// An obstacle that `BfObstacles::go_to_next` chose.
@@ -315,7 +350,7 @@ pub struct ObstacleInfo {
 }
 
 /// What the task builder knows about the game.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub heights: &'a HeightMap,
     pub seed: i64,
@@ -329,6 +364,10 @@ pub struct Ctx<'a> {
     /// metres from the centre. The first is at `smoke_angle(seed)`.
     /// Empty: no wall.
     pub smoke_fronts: &'a [(f32, f32)],
+    /// The water of the zone. `None`: no water tasks.
+    pub water: Option<&'a Water>,
+    /// The caves of the zone. `None`: no cave tasks.
+    pub caves: Option<&'a CaveWorld>,
 }
 
 /// The things that must happen in a task. They do not fail the build:
@@ -340,6 +379,8 @@ pub struct Expect {
     /// The bear must get this far from its place at the start of the
     /// task (after the teleport), in metres.
     pub moved_m: f32,
+    /// The last "go" or "follow" leg must reach its point.
+    pub arrive: bool,
 }
 
 /// One task: a name, its legs and what must happen.
@@ -746,6 +787,112 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 .collect::<Vec<_>>()
                 .join(", ");
         }
+        TaskKind::Swim => {
+            match ctx
+                .water
+                .and_then(|w| places::find_swim(w, ctx.heights, SAFE_RADIUS_M))
+            {
+                Some(s) => {
+                    task.legs = vec![
+                        Leg::Teleport {
+                            x: s.from[0],
+                            z: s.from[1],
+                        },
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Go {
+                            to: s.to,
+                            jog: false,
+                            near: 0.8,
+                            // The paddle is 0.8 m/s.
+                            max_s: s.water_m / 0.6 + 12.0,
+                        },
+                        Leg::Idle { seconds: 1.0 },
+                    ];
+                    task.expect.events = vec!["swim_start", "swim_end"];
+                    task.expect.arrive = true;
+                    task.note = format!(
+                        "water #{}, {:.0} m from ({:.0}, {:.0}) to ({:.0}, {:.0})",
+                        s.body, s.water_m, s.from[0], s.from[1], s.to[0], s.to[1]
+                    );
+                }
+                None => task.note = "no lake to swim across".into(),
+            }
+        }
+        TaskKind::Cave => {
+            match ctx
+                .caves
+                .zip(ctx.water)
+                .and_then(|(c, w)| places::cave_way(c, w, SAFE_RADIUS_M))
+            {
+                Some(way) => {
+                    let mouth = way.points[0];
+                    task.note = format!(
+                        "mouth at ({:.0}, {:.0}), {:.0} m to a chamber {:.0} m wide",
+                        mouth[0], mouth[2], way.length_m, way.chamber_width_m
+                    );
+                    task.legs = vec![
+                        Leg::TeleportTo(way.from),
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Follow {
+                            // The jog is 3.2 m/s, but the way has steep parts.
+                            max_s: way.length_m / 1.2 + 20.0,
+                            points: way.points,
+                            jog: true,
+                            near: 1.5,
+                        },
+                        Leg::Idle { seconds: 1.0 },
+                    ];
+                    task.expect.events = vec!["cave_enter"];
+                    task.expect.arrive = true;
+                }
+                None => task.note = "no way into a cave".into(),
+            }
+        }
+        TaskKind::Fall => match ctx
+            .water
+            .and_then(|w| places::tallest_fall(w, SAFE_RADIUS_M))
+        {
+            Some(f) => {
+                task.legs = vec![
+                    Leg::Teleport {
+                        x: f.from[0],
+                        z: f.from[1],
+                    },
+                    Leg::Idle { seconds: 0.5 },
+                    Leg::Climb {
+                        dir: f.dir,
+                        climb_s: 6.0,
+                        max_s: 8.0,
+                    },
+                    Leg::Idle { seconds: 1.0 },
+                ];
+                task.expect.events = vec!["fall_in"];
+                task.note = format!(
+                    "fall #{}, {:.0} m high, foot at ({:.0}, {:.0})",
+                    f.number, f.height_m, f.from[0], f.from[1]
+                );
+            }
+            None => task.note = "no fall in the zone".into(),
+        },
+        TaskKind::WanderCave(_) => {
+            let pick = rng.next_u64();
+            match ctx
+                .caves
+                .and_then(|c| places::chamber_place(c, SAFE_RADIUS_M - 40.0, pick))
+            {
+                Some(p) => {
+                    task.legs = vec![
+                        Leg::TeleportTo(p),
+                        Leg::Wander {
+                            seconds: WANDER_CHUNK_S,
+                            seed: rng.next_u64(),
+                        },
+                    ];
+                    task.note = format!("in a cave at ({:.0}, {:.0}, {:.0})", p[0], p[1], p[2]);
+                }
+                None => task.note = "no chamber in the zone".into(),
+            }
+        }
         TaskKind::Wander(_) => {
             let place = wander_place(ctx.heights, &mut rng);
             let limbs = if rng.chance(0.3) {
@@ -780,7 +927,11 @@ fn kind_salt(kind: TaskKind) -> u64 {
         TaskKind::Obstacle(i) => 10 + u64::from(i),
         TaskKind::Smoke => 4,
         TaskKind::Limbs => 5,
+        TaskKind::Swim => 6,
+        TaskKind::Cave => 7,
+        TaskKind::Fall => 8,
         TaskKind::Wander(i) => 1000 + u64::from(i),
+        TaskKind::WanderCave(i) => 5000 + u64::from(i),
     }
 }
 
@@ -836,6 +987,8 @@ struct LegState {
     /// For "Go": the place and the time of the last real movement.
     last_moved_pos: [f32; 3],
     last_moved_t: f32,
+    /// For "Follow": the point that the bear goes to.
+    next_point: usize,
     /// For "Wander".
     rng: Option<Rng>,
     /// For "Wander": the camera turns, with their own numbers, so the moves
@@ -845,6 +998,24 @@ struct LegState {
     segment: Pad,
     jump_rate: f32,
     outcome: &'static str,
+}
+
+impl LegState {
+    /// Tells if something holds the bear: it did not move for 1 s on the
+    /// ground. The bot then jumps.
+    fn is_held(&mut self, v: &View) -> bool {
+        let p = self.last_moved_pos;
+        let d = [v.pos[0] - p[0], v.pos[1] - p[1], v.pos[2] - p[2]];
+        let moved = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if self.t < v.dt * 1.5 || moved > 0.3 {
+            self.last_moved_pos = v.pos;
+            self.last_moved_t = self.t;
+        } else if self.t - self.last_moved_t > 1.0 && v.state == BearState::Ground {
+            self.last_moved_t = self.t;
+            return true;
+        }
+        false
+    }
 }
 
 /// The result of one task.
@@ -879,6 +1050,8 @@ pub struct TaskRun {
     moved_m: f32,
     seen: Vec<bool>,
     leg_log: Vec<String>,
+    /// The last "go" or "follow" leg reached its point.
+    arrived: bool,
 }
 
 impl TaskRun {
@@ -895,6 +1068,7 @@ impl TaskRun {
             moved_m: 0.0,
             seen,
             leg_log: Vec::new(),
+            arrived: false,
         }
     }
 
@@ -945,17 +1119,25 @@ impl TaskRun {
                 } else {
                     self.state.outcome
                 };
+                if matches!(leg, Leg::Go { .. } | Leg::Follow { .. }) {
+                    self.arrived = outcome == "reached";
+                }
                 self.leg_log
                     .push(format!("{} {} {:.1}s", leg.name(), outcome, self.state.t));
                 self.leg += 1;
                 self.state = LegState::default();
-                if matches!(leg, Leg::Teleport { .. }) {
+                if matches!(leg, Leg::Teleport { .. } | Leg::TeleportTo(_)) {
                     // Measure the movement from the new place.
                     self.origin = None;
                 }
             }
         }
-        if self.origin.is_none() && !matches!(request, Some(Request::Teleport { .. })) {
+        if self.origin.is_none()
+            && !matches!(
+                request,
+                Some(Request::Teleport { .. } | Request::TeleportTo(_))
+            )
+        {
             self.origin = Some(v.pos);
         }
         pad.jump |= self.jump.step(v.dt);
@@ -974,6 +1156,7 @@ impl TaskRun {
         let climbing = matches!(v.state, BearState::Climb | BearState::Mantle);
         match *leg {
             Leg::Teleport { x, z } => (Pad::default(), Some(Request::Teleport { x, z }), true),
+            Leg::TeleportTo(p) => (Pad::default(), Some(Request::TeleportTo(p)), true),
             Leg::Limbs(set) => (Pad::default(), Some(Request::Limbs(set)), true),
             Leg::Idle { seconds } => (Pad::default(), None, s.t >= seconds),
             Leg::Jump => {
@@ -995,21 +1178,47 @@ impl TaskRun {
                     s.outcome = "timeout";
                     return (Pad::default(), None, true);
                 }
-                // A jump when the bear did not move for 1 s on the ground.
-                let moved = {
-                    let p = s.last_moved_pos;
-                    let d = [v.pos[0] - p[0], v.pos[1] - p[1], v.pos[2] - p[2]];
-                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
-                };
-                if s.t < v.dt * 1.5 || moved > 0.3 {
-                    s.last_moved_pos = v.pos;
-                    s.last_moved_t = s.t;
-                } else if s.t - s.last_moved_t > 1.0 && v.state == BearState::Ground {
+                if s.is_held(v) {
                     self.jump.press();
-                    s.last_moved_t = s.t;
                 }
                 let pad = Pad {
                     dir: norm2(to_target),
+                    jog,
+                    ..Pad::default()
+                };
+                (pad, None, false)
+            }
+            Leg::Follow {
+                ref points,
+                jog,
+                near,
+                max_s,
+            } => {
+                let flat = |p: &[f32; 3]| len2([p[0] - here[0], p[2] - here[1]]);
+                // The next point counts as passed when the bear is near it,
+                // or nearer to the point after it than it is.
+                while let Some(p) = points.get(s.next_point) {
+                    let passed = points
+                        .get(s.next_point + 1)
+                        .is_some_and(|q| flat(q) < len2([q[0] - p[0], q[2] - p[2]]));
+                    if flat(p) > near && !passed {
+                        break;
+                    }
+                    s.next_point += 1;
+                }
+                let Some(p) = points.get(s.next_point) else {
+                    s.outcome = "reached";
+                    return (Pad::default(), None, true);
+                };
+                if s.t >= max_s {
+                    s.outcome = "timeout";
+                    return (Pad::default(), None, true);
+                }
+                if s.is_held(v) {
+                    self.jump.press();
+                }
+                let pad = Pad {
+                    dir: norm2([p[0] - here[0], p[2] - here[1]]),
                     jog,
                     ..Pad::default()
                 };
@@ -1151,6 +1360,9 @@ impl TaskRun {
                 missed.push(prefix.to_string());
             }
         }
+        if self.task.expect.arrive && !self.arrived {
+            missed.push("arrival".to_string());
+        }
         let moved_ok = self.moved_m >= self.task.expect.moved_m;
         let reached = !self.task.legs.is_empty() && missed.is_empty() && moved_ok;
         TaskResult {
@@ -1195,6 +1407,12 @@ pub struct Counts {
     pub deaths: u32,
     /// The obstacle events by "what:type", for example "hit:rolling_stones".
     pub obstacles: BTreeMap<String, u32>,
+    /// The swims, the ways out of the water by a pull-up, the ways into a
+    /// cave and the falls that the bear went into (S-171, S-204).
+    pub swims: u32,
+    pub bank_exits: u32,
+    pub caves: u32,
+    pub falls: u32,
     /// The deepest place below the terrain, in metres.
     pub deepest_m: f32,
     /// The camera clips (S-213).
@@ -1228,6 +1446,14 @@ impl Counts {
             self.grabs += 1;
         } else if name == "jump" {
             self.jumps += 1;
+        } else if name.starts_with("swim_start") {
+            self.swims += 1;
+        } else if name.starts_with("bank_exit") {
+            self.bank_exits += 1;
+        } else if name == "cave_enter" {
+            self.caves += 1;
+        } else if name.starts_with("fall_in") {
+            self.falls += 1;
         } else if name.starts_with("death:") {
             self.deaths += 1;
         } else if let Some(rest) = name.strip_prefix("obstacle:") {
@@ -1413,6 +1639,11 @@ impl AutoReport {
                     .collect();
                 s.push_str(&format!("- obstacle events: {}\n", list.join(", ")));
             }
+            let c = &r.counts;
+            s.push_str(&format!(
+                "- water and caves: {} swims, {} bank pull-ups, {} times into a cave, {} times into a fall\n",
+                c.swims, c.bank_exits, c.caves, c.falls
+            ));
             s.push('\n');
         }
         s
@@ -1638,7 +1869,7 @@ mod tests {
     #[test]
     fn the_tour_has_all_tasks() {
         let tasks = tour_tasks();
-        assert_eq!(tasks.len(), 5 + bf_worldgen::obstacles::KIND_COUNT);
+        assert_eq!(tasks.len(), 8 + bf_worldgen::obstacles::KIND_COUNT);
         let h = wall_zone();
         let o = ObstacleInfo {
             kind: "gust".into(),
@@ -1652,11 +1883,18 @@ mod tests {
             bear: [-40.0, 0.0, 0.0],
             obstacle: Some(&o),
             smoke_fronts: &[(1.0, 700.0)],
+            water: None,
+            caves: None,
         };
         for kind in tasks {
             let task = build(kind, &ctx);
             if kind == TaskKind::LedgeJump {
                 // The wall zone has no drop that a bear can walk to.
+                continue;
+            }
+            if matches!(kind, TaskKind::Swim | TaskKind::Cave | TaskKind::Fall) {
+                // No water and no cave here: the note says so.
+                assert!(task.legs.is_empty() && task.note.starts_with("no "));
                 continue;
             }
             assert!(
@@ -1722,6 +1960,7 @@ mod tests {
             expect: Expect {
                 events: vec![],
                 moved_m: 8.0,
+                arrive: false,
             },
             note: String::new(),
         };
@@ -1739,6 +1978,7 @@ mod tests {
             expect: Expect {
                 events: vec!["grab", "jump"],
                 moved_m: 0.0,
+                arrive: false,
             },
             note: String::new(),
         };
@@ -1921,5 +2161,45 @@ mod tests {
     fn wander_tasks_cover_the_minutes() {
         assert_eq!(wander_tasks(2.0).len(), 3);
         assert_eq!(wander_tasks(0.1).len(), 1);
+        // Each third task is in a cave. The others keep their numbers.
+        use TaskKind::{Wander, WanderCave};
+        assert_eq!(
+            wander_tasks(4.0),
+            [
+                Wander(0),
+                Wander(1),
+                WanderCave(0),
+                Wander(2),
+                Wander(3),
+                WanderCave(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn follow_goes_along_the_points() {
+        // A corner: 10 m in x, then 10 m in z.
+        let points = vec![[4.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 10.0]];
+        let task = |max_s: f32| Task {
+            name: "cave".into(),
+            legs: vec![Leg::Follow {
+                points: points.clone(),
+                jog: true,
+                near: 0.5,
+                max_s,
+            }],
+            expect: Expect {
+                arrive: true,
+                ..Expect::default()
+            },
+            note: String::new(),
+        };
+        let r = simulate(task(20.0), 20.0, &[]);
+        assert!(r.reached, "{:?}", r.legs);
+        assert!(r.moved_m > 13.0, "{}", r.moved_m);
+        // Too little time: the task says that the bear did not arrive.
+        let r = simulate(task(1.0), 20.0, &[]);
+        assert!(!r.reached);
+        assert_eq!(r.missed, ["arrival"]);
     }
 }

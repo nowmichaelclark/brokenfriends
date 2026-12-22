@@ -6,6 +6,7 @@
 //! detectors and the report. All of it has unit tests.
 
 pub mod autoplay;
+pub mod autoplay_places;
 pub mod bench;
 pub mod camera;
 pub mod cave_tour;

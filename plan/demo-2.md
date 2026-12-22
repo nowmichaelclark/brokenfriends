@@ -51,7 +51,7 @@ measure the GPU time itself.
 | S-168 (built) | Pools in caves | S-160, S-166 |
 | S-169 (built) | The far walls of big chambers (cave level of detail) | S-164 |
 | S-170 | The ragdoll, lost limbs and swim gaits in water | S-163 |
-| S-171 | Autoplay for water and caves | S-163, S-164 |
+| S-171 (built) | Autoplay for water and caves | S-163, S-164 |
 | S-172 | Obstacles with water and caves | S-132, S-162, S-164 |
 | S-173 | Play: the demo 2 playtest | all build rows |
 | S-174 | Tune: tuning rows from S-167 | S-167 |

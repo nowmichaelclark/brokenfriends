@@ -196,6 +196,15 @@ pub struct BfAutoplay {
     /// run. More fails the run. The command line `--bf-camera-limit=N`
     /// sets it. Without it, the clips are only counted.
     camera_limit: Option<u32>,
+    /// Only the tasks with a name that starts so. Empty: all tasks.
+    only_tasks: Vec<String>,
+    /// The bear is in a cave (S-171).
+    in_cave: bool,
+    /// The bear is in the curtain of a fall (S-204), and the time since
+    /// then in seconds. A bear at its foot goes in and out all the time.
+    in_fall: bool,
+    #[init(val = 1000.0)]
+    since_fall: f32,
     active: Option<Active>,
     /// A run from the command line. It starts when the first zone shows.
     pending: Option<(Mode, Vec<i64>, f32, Option<String>)>,
@@ -311,7 +320,9 @@ impl BfAutoplay {
     }
 
     /// Reads `--bf-autoplay=tour`, `--bf-autoplay-seeds=1,7,42`,
-    /// `--bf-autoplay-minutes=3` and `--bf-autoplay-out=<file.md>`.
+    /// `--bf-autoplay-minutes=3`, `--bf-autoplay-out=<file.md>` and
+    /// `--bf-autoplay-tasks=swim,cave` (only the tasks with these names, or
+    /// with a name that starts so).
     fn read_command_line(&mut self) {
         let mut mode = None;
         let mut seeds = None;
@@ -338,6 +349,12 @@ impl BfAutoplay {
                 if let Ok(m) = m.parse::<f32>() {
                     minutes = m.max(0.1);
                 }
+            } else if let Some(list) = arg.strip_prefix("--bf-autoplay-tasks=") {
+                self.only_tasks = list
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect();
             } else if let Some(n) = arg.strip_prefix("--bf-camera-limit=") {
                 self.camera_limit = n.parse().ok();
             } else if let Some(path) = arg.strip_prefix("--bf-autoplay-out=") {
@@ -475,6 +492,11 @@ impl BfAutoplay {
             Mode::Tour => tour_tasks(),
             Mode::Wander => wander_tasks(a.minutes),
         };
+        if !self.only_tasks.is_empty() {
+            let only = &self.only_tasks;
+            a.tasks
+                .retain(|t| only.iter().any(|o| t.name().starts_with(o.as_str())));
+        }
         a.task_index = 0;
         a.run = None;
         a.detectors = Detectors::default();
@@ -584,9 +606,35 @@ impl BfAutoplay {
         }
         // The task can move the bear (an obstacle), so look after it.
         let grace = self.teleport_grace_seconds.max(0.0);
-        let events = bear.bind_mut().take_tap_events();
+        let mut events = bear.bind_mut().take_tap_events();
         let state_dict = bear.bind().recorder_state();
         let pos = bear.get_global_position();
+        // The bear in a cave or not (S-171): the middle of the bear, because
+        // the rock starts at its feet.
+        for e in &events {
+            if e.starts_with("fall_in") {
+                self.in_fall = true;
+            } else if e == "fall_out" {
+                self.in_fall = false;
+            } else if e.starts_with("dev:go_to") || e == "restart" {
+                self.in_fall = false;
+                self.since_fall = 1000.0;
+            }
+        }
+        self.since_fall = if self.in_fall {
+            0.0
+        } else {
+            self.since_fall + dt
+        };
+        let in_fall = self.since_fall < 2.0;
+        let in_cave = self
+            .node(CAVES_GROUP)
+            .and_then(|n| n.try_cast::<BfCaves>().ok())
+            .is_some_and(|c| c.bind().is_in_cave(pos + Vector3::UP * 0.2));
+        if in_cave != self.in_cave {
+            self.in_cave = in_cave;
+            events.push(if in_cave { "cave_enter" } else { "cave_leave" }.into());
+        }
         let state_name = state_dict
             .get("state")
             .map(|v| v.to_string())
@@ -716,6 +764,8 @@ impl BfAutoplay {
         }
         for f in found {
             match f {
+                // The fall pushes the bear back: that is the rule of S-165.
+                Found::Stuck if in_fall => {}
                 Found::Stuck => {
                     let flow = if state_name == "swim" {
                         terrain
@@ -820,6 +870,10 @@ impl BfAutoplay {
                 let y = crate::playtest::autoplay::start_height(ground, water);
                 bear.bind_mut().go_to(Vector3::new(x, y, z));
             }
+            Some(Request::TeleportTo([x, y, z])) => {
+                a.grace_left = grace;
+                bear.bind_mut().go_to(Vector3::new(x, y + 0.3, z));
+            }
             Some(Request::Limbs(set)) => {
                 for (name, present) in LIMB_NAMES.iter().zip(set) {
                     bear.bind_mut().set_limb(GString::from(*name), present);
@@ -896,6 +950,8 @@ impl BfAutoplay {
                 bear: [pos.x, pos.y, pos.z],
                 obstacle: obstacle.as_ref(),
                 smoke_fronts: &smoke_fronts,
+                water: Some(&zone.water),
+                caves: t.cave_world().map(|c| c.as_ref()),
             };
             build(kind, &ctx)
         };

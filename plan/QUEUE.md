@@ -4,8 +4,8 @@ Updated: 2026-12-22 (Hygiene: the docs, S-207, and the queue after the December 
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. PRs 39 to 73 (to 2026-12-20) added falls of all sizes, caverns, water in caves, streams from springs, rock forms, seeded worlds (`variety.md`), and live music. **The nature wave** (PR 74, a draft with its own branches `claude/wave-*` and `claude/water-wave`) makes the water, the falls, the mouths, the caves and the rocks again. Do not change those files before it merges. **Speed**: the numbers in `play-notes.md` are from 2026-11-15, before all of this (S-258). **Recipe** (`recipe.md`): Mikey has four questions to answer in it. PR 64 filled some knob tables; the rows say what is left.
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
-- **Next session: finish the nature wave (PR 74)**, then Mikey plays, then Speed (S-258). Beside the wave, only rows that are **ready** and change none of its files can run: S-171, S-204, S-257, S-182 and S-227.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-259. A worker numbers its new rows from the range in its brief.
+- **Next session: finish the nature wave (PR 74)**, then Mikey plays, then Speed (S-258). Beside the wave, only rows that are **ready** and change none of its files can run: S-257, S-182 and S-227.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-260. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -26,8 +26,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
 | S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | waiting on the merge of PR 74 |
-| S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | **ready** |
-| S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
 | S-255 | Replay the next playtest of Mikey and write its drift (a tool check) | – | Sonnet 5.5, low | waiting on a playtest zip from S-137 or S-167 |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
 | S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | waiting on the merge of PR 74 |
@@ -55,6 +53,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | waiting on the merge of PR 74 |
 | S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
+| S-259 | A narrow cave tunnel holds the bear and the camera (seed 1) | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 | S-257 | One lost limb still lands differently from run to run | Sonnet 5.5, medium | **ready** |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 

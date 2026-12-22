@@ -17,6 +17,7 @@
 //! Traits and promises (S-226) and cost numbers (S-228) are not built, so
 //! the audit does not check them.
 
+use super::{SeedAudit, RULES};
 use crate::recipe::{
     all_knobs, value, Base, Dial, Dials, Draw, Knob, Mode, WildClass, ZoneRecipe, DIAL_COUNT,
     DIAL_TABLE,
@@ -433,6 +434,36 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
         .collect()
 }
 
+/// The rules that a zone breaks, with the gates of the 50 seeds. The seeds
+/// 1, 7 and 42 have tighter gates of their own (`BASELINE_SEEDS`), but
+/// those are the numbers of their plain zones. A seeded zone of the same
+/// seed is another zone.
+pub fn wide_gate_faults(a: &SeedAudit) -> Vec<String> {
+    RULES
+        .iter()
+        .zip(&a.findings)
+        .filter(|(r, f)| f.over > r.gate_count || (f.over > 0 && f.worst > r.gate_worst))
+        .map(|(r, f)| {
+            let place = f.place.as_ref();
+            format!(
+                "seed {}: {} has {} over the limit {} (gate {}), worst {:.3} {} (gate {}) at {}",
+                a.seed,
+                r.id,
+                f.over,
+                r.limit,
+                r.gate_count,
+                f.worst,
+                r.unit,
+                r.gate_worst,
+                place.map_or(String::new(), |p| format!(
+                    "({:.0}, {:.0}) {}",
+                    p.x, p.z, p.note
+                )),
+            )
+        })
+        .collect()
+}
+
 /// The audit of the zone of one corner.
 #[derive(Clone, Debug)]
 pub struct CornerAudit {
@@ -448,7 +479,7 @@ pub fn audit_corner(c: &Corner) -> CornerAudit {
     let zone_s = t.elapsed().as_secs_f32();
     let a = super::audit_zone(c.recipe.world_seed, &g, zone_s);
     let mut faults: Vec<String> = c.broken.iter().map(|t| format!("rule: {t}")).collect();
-    faults.extend(a.gate_faults());
+    faults.extend(wide_gate_faults(&a));
     CornerAudit {
         name: c.name.clone(),
         zone_s,
@@ -657,15 +688,33 @@ mod tests {
     }
 
     /// Level 2 on the seeds 1, 7 and 42: the seeded zones hold the shape
-    /// rules, with the gates of the plain zones. 50 seeds run each night.
+    /// rules. 50 seeds run each night.
     #[test]
     fn the_seeded_zones_of_seeds_1_7_42_are_inside_the_gates() {
         let audits: Vec<_> = super::super::BASELINE_SEEDS
             .iter()
             .map(|&s| super::super::audit_seeded(s))
             .collect();
-        let faults: Vec<String> = audits.iter().flat_map(|a| a.gate_faults()).collect();
+        let faults: Vec<String> = audits.iter().flat_map(wide_gate_faults).collect();
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[test]
+    fn a_zone_over_a_wide_gate_is_a_fault() {
+        let i = RULES.iter().position(|r| r.id == "start_wet").unwrap();
+        let mut a = SeedAudit {
+            seed: 1,
+            findings: vec![crate::audit::Finding::default(); RULES.len()],
+            zone_s: 0.0,
+            audit_s: 0.0,
+            facts: Vec::new(),
+        };
+        assert!(wide_gate_faults(&a).is_empty());
+        a.findings[i].over = RULES[i].gate_count + 1;
+        a.findings[i].worst = 0.4;
+        let faults = wide_gate_faults(&a);
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].starts_with("seed 1: start_wet"), "{faults:?}");
     }
 
     #[test]

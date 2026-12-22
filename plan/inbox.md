@@ -19,7 +19,6 @@ session sorts them.
 - Climbing: the follow camera can move back and look more from the side while the bear is on a wall.
 - Climbing: places to rest on long slopes (small ledges in the generator), or stamina food, because one stamina ring is too little for a 400 m slope.
 - Grip: a wet or oily ground type, and dust that falls where the bear slides.
-- The follow camera avoids the heightmap only. When rocks or caves exist, it must use a ray cast as the climb does.
 - Bear: other friends from the same code: a `Recipe` from a seed (head size, snout, arm and leg length, hump, colours).
 - Bear: a lower-detail mesh (bigger `mesh_cell_m`) when the camera is far, if the triangles cost time on the laptops.
 - Bear: water, mud or goo in the world that sets the wet value of the parts that touch it; wet parts dry slowly.
@@ -35,7 +34,6 @@ session sorts them.
 - Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (wiki: `Broken Friends/The bear`).
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
-- Crumbling ground that drops the bear into a cave (R23), when the caves exist (demo 2).
 - Climb: let the climb movement use the holds of the hands (for example, no move up when no hand finds a hold), so the look and the rule agree.
 - Climb: at a mantle, put the paws on the top of the ledge and pull the body up over them.
 - Limbs: a lower collision capsule for a bear that lies (no legs), so it can crawl under low things.
@@ -50,7 +48,6 @@ session sorts them.
 - Obstacles: add "next obstacle" (F6) and "obstacles on/off" to the gamepad dev menu (S-113).
 - Obstacles: a crust that grows back after some minutes, or after the bear restarts.
 - Obstacles: hot rock with its own ground colour (dark, scorched), so vent fields show from far away.
-- Obstacles: the follow camera can go below a crust lid, because it reads the heightmap only.
 - Obstacles: a map image of all obstacle places in the preview tool, to check the spread.
 - Obstacles: stones as Jolt bodies that bounce, when the ragdoll (S-114) is in.
 - Draw distance: Terrain3D makes 4 rings of 12 tiles at 767 m (about 55 000 triangles for each ring). Try `mesh_size` 32 and check the look and the primitive count, if the S-125 numbers say the terrain is too slow.
@@ -89,7 +86,7 @@ session sorts them.
 - Caves: use the run-length columns in the wiki page `Broken Friends/Caves` if caves must change while the game runs (digging, collapse).
 - Swimming: diving under water, with the view and the light under the surface (demo 2 has floating only).
 - Caves: bake the sky visibility with a few ray casts for each chunk (S-166) if the value from the tunnel distance looks wrong, mainly under sinkholes.
-- Caves: water at the cave hooks (`Caves::hooks`: sinks, springs, ledges, wall outlets) and a pool under a drop hole.
+- Caves: a pool under a drop hole, so that the long fall does not tear the legs (`game/assumed.md`).
 - Caves: a min-height pyramid for the roof checks in `caves/build.rs` if zones get larger than 2 km.
 - Water: one mesh for each lake (as `demo-2.md` says) with a visibility range, if the tiles of 512 m draw too much water that is out of view.
 - Water: a lake mesh with large quads in deep water and small quads at the shore only, with stitched edges, if the triangles of the large lakes cost vertex time on the Intel GPU.
@@ -112,3 +109,5 @@ session sorts them.
 - `plan/decisions.md` is at its 10 KB limit, so Mikey's 2026-12-11 choice of American English is only in `/plain-style`. A `/hygiene` session can move finished decisions out, then add it as R33.
 - Radar 2026-12-21: Godot 4.8 stable is out (2026-12-10; mip streaming for the Mobile renderer, screen-space contact shadows, https://godotengine.org/releases/4.8/). godot-rust `master` got the 4.8 API level on 2026-12-20 (PR #1743), but the newest tag is still v0.5.6 (https://github.com/godot-rust/gdext/commits/master). Terrain3D v1.1.0 (our pin) supports 4.8. Why it matters: the move to 4.8 waits only for the next gdext tag, so a Speed session can plan the 4.8 test. [unverified]
 - Bot 2026-12-16 (`tools/bot-run.sh`, wander, 16 seeds x 8 min, main f8d3c48): no physics finds left. The seed 42 put-back was a real bug on a twisted cell, fixed in #38 (2026-12-19). The seed 4 stuck was the bear holding its place against a river (2026-12-18). The seed 99 climb loop was the bear on a sand bank that does not hold (2026-12-19). S-247 fixed the camera finds (2026-12-20).
+- Zone load: the Terrain3D import runs on the main thread for 150 to 290 ms at each zone change (PR 72).
+- Decisions: `cutscene.rs` and `assumed.md` name R33 (music and scenes in the game), but `decisions.md` has no R33.

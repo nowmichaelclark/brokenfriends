@@ -38,6 +38,8 @@ Where: Project chat. Model: Opus 5.5, medium.
 
 **Build: fix what the first nightly autoplay finds** (`diagnostics.md`, "Autoplay"). Read `autoplay-nightly.md` on the `game-latest` release and the "Autoplay" notes of the game builds. Fix the bugs that it shows (falls through the ground, errors, many stuck or climb loop events at one place). If a task of the tour is often "missed" on a seed, make the bot better (`playtest/autoplay.rs`). Also look at the small put-back (0.26 m) on seed 7 at the stepping stones near (-256, 201): the collision and the heightmap do not agree there.
 
+**State (2026-12-22).** The nightly wander is clean: 8 seeds, no fall through the ground, one stuck place (seed 7 at (-280, 54, -261), on a climb). The nightly audit fails on seeds 20, 34, 39 (`water_hangs`) and 44 (`water_edge_over`, `water_over_bank`). The nature wave (PR 74) changes the water, so read the audit again after that merge.
+
 Where: Claude Code. Model: Sonnet 5.5, medium.
 
 ## S-141
@@ -64,30 +66,6 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
-## S-168
-
-**Build: pools in caves** (`demo-2.md`, "Pools in caves"). Water at the low points of chamber floors, with the cave light. Parallel: S-169 to S-172.
-
-Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
-
-## S-169
-
-**Build: the far walls of big chambers.** A second level of cave chunks (2 m voxels from about 48 m), hidden seams, and occluders from the cave shells if the Cave tour shows overdraw. Parallel: the water rows.
-
-Mikey's first list (2026-11-15, his words in short; he says there are more):
-
-1. **The water does not follow the ground and looks square**, not natural. First idea [unverified]: the water edge follows the quads of the mesh (2 m for lakes, 1 m for rivers), and the shore fade reads the depth only at the vertices (weak spot of S-160). Look at lake and river shores on seeds 1, 7 and 42, on steep and on flat banks. S-181 (Speed) has the idea of a dithered shore edge; do the two rows together or one after the other, because both change `water.gdshader` and the water mesh.
-2. **A thing like bright smog deep in the caves.** Mikey is not sure that it is the smog. First ideas [unverified]: the cave fog takes the smog colour too far from a mouth (S-166), or a thing from outside still draws in the deep cave (the smoke wall cards, the sky, dust, mist; the deep-cave cut hides only the terrain). Run the Cave tour, make pictures in the chambers of seeds 1, 7 and 42, and turn the parts off one at a time.
-3. **The camera sometimes goes through the ground.** First idea [unverified]: the follow camera reads the heightmap, and a ray only near a cave (S-164), so rocks, crust lids, cave rims and steep ground behind the bear can cut the view (`inbox.md` has two lines on this). Add a recorder probe that counts the frames with the camera below the ground or in a mesh, with the place, so the autoplay finds the places.
-
-**State (2026-11-29, Fix session).** Bug 3 is fixed: the follow camera keeps its full clearance where it stops, above the highest corner of the 1 m cell (`motion.rs`, `HeightMap::cell_max_world`). The bot tour with camera turns (S-237) gave 13, 11 and 10 clips on seeds 1, 7 and 42 before (21 into Terrain3D, 5 near-plane cuts), and 6, 2 and 1 after (only obstacle bodies: S-247). Open:
-- **Bug 1.** The fade at the shore is not the cause: a per-pixel shore fade and a full opacity at the opaque quads changed less than 0.3% of the pixels (taken out). The stair step of `42/shore_steep_land` is at the mouth of river #49 (-430, 26): look at the line where lake samples meet river samples [unverified]. Also the river sheets with square holes at drops (`1/river_mouth`). Use `tools/look-tour.sh --kinds shore_steep_land,river_mouth`.
-- **Bug 2.** Seed 7, deep chamber, brightness 43.5: sun off 36.8; sun and ambient off 28.9; also grading off 23.6. Fog, dust, water, smoke wall, scatter and obstacles change nothing. The last 23.6 come from the cave material with no light: find what (`--hide sun,ambient,grade`). The sun reaches the deep walls because the deep-cave cut turns the shadows off.
-
-Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
-
-Where: Claude Code (local). Model: Opus 5.5, high.
-
 ## S-170
 
 **Build: the ragdoll, lost limbs and swim gaits in water** (R11, R12, R18). Lift and drag for each ragdoll part, floating lost limbs, a dog paddle from the limbs that the bear still has. Parallel: the cave rows.
@@ -103,6 +81,8 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 ## S-172
 
 **Build: obstacles with water and caves** (R23). No obstacles in water or hole cells, a crumbling floor that drops the bear into a cave, stepping stones across rivers. Parallel: S-168 to S-171.
+
+**State (2026-12-22).** The first part is done: no obstacle stands in water or within 2 m of it (PR 57), and none at a cave mouth (S-164). Left: the crumbling floor and the stepping stones across rivers.
 
 Where: Session chat (cloud worker). Model: Sonnet 5.5, high.
 
@@ -127,6 +107,8 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 ## S-181
 
 **Build: cut the water to 1.0 ms or less.** With the rivers (build 2e2d5f8), the lake views cost 1.1 to 2.2 ms and the river views 1.1 to 1.8 ms (target 1.0, `play-notes.md`). Test these in new processes with `--bf-water-<name>=<value>`: the smog fog of the water with a cheap own formula (fog costs about 0.5 ms), a dithered shore edge instead of blended shore quads (no blending at all), and fewer far quads (a 8 m quad from 150 m). Keep the look.
+
+**State (2026-12-22).** These numbers are from build 2e2d5f8. The water is not the same now. Do S-258 first.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -154,15 +136,11 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-195
-
-**Build: the cave light on the water.** Read the global uniform `bf_cave_sky` (`caves.rs`) in `water.gdshader`: use it for the water `AO` and the water fog, so a pool in a cave is dark. S-166 left the water files alone because S-162 changed them. S-168 needs this. Parallel: S-168.
-
-Where: Claude Code (local). Model: Sonnet 5.5, low.
-
 ## S-201
 
 **Build: look at the falls and tune them.** Look at the tall and the wide fall of seeds 1, 7 and 42 in the Mobile renderer (after S-249). S-248 made each steep river step a cascade: its upper part shows the dark deep colour of a silty river between the foam (mark 4 of seed 12); look at the foam of a cascade (`cascade_slope`) too. Mikey wants white cascades (R30); other cascade colours can come later. Also: the jagged edge where the sheet meets the ground, the colour of the curtain, the splash cards, the mist. Fix what shows (`ground_offset_m`, the mask fade in `waterfall_mesh.rs`, `streak_*`, `foam_*`).
+
+**State (2026-12-22).** PRs 39, 58 and 71 made the falls again, and the nature wave (PR 74) changes them once more. Look at them after that merge. Still off after PR 58: the round pool under a wide fall that runs into a lake, and fall 23 of seed 99, which rises like a ramp.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -170,13 +148,7 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 **Build: true cliffs for the feature falls, if Mikey wants them** (S-165 in `game/assumed.md`). Carve a flat lip and a near-vertical drop with an overhang at the best candidate, and raise the river levels to match. Check that caves, obstacles and scatter still fit the carved ground.
 
-Mikey's first list (2026-11-15, his words in short; he says there are more):
-
-1. **The water does not follow the ground and looks square**, not natural. First idea [unverified]: the water edge follows the quads of the mesh (2 m for lakes, 1 m for rivers), and the shore fade reads the depth only at the vertices (weak spot of S-160). Look at lake and river shores on seeds 1, 7 and 42, on steep and on flat banks. S-181 (Speed) has the idea of a dithered shore edge; do the two rows together or one after the other, because both change `water.gdshader` and the water mesh.
-2. **A thing like bright smog deep in the caves.** Mikey is not sure that it is the smog. First ideas [unverified]: the cave fog takes the smog colour too far from a mouth (S-166), or a thing from outside still draws in the deep cave (the smoke wall cards, the sky, dust, mist; the deep-cave cut hides only the terrain). Run the Cave tour, make pictures in the chambers of seeds 1, 7 and 42, and turn the parts off one at a time.
-3. **The camera sometimes goes through the ground.** First idea [unverified]: the follow camera reads the heightmap, and a ray only near a cave (S-164), so rocks, crust lids, cave rims and steep ground behind the bear can cut the view (`inbox.md` has two lines on this). Add a recorder probe that counts the frames with the camera below the ground or in a mesh, with the place, so the autoplay finds the places.
-
-Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
+**State (2026-12-22).** PR 39 built steep cliffs (3 to 1, no overhang) and falls from a creek to a great fall. What is left is a true overhang, if Mikey wants one (`game/assumed.md`, "Fall cliffs are steep").
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
@@ -197,12 +169,6 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, low.
 **Build: a Cave tour without caves, for the base cost.** With `--bf-caves=off` the Cave tour finds no cave and flies nowhere. Keep the cave data for the path, and hide only the cave meshes, rims and holes. Then the outside part gives the cost of the caves seen from outside (budget 0.3 ms).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
-## S-208
-
-**Hygiene: the weak spots of the first demo 2 wave.** Read the weak spots in the commits of S-160 to S-166 and S-180. For each one, name the row that has it, or add a row for the correct session, or write one line in `inbox.md`. Examples with no row: the water mesh build of 60 to 150 ms on the main thread (S-162), the stepped walls at river mouths (seed 7, river #49), the examples that only CI builds (S-161), the release library through a symlink (S-180).
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
-
 ## S-211
 
 **Bird's-eye: the first look from above.** Sort `inbox.md` (delete what is built, group the rest by system, mark what fits `vision.md`). Give Mikey the list "Proposed, Mikey must decide" of `decisions.md` and the "Assumed" list of `game/README.md` as short taste questions; technical points that are in use for weeks become decisions if he agrees. Check the order of all agendas against demo 2 and the proc-gen direction. Write `QUEUE.md` again.
@@ -221,6 +187,8 @@ Mikey's first list (2026-11-15, his words in short; he says there are more):
 
 Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
 
+**State (2026-12-22, from the pull requests, no new pictures).** Bug 1: PRs 39, 47, 63 and 73 made the beds, the shores and the river mouths again, and the nature wave (PR 74) builds the shore as a contour. Bug 2: the light pass of 2026-12-20 gave the deep caves their own dim light (`dark_level` 0.06). After PR 74 merges, make the pictures again and close what is gone.
+
 Where: Claude Code (local). Model: Opus 5.5, high.
 
 
@@ -228,11 +196,15 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 **Build: the water recipe** (`recipe.md`, "What each system row does"). System: `worldgen/water.rs`, `rivers.rs`, `waterfalls.rs`. Dial: `wet`; `strange` for the looks. Move the look weights of `pick_look`, `RIVER_LOOK_WEIGHTS` and the look tables (colour, clarity, density, viscosity) into data in `WaterParams`. Knobs, as a start: `lake_part_min`, `full_lake_chance`, `pond_part`, `wet_min_area_m2`, `river_part_min`, `river_part_max`, `flow_max_mps`. The bias of the look weights for `strange`: more milky, rust, mud and tar. Keep `bank_margin_m`, `min_depth_m` and the fall limits fixed.
 
+**State (2026-12-22).** Part built (PR 64, `variety.md`): four knobs for the amount of water. Left: the look weights as data and the bias for `strange`.
+
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 ## S-221
 
 **Build: the terrain recipe** (`recipe.md`, "What each system row does"). System: `worldgen/highlands.rs`. Dial: `rugged`; `strange` for the ground colours. Knobs, as a start: `relief_m`, `ridge_wavelength_m`, `ridge_sharpness`, `valley_at`, `warp_amount_m`, `massif_amount`, `erosion.strength`, `floor_height_m`. Move the 6 ground colours (`highlands.rs:661`) into `LookParams` as one palette; add two more palettes with weights and a bias for `strange`. Keep the spacing, the size, `max_bend_m` and the drainage step fixed. Check with the start point and the cave tests that a zone at each end still has a start point and a hillside for a mouth.
+
+**State (2026-12-22).** Part built (PR 64, `variety.md`): relief, ridges, erosion and 10 ground palettes. Left: the layout knobs (valleys, warp, massif). They move each lake and river, so they come after the nature wave (PR 74).
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, high.
 
@@ -252,11 +224,15 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Build: the scatter recipe and seeded prop shapes** (`recipe.md`, "What each system row does", risk 6). System: `worldgen/scatter.rs`, `props.rs`, `game/scatter.rs`. Dial: `cover`; `strange` for the shapes. Knobs: the `chance` and `size_max_m` of each class. `rock_mesh`, `pebble_mesh` and `shrub_mesh` take shape values from the recipe (bump, squash, cut, crown size), so each zone has its own rocks and shrubs. The number of variants and the triangles of each mesh stay the same, so the cost does not change. `BfScatter` makes its meshes again when the zone changes.
 
+**State (2026-12-22).** Part built (PR 64, `variety.md`): the chance of rocks and shrubs and the size of the largest rock. Left: the seeded prop shapes. The nature wave (PR 74) changes `game/scatter.rs`.
+
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-225
 
 **Build: the recipe for smog, sky and the smoke edge** (`recipe.md`, "What each system row does", risk 6). System: `game/atmosphere.rs`, `worldgen/smoke.rs`, `game/smoke_edge.rs`, the cave rock colour of `game/caves.rs`. Dial: `smog`; `strange` for the colours. Fill `LookParams`: fog colour and density, smog height, sky colours, sun colour, sun elevation, smoke colour, cave rock colour. `BfAtmosphere` sets these one time when the zone changes, not each frame. Knobs of the smoke edge: `swing_fraction`, `height_max_m`, the lobe list. The thin end of the fog density is fixed by speed: use the value of today as `lo` until S-228 gives a number. The front speed stays below the walk speed.
+
+**State (2026-12-22).** Part built (PR 64, `variety.md`): fog colour and density, sky, sun height and smoke colour. Left: the smoke edge knobs, the smog height and the cave rock colour.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -284,21 +260,19 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Mikey's laptop.
 
-## S-249
-
-**Fix: the riverbed is a staircase on a steep bed** (found by the S-248 session, 2026-11-29). The bed stamp of the drainage step (2 m cells) makes treads of 2 m and risers of 2 m (45 degrees) where the bed is steep, and a comb of single low samples where the bed runs on a diagonal. The bank beside it slopes smoothly. Seed 12: the river below the tall fall near (-218, 287), and the diagonal reach near (-210, 272). Since S-248 the water follows this ground, so it shows as a ladder of flat pools with white cascade bars (`tall_fall` view, foreground). Make the carved bed follow the slope of the river line (for example, carve with the interpolated bed height, not the height of the cell). Done when the `tall_fall` view of seed 12 and a free view from above of (-216, 312) show a smooth bed, and the zone fingerprint change is in the commit.
-
-Where: Claude Code (local). Model: Opus 5.5, high.
-
 ## S-253
 
 **Fix: a thin dark line along the terrain edge of a cave rim** (found by S-186). On seed 1 (mouth at (-128, 321, 56), look tour kind `cave_mouth_above`) and seed 42 (mouth at (368, 172, 152), kind `cave_rim`), a 1 px dark sawtooth line (period about 1 cell) runs along the edge where the Terrain3D hole meets the rim mesh. It stays when the first ring cell sinks 0.5 cm, 1 cm or 2 cm, so it is not a height step [unverified: it may be the sun shadow of the terrain edge on the mesh, or a normal at the hole edge]. Test by turning the sun shadows off (`--hide sun`), by giving the rim mesh `shadow_mode` off and by a different hole edge normal in `terrain_light.gdshader`. Done when the line is gone in the three seeds, or the cause is written in `game/systems/caves.md`.
+
+**State (2026-12-22).** The nature wave (PR 74) makes the rim and the mouth mesh again. Look for the line after that merge.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-251
 
 **Build: a better landing for the mouth teleport** (found by S-187). `Caves::nearest_landing` has no line-of-sight check. On seed 1 the bear lands behind a ridge, 30 m from a sinkhole, and the mouth barely shows. On seed 42 a river is between the bear and the mouth. Prefer a spot from which the mouth is in view, on the same side of the water, and nearer. Also, "Caves: off" hides only the cave meshes: the terrain holes at the mouths stay. Close the holes too, or say in the menu line that they stay. The dev menu panel is now 840 px high (S-219); it is cut on a window lower than about 900 px. Done when `--bf-test=mouth-check` checks the line of sight and passes on seeds 1, 7 and 42, with a picture of each landing.
+
+**State (2026-12-22).** The nature wave (PR 74) changes the mouths and the hole mask. Do this row after that merge.
 
 Where: Claude Code (local). Model: Sonnet 5.5, low.
 
@@ -325,3 +299,9 @@ Where: Claude Code (local). Model: Sonnet 5.5, low.
 **Fix: one lost limb still lands differently from run to run** (found by S-250). After S-250, the tour of seeds 1, 7 and 42 waits for the zone and the cave threads, and slow and fast computers play the same tour. But in about 1 of 3 runs, `LostRightArm` of seed 1 (task `limb_sets`, near (159, 226, 71)) lands 0.5 m away, and the tours after it differ a little (3 to 5 camera clips; the first GitHub build after the merge, 16487c2, gave 6, one in a shape on seed 7). Possible causes [unverified]: the caves free their bodies in the order of a `HashMap` (`to_free` in `caves.rs`; the order of physics calls changes Jolt), or a rigid body that Jolt does not step the same way. Find the first frame that differs (a trace of the limb in `tools/bot-run.sh`). Done when five tours on one commit give the same text, and the camera limit in `game-build.yml` can go to the count.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
+
+## S-258
+
+**Speed: the water, the falls, the caves and the rocks again** (S-208). The last GPU numbers are from build 2e2d5f8 (2026-11-15). Since then, the falls went from about 5 000 to between 23 000 and 42 000 triangles for each seed, the caves got caverns up to 380 m wide, far walls and haze, the caves got water, and rock forms (200 000 to 450 000 near triangles in a wild world) stand on the surface. None of this is measured on the Intel GPU. Run the Water view, the Cave tour and the Benchmark, plain and seeded, each in a new process. Also measure the first walk into the big cavern of seed 2: it froze for 816 ms before the shader warm-up of PR 61. Done when the numbers are in `play-notes.md` and each system over its target has a row.
+
+Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.

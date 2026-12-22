@@ -316,6 +316,7 @@ fn fins(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         turn,
         parts: vec![Part::Shape(Shape::Fins {
             half,
+            low: s.low - s.centre - 2.0 * super::SKIRT_M,
             h: top,
             pitch,
             slot,
@@ -324,7 +325,7 @@ fn fins(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         })],
         blend: 0.5,
         fillet: 0.7,
-        reach: super::flat(half[0], half[1]) * 0.92,
+        reach: super::flat(half[0], half[1] + 0.5 * pitch) * 0.92,
         top,
         size: 9.0,
         thin: 0.9,

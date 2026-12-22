@@ -190,6 +190,24 @@ pub struct BfAtmosphere {
     #[init(val = 2)]
     shadow_cascades: i32,
 
+    /// How far the sun shadow test moves along the light, in the unit of
+    /// Godot (`light_3d.shadow_bias`). Too small makes stripes on slopes
+    /// that the sun only grazes. Too big parts a shadow from its object.
+    #[export]
+    #[init(val = 0.1)]
+    shadow_bias: f32,
+
+    /// How far the sun shadow test moves along the normal of the surface,
+    /// in pixels of the shadow map (`light_3d.shadow_normal_bias`). At 2,
+    /// the default of Godot, a slope had fine dark stripes: the two
+    /// cascades make a pixel twice as long in one direction, and the test
+    /// reads 2 x 2 pixels [unverified]. 5 still had some, 9 has none (seed 5, seeded).
+    /// Within 10 m a pixel is about 2 cm [unverified], so the shadows near the bear
+    /// move only some centimetres.
+    #[export]
+    #[init(val = 9.0)]
+    shadow_normal_bias: f32,
+
     /// The colour saturation after grading. Below 1 makes the colours
     /// look faded.
     #[export]
@@ -521,6 +539,8 @@ impl BfAtmosphere {
             sun.set_shadow(!self.shadows_cut);
         }
         set_light_param(sun, Param::SHADOW_MAX_DISTANCE, self.shadow_distance);
+        set_light_param(sun, Param::SHADOW_BIAS, self.shadow_bias);
+        set_light_param(sun, Param::SHADOW_NORMAL_BIAS, self.shadow_normal_bias);
         let mode = if self.shadow_cascades <= 1 {
             ShadowMode::ORTHOGONAL
         } else {

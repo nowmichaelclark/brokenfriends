@@ -32,6 +32,7 @@
 pub mod columns;
 pub mod kinds;
 pub mod mesh;
+pub mod portal;
 pub mod sdf;
 pub mod shapes;
 pub mod strata;
@@ -291,9 +292,9 @@ impl Palette {
     pub fn layer_at(&self, strata: &Strata, i: usize) -> [f32; 3] {
         let (soft, tone) = (strata.soft[i], strata.tone[i]);
         let mut c = [0.0; 3];
-        for k in 0..3 {
+        for (k, c) in c.iter_mut().enumerate() {
             let base = self.hard[k] + (self.soft[k] - self.hard[k]) * soft;
-            c[k] = (base * (1.0 + 0.16 * tone)).clamp(0.0, 1.0);
+            *c = (base * (1.0 + 0.16 * tone)).clamp(0.0, 1.0);
         }
         c
     }
@@ -665,7 +666,7 @@ impl Form {
         (self.voxel_m * mesh::FAR_VOXEL)
             .min(self.thin_m * 0.85)
             .min(2.2)
-            .max(self.voxel_m * 1.3)
+            .max(self.voxel_m * 1.1)
     }
 
     /// The distance field of the form without the ground, at a world
@@ -759,11 +760,13 @@ impl Form {
         look.reach(self.size_m) + self.plan_warp_m
     }
 
-    /// The fillet that a mesh with voxels of `voxel_m` can show. A strip of
+    /// The fillet that the near mesh can show. A strip of
     /// less than 2.2 voxels becomes a row of teeth: then the walls go
     /// straight into the ground.
-    pub fn fillet(&self, voxel_m: f32) -> f32 {
-        if self.fillet_m < 2.2 * voxel_m {
+    /// The far mesh does the same as the near mesh, so the foot does not
+    /// change at a distance.
+    pub fn fillet(&self) -> f32 {
+        if self.fillet_m < 2.2 * self.voxel_m {
             0.0
         } else {
             self.fillet_m
@@ -777,7 +780,7 @@ impl Form {
         if self.columns.is_some() {
             return d.max(ground.y - SKIRT_M - w[1]);
         }
-        let k = self.fillet(voxel_m);
+        let k = self.fillet();
         // The distance to the ground, not the height over it: on a steep
         // slope the height made long spikes of rock (2026-12-21).
         // The edge of the fillet is a crease that the mesh rounds by a part
@@ -1322,7 +1325,7 @@ fn fit_budget(forms: &mut Vec<Form>, look: &Look, zone: &Zone) {
 
 /// An angular stone: an ellipsoid with the half sizes `r`, cut by 5 to 9
 /// random planes. Each plane cuts off 10 % to 35 % of the radius.
-fn chipped(c: V3, r: V3, rng: &mut Rng) -> Part {
+pub(crate) fn chipped(c: V3, r: V3, rng: &mut Rng) -> Part {
     let n = rng.int(5, 9);
     let mut planes = Vec::new();
     for _ in 0..n {
@@ -1817,17 +1820,19 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             let h = r.range(14.0, 40.0) * k;
             let r0 = r.range(2.5, 5.5) * k.min(1.6);
             let s = site(zone, x, z, r0 * 2.0);
-            if s.slope > 0.7 {
+            if s.slope > 0.7 || s.centre - s.low > h * 0.5 {
                 return None;
             }
             let mut y = -SKIRT_M - (s.centre - s.low);
+            // From the lowest ground to `h` over the middle.
+            let long = h - y;
             let mut rad = r0 * 1.4;
             let segs = r.int(2, 4);
             let mut cx = 0.0;
             let mut cz = 0.0;
             let mut pts = vec![[cx, y, cz, rad]];
             for i in 0..segs {
-                let seg = (h + SKIRT_M) / segs as f32;
+                let seg = long / segs as f32;
                 let next = rad * r.range(0.5, 0.85);
                 // A blunt tip: a needle of 0.3 m went away in the far mesh.
                 let next = if i + 1 == segs { next * 0.45 } else { next }.max(1.0);
@@ -2036,9 +2041,10 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
                 let gy = ground_local(zone, x, z, turn, px, pz) - s.centre;
                 let ry = size_b * r.range(0.5, 0.9);
                 // A third of the boulder is under the ground, and at least
-                // 0.5 m, so the mesh keeps it (`GROUNDED_M`).
+                // 0.8 m, so the mesh keeps it (`GROUNDED_M`).
                 let rz = size_b * r.range(0.6, 1.0);
-                let cy = gy + (ry * 0.4).min(ry - 0.5);
+                let ry = ry.max(0.7);
+                let cy = gy + (ry * 0.4).min(ry - 0.8);
                 parts.push(chipped([px, cy, pz], [size_b, ry, rz], r));
                 hi = hi.max(gy + ry * 1.4);
             }

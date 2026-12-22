@@ -66,6 +66,8 @@ pub enum Shape {
     /// through the ground, so the floor of a slot is the ground.
     Fins {
         half: [f32; 2],
+        /// The bottom: the ground can be far under the middle.
+        low: f32,
         h: f32,
         /// The distance from slot to slot, and the width of a slot.
         pitch: f32,
@@ -167,7 +169,7 @@ fn fin_slots(
     slot: f32,
     cross: [f32; 2],
     seed: u32,
-) -> (f32, i32) {
+) -> (f32, i32, f32) {
     // The slots bend a little along X, all together, so the fins keep
     // their thickness.
     let (s1, _) = sin_cos(p[0] / (half[0] * 0.55) + hash01(1, 2, seed) * TAU);
@@ -185,14 +187,23 @@ fn fin_slots(
         let (s, _) = sin_cos(p[2] / 4.0 + n as f32 * 2.0);
         d = smin(d, (p[0] - cx + s * 0.8).abs() - slot * 0.55, 0.8);
     }
-    (d, i as i32)
+    (d, i as i32, z - i * pitch)
 }
 
 impl Shape {
     pub fn aabb(&self) -> (V3, V3) {
         let around = |c: &V3, h: V3| (sub(*c, h), add(*c, h));
         match self {
-            Shape::Fins { half, h, .. } => ([-half[0], -2.0, -half[1]], [half[0], *h, half[1]]),
+            Shape::Fins {
+                half,
+                low,
+                h,
+                pitch,
+                ..
+            } => (
+                [-half[0], *low, -half[1] - pitch],
+                [half[0], *h, half[1] + pitch],
+            ),
             Shape::Yardang { c, len, half, h } => (
                 [c[0] - len * 0.5, c[1] - 2.0, c[2] - half],
                 [c[0] + len * 0.5, c[1] + h, c[2] + half],
@@ -276,17 +287,25 @@ impl Shape {
                 slot,
                 cross,
                 seed,
+                ..
             } => {
-                let (s, i) = fin_slots(p, *half, *pitch, *slot, *cross, *seed);
+                let (s, i, z) = fin_slots(p, *half, *pitch, *slot, *cross, *seed);
                 // Each fin has its own height. The rim is lower, and the
                 // crest of a fin goes up and down.
-                let (x, z) = (p[0] / half[0], p[2] / half[1]);
+                let (x, z) = (p[0] / half[0], (p[2] - z) / half[1]);
                 let own = 0.68 + 0.32 * hash01(i, 5, *seed);
                 let crest = 0.12 * gradient_noise(p[0] / 7.0, i as f32 * 3.7, seed ^ 0x77).value;
                 let top = h * (own + crest) * (1.0 - 0.45 * (x * x).min(1.2));
-                let foot =
-                    ((x * x * x * x + z * z * z * z).sqrt().sqrt() - 1.0) * half[0].min(half[1]);
-                // The two outer faces lean in a little.
+                // The outline is a rounded square. It takes the middle line
+                // of a fin, so a fin is whole or it is not there: no
+                // slivers. A fin with less than half of the length goes.
+                let long = (1.0 - z * z * z * z).max(0.0).sqrt().sqrt();
+                let foot = if long < 0.5 {
+                    2.0
+                } else {
+                    (x.abs() - long) * half[0]
+                };
+                // The ends lean in a little.
                 let foot = foot + (p[1].max(0.0)) * 0.12;
                 smax(smax(foot, p[1] - top, 1.2), -s, 0.7)
             }

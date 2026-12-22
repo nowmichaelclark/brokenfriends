@@ -264,17 +264,16 @@ impl<'a> Paint<'a> {
         }
     }
 
-    /// The colour, the UV and the normal of a vertex of a voxel mesh.
-    fn vertex(&self, p: V3, n: V3) -> ([f32; 4], [f32; 2], V3) {
+    /// The colour, the UV and the normal of a vertex of a voxel mesh,
+    /// `above` metres out of the ground.
+    fn vertex(&self, p: V3, n: V3, above: f32) -> ([f32; 4], [f32; 2], V3) {
         let (look, form) = (self.look, self.form);
         let v = self.voxel_m;
-        let g = self.ground.height(p[0], p[2]);
-        let above = p[1] - g;
         // How far the vertex is from the form itself: more than zero on
         // the fillet, where the ground goes up to the rock.
         let off = form.shape(look, p, v).max(0.0);
         let patch = noise3(p[0] / 2.3, p[1] / 2.3, p[2] / 2.3, form.seed ^ 0xD0);
-        let k = form.fillet(v).max(0.3);
+        let k = form.fillet().max(0.3);
         let fillet = 1.0 - smoothstep(0.02 * k, (0.40 + 0.15 * patch) * k, off);
         let line = smoothstep(0.02, 0.5 + 0.3 * patch + 0.25 * v, above);
         // Dust on the flat tops, with an uneven edge.
@@ -370,7 +369,7 @@ struct Grid {
     under: Vec<Under>,
 }
 
-fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32) -> Grid {
+fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32, skirt_m: f32) -> Grid {
     let (lo, hi) = form.bounds(look);
     let mut v = voxel_m;
     loop {
@@ -388,7 +387,7 @@ fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32) -> Grid {
                 under.push(u);
             }
         }
-        let y0 = gmin - SKIRT_M - 2.0 * v;
+        let y0 = gmin - skirt_m - 2.0 * v;
         // The rock stops at the top of the form, and the fillet at the
         // ground under it.
         let ytop = hi[1].max((gmax + 1.0).min(hi[1] + form.fillet_m)) + 2.0 * v;
@@ -413,7 +412,7 @@ pub fn count_triangles(form: &Form, look: &Look, ground: &Ground) -> f32 {
         return c.triangles();
     }
     let k = 2.5;
-    let g = grid(form, look, ground, form.voxel_m * k);
+    let g = grid(form, look, ground, form.voxel_m * k, SKIRT_M);
     let [nx, ny, nz] = g.n;
     let mut row = vec![false; nx * ny];
     let mut edges = 0u32;
@@ -447,7 +446,37 @@ pub fn mesh_form(
     ground: &Ground,
     voxel_m: f32,
 ) -> RockMesh {
-    let g = grid(form, look, ground, voxel_m);
+    mesh_field(
+        form,
+        look,
+        palette,
+        ground,
+        voxel_m,
+        SKIRT_M,
+        |w, under, v| form.field(look, w, under, v),
+        |p| ground.height(p[0], p[2]) - p[1],
+        true,
+    )
+}
+
+/// The same for any field of a form. `field_at` gives the value at a point
+/// over the ground there, for a voxel. `depth` tells how deep a point is in
+/// the ground (for the test that a part is not loose). The mesh goes
+/// `skirt_m` under the lowest ground. `filleted`: the field has the plain
+/// fillet of [`Form::field`], so its foot line is known.
+#[allow(clippy::too_many_arguments)]
+pub fn mesh_field(
+    form: &Form,
+    look: &Look,
+    palette: &Palette,
+    ground: &Ground,
+    voxel_m: f32,
+    skirt_m: f32,
+    field_at: impl Fn(V3, Under, f32) -> f32,
+    depth: impl Fn(V3) -> f32,
+    filleted: bool,
+) -> RockMesh {
+    let g = grid(form, look, ground, voxel_m, skirt_m);
     let ([x0, y0, z0], [nx, ny, nz], v) = (g.at, g.n, g.v);
     let mut field = vec![0.0f32; nx * ny * nz];
     let mut box_touches = 0;
@@ -455,7 +484,7 @@ pub fn mesh_form(
         for iy in 0..ny {
             for ix in 0..nx {
                 let w = [x0 + ix as f32 * v, y0 + iy as f32 * v, z0 + iz as f32 * v];
-                let mut f = form.field(look, w, g.under[iz * nx + ix], v);
+                let mut f = field_at(w, g.under[iz * nx + ix], v);
                 let side =
                     ix == 0 || iy == 0 || iz == 0 || ix + 1 == nx || iy + 1 == ny || iz + 1 == nz;
                 if side && f < 0.0 {
@@ -499,10 +528,9 @@ pub fn mesh_form(
     let mut keep = vec![false; raw.positions.len()];
     let (mut loose, mut loose_biggest_m) = (0, 0.0f32);
     for part in &parts {
-        let grounded = part.iter().any(|&i| {
-            let p = raw.positions[i as usize];
-            p[1] < ground.height(p[0], p[2]) - GROUNDED_M
-        });
+        let grounded = part
+            .iter()
+            .any(|&i| depth(raw.positions[i as usize]) > GROUNDED_M);
         if grounded {
             for &i in part {
                 keep[i as usize] = true;
@@ -548,9 +576,13 @@ pub fn mesh_form(
     let paint = Paint::new(form, look, palette, ground, v);
     for i in 0..out.positions.len() {
         let start = out.positions[i];
-        let deep = start[1] < ground.height(start[0], start[2]) - 0.6;
+        let deep = depth(start) > 0.6;
         if !deep {
-            let (p, n) = settle(form, look, ground, start, out.normals[i], v);
+            let f = |p: V3| field_at(p, ground.under(p[0], p[2]), v);
+            let (mut p, n) = settle(f, start, out.normals[i], v);
+            if filleted && n[1] > 0.2 {
+                p = on_fillet(form, look, ground, p, v);
+            }
             out.positions[i] = p;
             out.normals[i] = n;
         }
@@ -558,7 +590,8 @@ pub fn mesh_form(
             // Nobody sees it.
             ([0.5, 0.5, 0.5, 0.0], [0.0, 0.5], out.normals[i])
         } else {
-            paint.vertex(out.positions[i], out.normals[i])
+            let p = out.positions[i];
+            paint.vertex(p, out.normals[i], -depth(p))
         };
         out.normals[i] = n;
         out.colours.push(c);
@@ -568,8 +601,7 @@ pub fn mesh_form(
 }
 
 /// Moves a vertex onto the true surface. Gives its place and its normal.
-fn settle(form: &Form, look: &Look, ground: &Ground, start: V3, n0: V3, v: f32) -> (V3, V3) {
-    let f = |p: V3| form.field(look, p, ground.under(p[0], p[2]), v);
+fn settle(f: impl Fn(V3) -> f32, start: V3, n0: V3, v: f32) -> (V3, V3) {
     let slope = |p: V3, e: f32| -> V3 {
         // Four samples on the corners of a tetrahedron.
         const K: [V3; 4] = [
@@ -602,12 +634,17 @@ fn settle(form: &Form, look: &Look, ground: &Ground, start: V3, n0: V3, v: f32) 
     if l > 0.6 * v {
         p = add(start, scale(d, 0.6 * v / l));
     }
-    // On the fillet the height is known: the smooth union is 0 there. The
-    // Newton steps are not good at the thin edge, and a vertex that stays
-    // too high is a tooth in the foot line.
-    let k = form.fillet(v);
+    // The normal of Surface Nets keeps a wrong slope at a crease small.
+    (p, normalize(add(scale(n, 0.75), scale(n0, 0.25))))
+}
+
+/// Moves a point of the fillet to its true height: the smooth union is 0
+/// there. The Newton steps are not good at the thin edge, and a vertex that
+/// stays too high is a tooth in the foot line.
+fn on_fillet(form: &Form, look: &Look, ground: &Ground, mut p: V3, v: f32) -> V3 {
+    let k = form.fillet();
     let off = form.shape(look, p, v);
-    if k > 0.0 && off > 0.25 * k && n[1] > 0.2 {
+    if k > 0.0 && off > 0.25 * k {
         let off = off.min(k);
         let u = ground.under(p[0], p[2]);
         let rise = k + off - 2.0 * (k * off).sqrt() - super::fillet_sink(v);
@@ -615,6 +652,5 @@ fn settle(form: &Form, look: &Look, ground: &Ground, start: V3, n0: V3, v: f32) 
         let t = smoothstep(0.25 * k, 0.5 * k, off);
         p[1] += (y - p[1]).clamp(-0.8 * v, 0.8 * v) * t;
     }
-    // The normal of Surface Nets keeps a wrong slope at a crease small.
-    (p, normalize(add(scale(n, 0.75), scale(n0, 0.25))))
+    p
 }

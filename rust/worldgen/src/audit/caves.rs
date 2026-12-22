@@ -9,7 +9,7 @@ use super::{Acc, Finding, Place, PARAMS};
 use crate::cave_mesh::{
     build_chunk, CaveMeshParams, CaveWorld, ChunkInput, ChunkKey, CHUNK_M, FAR,
 };
-use crate::fingerprint::{GameZone, HOLE_BAND_CELLS, RIM_RING_CELLS};
+use crate::fingerprint::GameZone;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -44,19 +44,14 @@ pub(super) fn run(
     }
     let ground = g.zone.heights.clone();
     let colours = g.zone.ground_colours();
-    let world = CaveWorld::new(
-        g.caves.clone(),
-        ground,
-        colours,
-        HOLE_BAND_CELLS as usize,
-        RIM_RING_CELLS as u8,
-    );
+    let world = CaveWorld::new(g.caves.clone(), ground, colours);
     let params = CaveMeshParams::default();
     let input = ChunkInput {
         caves: &world.caves,
         ground: &world.ground,
         colours: &world.colours,
         rim: &world.rim,
+        edge: &world.edge,
         params: &params,
     };
     let mut keys: Vec<ChunkKey> = world
@@ -142,10 +137,13 @@ pub(super) fn run(
                 let r = v.rem_euclid(CHUNK_M);
                 !(1.5..=CHUNK_M - 1.5).contains(&r)
             });
+            // At a mouth the ground part of the mesh ends under the terrain:
+            // past the line that cuts it, and past the cells that have no
+            // collision there (1.5 m).
             let value = if d == FAR {
                 PARAMS.max_distance_m
             } else {
-                (f32::from(d) - f32::from(ring) - 1.0).max(0.0) * spacing
+                (1.5 - world.edge.at(mid[0], mid[2])).max(0.0)
             };
             if value > 0.5 {
                 open_far += 1;
@@ -188,7 +186,7 @@ pub(super) fn run(
     let half = size as f32 * 0.5;
     let mut holes = 0u32;
     for (i, &m) in world.mask.iter().enumerate() {
-        if m != 2 {
+        if m == 0 {
             continue;
         }
         holes += 1;

@@ -401,9 +401,9 @@ pub const RULES: &[RuleSpec] = &[
     },
     RuleSpec {
         id: "rock_far_step",
-        what: "Rock forms: the change of the outline between the near and the far \
-               mesh: the biggest move of a side of the box of the part over the \
-               ground (1 m is about 4 pixels at 220 m)",
+        what: "Rock forms: the change between the near and the far mesh: the most \
+               that a vertex over the ground is away from the surface of the \
+               other mesh (1 m is about 4 pixels at 220 m)",
         unit: "m",
         limit: 2.0,
         gate_count: 0,
@@ -418,6 +418,19 @@ pub const RULES: &[RuleSpec] = &[
                line round the foot",
         unit: "part",
         limit: 0.35,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_foot_light",
+        what: "Rock forms: the part of the faces at the foot (to 1 m over the \
+               ground) with a drawn normal more than 45 degrees off the face: \
+               there the sun light and the shadow map disagree (stripes, dark \
+               shards)",
+        unit: "%",
+        limit: 20.0,
         gate_count: 0,
         gate_worst: NO,
         seed_count: 0,

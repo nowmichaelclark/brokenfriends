@@ -17,10 +17,9 @@
 //! has a few boulders and tors. An extraordinary world has giant arches,
 //! tall spires and forests of hoodoos.
 //!
-//! **The forms meet the ground.** The field is joined to the ground with
-//! a fillet, so a form grows out of the ground and the bear can walk or
-//! climb onto it. Under the ground, the form goes down `SKIRT_M`, so no
-//! crack shows. A part of a mesh that does not reach the ground (a loose
+//! **The forms meet the ground.** The walls go straight into the
+//! ground, and the colour at the foot is the colour of the ground. Under
+//! the ground, the form goes down `SKIRT_M`, so no crack shows. A part of a mesh that does not reach the ground (a loose
 //! bit of noise) is removed.
 //!
 //! **Where.** Not in or near water, rivers, falls, cave mouths, the start
@@ -582,7 +581,8 @@ pub struct Form {
     pub holes: Vec<Part>,
     /// The radius of the smooth union of the parts.
     pub blend_m: f32,
-    /// The radius of the fillet to the ground.
+    /// The free strip round the foot, where no prop stands. The rock at
+    /// the mouths has a fillet of this radius.
     pub fillet_m: f32,
     /// The radius of the form on the ground plane (with the fillet).
     pub reach_m: f32,
@@ -608,11 +608,6 @@ pub struct Form {
     pub seed: u32,
 }
 
-/// How far the edge of the fillet lies under the ground.
-fn fillet_sink(voxel_m: f32) -> f32 {
-    FILLET_SINK_M.max(0.4 * voxel_m)
-}
-
 /// The length of a flat vector. Not `hypot`: it comes from the C library,
 /// so it can differ from one system to the next.
 pub(super) fn flat(x: f32, z: f32) -> f32 {
@@ -633,7 +628,8 @@ impl Form {
     /// Tells if a scatter prop touches the form or its fillet.
     fn holds(&self, look: &Look, i: &crate::scatter::Instance) -> bool {
         let half = 0.5 * i.scale[0].max(i.scale[2]);
-        if flat(self.origin[0] - i.pos[0], self.origin[2] - i.pos[2]) > self.reach_m + half + 1.0 {
+        let far = self.outer_m(look) + half;
+        if flat(self.origin[0] - i.pos[0], self.origin[2] - i.pos[2]) > far {
             return false;
         }
         // A big rock needs all of its width; a pebble may lie at the foot.
@@ -642,6 +638,12 @@ impl Form {
             let p = [i.pos[0], i.pos[1] + t * i.scale[1], i.pos[2]];
             self.shape(look, p, self.voxel_m) < room
         })
+    }
+
+    /// The radius that holds all rock of the form. The weather and the bend
+    /// of the outline can put rock outside `reach_m`.
+    fn outer_m(&self, look: &Look) -> f32 {
+        self.reach_m.max(self.parts_radius()) + self.look_reach(look) + self.blend_m + 1.0
     }
 
     /// From world to local (the turn and the move).
@@ -665,8 +667,8 @@ impl Form {
     pub fn far_voxel_m(&self) -> f32 {
         (self.voxel_m * mesh::FAR_VOXEL)
             .min(self.thin_m * 0.85)
-            .min(2.2)
-            .max(self.voxel_m * 1.1)
+            .min(1.3)
+            .max(self.voxel_m)
     }
 
     /// The distance field of the form without the ground, at a world
@@ -760,37 +762,19 @@ impl Form {
         look.reach(self.size_m) + self.plan_warp_m
     }
 
-    /// The fillet that the near mesh can show. A strip of
-    /// less than 2.2 voxels becomes a row of teeth: then the walls go
-    /// straight into the ground.
-    /// The far mesh does the same as the near mesh, so the foot does not
-    /// change at a distance.
-    pub fn fillet(&self) -> f32 {
-        if self.fillet_m < 2.2 * self.voxel_m {
-            0.0
-        } else {
-            self.fillet_m
-        }
-    }
-
-    /// The field of the form with the ground: the fillet, the skirt and
-    /// the cut under it. Negative in rock.
+    /// The field of the form with the ground: the cut under it. Negative in
+    /// rock. The walls go straight into the ground, and the colour makes the
+    /// foot soft. A fillet was one row of steep triangles at this size of
+    /// voxel: it had teeth and hard shadows (2026-12-22).
     pub fn field(&self, look: &Look, w: V3, ground: Under, voxel_m: f32) -> f32 {
         let d = self.shape(look, w, voxel_m);
-        if self.columns.is_some() {
-            return d.max(ground.y - SKIRT_M - w[1]);
-        }
-        let k = self.fillet();
-        // The distance to the ground, not the height over it: on a steep
-        // slope the height made long spikes of rock (2026-12-21).
-        // The edge of the fillet is a crease that the mesh rounds by a part
-        // of a voxel. It must stay under the ground, or it comes out as a
-        // row of teeth.
-        let sink = fillet_sink(voxel_m);
-        let above = (w[1] - ground.y) * ground.up + sink;
-        let joined = sdf::smin(d, above, k).max(d - k);
         // Nothing below the skirt.
-        joined.max((ground.y - SKIRT_M - w[1]) * ground.up)
+        let up = if self.columns.is_some() {
+            1.0
+        } else {
+            ground.up
+        };
+        d.max((ground.y - SKIRT_M - w[1]) * up)
     }
 
     /// The box that holds the form, in world space: (low corner, high
@@ -864,7 +848,7 @@ impl Rocks {
             .forms
             .iter()
             .filter(|f| {
-                let r = f.reach_m + 3.0;
+                let r = f.outer_m(&self.style.look) + 3.0;
                 let (x, z) = (f.origin[0], f.origin[2]);
                 x + r > lo[0] && x - r < hi[0] && z + r > lo[1] && z - r < hi[1]
             })
@@ -880,7 +864,10 @@ impl Rocks {
     pub fn prop_depth(&self, i: &crate::scatter::Instance) -> f32 {
         self.forms
             .iter()
-            .filter(|f| flat(f.origin[0] - i.pos[0], f.origin[2] - i.pos[2]) < f.reach_m + 3.0)
+            .filter(|f| {
+                let d = flat(f.origin[0] - i.pos[0], f.origin[2] - i.pos[2]);
+                d < f.outer_m(&self.style.look)
+            })
             .map(|f| {
                 -f.shape(
                     &self.style.look,
@@ -1422,12 +1409,16 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             let mut centre = [0.0f32, 0.0f32];
             let mut y0 = -SKIRT_M;
             let tiers = r.int(1, 3);
+            let mut low_top = top_y;
             for i in 0..tiers {
                 let y1 = if i + 1 == tiers {
                     top_y
                 } else {
                     apron_h + (top_y - apron_h) * (i + 1) as f32 / tiers as f32 * r.range(0.8, 1.0)
                 };
+                if i == 0 {
+                    low_top = y1;
+                }
                 parts.push(Part::Column {
                     c: [centre[0], y0, centre[1]],
                     rx: rad,
@@ -1449,11 +1440,13 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             }
             // The cap: a hard layer a little wider than the top tier.
             if r.f() < 0.6 {
-                let cap = r.range(1.0, 2.5) * k.min(1.4);
+                // Thick enough that the weather leaves the same lip in the
+                // near and in the far mesh.
+                let cap = r.range(2.3, 3.4) * k.clamp(1.0, 1.4);
                 parts.push(Part::Column {
                     c: [centre[0], top_y - cap, centre[1]],
-                    rx: rad * 1.07,
-                    rz: rad * stretch * 1.07,
+                    rx: rad,
+                    rz: rad * stretch,
                     h: cap,
                     taper: 0.0,
                     square,
@@ -1472,12 +1465,13 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
                     square: square * 0.5,
                 });
             }
-            // Clefts down the walls, along the joints of the rock.
+            // Clefts down the walls of the lowest tier, along the joints of
+            // the rock. In the thin upper tiers they cut a part off.
             for _ in 0..r.int(0, 3) {
                 let d = dir(r.range(0.0, std::f32::consts::TAU));
-                let half = (top_y - apron_h) * r.range(0.25, 0.45);
+                let half = (low_top - apron_h).max(2.0) * r.range(0.25, 0.45);
                 holes.push(Part::TurnedBox {
-                    c: [d[0] * first, top_y - half * 0.8, d[1] * first * stretch],
+                    c: [d[0] * first, low_top - half * 0.8, d[1] * first * stretch],
                     axes: [[-d[1], 0.0, d[0]], [0.0, 1.0, 0.0], [d[0], 0.0, d[1]]],
                     h: [r.range(0.5, 1.2) * k.sqrt(), half, first * 0.2],
                     round: 0.3,
@@ -1553,11 +1547,11 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             }
             // A cap layer that hangs over a little on some mesas.
             if r.f() < 0.5 {
-                let cap = r.range(1.2, 3.0) * k.min(1.4);
+                let cap = r.range(2.6, 4.2) * k.clamp(1.0, 1.4);
                 parts.push(Part::Block {
                     c: [0.0, h + (s.high - s.low) - cap, 0.0],
-                    rx: rx * 1.04,
-                    rz: rz * 1.04,
+                    rx: rx * 1.02,
+                    rz: rz * 1.02,
                     h: cap,
                 });
             }
@@ -2042,7 +2036,7 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
                 let ry = size_b * r.range(0.5, 0.9);
                 // A third of the boulder is under the ground, and at least
                 // 0.8 m, so the mesh keeps it (`GROUNDED_M`).
-                let rz = size_b * r.range(0.6, 1.0);
+                let rz = (size_b * r.range(0.6, 1.0)).max(0.7);
                 let ry = ry.max(0.7);
                 let cy = gy + (ry * 0.4).min(ry - 0.8);
                 parts.push(chipped([px, cy, pz], [size_b, ry, rz], r));

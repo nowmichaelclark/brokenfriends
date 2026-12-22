@@ -28,6 +28,8 @@ uniform float detail_strength : hint_range(0.0, 1.5) = 0.8;
 // How much the detail breaks the edge between the rock and the cover.
 uniform float edge_break : hint_range(0.0, 4.0) = 2.6;
 
+uniform float face_shadow_lift_m = 1.0;
+
 varying vec3 world_pos;
 varying vec3 world_nrm;
 varying vec3 cover;
@@ -54,4 +56,12 @@ void fragment() {
 	vec3 rock = texture(layers, vec2(UV.x, 0.5)).rgb * (UV.y * 2.0);
 	rock *= 1.0 + (d - 0.5) * 2.0 * detail_strength * mix(0.45, 1.0, side);
 	ALBEDO = mix(cover * mix(1.0, g, grain_strength), rock, a);
+
+	// The shadow test moves out from a triangle that is not parallel to its
+	// smooth normal, as in terrain_light.gdshader: if not, a steep triangle
+	// lies in its own shadow and has stripes.
+	vec3 n = normalize(NORMAL);
+	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	face = dot(face, n) < 0.0 ? -face : face;
+	LIGHT_VERTEX = VERTEX + face * (face_shadow_lift_m * max(length(cross(face, n)) - 0.2, 0.0));
 }

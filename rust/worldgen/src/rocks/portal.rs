@@ -284,7 +284,6 @@ impl Portal {
             SKIRT_M + (g - low).clamp(0.0, 30.0),
             |w, _, v| self.field(caves, heights, w, v),
             |p| -caves.air_value(heights, p),
-            false,
         )
     }
 }

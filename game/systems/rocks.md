@@ -14,9 +14,9 @@ Mikey asked for rock structures from math, not from models, with much variety be
 - **The look of the rock.** A domain warp, 3D noise, flutes, recessed layers and Voronoi joints. `Fabric` sets how much of each a kind shows. The weather cuts at most a quarter of the thinnest part (`thin_m`), so a neck stays whole. No detail is finer than the voxels can show.
 - **One geology for each world.** All forms share one table of layers, with one dip and the same folds, one joint direction and one wind direction.
 - **Ways up.** A butte, a mesa and a spire have a bench that winds up. Ledges, columns, the dyke, the dome and the helix are steps by their shape.
-- **The ground.** A fillet joins the form to the ground. It uses the distance to the slope, so it makes no spikes on steep ground. The form goes down 2 m under the ground (`SKIRT_M`).
-- **The mesh.** Surface Nets on a grid for each form. Then each vertex moves onto the true surface, so no voxel steps show. The far mesh has voxels up to 3 times bigger, but smaller than the thinnest part. A part that does not reach 0.3 m under the ground is removed.
-- **Colours.** The vertex colour is the ground colour at that place, and its alpha is the part of rock. At the ground line the alpha is 0, and the light is the light of the ground, so no line shows. The shader (4 texture reads) adds the layers from a texture 512 wide, a fine rock detail and the grain of the ground.
+- **The ground.** The walls go straight into the ground, and the form goes down 2 m under it (`SKIRT_M`). The colour makes the foot soft. A fillet was one row of steep triangles: it had teeth and hard shadows.
+- **The mesh.** Surface Nets on a grid for each form. Then each vertex moves onto the true surface, so no voxel steps show. The far mesh follows the same surface with voxels of at most 1.3 m, or the near voxels if those are bigger. A part that does not reach 0.3 m under the ground is removed.
+- **Colours.** The vertex colour is the ground colour at that place, and its alpha is the part of rock. At the ground line the alpha is near 0, so no colour step shows. The shader (4 texture reads) adds the layers from a texture 512 wide, a fine rock detail and the grain of the ground. It moves the shadow test off steep triangles, as the terrain shader does.
 
 ## What the zone recipe and the seed choose (`RockStyle::for_recipe`)
 
@@ -33,6 +33,7 @@ Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its
 
 ## In the game (`BfRocks`)
 
+- A big kind with no place at full size (mesa, dome, butte, amphitheatre, stone circle) tries again, down to half the size. In steep highlands no mesa found a place before.
 - `BfTerrain` places the forms on its worker thread, so the scatter knows them. A scatter prop inside a form or on its foot is left out (`Rocks::clear_props`).
 - The node meshes the forms on the `rayon` threads (about 2 s for a wild world on 4 cores). It adds 3 forms each frame. With `--fixed-fps` it meshes all forms at once, so a run is the same on each computer.
 - The near mesh is drawn to 220 m (`near_range_m`), the far mesh from there to the view distance. Both cast shadows. Both have the same box, so they change at the same distance.
@@ -42,13 +43,14 @@ Not within 3 m of water, the falls (half the width plus 14 m), a cave mouth (its
 ## Checks
 
 - `cargo test -p bf-worldgen rocks`: styles differ, the temper and the colours follow the recipe, the same seed gives the same forms, every kind meshes closed and on the ground, no form in water or at the start.
-- The world audit has eleven rock rules, all with gate 0: `rock_float`, `rock_open_edges`, `rock_wet`, `rock_keep_out`, `rock_triangles`, `rock_prop_inside` (a prop in a form), `rock_foot_gap` (a leg not in the ground), `rock_lost_part` (a cut neck), `rock_far_step` (the outline changes at 220 m), `rock_seam` (rock colour on the ground line), `rock_buried`.
+- The world audit has twelve rock rules, all with gate 0: `rock_float`, `rock_open_edges`, `rock_wet`, `rock_keep_out`, `rock_triangles`, `rock_prop_inside` (a prop in a form), `rock_foot_gap` (a leg not in the ground), `rock_lost_part` (a cut neck), `rock_far_step` (the surface moves more than 2 m at 220 m), `rock_seam` (rock colour on the ground line), `rock_buried`, `rock_foot_light` (drawn normals that do not follow the faces: stripes).
 - The look tour has three views of each kind: `rock_<kind>`, `rock_<kind>_foot` and `rock_<kind>_far` (`--kinds 'rock_*'`).
 - `cargo run --release -p bf-worldgen --example rock_studio -- --out DIR` draws each kind in a few seconds with no Godot (`--kinds`, `--seeds`, `--wild`, `--view foot`, `--far-mesh`).
-- The rock check: `godot --headless --path game --fixed-fps 60 -- --bf-test=rock-check --bf-rock-seeds=1,7,42` (`--bf-rock-count=N`, `--bf-rock-out=FILE`) drops the bear onto the tops of the biggest forms. It fails if the bear goes into the rock (more than 0.35 m plus 0.6 voxel into the field), falls through the ground or is moved away. On 2026-12-20: 48 of 48 drops ok on seeds 1, 3, 7, 12, 42, 99; 36 stayed on the rock.
+- The rock check: `godot --headless --path game --fixed-fps 60 -- --bf-test=rock-check --bf-rock-seeds=1,7,42` (`--bf-rock-count=N`, `--bf-rock-out=FILE`) drops the bear onto the tops of the biggest forms. It fails if the bear goes into the rock (more than 0.35 m plus 0.6 voxel into the field), falls through the ground or is moved away. On 2026-12-22: 24 of 24 drops ok on seeds 1, 7 and 42.
 - `cargo run --release -p bf-worldgen --example rocks -- 1 7 42`: the style, the forms, the triangles and the time of each seed. `--map DIR` writes a map from above with the rocks, `--views N` prints look-tour views (use them with `--recipe seeded`), `--list` lists the forms, `--plain` uses the plain zone.
 
 ## Known limits
 
+- `rock_foot_light` still fails on seeded seeds 21, 30, 41 and 45 (9 forms on 47 seeds). Big voxels on a thin leg or in a dent can give striped shadows there.
 - The zone fingerprint does not include the rocks. The test `the_same_seed_gives_the_same_forms` checks that they repeat.
-- Speed on the Intel GPU is not measured. The near triangles of a zone stay under 290k (`TRIANGLE_BUDGET`): the voxels grow first, then the last forms go. Most of them are beyond 220 m, where the far mesh draws.
+- Speed on the Intel GPU is not measured. The near triangles of a zone stay near 290k (`TRIANGLE_BUDGET`): the voxels grow first, then the last forms go. Most of them are beyond 220 m, where the far mesh draws.

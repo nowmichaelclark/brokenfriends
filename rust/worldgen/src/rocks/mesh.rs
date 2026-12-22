@@ -22,7 +22,7 @@
 //! the ground. A part that does not (a loose bit of noise in the air) is
 //! removed, so no rock floats.
 
-use super::sdf::{add, dot, normalize, scale, smoothstep, Look, V3};
+use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
 use super::{Form, Palette, Under, SKIRT_M};
 use crate::caves::noise3::noise3;
 use crate::heightmap::HeightMap;
@@ -273,7 +273,7 @@ impl<'a> Paint<'a> {
         // the fillet, where the ground goes up to the rock.
         let off = form.shape(look, p, v).max(0.0);
         let patch = noise3(p[0] / 2.3, p[1] / 2.3, p[2] / 2.3, form.seed ^ 0xD0);
-        let k = form.fillet().max(0.3);
+        let k = 0.3;
         let fillet = 1.0 - smoothstep(0.02 * k, (0.40 + 0.15 * patch) * k, off);
         let line = smoothstep(0.02, 0.5 + 0.3 * patch + 0.25 * v, above);
         // Dust on the flat tops, with an uneven edge.
@@ -303,7 +303,10 @@ impl<'a> Paint<'a> {
         // At the ground line the light is the light of the ground.
         let t = 1.0 - (fillet * line).clamp(0.0, 1.0);
         let gn = self.ground.normal(p[0], p[2]);
-        let near = t * (1.0 - smoothstep(0.1, 1.2, above));
+        // Only where the rock lies nearly as the ground: on a steep face a
+        // flat normal gives sun light where the shadow map has shadow.
+        let lies = smoothstep(0.75, 0.95, dot(n, gn));
+        let near = t * lies * (1.0 - smoothstep(0.1, 1.2, above));
         let nn = normalize(add(scale(n, 1.0 - near), scale(gn, near)));
         // The hollows of the cover are darker too, but not at the line.
         let cs = 1.0 - (1.0 - (0.55 + 0.45 * open)) * smoothstep(0.1, 1.0, above) * 0.7;
@@ -453,17 +456,15 @@ pub fn mesh_form(
         ground,
         voxel_m,
         SKIRT_M,
-        |w, under, v| form.field(look, w, under, v),
+        |w, under, _| form.field(look, w, under, form.voxel_m),
         |p| ground.height(p[0], p[2]) - p[1],
-        true,
     )
 }
 
 /// The same for any field of a form. `field_at` gives the value at a point
 /// over the ground there, for a voxel. `depth` tells how deep a point is in
 /// the ground (for the test that a part is not loose). The mesh goes
-/// `skirt_m` under the lowest ground. `filleted`: the field has the plain
-/// fillet of [`Form::field`], so its foot line is known.
+/// `skirt_m` under the lowest ground.
 #[allow(clippy::too_many_arguments)]
 pub fn mesh_field(
     form: &Form,
@@ -474,7 +475,6 @@ pub fn mesh_field(
     skirt_m: f32,
     field_at: impl Fn(V3, Under, f32) -> f32,
     depth: impl Fn(V3) -> f32,
-    filleted: bool,
 ) -> RockMesh {
     let g = grid(form, look, ground, voxel_m, skirt_m);
     let ([x0, y0, z0], [nx, ny, nz], v) = (g.at, g.n, g.v);
@@ -573,25 +573,41 @@ pub fn mesh_field(
             ]);
         }
     }
-    let paint = Paint::new(form, look, palette, ground, v);
-    for i in 0..out.positions.len() {
-        let start = out.positions[i];
-        let deep = depth(start) > 0.6;
-        if !deep {
-            let f = |p: V3| field_at(p, ground.under(p[0], p[2]), v);
-            let (mut p, n) = settle(f, start, out.normals[i], v);
-            if filleted && n[1] > 0.2 {
-                p = on_fillet(form, look, ground, p, v);
-            }
-            out.positions[i] = p;
-            out.normals[i] = n;
+    // First all places, then the normals: near the ground, a normal goes
+    // half of the way to the mean of its real faces. If not, the sun light
+    // and the shadow map disagree at the foot (stripes, dark shards).
+    let deep: Vec<bool> = out.positions.iter().map(|p| depth(*p) > 0.6).collect();
+    for i in (0..deep.len()).filter(|i| !deep[*i]) {
+        let f = |p: V3| field_at(p, ground.under(p[0], p[2]), v);
+        let (p, n) = settle(f, out.positions[i], out.normals[i], v);
+        out.positions[i] = p;
+        out.normals[i] = n;
+    }
+    let mut faces = vec![[0.0f32; 3]; deep.len()];
+    for t in out.indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| out.positions[t[k] as usize]);
+        let n = cross(super::sdf::sub(c, a), super::sdf::sub(b, a));
+        for &i in t {
+            faces[i as usize] = add(faces[i as usize], n);
         }
-        let (c, uv, n) = if deep {
+    }
+    let paint = Paint::new(form, look, palette, ground, v);
+    for i in 0..deep.len() {
+        let (c, uv, n) = if deep[i] {
             // Nobody sees it.
             ([0.5, 0.5, 0.5, 0.0], [0.0, 0.5], out.normals[i])
         } else {
             let p = out.positions[i];
-            paint.vertex(p, out.normals[i], -depth(p))
+            let above = -depth(p);
+            let (c, uv, n) = paint.vertex(p, out.normals[i], above);
+            let near = 0.6 * (1.0 - smoothstep(0.8, 2.0, above));
+            let l = dot(faces[i], faces[i]).sqrt();
+            if l > 1e-9 {
+                let face = scale(faces[i], near / l);
+                (c, uv, normalize(add(scale(n, 1.0 - near), face)))
+            } else {
+                (c, uv, n)
+            }
         };
         out.normals[i] = n;
         out.colours.push(c);
@@ -636,21 +652,4 @@ fn settle(f: impl Fn(V3) -> f32, start: V3, n0: V3, v: f32) -> (V3, V3) {
     }
     // The normal of Surface Nets keeps a wrong slope at a crease small.
     (p, normalize(add(scale(n, 0.75), scale(n0, 0.25))))
-}
-
-/// Moves a point of the fillet to its true height: the smooth union is 0
-/// there. The Newton steps are not good at the thin edge, and a vertex that
-/// stays too high is a tooth in the foot line.
-fn on_fillet(form: &Form, look: &Look, ground: &Ground, mut p: V3, v: f32) -> V3 {
-    let k = form.fillet();
-    let off = form.shape(look, p, v);
-    if k > 0.0 && off > 0.25 * k {
-        let off = off.min(k);
-        let u = ground.under(p[0], p[2]);
-        let rise = k + off - 2.0 * (k * off).sqrt() - super::fillet_sink(v);
-        let y = u.y + rise / u.up;
-        let t = smoothstep(0.25 * k, 0.5 * k, off);
-        p[1] += (y - p[1]).clamp(-0.8 * v, 0.8 * v) * t;
-    }
-    p
 }

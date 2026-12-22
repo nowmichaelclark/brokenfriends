@@ -343,7 +343,7 @@ impl Shape {
                 let l = [t[0] * q[0] + t[1] * q[2], -t[1] * q[0] + t[0] * q[2]];
                 // A tip as sharp as the mesh can hold: the profile of
                 // dissolved needles is steep at the top.
-                let r = pow((1.0 - v).max(0.0), 0.62) * 0.94 + 0.06;
+                let r = pow((1.0 - v).max(0.0), 0.45) * 0.94 + 0.06;
                 let a = angle(l[1], l[0]);
                 let (s, _) = sin_cos(a * flutes * 0.5);
                 // Round valleys and sharp ribs between them.

@@ -458,7 +458,7 @@ fn stone_forest(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         parts.push(Part::Shape(Shape::Needle {
             c: [p[0], low, p[1]],
             rx,
-            rz: rx * r.range(0.6, 0.85),
+            rz: (rx * r.range(0.6, 0.85)).max(0.75),
             h: h + g - low,
             t,
             lean: [r.range(-0.06, 0.06) * h, r.range(-0.06, 0.06) * h],
@@ -476,7 +476,7 @@ fn stone_forest(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         reach: area + 2.0,
         top,
         size: 5.0,
-        thin: 0.7,
+        thin: 0.55,
         fabric: Fabric {
             warp: 0.25,
             rough: 0.45,
@@ -667,8 +667,10 @@ fn concretions(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         }
         done.push([p[0], p[1], rad]);
         let g = cx.g(turn, y, p[0], p[1]);
-        let cy = g + rad * r.range(0.1, 0.36);
+        let up = r.range(0.1, 0.36);
         let egg = [rad, rad * r.range(0.88, 1.0), rad * r.range(0.92, 1.05)];
+        // At least 0.65 m deep: a small one stood on the slope.
+        let cy = g + (rad * up).min(egg[1] - 0.65);
         if rad > 1.2 && r.f() < 0.35 {
             // Two halves of a split stone, a little apart.
             let d = dir(r.range(0.0, TAU));

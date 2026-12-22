@@ -2,7 +2,7 @@
 
 use crate::bear::BEAR_GROUP;
 use crate::lost_limb::BEAR_PARTS_LAYER;
-use crate::motion::{body_room, clear_distance, follow_lift, room_pitch, swing_yaw};
+use crate::motion::{body_room, clear_distance, follow_lift, out_of_ground, room_pitch, swing_yaw};
 use crate::terrain::TERRAIN_GROUP;
 use godot::classes::input::MouseMode;
 use godot::classes::{
@@ -37,6 +37,12 @@ pub struct BfFollowCamera {
     #[export]
     #[init(val = 0.15)]
     ground_clearance: f32,
+
+    /// The least distance from the ground to the point that the camera
+    /// looks at, in metres. It matters only on a very steep wall.
+    #[export]
+    #[init(val = 0.1)]
+    look_clearance_m: f32,
 
     /// The least height of the camera above a lake or a pond, in metres.
     #[export]
@@ -235,6 +241,21 @@ impl ICamera3D for BfFollowCamera {
                 t.call("near_cave", &at).booleanize()
             })
             .unwrap_or(false);
+        // On a very steep wall, the look point can be in the ground.
+        let mut target = target;
+        if let Some(t) = terrain_node.as_ref().filter(|_| !near_cave) {
+            let t = std::cell::RefCell::new(t.clone());
+            let [x, y, z] = out_of_ground(
+                [target.x, target.y, target.z],
+                self.look_clearance_m,
+                |x, z| {
+                    t.borrow_mut()
+                        .call("height_at", &[x.to_variant(), z.to_variant()])
+                        .to::<f32>()
+                },
+            );
+            target = Vector3::new(x, y, z);
+        }
         let bodies = self.body_query(&bear, terrain_node.as_ref());
         let terrain = std::cell::RefCell::new(terrain_node);
         let ground_room = |dir: Vector3| -> f32 {

@@ -81,6 +81,13 @@ impl HeightMap {
     /// curves), the bilinear height (`sample_world`) can be well above
     /// the collision: on seed 42 by 0.27 m (S-254 follow-up).
     pub fn cell_low_world(&self, wx: f32, wz: f32) -> f32 {
+        let (ad, bc) = self.cell_cuts_world(wx, wz);
+        ad.min(bc)
+    }
+
+    /// Gives the heights of the two triangles that can hold a world point:
+    /// for the one way to cut its cell, and for the other way.
+    fn cell_cuts_world(&self, wx: f32, wz: f32) -> (f32, f32) {
         let half = self.size as f32 * 0.5;
         let fx = wx / self.spacing + half;
         let fz = wz / self.spacing + half;
@@ -105,20 +112,24 @@ impl HeightMap {
         } else {
             d + (c - d) * (1.0 - tx) + (b - d) * (1.0 - tz)
         };
-        ad.min(bc)
+        (ad, bc)
     }
 
-    /// Gives the highest of the four samples around a world point. No
-    /// way to cut the cell into two triangles (the Terrain3D mesh, the
-    /// collision) is above it, so the follow camera uses it (S-212).
-    pub fn cell_max_world(&self, wx: f32, wz: f32) -> f32 {
-        let half = self.size as f32 * 0.5;
-        let x0 = (wx / self.spacing + half).floor() as isize;
-        let z0 = (wz / self.spacing + half).floor() as isize;
-        self.get(x0, z0)
-            .max(self.get(x0 + 1, z0))
-            .max(self.get(x0, z0 + 1))
-            .max(self.get(x0 + 1, z0 + 1))
+    /// Gives a height that no triangle of the ground passes within
+    /// `reach` metres to each side of a world point, for either way to cut
+    /// a cell (the Terrain3D mesh, the collision). The follow camera uses
+    /// it. The highest sample of the cell is also such a height, but on a
+    /// steep wall that is metres too high, and the camera had no room.
+    pub fn mesh_top_world(&self, wx: f32, wz: f32, reach: f32) -> f32 {
+        let at = |x: f32, z: f32| {
+            let (ad, bc) = self.cell_cuts_world(x, z);
+            ad.max(bc)
+        };
+        let mut top = at(wx, wz);
+        for (dx, dz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            top = top.max(at(wx + dx * reach, wz + dz * reach));
+        }
+        top
     }
 
     /// Gives the lowest and the highest height.
@@ -166,13 +177,17 @@ mod tests {
     }
 
     #[test]
-    fn cell_max_is_above_every_triangle_of_the_cell() {
+    fn mesh_top_is_above_every_triangle_near_the_point() {
         // A saddle: the bilinear middle is 0.5, but one of the two ways to
         // cut the cell has a triangle at 1.0 there.
         let m = HeightMap::from_fn(4, 1.0, |x, z| if (x + z) % 2 == 0 { 1.0 } else { 0.0 });
         assert_eq!(m.sample_world(-1.5, -1.5), 0.5);
-        assert_eq!(m.cell_max_world(-1.5, -1.5), 1.0);
-        assert_eq!(m.cell_max_world(-2.0, -2.0), 1.0);
+        assert_eq!(m.mesh_top_world(-1.5, -1.5, 0.1), 1.0);
+        assert_eq!(m.mesh_top_world(-2.0, -2.0, 0.0), 1.0);
+        // A wall that rises 5 m for each metre: only `reach` counts, not
+        // the top of the cell.
+        let w = HeightMap::from_fn(4, 1.0, |x, _| 5.0 * x as f32);
+        assert!((w.mesh_top_world(-1.8, -1.5, 0.1) - 1.5).abs() < 1e-5);
     }
 
     #[test]

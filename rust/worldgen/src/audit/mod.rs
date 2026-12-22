@@ -30,6 +30,7 @@
 //! The tool is in `tools/README.md` ("World audit").
 
 mod caves;
+mod mouths;
 mod props;
 mod rocks;
 mod start;
@@ -267,6 +268,33 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 0.0,
         seed_count: 0,
         seed_worst: 0.0,
+    },
+    RuleSpec {
+        id: "mouth_outline_jag",
+        what: "A point of the line that cuts the terrain at a cave mouth, by the edge value \
+               that the terrain shader reads: how far the line is from an even one",
+        unit: "m",
+        limit: 0.35,
+        // 2026-12-22: 50 seeds give 30 and 0.92 m at most. The hole bits
+        // before gave 158 and 269 on seeds 3 and 5 (seeded), now 1 and 5.
+        gate_count: 60,
+        gate_worst: 1.2,
+        seed_count: 30,
+        seed_worst: 0.95,
+    },
+    RuleSpec {
+        id: "mouth_ring_gap",
+        what: "The same line where the terrain is drawn with triangles of 2, 4 and 8 m: the \
+               open slit between the terrain and the rim mesh, seen from the nearest place \
+               that draws such triangles",
+        unit: "px",
+        limit: 3.0,
+        // 2026-12-22: 50 seeds give 224 at most. The worst (57 px, seed 14)
+        // is at the foot of a cliff: dark rock shows there, no sky.
+        gate_count: 300,
+        gate_worst: 70.0,
+        seed_count: 50,
+        seed_worst: 9.6,
     },
     RuleSpec {
         id: "start_slope",

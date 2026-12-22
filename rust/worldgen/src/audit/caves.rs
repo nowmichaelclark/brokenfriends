@@ -40,7 +40,14 @@ pub(super) fn run(
     let mut step = Acc::new("cave_rim_step");
     if g.caves.systems.is_empty() {
         facts.push(("caves", "none".into()));
-        return vec![open.finish(), double.finish(), gap.finish(), step.finish()];
+        return vec![
+            open.finish(),
+            double.finish(),
+            gap.finish(),
+            step.finish(),
+            Acc::new("mouth_outline_jag").finish(),
+            Acc::new("mouth_ring_gap").finish(),
+        ];
     }
     let ground = g.zone.heights.clone();
     let colours = g.zone.ground_colours();
@@ -219,5 +226,7 @@ pub(super) fn run(
             });
         }
     }
-    vec![open.finish(), double.finish(), gap.finish(), step.finish()]
+    let mut found = vec![open.finish(), double.finish(), gap.finish(), step.finish()];
+    found.extend(super::mouths::run(&world));
+    found
 }

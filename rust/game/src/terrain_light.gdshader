@@ -47,7 +47,7 @@ group_uniforms broken_friends;
 uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 // How far the shadow test moves out from a triangle that is not parallel to
 // its smooth normal, in metres at a right angle between them.
-uniform float face_shadow_lift_m = 1.0;
+uniform float face_shadow_lift_m = 0.4;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -177,5 +177,5 @@ void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 	face = dot(face, n) < 0.0 ? -face : face;
-	LIGHT_VERTEX = VERTEX + face * (face_shadow_lift_m * max(length(cross(face, n)) - 0.2, 0.0));
+	LIGHT_VERTEX = VERTEX + face * (face_shadow_lift_m * length(cross(face, n)));
 }

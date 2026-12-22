@@ -845,6 +845,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         if on_ground && edge >= SKIRT_TO_M {
             continue;
         }
+        let at = pos;
         let (mut pos, mut nrm) = (pos, nrm);
         if flat > 0.0 {
             out.has_rim = true;
@@ -897,7 +898,23 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         let bare = if d > ring {
             0.0
         } else {
-            BARE_LIP_M * (1.0 - rock.max(0.0) / 1.2).max(0.0)
+            let near = (1.0 - rock.max(0.0) / 1.2).max(0.0);
+            // A floor that runs out level into the ground has no lip: it
+            // keeps the ground colour, or its meeting line shows.
+            let level = if near > 0.0 {
+                let c = |q: [f32; 3]| input.caves.cave_value(q);
+                let to_air = unit([0, 1, 2].map(|k| {
+                    let (mut a, mut b) = (at, at);
+                    a[k] -= 0.5;
+                    b[k] += 0.5;
+                    c(a) - c(b)
+                }));
+                let n = terrain_normal(g, at[0], at[2]);
+                smoothstep(0.55, 0.85, (0..3).map(|k| to_air[k] * n[k]).sum())
+            } else {
+                0.0
+            };
+            BARE_LIP_M * near * (1.0 - level)
         };
         let depth = ((h - pos[1]) * (1.0 - flat))
             .max(bare)

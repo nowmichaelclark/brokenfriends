@@ -34,15 +34,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       down to the lake. A river that leaves a full lake starts at the
       lake level.
     - The water is never higher than the lowest bank to its left and
-      right (`bank_margin_m`). At the bed it is at least 0.25 m deep,
-      plus half of the drop of the bed to the next cell
-      (`steep_depth_part`), so the ground does not show through a
-      rapid. The surface never rises downstream.
+      right (`bank_margin_m`). The surface never rises downstream.
+    - **The channel** (`channel.rs`, 2026-12-22). The cells become the
+      nodes of a smooth line. The distance to its shore gives the ground
+      and the level, so a river has round edges and a level cross-section.
+      The width wobbles with noise. Where two rivers meet, the shores
+      join with a round corner. A river takes the level of a lake over
+      7 m. It gets thin at a spring and where it ends on dry ground.
+    - **At a fall** the river has a pool (half an oval) at the lip and at
+      the foot. The pool and the curtain end on one line
+      (`Waterfall::ends`), and the mesh cuts the sheet there. A river that
+      ends on a cliff over a lake gets a last fall down to it.
     - A drop of more than 0.5 m from one cell to the next is a rapid. A
       drop of more than 2.5 m, or steeper than 45 degrees, is a
-      waterfall (`river_steps`; S-165 draws the falls). A river quad
-      that drops more than 1 m (`max_quad_drop_m`, 45 degrees) is left
-      out, so a fall has a gap in the water until S-165.
+      waterfall (`river_steps`).
     - Each cell has a flow vector: the direction down the river and a
       speed of 0.3 to 3.5 m/s from the slope of the surface, averaged
       with the cells before and after it. Each cell has foam from 0 to 1:
@@ -52,12 +57,6 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       in the order of their mouths. `Water::at` gives the level and the
       flow of the river at a place; the float of the bear uses the
       level.
-    - Numbers (2048 m zone): seed 1 has 15 rivers (1832 cells, about
-      43 000 m² of water), seed 7 has 13 (875 cells, 17 000 m²) and
-      seed 42 has 14 (1355 cells, 32 000 m²). Most of them are short,
-      steep streams that run down into a lake. About half of the cells
-      are rapids. Each seed has a rapid within 580 m of the centre. The
-      rivers add about 0.1 s to a zone.
     - The preview tool writes `seed_N_water.png`: rivers are cyan,
       rapids orange and falls red.
   - **Looks.** Each body gets a seeded look: clear spring, silty brown,
@@ -74,13 +73,17 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
     lakes) and 380 000 to 650 000 m² of water. The water step adds
     about 0.22 s to a zone (2.52 s to 2.74 s, release build).
-  - **Meshes.** Each body is a flat grid of quads at its level: 2 m
-    quads, or 4 m quads for a lake larger than 20 000 m². A 4 m quad at
-    the shore (a corner less than 1.5 m deep) becomes four 2 m quads.
-    The quads at the shore reach a little over the dry ground: the
-    terrain hides that part. Each vertex has the depth (level minus
-    ground), the deep colour and the clarity. The meshes are made when a
-    zone shows, in about 30 to 60 ms.
+  - **Meshes** (2026-12-22). All water is one field: the level minus the
+    ground on the 1 m samples. The mesh is the part above zero, cut on
+    the zero line (marching triangles), with larger quads far from the
+    shore. Thus a shore is a contour, not a row of quads. The sheet goes
+    0.35 m into the bank (`skirt_m`), and the ground hides its edge.
+    `Water::at` reads the same triangles, so the bear swims in the water
+    that you see. The shores of lakes are smoothed first (`relax_shores`).
+    `Water::settle` floods or dries the shore after a stream or a pit
+    changes the ground. The world audit checks all of this
+    (`water_end_in_air`, `water_end_steps`, `water_shore_jag`,
+    `water_step`, `water_query`).
   - **Draw calls.** The quads go into tiles of 1024 m (`tile_m`). A tile
     is one mesh and one draw call: 4 at most for the full zone. Its
     opaque quads add a second draw call: 8 at most. The water casts no
@@ -101,11 +104,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     stronger ripples (`flow_ripple_gain`). Foam whitens the water and
     makes it less clear (`foam_colour`, `foam_strength`). A little foam
     shows only on the ripple crests. This needs no more texture reads
-    than the still water. Rivers use 1 m quads (`river_cell_m`): they
-    are shallow, and 2 m quads let the 1 m detail of the ground show
-    through. Each river vertex averages the level and the flow of the
-    wet samples in a square of 5 × 5 samples (`river_smooth_samples`),
-    so the surface has no steps between the 2 m river cells.
+    than the still water. Rivers use 1 m quads.
   - **The cost of the rivers** (S-162, not measured on the Intel GPU;
     the session measures it in S-190). With the rivers, the water of a
     full zone has 165 000 to 181 000 triangles in 4 tiles (seeds 1, 7,
@@ -116,7 +115,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     off. All are on the `Water` node. Each is a command-line option for
     one test process: `-- --bf-water-<name>=<value>` (`ripple_layers`,
     `shore_fade_m`, `receive_shadows`, `shaded`, `opaque_clarities`,
-    `cell_m`, `large_cell_m`, `large_area_m2`, `tile_m`, and `fog_off`
+    `tile_m`, and `fog_off`
     for a test only).
   - **The default look after S-180.** `shaded` is off: the shader makes
     its own light (a Lambert term of the sun, the flat ambient light,
@@ -176,8 +175,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       (`bank_rise_m`), and its edge goes 0.35 m into the bank and 0.6 m
       under it, so the terrain gives it a clean edge. Only an edge in the
       open air fades. Opaque with an alpha scissor, no holes, no blending.
-      The river mesh leaves out every quad under the curtain (its width
-      at each point). Rows are 1 m apart near the lip and the foot and
+      The river mesh is cut on the outline of the curtain. Rows are 1 m apart near the lip and the foot and
       up to 2.5 m apart between them (`row_far_m`).
     - **Geometry** (2026-12-20). Each column lies on the ground until the
       ground drops away under it; there it leaves the rock at the lip

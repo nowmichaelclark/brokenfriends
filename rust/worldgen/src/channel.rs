@@ -76,6 +76,9 @@ pub struct ChannelParams {
     /// A river gets wider away from a fall by this much on each side, for
     /// each metre. (At 1 or more, its round end would reach past the lip.)
     pub funnel_slope: f32,
+    /// The river reaches this far past the line where a curtain starts, in
+    /// metres, so that the mesh can cut it on that line.
+    pub meet_m: f32,
     /// The pool at the foot of a fall: its depth is `pool_depth_m` plus
     /// this part of the drop, up to `pool_depth_max_m`. (A real plunge
     /// pool gets deeper with the drop.)
@@ -109,6 +112,7 @@ impl Default for ChannelParams {
             mouth_slope: 0.35,
             lip_flat_m: 4.0,
             funnel_slope: 0.55,
+            meet_m: 1.6,
             pool_depth_m: 0.5,
             pool_per_drop: 0.14,
             pool_depth_max_m: 3.0,
@@ -174,6 +178,8 @@ pub struct Pool {
     pub system: u32,
     /// The node of the lip or the foot.
     pub node: u32,
+    /// At the foot of a fall, not at its lip.
+    pub foot: bool,
 }
 
 impl Pool {
@@ -228,6 +234,8 @@ pub struct ChannelHere {
     pub node: u32,
     /// The nearest link is a fall.
     pub fall: bool,
+    /// In a pool, at its line along a curtain (`ChannelParams::meet_m`).
+    pub meet: bool,
 }
 
 /// The nearest point of one link.
@@ -365,12 +373,10 @@ impl Finder<'_> {
                 0.0
             };
             if a.fall {
-                // A curtain has no round ends.
-                let (lo, hi) = (
-                    if a.foot == u32::MAX { -1.0 } else { 0.0 },
-                    if b.fall { 2.0 } else { 1.0 },
-                );
-                if line < lo || line > hi {
+                // A curtain has no round ends. It starts where the pool at
+                // its lip stops, and ends where the pool at its foot starts.
+                let before = |pool: u32| pool != u32::MAX && !beyond(pool);
+                if !(-1.0..=2.0).contains(&line) || before(a.lip) || before(a.foot) {
                     return None;
                 }
             } else if beyond(a.lip) || beyond(a.foot) {
@@ -434,6 +440,7 @@ impl Finder<'_> {
             system: q.system,
             node: q.node,
             fall: false,
+            meet: s < self.params.meet_m + 0.5,
         });
         let mut h = match (line, still) {
             (Some(a), None) => a,
@@ -464,6 +471,7 @@ impl Finder<'_> {
                     system: a.system,
                     node: if t < 0.5 { a.node } else { b.node },
                     fall: false,
+                    meet: b.meet,
                 }
             }
         };
@@ -523,6 +531,7 @@ impl Finder<'_> {
         let half = half / w;
         let more = half * (wave(half) - 1.0) * wobble / w;
         ChannelHere {
+            meet: false,
             r: 0.0,
             // From the distance to the shore, not from the half width of the
             // nearest link: that one jumps from node to node (a saw tooth of
@@ -631,6 +640,8 @@ pub struct ChannelSample {
     pub wet: bool,
     /// Under or beside the curtain of a fall: the mesh leaves it out.
     pub fall: bool,
+    /// The river reaches past the line of a curtain here: the mesh cuts it.
+    pub meet: bool,
     pub system: u32,
     pub node: u32,
     pub level: f32,
@@ -738,6 +749,7 @@ impl Channels {
                         sample: (z * size + x) as u32,
                         wet: inside && level > *ground,
                         fall: h.fall,
+                        meet: h.meet,
                         system: h.system,
                         node: h.node,
                         level,

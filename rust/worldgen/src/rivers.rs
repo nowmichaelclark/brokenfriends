@@ -724,6 +724,50 @@ pub fn add_rivers(
             fall,
         })
         .collect();
+    // A river can end on a cliff over a lake. It gets one more cell on the
+    // lake and a fall down to it: without them it stopped in the air (seed
+    // 29, 270 m over the lake, 2026-12-22).
+    for i in (0..n).filter(|&i| compact[i] != u32::MAX) {
+        let from = compact[i] as usize;
+        let k = nodes[node_of[i] as usize].next as usize;
+        if cells[from].next != u32::MAX || k >= nodes.len() {
+            continue;
+        }
+        let [x, z] = nodes[k]
+            .at
+            .map(|v| (v.round().max(0.0) as usize).min(size - 1));
+        let id = water.owner[z * size + x];
+        if id == 0 || id as usize > first {
+            continue;
+        }
+        let still = water.bodies[id as usize - 1].level;
+        let drop = cells[from].level - still;
+        if drop <= p.fall_drop_m {
+            continue;
+        }
+        let to = cells.len() as u32;
+        let nd = &nodes[k];
+        let cell = RiverCell {
+            sample: (x as u32, z as u32),
+            at: [(nd.at[0] - half) * spacing, (nd.at[1] - half) * spacing],
+            level: still,
+            bed: heights.data[z * size + x].min(still),
+            foam: 1.0,
+            next: u32::MAX,
+            ..cells[from]
+        };
+        cells.push(cell);
+        cells[from].next = to;
+        cells[from].foam = 1.0;
+        nodes[k].level = still;
+        water.river_steps.push(RiverStep {
+            body: cells[from].body,
+            from: from as u32,
+            to,
+            drop_m: drop,
+            fall: true,
+        });
+    }
     water.river_cells = cells;
     water.falls = crate::waterfalls::make_falls(water, &water.river_cells, &water.river_steps, p);
 
@@ -745,7 +789,10 @@ pub fn add_rivers(
             if on_path(&f.path, mid) {
                 nodes[i].fall = true;
                 for k in [i, a.next as usize] {
-                    let Some(&c) = cell_of.get(k) else { continue };
+                    // A node on a lake takes the width of the one before it.
+                    let Some(&c) = cell_of.get(k).or_else(|| cell_of.get(i)) else {
+                        continue;
+                    };
                     nodes[k].curtain_m = inp.width[c] * 0.5;
                     nodes[k].half_m = nodes[k].half_m.min(inp.width[c] * 0.5);
                     nodes[k].wobble = 0.0;
@@ -783,7 +830,32 @@ pub fn add_rivers(
             nodes[i].wobble = 0.5 * old[i].1 + 0.25 * (old[u].1 + old[d].1);
         }
     }
-    let pools = funnel(&mut nodes, &before, spacing, ch);
+    let mut pools = funnel(&mut nodes, &before, spacing, ch);
+    for q in &mut pools {
+        // The river ends on the line where the curtain starts, not on one
+        // of its own: at a fall 60 m wide, a small angle between the two
+        // lines is a gap of metres at the sides.
+        let near = |e: &([f32; 3], [f32; 2], f32)| {
+            let (x, z) = (e.0[0] / spacing + half, e.0[2] / spacing + half);
+            (x - q.at[0]).hypot(z - q.at[1]) * spacing
+        };
+        let end = water
+            .falls
+            .iter()
+            .filter(|f| f.feature.of_river() && f.body == body_of[q.system as usize])
+            .map(|f| f.ends()[usize::from(q.foot)])
+            .filter(|e| e.1[0] * q.away[0] + e.1[1] * q.away[1] > 0.2)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .filter(|e| near(e) < 8.0);
+        if let Some((at, away, _)) = end {
+            let out = CURTAIN_LINE_M - ch.meet_m;
+            q.at = [
+                (at[0] + away[0] * out) / spacing + half,
+                (at[2] + away[1] * out) / spacing + half,
+            ];
+            q.away = away;
+        }
+    }
     // A river with no lake above it starts at a point (a spring), and one
     // that ends on dry ground gets thin and goes into the sand.
     let link_m = |a: &Node, b: &Node| (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) * spacing;
@@ -913,6 +985,9 @@ pub fn add_rivers(
         water.river_sample_flow.push(s.flow);
         water.river_sample_foam.push(s.foam);
         water.river_sample_fall.push(s.fall);
+        if s.meet {
+            water.river_meet.push(s.sample);
+        }
     }
     for b in water.bodies[first..].iter_mut() {
         b.area_m2 = b.wet_samples as f32 * spacing * spacing;
@@ -1084,6 +1159,8 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
     let n = nodes.len();
     let slope = ch.funnel_slope;
     let mut pools: Vec<Pool> = Vec::new();
+    // The lip and the foot of each link of a fall: (node, foot, pool).
+    let mut ends: Vec<(usize, bool, u32)> = Vec::new();
     // The nodes from the curtain away: (node, distance).
     let walk = |nodes: &[Node], from: usize, down: bool| -> Vec<(usize, f32)> {
         let (mut at, mut d) = (from, 0.0f32);
@@ -1123,8 +1200,12 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
             let len = dx.hypot(dz).max(1e-3);
             let away = [dx / len, dz / len];
             // The drop of the fall.
+            let id = pools.len() as u32;
             let (mut at, mut drop) = (i, 0.0f32);
             loop {
+                if nodes[at].fall && (!down || at != i) {
+                    ends.push((at, down, id));
+                }
                 let next = if down { before[at] } else { nodes[at].next } as usize;
                 if next >= n
                     || !(if down {
@@ -1170,7 +1251,6 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
                     nodes[a].level + (nodes[b].level - nodes[a].level) * t.clamp(0.0, 1.0)
                 })
                 .collect();
-            let id = pools.len() as u32;
             for &(k, d) in &line {
                 let most = half + slope * (d - FALL_EVEN_M).max(0.0);
                 nodes[k].half_m = nodes[k].half_m.min(most);
@@ -1193,7 +1273,15 @@ fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) 
                 foam: nodes[i].foam,
                 system: nodes[i].system,
                 node: i as u32,
+                foot: down,
             });
+        }
+    }
+    for (k, foot, id) in ends {
+        if foot {
+            nodes[k].foot = id;
+        } else {
+            nodes[k].lip = id;
         }
     }
     pools
@@ -1398,6 +1486,13 @@ impl Water {
         }
     }
 }
+
+/// A curtain starts this far before its lip and ends this far past its foot,
+/// in metres (`MeshParams::curtain_upstream_m` has the same default).
+pub(crate) const CURTAIN_LINE_M: f32 = 1.4;
+
+/// The river ends on the line of a curtain up to this far beside it.
+pub(crate) const END_SIDE_M: f32 = 1.0;
 
 #[cfg(test)]
 mod tests {

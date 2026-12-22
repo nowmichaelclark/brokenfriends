@@ -98,7 +98,7 @@ impl Default for MeshParams {
             river_block: 4,
             tile_m: 1024.0,
             max_quad_drop_m: 1.0,
-            curtain_upstream_m: 1.4,
+            curtain_upstream_m: crate::rivers::CURTAIN_LINE_M,
             curtain_side_m: 0.5,
             cascade_slope: 0.35,
             clarity_scale: 8.0,
@@ -289,6 +289,36 @@ struct Cover {
     lo: [f32; 2],
     hi: [f32; 2],
     triangles: Vec<[[f32; 2]; 3]>,
+    /// The strips beside the curtain at its two ends, so that a river that is
+    /// wider than the curtain ends on the same line.
+    ends: Vec<End>,
+}
+
+/// Where a river ends at the lip or the foot of a fall.
+struct End {
+    /// A point on the line.
+    at: [f32; 2],
+    /// The direction away from the fall.
+    away: [f32; 2],
+    half_m: f32,
+    level: f32,
+    triangles: [[[f32; 2]; 3]; 2],
+}
+
+impl End {
+    /// How far past the line a triangle of the river can reach, in metres.
+    const PAST_M: f32 = 3.0;
+
+    /// `true` if water at a place and a level is the river that ends here,
+    /// past the line.
+    fn has(&self, q: [f32; 2], level: f32) -> bool {
+        let (dx, dz) = (q[0] - self.at[0], q[1] - self.at[1]);
+        let past = -(dx * self.away[0] + dz * self.away[1]);
+        let side = (dx * self.away[1] - dz * self.away[0]).abs();
+        (0.0..=Self::PAST_M).contains(&past)
+            && side <= self.half_m
+            && (level - self.level).abs() < JOIN_STEP_M
+    }
 }
 
 /// Gives the covers of all river falls. A cover is a strip along the path as
@@ -365,9 +395,36 @@ fn covers(water: &Water, p: &MeshParams) -> Vec<Cover> {
                 triangles.push([a, b, d]);
                 triangles.push([a, d, c]);
             }
+            let ends: Vec<End> = f
+                .ends()
+                .into_iter()
+                .map(|(q, away, half)| {
+                    let half_m = half + crate::rivers::END_SIDE_M + 1.0;
+                    let at = [q[0] + away[0] * up, q[2] + away[1] * up];
+                    let on = |out: f32, side: f32| {
+                        [
+                            at[0] + away[0] * out - away[1] * side,
+                            at[1] + away[1] * out + away[0] * side,
+                        ]
+                    };
+                    let past = -End::PAST_M - 1.0;
+                    let (a, b) = (on(0.0, -half_m), on(0.0, half_m));
+                    let (c, d) = (on(past, -half_m), on(past, half_m));
+                    End {
+                        at,
+                        away,
+                        half_m,
+                        level: q[1],
+                        triangles: [[a, b, d], [a, d, c]],
+                    }
+                })
+                .collect();
             let mut lo = [f32::MAX; 2];
             let mut hi = [f32::MIN; 2];
-            for t in &triangles {
+            for t in triangles
+                .iter()
+                .chain(ends.iter().flat_map(|e| &e.triangles))
+            {
                 for q in t {
                     for k in 0..2 {
                         lo[k] = lo[k].min(q[k]);
@@ -380,8 +437,23 @@ fn covers(water: &Water, p: &MeshParams) -> Vec<Cover> {
                 lo,
                 hi,
                 triangles,
+                ends,
             })
         })
+        .collect()
+}
+
+/// The sides of all covers on the ground plan (x, z): near a fall, the sheet
+/// ends on one of these lines (for the audit).
+pub(crate) fn cover_lines(water: &Water, p: &MeshParams) -> Vec<[[f32; 2]; 2]> {
+    covers(water, p)
+        .iter()
+        .flat_map(|c| {
+            c.triangles
+                .iter()
+                .chain(c.ends.iter().flat_map(|e| &e.triangles))
+        })
+        .flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]])
         .collect()
 }
 
@@ -817,7 +889,16 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
                 {
                     continue;
                 }
-                for tri in &c.triangles {
+                let meets = t
+                    .iter()
+                    .any(|q| water.river_meet.binary_search(&q.wet).is_ok());
+                let past = c
+                    .ends
+                    .iter()
+                    .filter(|_| meets)
+                    .filter(|e| v.iter().any(|v| e.has([v.pos[0], v.pos[2]], v.pos[1])))
+                    .flat_map(|e| &e.triangles);
+                for tri in c.triangles.iter().chain(past) {
                     let near = |k: usize, lo: f32, hi: f32| {
                         let q = tri.map(|q| q[k]);
                         q[0].max(q[1]).max(q[2]) >= lo && q[0].min(q[1]).min(q[2]) <= hi
@@ -1230,21 +1311,20 @@ mod tests {
         assert!(flowing > 100, "flowing vertices {flowing}");
         // Each river vertex is within the levels that the mesh reads: those
         // of the river samples and of the dry samples beside them. A dry
-        // vertex at the shore lies on its ground, which can be lower. At the
-        // edge of the zone the sheet bends down to the ground too
-        // (`Water::level_beside`): it is a film there.
-        let film = 0.02;
+        // vertex at the shore lies on its ground, which can be lower. Where
+        // a river leaves the zone, the sheet bends down to the ground.
         let levels = || {
             let edge = w.river_edge.iter().map(|e| e.level);
             w.river_sample_level.iter().copied().chain(edge)
         };
         let lo = levels().fold(f32::MAX, f32::min) - 1e-3;
         let hi = levels().fold(f32::MIN, f32::max) + 1e-3;
+        let leaves = |v: &[f32; 3]| v[0].abs().max(v[2].abs()) > 1024.0 - 16.0;
         for m in &meshes {
             for ((v, f), uv) in m.positions.iter().zip(&m.flows).zip(&m.uvs) {
                 if f[1] < STILL_FLAG * 0.5 && (f[0] != 0.0 || f[1] != 0.0) {
                     assert!(
-                        (v[1] >= lo || uv[0] <= film) && v[1] <= hi,
+                        (v[1] >= lo || uv[0] <= 0.0 || leaves(v)) && v[1] <= hi,
                         "vertex {v:?} depth {} is not in {lo} to {hi}",
                         uv[0]
                     );

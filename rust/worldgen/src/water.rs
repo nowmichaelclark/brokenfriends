@@ -326,6 +326,9 @@ pub struct Water {
     /// For each item of `river_samples`: under or beside the curtain of a
     /// fall. The curtain draws the water there, not the river.
     pub river_sample_fall: Vec<bool>,
+    /// The samples (sorted) where a river reaches past its line at the lip
+    /// or the foot of a fall. The mesh cuts the sheet on the line there.
+    pub river_meet: Vec<u32>,
     /// The dry samples beside the rivers, from low to high, with the level
     /// that the river has there. The shore is between them and the wet
     /// samples.
@@ -781,13 +784,19 @@ impl Water {
             [(n, 1.0 - tz), (e, tx + tz - 1.0), (s, 1.0 - tx)]
         };
         // The body of the wet corner with the most weight.
-        let (main, _) = corners.iter().filter(|&&(j, _)| self.owner[j] != 0).fold(
+        let main = corners.iter().filter(|&&(j, _)| self.owner[j] != 0).fold(
             None,
             |b: Option<(usize, f32)>, &(j, w)| match b {
                 Some(b) if b.1 >= w => Some(b),
                 _ => Some((j, w)),
             },
-        )?;
+        );
+        // The ground between three dry corners can hang a little under the
+        // sheet that the other half of the cell draws: read its water.
+        let main = match main {
+            Some((j, _)) => j,
+            None => [i, n, e, s].into_iter().find(|&j| self.owner[j] != 0)?,
+        };
         let id = self.owner[main];
         let body = self.bodies.get(id as usize - 1)?;
         let own = self.level_of(main)?;
@@ -796,6 +805,7 @@ impl Water {
             let l = match self.owner[j] {
                 0 => self
                     .dry_level(j, id)
+                    .or_else(|| self.edge_level(j))
                     .unwrap_or(own)
                     .min(heights.data[j] - DRY_UNDER_M),
                 _ => {
@@ -817,6 +827,11 @@ impl Water {
             }
         }
         let depth = level - heights.sample_world(wx, wz);
+        if flow_w == 0.0 {
+            if let Some(k) = self.river_sample_index(main % self.size, main / self.size) {
+                (flow, flow_w) = (self.river_sample_flow[k], 1.0);
+            }
+        }
         let k = 1.0 / flow_w.max(1e-4);
         (depth > 0.0).then_some(WaterHere {
             body,
@@ -844,6 +859,15 @@ impl Water {
             .ok()?;
         let e = &self.river_edge[k];
         (e.body == id - 1).then_some(e.level)
+    }
+
+    /// The level of the river, of any number, that ends beside a dry sample.
+    /// Where two rivers meet, the mesh reads it for both.
+    fn edge_level(&self, i: usize) -> Option<f32> {
+        self.river_edge
+            .binary_search_by_key(&(i as u32), |e| e.sample)
+            .ok()
+            .map(|k| self.river_edge[k].level)
     }
 
     /// The level at each sample of the zone: of the water at a wet sample,
@@ -929,9 +953,9 @@ impl Water {
             .collect();
         let mut changed = false;
         let mut dried: Vec<RiverEdge> = Vec::new();
-        for i in 0..size * size {
+        for (i, &surface) in level.iter().enumerate() {
             let id = self.owner[i];
-            if id != 0 && heights.data[i] >= level[i] {
+            if id != 0 && heights.data[i] >= surface {
                 self.owner[i] = 0;
                 changed = true;
                 if river.remove(&(i as u32)).is_some() {
@@ -1053,7 +1077,7 @@ impl Water {
     }
 
     /// Gives the index of a wet river sample in `river_samples`.
-    fn river_sample_index(&self, x: usize, z: usize) -> Option<usize> {
+    pub(crate) fn river_sample_index(&self, x: usize, z: usize) -> Option<usize> {
         let s = (z * self.size + x) as u32;
         self.river_samples.binary_search(&s).ok()
     }

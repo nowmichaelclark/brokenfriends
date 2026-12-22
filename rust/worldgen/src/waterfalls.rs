@@ -124,6 +124,23 @@ pub struct Waterfall {
 }
 
 impl Waterfall {
+    /// The lip and the foot: the place, the direction away from the fall on
+    /// the ground (x, z), and half the width of the curtain there. The river
+    /// ends on a line across these (`rivers.rs`, `water_mesh.rs`).
+    pub fn ends(&self) -> [([f32; 3], [f32; 2], f32); 2] {
+        let n = self.path.len();
+        let (lip, foot) = (self.path[0], self.path[n - 1]);
+        let before = self.path[n.saturating_sub(2)];
+        let (dx, dz) = (foot[0] - before[0], foot[2] - before[2]);
+        let l = (dx * dx + dz * dz).sqrt();
+        let last = if l > 1e-4 { [dx / l, dz / l] } else { self.dir };
+        let half = |w: Option<&f32>| w.map_or(self.width_m, |w| *w) * 0.5;
+        [
+            (lip, [-self.dir[0], -self.dir[1]], half(self.widths.first())),
+            (foot, last, half(self.widths.last())),
+        ]
+    }
+
     /// The top of the fall: the lip.
     pub fn top(&self) -> [f32; 3] {
         self.path[0]

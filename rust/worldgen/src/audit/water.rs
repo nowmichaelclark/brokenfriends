@@ -19,7 +19,7 @@ use super::{Acc, Finding, Place, PARAMS};
 use crate::fingerprint::GameZone;
 use crate::obstacles::Kind;
 use crate::water::WaterKind;
-use crate::water_mesh::{build_meshes, MeshParams, TileMesh};
+use crate::water_mesh::{build_meshes, cover_lines, MeshParams, TileMesh};
 use rayon::prelude::*;
 
 /// Gives the distance in samples from each sample to the nearest sample
@@ -167,6 +167,7 @@ pub(super) fn run(
     let mut bank = Acc::new("water_over_bank");
     let mut hangs = Acc::new("water_hangs");
     let mut air = Acc::new("water_end_in_air");
+    let mut steps = Acc::new("water_end_steps");
     let mut jag = Acc::new("water_shore_jag");
     let mut step = Acc::new("water_step");
     let mut query = Acc::new("water_query");
@@ -180,6 +181,7 @@ pub(super) fn run(
             bank.finish(),
             hangs.finish(),
             air.finish(),
+            steps.finish(),
             jag.finish(),
             step.finish(),
             query.finish(),
@@ -506,7 +508,17 @@ pub(super) fn run(
             let mid = |f: &dyn Fn(usize) -> f32| (f(0) + f(1) + f(2)) / 3.0;
             let (x, y, z) = (mid(&|k| v[k][0]), mid(&|k| v[k][1]), mid(&|k| v[k][2]));
             let i = sample_at(x, z);
-            if mid(&|k| uv[k][0]) > 0.05 && !pit[i] && y - heights.sample_world(x, z) > 0.05 {
+            // A cut can leave a triangle with two equal corners: nobody can
+            // see it, and its level says nothing about the sheet.
+            let area = 0.5
+                * ((v[1][0] - v[0][0]) * (v[2][2] - v[0][2])
+                    - (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]))
+                    .abs();
+            if area > 1e-3
+                && mid(&|k| uv[k][0]) > 0.05
+                && !pit[i]
+                && y - heights.sample_world(x, z) > 0.05
+            {
                 let d = water
                     .at(heights, x, z)
                     .map_or(PARAMS.max_distance_m, |h| (h.level - y).abs());
@@ -518,13 +530,14 @@ pub(super) fn run(
             }
         }
     }
+    let lines = cover_lines(water, &MeshParams::default());
     for (n, [a, b]) in sides.into_values() {
         if n != 1 {
             continue;
         }
         let m = [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5);
         let i = sample_at(m[0], m[2]);
-        if near_fall[i] || pit[i] || m[0].abs() > border || m[2].abs() > border {
+        if pit[i] || m[0].abs() > border || m[2].abs() > border {
             continue;
         }
         let up = [a, b, m]
@@ -532,6 +545,23 @@ pub(super) fn run(
             .map(|p| p[1] - heights.cell_low_world(p[0], p[2]))
             .fold(f32::MIN, f32::max)
             .min(m[1] - heights.sample_world(m[0], m[2]) + 0.05);
+        if near_fall[i] {
+            // Under the ground nobody sees the edge.
+            let off = if up > 0.12 {
+                lines
+                    .iter()
+                    .map(|l| line_distance([m[0], m[2]], l))
+                    .fold(PARAMS.max_distance_m, f32::min)
+            } else {
+                0.0
+            };
+            steps.see(off, || Place {
+                x: m[0],
+                z: m[2],
+                note: note(i),
+            });
+            continue;
+        }
         air.see(up, || Place {
             x: m[0],
             z: m[2],
@@ -553,10 +583,19 @@ pub(super) fn run(
         bank.finish(),
         hangs.finish(),
         air.finish(),
+        steps.finish(),
         jag.finish(),
         step.finish(),
         query.finish(),
     ]
+}
+
+/// The distance from a point to a segment on the ground plan.
+fn line_distance(q: [f32; 2], l: &[[f32; 2]; 2]) -> f32 {
+    let (dx, dz) = (l[1][0] - l[0][0], l[1][1] - l[0][1]);
+    let (px, pz) = (q[0] - l[0][0], q[1] - l[0][1]);
+    let t = ((px * dx + pz * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
+    (px - dx * t).hypot(pz - dz * t)
 }
 
 /// The window of the jag rule, in metres.

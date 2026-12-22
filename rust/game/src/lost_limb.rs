@@ -157,6 +157,38 @@ pub struct LostLimbSpec {
     pub gravity_scale: f32,
 }
 
+/// The most that `lift_out_of_floor` lifts a limb, in metres: the height
+/// of the bear. A larger number is no limb in the ground: the point is in
+/// the rock beside a cave, where the "floor" is the ground far above.
+const MAX_LIFT_M: f32 = 0.4;
+/// The gap between a lifted limb and the floor, in metres.
+const LIFT_GAP_M: f32 = 0.01;
+
+/// How far a body must go up so that its shape is above the floor, in
+/// metres. `floor` gives the height of the floor under a point.
+///
+/// The animation can push an arm or a leg into the ground (a bear that
+/// drags itself up a slope). The ground is a thin surface for Jolt, so a
+/// limb that comes off with its middle below it falls out of the world,
+/// and the bear can never sew it on again.
+pub fn lift_out_of_floor(
+    collider: &Collider,
+    at: &Transform3D,
+    floor: impl Fn(Vector3) -> Option<f32>,
+) -> f32 {
+    let (ends, radius) = match *collider {
+        Collider::Capsule { a, b, radius } => ([a, b], radius),
+        Collider::Sphere { centre, radius } => ([centre, centre], radius),
+    };
+    ends.iter()
+        .filter_map(|p| {
+            let p = *at * Vector3::new(p.x, p.y, p.z);
+            let need = floor(p)? + radius + LIFT_GAP_M - p.y;
+            (need > 0.0 && need <= MAX_LIFT_M).then_some(need)
+        })
+        .fold(0.0, f32::max)
+}
+
 /// Makes a lost limb in `parent` (the world). The limb ignores the bear
 /// `owner`. If there are more than `max_count` lost limbs, the oldest go.
 pub fn spawn(
@@ -190,4 +222,42 @@ pub fn spawn(
     limb.set_linear_velocity(spec.linear);
     limb.set_angular_velocity(spec.angular);
     limb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    fn arm() -> Collider {
+        Collider::Capsule {
+            a: Vec3::ZERO,
+            b: Vec3::new(0.1, 0.0, 0.0),
+            radius: 0.03,
+        }
+    }
+
+    fn at(y: f32) -> Transform3D {
+        Transform3D::new(Basis::IDENTITY, Vector3::new(5.0, y, 0.0))
+    }
+
+    #[test]
+    fn a_limb_in_the_ground_goes_up_until_it_is_free() {
+        // A slope that goes up to +x: the outer end of the arm is deeper.
+        let slope = |p: Vector3| Some(10.0 + (p.x - 5.0) * 0.5);
+        let lift = lift_out_of_floor(&arm(), &at(10.0), slope);
+        assert!((lift - (0.05 + 0.03 + LIFT_GAP_M)).abs() < 1e-5, "{lift}");
+        assert_eq!(
+            lift_out_of_floor(&arm(), &at(10.0 + lift + 1e-4), slope),
+            0.0
+        );
+    }
+
+    #[test]
+    fn a_limb_above_the_ground_or_beside_a_cave_stays() {
+        assert_eq!(lift_out_of_floor(&arm(), &at(10.2), |_| Some(10.0)), 0.0);
+        // In the rock beside a cave, the floor is the ground 50 m above.
+        assert_eq!(lift_out_of_floor(&arm(), &at(10.0), |_| Some(60.0)), 0.0);
+        assert_eq!(lift_out_of_floor(&arm(), &at(10.0), |_| None), 0.0);
+    }
 }

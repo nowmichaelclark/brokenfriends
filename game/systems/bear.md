@@ -206,6 +206,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
+    A limb that comes off inside the ground (a bear that drags itself up
+    a slope) starts above it. Else it falls out of the world.
   - **Sew a limb on.** Stand still on a lost limb for 1 s. The seam is
     new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.

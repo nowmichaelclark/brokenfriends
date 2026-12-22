@@ -824,6 +824,8 @@ pub(crate) fn build_sites(
     let mut made: HashSet<u32> = HashSet::new();
     // The samples of the channels that are made: no other site changes them.
     let mut taken = vec![false; size * size];
+    // The level of the water of each site on its banks.
+    let mut edges: HashMap<u32, f32> = HashMap::new();
     // All wet river samples: (cell, level). The sites change them.
     let mut wet: BTreeMap<u32, (u32, f32)> = water
         .river_samples
@@ -840,23 +842,35 @@ pub(crate) fn build_sites(
         else {
             continue;
         };
-        if water.falls[k].joins.is_some() {
+        if water.falls[k].joins.is_some() || gone[k] {
             continue;
         }
-        let mut more = Vec::new();
+        let mut more: Vec<u32> = Vec::new();
+        let mut eaten: Vec<usize> = Vec::new();
         let mut c = *chains[k].last().unwrap();
         for _ in 0..want_of[k].map_or(0, |w| w.reach.len()) {
             c = water.river_cells[c as usize].next;
             if c == u32::MAX {
                 break;
             }
-            more.push(c);
-            if c == *end {
+            if let Some(&o) = in_chain.get(&c).filter(|&&o| o != k && !gone[o]) {
+                if chains[o][0] != c || water.falls[o].joins.is_some() {
+                    // Another river falls here: the two sites join.
+                    break;
+                }
+                // A fall in the way: all of it goes into this one.
+                more.extend(&chains[o]);
+                eaten.push(o);
+                c = *chains[o].last().unwrap();
+            } else {
+                more.push(c);
+            }
+            if more.contains(end) {
                 for m in &more {
-                    let o = in_chain.insert(*m, k);
-                    if let Some(o) = o.filter(|&o| o != k) {
-                        gone[o] = true;
-                    }
+                    in_chain.insert(*m, k);
+                }
+                for &o in &eaten {
+                    gone[o] = true;
                 }
                 chains[k].append(&mut more);
                 break;
@@ -1261,7 +1275,7 @@ pub(crate) fn build_sites(
             heights,
             riverbed,
             water,
-            &mut wet,
+            (&mut wet, &mut edges),
             (&mut ground, &mut taken),
             &Site {
                 course: &course,
@@ -1313,7 +1327,7 @@ pub(crate) fn build_sites(
         .collect();
     crate::waterfalls::choose_features(&mut falls, wp);
     water.falls = falls;
-    write_samples(water, heights, &wet);
+    write_samples(water, heights, &wet, &edges);
     // A bridge without a course has no bed.
     for c in bridges {
         let next = water.river_cells[c as usize].next;
@@ -1532,6 +1546,9 @@ const LAKE_NEAR_M: f32 = 13.0;
 /// The longest bridge from the end of a river to the head of the next one.
 const BRIDGE_M: f32 = 80.0;
 
+/// The shore of calm water is this far past the width of the course.
+const SHORE_OUT_M: f32 = 0.4;
+
 /// Two sites on one river that are closer than this join.
 const MEET_M: f32 = 60.0;
 
@@ -1629,7 +1646,7 @@ fn shape(
     heights: &mut HeightMap,
     riverbed: &mut [u8],
     water: &mut Water,
-    wet: &mut BTreeMap<u32, (u32, f32)>,
+    (wet, edges): (&mut BTreeMap<u32, (u32, f32)>, &mut HashMap<u32, f32>),
     (ground, taken): (&mut [f32], &mut [bool]),
     site: &Site,
 ) {
@@ -1781,6 +1798,26 @@ fn shape(
                     new = new.max(q.bed + (rim - q.bed) * u * u * u * u);
                 }
             }
+            // In calm water, the ground crosses the level on the shore line,
+            // as beside a river (`Finder::ground_range`): the shore is a
+            // smooth curve and not the edges of samples.
+            let falls = (c.at(sigma - 1.0).water - c.at(sigma + 1.0).water) * 0.5;
+            let calm = 1.0 - smooth((falls - 0.25) / 0.6);
+            if calm > 0.0 && out < 5.0 {
+                let e = out - SHORE_OUT_M;
+                let (lo, hi) = if e < 0.0 {
+                    let bed = (0.5 * -e).min((q.water - q.bed).max(0.1) * 0.9);
+                    (-(0.5 * -e + 0.35 * e * e), -bed)
+                } else {
+                    let back = (e - 2.0).max(0.0);
+                    (
+                        (0.5 * e).min(0.45) - (0.6 + 0.1 * back) * back,
+                        0.5 * e + 0.35 * e * e + 0.6 * back * wall,
+                    )
+                };
+                let to = new.min(q.water + hi).max(q.water + lo);
+                new += (to - new) * calm;
+            }
             if still {
                 // A lake keeps its water: its floor only gets deeper.
                 new = new.min(old);
@@ -1817,11 +1854,21 @@ fn shape(
             }
             // The water.
             let inside = out <= 1.6 && s >= start && s <= end;
+            if out <= 4.0 && s >= start && s <= end {
+                edges.insert(i as u32, q.water);
+            }
             let had = wet.get(&(i as u32)).copied();
             if inside && q.water - new > 0.0 {
                 let k = ((sigma / COURSE_STEP_M + c.lip as f32).round().max(0.0) as usize)
                     .min(site.cells.len() - 1);
-                wet.insert(i as u32, (site.cells[k], q.water));
+                // The level goes over into that of the river at the ends.
+                let level = match had {
+                    Some((cell, l)) if site.mine.contains(&cell) && !site.source && l > new => {
+                        l + (q.water - l) * ends
+                    }
+                    _ => q.water,
+                };
+                wet.insert(i as u32, (site.cells[k], level));
                 water.owner[i] = water.river_cells[site.cells[k] as usize].body as u16 + 1;
             } else if let Some((cell, level)) = had {
                 let own = site.mine.contains(&cell);
@@ -1887,7 +1934,12 @@ fn lake_beside(water: &Water, x: usize, z: usize, size: usize) -> Option<f32> {
 /// has no corner in `river_sample_fall`: this is the joint of the river and
 /// the sheet at the lip and at the foot. It cuts the shore between a wet and
 /// a dry sample with the level in `river_edge`.
-fn write_samples(water: &mut Water, heights: &HeightMap, wet: &BTreeMap<u32, (u32, f32)>) {
+fn write_samples(
+    water: &mut Water,
+    heights: &HeightMap,
+    wet: &BTreeMap<u32, (u32, f32)>,
+    edges: &HashMap<u32, f32>,
+) {
     let size = water.size;
     let mut old: HashMap<u32, (u32, f32, [f32; 2], f32)> = HashMap::new();
     for (k, &s) in water.river_samples.iter().enumerate() {
@@ -1966,7 +2018,11 @@ fn write_samples(water: &mut Water, heights: &HeightMap, wet: &BTreeMap<u32, (u3
             let Some(&0) = water.owner.get(i as usize) else {
                 continue;
             };
-            let l = v.1.min(heights.data[i as usize] - 0.02);
+            let l = edges
+                .get(&i)
+                .copied()
+                .unwrap_or(v.1)
+                .min(heights.data[i as usize] - 0.02);
             let new = RiverEdge {
                 sample: i,
                 body: water.river_cells[v.0 as usize].body as u16,

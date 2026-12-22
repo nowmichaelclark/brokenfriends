@@ -550,6 +550,20 @@ pub(super) fn run(
             }
         }
     }
+    let mut at_sheet = vec![false; size * size];
+    for (&s, _) in water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+    {
+        let (x, z) = (s as usize % size, s as usize / size);
+        for zz in z.saturating_sub(1)..=(z + 1).min(size - 1) {
+            for xx in x.saturating_sub(1)..=(x + 1).min(size - 1) {
+                at_sheet[zz * size + xx] = true;
+            }
+        }
+    }
     let lines = cover_lines(water, &MeshParams::default());
     for (n, [a, b]) in sides.into_values() {
         if n != 1 {
@@ -565,6 +579,11 @@ pub(super) fn run(
             .map(|p| p[1] - heights.cell_low_world(p[0], p[2]))
             .fold(f32::MIN, f32::max)
             .min(m[1] - heights.sample_world(m[0], m[2]) + 0.05);
+        // The river goes on in the sheet of a fall here: `fall_hole` and
+        // `fall_gap` check that joint.
+        if at_sheet[i] {
+            continue;
+        }
         if near_fall[i] {
             // Under the ground nobody sees the edge.
             let off = if up > 0.12 {

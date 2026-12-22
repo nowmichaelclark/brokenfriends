@@ -289,12 +289,25 @@ pub const RULES: &[RuleSpec] = &[
                that draws such triangles",
         unit: "px",
         limit: 3.0,
-        // 2026-12-22: 50 seeds give 224 at most. The worst (57 px, seed 14)
-        // is at the foot of a cliff: dark rock shows there, no sky.
-        gate_count: 300,
-        gate_worst: 70.0,
-        seed_count: 50,
-        seed_worst: 9.6,
+        // 2026-12-22: 50 seeds give 111 and 15.1 px at most.
+        gate_count: 150,
+        gate_worst: 20.0,
+        seed_count: 16,
+        seed_worst: 5.5,
+    },
+    RuleSpec {
+        id: "mouth_open_top",
+        what: "The length of the open ground on the line into a hillside mouth, in widths of \
+               the tunnel: a long one is a trench or a pit with no rock over the way in",
+        unit: "widths",
+        limit: 2.5,
+        // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
+        // mouths are over). The shape of the entrances is the next job
+        // (plan/wave-nature.md): lower these gates with it.
+        gate_count: 12,
+        gate_worst: 14.0,
+        seed_count: 6,
+        seed_worst: 12.5,
     },
     RuleSpec {
         id: "start_slope",

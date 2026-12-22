@@ -24,6 +24,12 @@ uniform float dark_level : hint_range(0.0, 1.0) = 0.06;
 // sun or sky reaches. 0 is black; BfCaves `cave_light`.
 uniform vec3 cave_ambient : source_color = vec3(0.62, 0.62, 0.64);
 uniform float cave_light : hint_range(0.0, 4.0) = 1.0;
+// The least part of the cave light that an eye outside sees in a mouth, and
+// how fast the mouth gets dark with depth.
+uniform float mouth_dark : hint_range(0.0, 1.0) = 0.06;
+// The sky light falls by e over this way (`CaveParams::sky_falloff_m`).
+uniform float sky_falloff_m = 24.0;
+uniform float mouth_dark_power : hint_range(0.0, 12.0) = 4.0;
 // How much darker the lower faces of a shape are than its tops (0: the
 // same, 1: black under an overhang). The tops of the ledges then show.
 uniform float cave_under_dark : hint_range(0.0, 1.0) = 0.55;
@@ -172,7 +178,10 @@ void fragment() {
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
 		float bare = smoothstep(0.12, 1.3, edge_m);
-		float dust = smoothstep(0.55, 0.9, nw.y) * smoothstep(0.7, 0.95, sky);
+		// The dust fades out before the depth is at its limit. Without the
+		// fade it stopped at once there: a floor patch with a zigzag edge.
+		float dust = smoothstep(0.55, 0.9, nw.y) * smoothstep(0.7, 0.95, sky)
+			* (1.0 - smoothstep(1.5, GROUND_DEPTH_M - 0.1, ground.a));
 		base = mix(ground.rgb, base, bare * (1.0 - 0.6 * dust));
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
@@ -202,7 +211,11 @@ void fragment() {
 	rock = mix(rock, max(mix(vec3(l), rock, 1.3), vec3(0.0)) * 0.6, wet);
 	vec3 albedo = rock * mix(1.0, g, grain_strength) * brightness;
 
-	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky));
+	// An eye in the daylight sees a cave darker with depth. The sky light
+	// falls slowly with the way in (0.7 at 9 m, 0.4 at 24 m), so its power
+	// gives the dark. In a cave the eye is used to the dark: no change.
+	float eye = mix(pow(sky, mouth_dark_power), 1.0, camera_in_cave);
+	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky)) * eye;
 	AO_LIGHT_AFFECT = 1.0;
 
 	// The glow is a small sharp core in a faint halo, in two colours.
@@ -225,11 +238,11 @@ void fragment() {
 	// cave starts deeper. The bright ground below throws light up there:
 	// without it, the lip was a dark band with teeth.
 	float bounce = 0.8 * (1.0 - smoothstep(-0.35, 0.25, nw.y));
-	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce);
+	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce * smoothstep(0.4, 0.8, sky)) * max(eye, mouth_dark);
 	// The daylight of a shaft, for the dim patches under the holes, not
 	// for the open ground at a mouth, which the sun lights.
 	float shaft = smoothstep(0.03, 0.3, sky) * (1.0 - smoothstep(0.6, 0.9, sky));
-	emission += albedo * sky_light * sky_light_strength * shaft * mix(0.6, 1.0, up);
+	emission += albedo * sky_light * sky_light_strength * shaft * mix(0.6, 1.0, up) * eye;
 
 	// The haze. In a cave it starts at `haze_start_m` and is full at
 	// `haze_end_m`, where the far walls stop. Only at a mouth (much sky)
@@ -239,7 +252,11 @@ void fragment() {
 	float h = clamp((dist - haze_start_m) / max(haze_end_m - haze_start_m, 1.0), 0.0, 1.0);
 	float cave_fog = h * h * (3.0 - 2.0 * h) * haze_on * camera_in_cave;
 	// The same depth fog and height fog as the environment.
-	float smog_fog = 1.0 - exp(min(0.0, -dist * smog_fog_density));
+	// The smog has daylight in it only up to the mouth. For an eye outside,
+	// the way inside the hill (from `sky`) adds no light: with it, a throat
+	// was a pale disc.
+	float way_in_m = -sky_falloff_m * log(max(sky, 0.1)) * (1.0 - camera_in_cave);
+	float smog_fog = 1.0 - exp(min(0.0, -max(dist - way_in_m, 0.0) * smog_fog_density));
 	if (abs(smog_height_density) >= 0.0001) {
 		smog_fog = max(smog_fog, 1.0 - exp(min(0.0, (world_pos.y - smog_height) * smog_height_density)));
 	}

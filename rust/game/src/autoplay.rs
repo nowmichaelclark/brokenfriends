@@ -19,6 +19,7 @@
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::camera_probe::CameraProbe;
 use crate::caves::{BfCaves, CAVES_GROUP};
+use crate::dev_menu::{BfDevMenu, DEV_MENU_GROUP};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::obstacles::OBSTACLES_GROUP;
 use crate::playtest::autoplay::{
@@ -30,6 +31,7 @@ use crate::playtest::detect::{
     ground_does_not_hold, held_by_current, Detectors, Found, FrameInput,
 };
 use crate::playtest::menu::LIMB_NAMES;
+use crate::playtest::menu_bot::{moves_the_world, MenuBot};
 use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, PhysicsParams};
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
@@ -200,6 +202,9 @@ pub struct BfAutoplay {
     only_tasks: Vec<String>,
     /// `--bf-autoplay-trace=FILE`: one line for each step (S-257).
     trace: Option<std::io::BufWriter<std::fs::File>>,
+    /// `--bf-autoplay-menu`: random use of the dev menu during the run.
+    use_menu: bool,
+    menu_bot: Option<MenuBot>,
     /// The bear is in a cave (S-171).
     in_cave: bool,
     /// The bear is in the curtain of a fall (S-204), and the time since
@@ -356,7 +361,8 @@ impl BfAutoplay {
     /// Reads `--bf-autoplay=tour`, `--bf-autoplay-seeds=1,7,42`,
     /// `--bf-autoplay-minutes=3`, `--bf-autoplay-out=<file.md>` and
     /// `--bf-autoplay-tasks=swim,cave` (only the tasks with these names, or
-    /// with a name that starts so).
+    /// with a name that starts so). `--bf-autoplay-menu` also does random
+    /// actions of the dev menu.
     fn read_command_line(&mut self) {
         let mut mode = None;
         let mut seeds = None;
@@ -394,6 +400,8 @@ impl BfAutoplay {
                     Ok(f) => self.trace = Some(std::io::BufWriter::new(f)),
                     Err(e) => godot_error!("BfAutoplay: no trace in {path}: {e}"),
                 }
+            } else if arg == "--bf-autoplay-menu" {
+                self.use_menu = true;
             } else if let Some(n) = arg.strip_prefix("--bf-camera-limit=") {
                 self.camera_limit = n.parse().ok();
             } else if let Some(path) = arg.strip_prefix("--bf-autoplay-out=") {
@@ -588,6 +596,7 @@ impl BfAutoplay {
             a.tasks
                 .retain(|t| only.iter().any(|o| t.name().starts_with(o.as_str())));
         }
+        self.menu_bot = self.use_menu.then(|| MenuBot::new(seed as u64));
         a.task_index = 0;
         a.run = None;
         a.detectors = Detectors::default();
@@ -682,6 +691,7 @@ impl BfAutoplay {
 
     /// One step of the tasks: look, count, act.
     fn task_step(&mut self, dt: f32) {
+        self.menu_step(dt);
         let (Some(mut bear), Some(terrain)) = (self.bear(), self.terrain()) else {
             self.finish(true);
             return;
@@ -976,6 +986,36 @@ impl BfAutoplay {
         self.send_pad(pad);
     }
 
+    /// Does the next random action of the dev menu, if one is due.
+    fn menu_step(&mut self, dt: f32) {
+        let terrain = self.node(TERRAIN_GROUP);
+        let Some(bot) = &mut self.menu_bot else {
+            return;
+        };
+        let busy = terrain.is_some_and(|mut t| t.call("is_generating", &[]).booleanize());
+        // Headless, a zone takes minutes of game time. Fewer actions then,
+        // so most of them come in a zone that is done.
+        let action = bot.step(if busy { dt * 0.1 } else { dt });
+        let grace = self.teleport_grace_seconds.max(3.0);
+        if let Some(a) = &mut self.active {
+            if busy || action.is_some_and(moves_the_world) {
+                a.grace_left = a.grace_left.max(grace);
+            }
+        }
+        let Some(action) = action else {
+            return;
+        };
+        godot_print!(
+            "BfAutoplay: menu {action:?}{}",
+            if busy { " (a zone is in work)" } else { "" }
+        );
+        if let Some(menu) = self.node(DEV_MENU_GROUP) {
+            if let Ok(mut menu) = menu.try_cast::<BfDevMenu>() {
+                menu.bind_mut().queue(action);
+            }
+        }
+    }
+
     /// Builds the next task of the seed. Gives false if there is none.
     fn next_task(&mut self) -> bool {
         // Keep the result of the task that ended.
@@ -1179,6 +1219,8 @@ impl BfAutoplay {
             }
             return false;
         }
+        // The dev menu can make a zone at any time, so there is no wait.
+        let caves_busy = caves_busy && self.menu_bot.is_none();
         if caves_busy && !a.cave_gave_up {
             let since = *a.cave_wait.get_or_insert_with(|| {
                 a.cave_waits += 1;

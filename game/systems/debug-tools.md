@@ -98,8 +98,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       count in a fall and for 2 s after it.
   - **Wander.** Seeded random input: a new stick direction each 0.6 to
     3 s, jog, jumps and let-go. Each 40 s, the bear goes to a new random
-    place, sometimes with one limb less. Each third place is the floor
-    of a cave chamber (`wander_cave_N`).
+    place, sometimes with one limb less. Of each four places, one is the
+    floor of a cave chamber (`wander_cave_N`) and one is part of the way
+    up a steep face (`wander_climb_N`).
   - **What it counts.** A bear below the ground (`through_ground`, more
     than 0.3 m below the heightmap, not on a wall), a bear that the
     game put back on the ground from 0.5 m or more below it, small
@@ -128,6 +129,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     B does not stop it, because B is a button of the bot.
   - **The recorder** records the run like a normal playtest, with
     screenshots and the events `autoplay:<task>`.
+  - **Random menu use** (`--bf-autoplay-menu`, with wander). About each
+    1.3 s (10 times slower while a zone is in work), the bot also does an action of the dev menu: a new zone (also
+    while a zone is in work), the recipe, a jump to an obstacle or a cave
+    mouth, limbs, a tumble, or a system on or off. It looks for crashes
+    and errors. Two such runs are not the same.
   - **From the command line:** `-- --bf-autoplay=tour` (or `wander`),
     `--bf-autoplay-seeds=1,7,42`, `--bf-autoplay-minutes=3` (wander,
     for each seed), `--bf-autoplay-tasks=swim,cave` (only the tasks whose

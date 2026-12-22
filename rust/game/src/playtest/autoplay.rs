@@ -229,11 +229,13 @@ pub enum Leg {
     },
     /// Push into a wall in the direction `dir` and climb. A hop comes
     /// each 2.5 s. Done after `climb_s` on the wall, after a mantle,
-    /// or after `max_s`. At the end, the let-go button drops the bear.
+    /// or after `max_s`. At the end, the let-go button drops the bear if
+    /// `let_go` is set. If not, the next leg starts on the wall.
     Climb {
         dir: [f32; 2],
         climb_s: f32,
         max_s: f32,
+        let_go: bool,
     },
     /// Jog in `dir` and jump at the edge point. Done after the landing
     /// or after `max_s`.
@@ -294,6 +296,8 @@ pub enum TaskKind {
     Wander(u32),
     /// The same in a chamber of a cave (S-171).
     WanderCave(u32),
+    /// The same from part of the way up a steep face.
+    WanderClimb(u32),
 }
 
 impl TaskKind {
@@ -310,6 +314,7 @@ impl TaskKind {
             TaskKind::Fall => "fall".into(),
             TaskKind::Wander(i) => format!("wander_{}", i + 1),
             TaskKind::WanderCave(i) => format!("wander_cave_{}", i + 1),
+            TaskKind::WanderClimb(i) => format!("wander_climb_{}", i + 1),
         }
     }
 }
@@ -328,14 +333,16 @@ pub fn tour_tasks() -> Vec<TaskKind> {
 /// new random place.
 pub const WANDER_CHUNK_S: f32 = 40.0;
 
-/// The tasks of a wander run of `minutes` on one seed. Each third task is
-/// in a cave (S-171).
+/// The tasks of a wander run of `minutes` on one seed. Of each four
+/// tasks, the third is in a cave (S-171) and the fourth is on a steep
+/// face.
 pub fn wander_tasks(minutes: f32) -> Vec<TaskKind> {
     let n = ((minutes.max(0.1) * 60.0) / WANDER_CHUNK_S).ceil() as u32;
     (0..n)
-        .map(|i| match i % 3 {
-            2 => TaskKind::WanderCave(i / 3),
-            _ => TaskKind::Wander(i - i / 3),
+        .map(|i| match i % 4 {
+            2 => TaskKind::WanderCave(i / 4),
+            3 => TaskKind::WanderClimb(i / 4),
+            k => TaskKind::Wander(i / 4 * 2 + k),
         })
         .collect()
 }
@@ -616,6 +623,15 @@ pub fn wander_place(h: &HeightMap, rng: &mut Rng) -> [f32; 2] {
     best
 }
 
+/// The limbs of a wander task: in 30% of them, one limb is gone.
+fn wander_limbs(rng: &mut Rng) -> [bool; 4] {
+    let mut set = [true; 4];
+    if rng.chance(0.3) {
+        set[(rng.next_u64() % 4) as usize] = false;
+    }
+    set
+}
+
 /// The limb sets of the tour: one leg, no legs, one arm, then all.
 pub const TOUR_LIMB_SETS: [(&str, [bool; 4]); 4] = [
     ("one_leg", [true, true, true, false]),
@@ -673,6 +689,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                             dir: f.dir,
                             climb_s: 10.0,
                             max_s: 18.0,
+                            let_go: true,
                         },
                         Leg::Idle { seconds: 1.5 },
                     ];
@@ -901,6 +918,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                         dir: f.dir,
                         climb_s: 6.0,
                         max_s: 8.0,
+                        let_go: true,
                     },
                     Leg::Idle { seconds: 1.0 },
                 ];
@@ -931,15 +949,44 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 None => task.note = "no chamber in the zone".into(),
             }
         }
+        TaskKind::WanderClimb(_) => {
+            let near = wander_place(ctx.heights, &mut rng);
+            let limbs = wander_limbs(&mut rng);
+            // The random input starts part of the way up, so the bear
+            // moves on the face, jumps off it and lets go of it.
+            let climb_s = rng.range(2.0, 8.0);
+            match find_face(ctx.heights, &wet, near, 200.0, 58.0) {
+                Some(f) => {
+                    task.legs = vec![
+                        Leg::Teleport {
+                            x: f.approach[0],
+                            z: f.approach[1],
+                        },
+                        Leg::Limbs(limbs),
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Climb {
+                            dir: f.dir,
+                            climb_s,
+                            max_s: climb_s + 6.0,
+                            let_go: false,
+                        },
+                        Leg::Wander {
+                            seconds: WANDER_CHUNK_S - 10.0,
+                            seed: rng.next_u64(),
+                        },
+                    ];
+                    // With one arm, the bear cannot hold the steepest faces.
+                    if limbs[0] && limbs[1] {
+                        task.expect.events = vec!["grab"];
+                    }
+                    task.note = format!("face at ({:.0}, {:.0})", f.face[0], f.face[1]);
+                }
+                None => task.note = "no steep face found".into(),
+            }
+        }
         TaskKind::Wander(_) => {
             let place = wander_place(ctx.heights, &mut rng);
-            let limbs = if rng.chance(0.3) {
-                let mut set = [true; 4];
-                set[(rng.next_u64() % 4) as usize] = false;
-                set
-            } else {
-                [true; 4]
-            };
+            let limbs = wander_limbs(&mut rng);
             task.legs = vec![
                 Leg::Teleport {
                     x: place[0],
@@ -970,6 +1017,7 @@ fn kind_salt(kind: TaskKind) -> u64 {
         TaskKind::Fall => 8,
         TaskKind::Wander(i) => 1000 + u64::from(i),
         TaskKind::WanderCave(i) => 5000 + u64::from(i),
+        TaskKind::WanderClimb(i) => 9000 + u64::from(i),
     }
 }
 
@@ -1266,6 +1314,7 @@ impl TaskRun {
                 dir,
                 climb_s,
                 max_s,
+                let_go,
             } => {
                 if climbing {
                     s.climbed_s += v.dt;
@@ -1281,7 +1330,9 @@ impl TaskRun {
                     return (Pad::default(), None, true);
                 }
                 if s.climbed_s >= climb_s || s.t >= max_s {
-                    if v.state == BearState::Climb {
+                    if v.state == BearState::Climb && !let_go {
+                        s.outcome = "still_on";
+                    } else if v.state == BearState::Climb {
                         self.let_go.press();
                         s.outcome = "let_go";
                     } else if s.was_climbing {
@@ -2216,17 +2267,17 @@ mod tests {
     fn wander_tasks_cover_the_minutes() {
         assert_eq!(wander_tasks(2.0).len(), 3);
         assert_eq!(wander_tasks(0.1).len(), 1);
-        // Each third task is in a cave. The others keep their numbers.
-        use TaskKind::{Wander, WanderCave};
+        // One in four is in a cave and one in four is on a steep face.
+        use TaskKind::{Wander, WanderCave, WanderClimb};
         assert_eq!(
             wander_tasks(4.0),
             [
                 Wander(0),
                 Wander(1),
                 WanderCave(0),
+                WanderClimb(0),
                 Wander(2),
-                Wander(3),
-                WanderCave(1)
+                Wander(3)
             ]
         );
     }

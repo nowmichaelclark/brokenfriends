@@ -57,10 +57,8 @@ session sorts them.
 - Obstacles: a sound and a rising ripple on sinking sand when the bear stands on it. The ripple texture does not move yet.
 - Obstacles: stepping stones that follow a wave (one after the other) as a harder type. The checkerboard rhythm is the easy one.
 - Obstacles: the F6 dev key needs a "last obstacle" key too, to go back.
-- Autoplay: make the smoke wall clock start at the same frame for each zone, so two autoplay runs of one seed are the same.
 - Autoplay: a "shake" detector (the bear's position or the body turns back and forth fast while it stands), as `diagnostics.md` names it for wander.
 - Autoplay: a coverage map of the places that wander visited, as a PNG in the nightly report.
-- Autoplay: in wander, more climbs: walk into the nearest steep face for some of the segments.
 - Autoplay: compare the tour numbers of each night (stuck, climb loops, tasks reached) and show a change in the release notes.
 - Tumble: a rolling stone that hits the bear hard could start a tumble at once (now only the landing can).
 - Seams: a slow stuffing leak from a torn seam, and a part that gets thinner with less stuffing (re-mesh on a worker thread).
@@ -111,3 +109,5 @@ session sorts them.
 - Bot 2026-12-16 (`tools/bot-run.sh`, wander, 16 seeds x 8 min, main f8d3c48): no physics finds left. The seed 42 put-back was a real bug on a twisted cell, fixed in #38 (2026-12-19). The seed 4 stuck was the bear holding its place against a river (2026-12-18). The seed 99 climb loop was the bear on a sand bank that does not hold (2026-12-19). S-247 fixed the camera finds (2026-12-20).
 - Zone load: the Terrain3D import runs on the main thread for 150 to 290 ms at each zone change (PR 72).
 - Decisions: `cutscene.rs` and `assumed.md` name R33 (music and scenes in the game), but `decisions.md` has no R33.
+- Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
+- Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.

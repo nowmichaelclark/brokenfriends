@@ -5,7 +5,7 @@
 //! All of it is pure Rust. It reads the data of the zone only.
 
 use bf_worldgen::cave_mesh::CaveWorld;
-use bf_worldgen::caves::MouthKind;
+use bf_worldgen::caves::{Caves, MouthKind};
 use bf_worldgen::heightmap::HeightMap;
 use bf_worldgen::water::{Water, WaterKind};
 use bf_worldgen::waterfalls::FallFeature;
@@ -253,10 +253,31 @@ pub struct CaveWay {
     pub chamber_width_m: f32,
 }
 
+/// What the search in the caves reads. The parts of `CaveWorld` that it
+/// needs, so a test makes it without the meshes.
+#[derive(Clone, Copy)]
+pub struct CaveView<'a> {
+    pub caves: &'a Caves,
+    /// The final ground heights.
+    pub ground: &'a HeightMap,
+    /// The hole mask of the terrain.
+    pub mask: &'a [u8],
+}
+
+impl<'a> From<&'a CaveWorld> for CaveView<'a> {
+    fn from(w: &'a CaveWorld) -> Self {
+        Self {
+            caves: &w.caves,
+            ground: &w.ground,
+            mask: &w.mask,
+        }
+    }
+}
+
 /// Finds the shortest way from a hillside mouth to its nearest chamber.
 /// The mouth is inside `radius` from the centre.
-pub fn cave_way(world: &CaveWorld, w: &Water, radius: f32) -> Option<CaveWay> {
-    let (caves, ground) = (&world.caves, &world.ground);
+pub fn cave_way(view: CaveView, w: &Water, radius: f32) -> Option<CaveWay> {
+    let (caves, ground) = (view.caves, view.ground);
     let mut best: Option<CaveWay> = None;
     for (si, sys) in caves.systems.iter().enumerate() {
         for (mi, m) in sys.mouths.iter().enumerate() {
@@ -296,7 +317,7 @@ pub fn cave_way(world: &CaveWorld, w: &Water, radius: f32) -> Option<CaveWay> {
     }
     let mut way = best?;
     let mouth = way.points[0];
-    let landing = caves.nearest_landing(ground, &world.mask, mouth[0], mouth[2], |x, z| {
+    let landing = caves.nearest_landing(ground, view.mask, mouth[0], mouth[2], |x, z| {
         w.at(ground, x, z).is_some()
     });
     if let Some(l) = landing.filter(|l| l.mouth.pos == mouth) {
@@ -307,8 +328,8 @@ pub fn cave_way(world: &CaveWorld, w: &Water, radius: f32) -> Option<CaveWay> {
 
 /// Gives a place on the floor of a chamber for a wander task: chamber
 /// number `pick` (it wraps) of those with their middle inside `radius`.
-pub fn chamber_place(world: &CaveWorld, radius: f32, pick: u64) -> Option<[f32; 3]> {
-    let caves = &world.caves;
+pub fn chamber_place(view: CaveView, radius: f32, pick: u64) -> Option<[f32; 3]> {
+    let (caves, ground) = (view.caves, view.ground);
     let mut places = Vec::new();
     for sys in &caves.systems {
         for c in sys.chambers() {
@@ -316,10 +337,10 @@ pub fn chamber_place(world: &CaveWorld, radius: f32, pick: u64) -> Option<[f32; 
             if !inside([node.pos[0], node.pos[2]], radius) {
                 continue;
             }
-            let floor = caves.floor_under(&world.ground, node.pos, 80.0);
+            let floor = caves.floor_under(ground, node.pos, 80.0);
             let p = [node.pos[0], floor, node.pos[2]];
             // A rock form can stand in the middle.
-            if caves.in_cave(&world.ground, [p[0], p[1] + 1.0, p[2]]) {
+            if caves.in_cave(ground, [p[0], p[1] + 1.0, p[2]]) {
                 places.push(p);
             }
         }
@@ -367,18 +388,25 @@ mod tests {
         });
         assert!(pushed, "{f:?}");
 
-        let world = CaveWorld::new(g.caves.clone(), h.clone(), g.zone.ground_colours(), 2, 2);
-        let way = cave_way(&world, w, RADIUS).expect("a way into a cave");
+        // No holes in the mask: the landing in front of the mouth then
+        // only needs flat, dry ground.
+        let mask = vec![0; h.data.len()];
+        let view = CaveView {
+            caves: &g.caves,
+            ground: h,
+            mask: &mask,
+        };
+        let way = cave_way(view, w, RADIUS).expect("a way into a cave");
         assert!(way.length_m > 20.0, "{way:?}");
         for p in way.points.windows(2) {
             let d = (p[0][0] - p[1][0]).hypot(p[0][2] - p[1][2]);
             assert!(d < 40.0, "a gap of {d} m");
         }
         let last = way.points[way.points.len() - 1];
-        assert!(world.caves.in_cave(h, [last[0], last[1] + 1.0, last[2]]));
+        assert!(g.caves.in_cave(h, [last[0], last[1] + 1.0, last[2]]));
         for pick in 0..4 {
-            let p = chamber_place(&world, 480.0, pick).expect("a chamber");
-            assert!(world.caves.in_cave(h, [p[0], p[1] + 1.0, p[2]]));
+            let p = chamber_place(view, 480.0, pick).expect("a chamber");
+            assert!(g.caves.in_cave(h, [p[0], p[1] + 1.0, p[2]]));
         }
     }
 

@@ -5,7 +5,9 @@
 //! in generation, so the results are the same on all computers.
 
 pub mod audit;
+pub mod cave_light;
 pub mod cave_mesh;
+pub mod cave_shore;
 pub mod cave_water;
 pub mod caves;
 pub mod detmath;

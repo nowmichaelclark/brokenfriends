@@ -7,7 +7,7 @@
 //! between frames) and the text of the report. Everything here is pure
 //! and seeded: the same zone always gives the same views.
 
-use bf_worldgen::caves::{Caves, MouthKind, NodeKind, TOUR_REACH_M};
+use bf_worldgen::caves::{Caves, MouthKind, NodeKind, RoomKind, TOUR_REACH_M};
 use bf_worldgen::obstacles::{Kind, KIND_NAMES};
 use bf_worldgen::water::WaterKind;
 use bf_worldgen::{Obstacle, Zone};
@@ -271,6 +271,48 @@ pub fn kinds() -> Vec<KindSpec> {
             false,
             None,
         ),
+        spec(
+            "cave_lake",
+            "Lake with an island",
+            "A lake in a cave room: a dark middle, a shore that follows the rock, an island with a landmark and a ridge of rock under the water that leads to it.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_gours",
+            "Rimstone terraces",
+            "Terraces of pale rimstone that climb a wall: each dam holds a pool, and the water stops at the crest of its own dam.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_crystals",
+            "Crystal room",
+            "Giant six-sided crystals from the floor and the walls: flat faces, all with their feet in the rock, and a free way between them.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_sponge",
+            "Sponge room",
+            "A room full of a branching rock network: every part joins the rest, and the way through is open.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_canyon",
+            "Canyon in a tunnel",
+            "A keyhole passage: a round tunnel with a deep slot in its floor. The bear walks in the slot.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_ribs",
+            "Rib passage",
+            "A tunnel with pale ribs of rock around it, all with their feet in the walls.",
+            false,
+            None,
+        ),
     ];
     for name in KIND_NAMES {
         out.push(spec(
@@ -408,6 +450,12 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "cave_stream" => cave_water_view(world, CaveWaterView::Stream),
                 "cave_fall" => cave_water_view(world, CaveWaterView::Fall),
                 "cave_glow" => cave_water_view(world, CaveWaterView::Glow),
+                "cave_lake" => room_view(world, RoomKind::Lake),
+                "cave_gours" => room_view(world, RoomKind::Gours),
+                "cave_crystals" => room_view(world, RoomKind::Crystals),
+                "cave_sponge" => room_view(world, RoomKind::Sponge),
+                "cave_canyon" => room_view(world, RoomKind::Canyon),
+                "cave_ribs" => room_view(world, RoomKind::Ribs),
                 "smoke_wall" => smoke_view(world, front_at),
                 "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
@@ -497,6 +545,75 @@ fn cave_eye(
     None
 }
 
+/// A view of the largest special room or passage of a kind: from its way
+/// in, or from the side with the clearest view.
+fn room_view(world: &LookWorld, kind: RoomKind) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let mut rooms: Vec<_> = caves
+        .systems
+        .iter()
+        .flat_map(|s| s.extra.rooms.iter().map(move |r| (s.index, r)))
+        .filter(|(_, r)| r.kind == kind)
+        .collect();
+    rooms.sort_by(|a, b| b.1.radius_m.total_cmp(&a.1.radius_m));
+    let g = &world.zone.heights;
+    for (si, r) in &rooms {
+        let mut tries = Vec::new();
+        let up = match kind {
+            RoomKind::Canyon => 2.2,
+            RoomKind::Lake => 5.0,
+            _ => 3.0,
+        };
+        if kind != RoomKind::Lake {
+            for w in &r.way {
+                tries.push(([w[0], w[1] + up, w[2]], r.look));
+            }
+        }
+        for part in [0.9f32, 1.1, 0.7, 0.5, 0.35] {
+            for d in DIRS8 {
+                let (x, z) = (
+                    r.look[0] + d[0] * r.radius_m * part,
+                    r.look[2] + d[1] * r.radius_m * part,
+                );
+                let high = [x, r.look[1] + 4.0, z];
+                if let Some(f) = caves.floor_below(g, high, 60.0) {
+                    tries.push(([x, f + up, z], r.look));
+                }
+            }
+        }
+        // The landmark itself can be rock: a point in front of it is seen.
+        let near: Vec<_> = tries
+            .iter()
+            .filter(|(e, _)| (e[0] - r.look[0]).hypot(e[2] - r.look[2]) > 7.0)
+            .map(|&(e, t)| {
+                let v = [e[0] - t[0], e[1] - t[1], e[2] - t[2]];
+                let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.1);
+                let k = (d - 5.0).min(d * 0.45) / d;
+                (e, [t[0] + v[0] * k, t[1] + v[1] * k, t[2] + v[2] * k])
+            })
+            .collect();
+        if let Some((eye, _)) = cave_eye(world, caves, &near) {
+            return raw(
+                format!(
+                    "{} of cave system {si}, radius {:.0} m, {} in the zone",
+                    kind.name(),
+                    r.radius_m,
+                    rooms.len()
+                ),
+                eye,
+                r.look,
+            );
+        }
+    }
+    Err(format!(
+        "no {} with a clear view ({} in the zone)",
+        kind.name(),
+        rooms.len()
+    ))
+}
+
 /// A view of the water in the caves: the largest pool, the longest
 /// stream, the tallest fall or the largest glowing body.
 fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, String> {
@@ -522,10 +639,24 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
             let mut tries = Vec::new();
             if b.kind == CaveWaterKind::Stream && b.line.len() > 12 {
                 // Down the stream, looking up it.
-                let k = b.line.len() * 2 / 3;
-                for back in [10usize, 7, 5, 3] {
+                for (part, back) in [
+                    (0.66f32, 10usize),
+                    (0.4, 10),
+                    (0.85, 10),
+                    (0.66, 6),
+                    (0.4, 6),
+                    (0.85, 6),
+                    (0.2, 5),
+                    (0.5, 3),
+                ] {
+                    let k = (b.line.len() as f32 * part) as usize;
                     let e = b.line[(k + back).min(b.line.len() - 1)];
                     let t = b.line[k.saturating_sub(12)];
+                    // A landing can cut the water: both ends must be wet.
+                    let wet = |q: [f32; 3]| water.at(q[0], q[1] - 0.05, q[2], 0.6).is_some();
+                    if !wet(e) || !wet(t) {
+                        continue;
+                    }
                     for up in [1.6f32, 1.2, 2.2] {
                         tries.push(([e[0], e[1] + up, e[2]], [t[0], t[1], t[2]]));
                     }
@@ -2315,6 +2446,12 @@ mod tests {
                             | "cave_stream"
                             | "cave_fall"
                             | "cave_glow"
+                            | "cave_lake"
+                            | "cave_gours"
+                            | "cave_crystals"
+                            | "cave_sponge"
+                            | "cave_canyon"
+                            | "cave_ribs"
                     );
                     if outside {
                         let g = ground(&b.zone, v.eye[0], v.eye[2]);

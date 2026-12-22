@@ -2,16 +2,17 @@
 // falls and their splashes (`bf-worldgen` `cave_water.rs`).
 //
 // The mesh bakes the look into the vertices:
-//   COLOR.rgb  the deep colour (linear)
-//   COLOR.a    surface: the clarity / 8; fall or splash: half its width / 8
-//   UV.x       surface: the depth (level minus floor, negative on dry
-//              floor); fall: 0 at the top to 1 at the foot; splash: radius
+//   COLOR.rgb  the colour (linear); on a surface it has the depth in it
+//   COLOR.a    surface: the opacity at its depth; fall or splash: half
+//              its width / 8
+//   UV.x       surface: the distance to the rock (positive in the water);
+//              fall: 0 at the top to 1 at the foot; splash: radius
 //   UV.y       the foam (0 to 0.99), + 10 for water that glows, + 20 × the
 //              sky step (0 to 9), + 1000 for a fall, + 2000 for a splash,
 //              + 3000 for the spray skirt at the foot of a fall
-//   UV2        surface: the flow (m/s) of a stream, or (0, 1000 + the
-//              distance to the shore) for a pool; fall: (across, down) in
-//              metres; splash: the place on the disc (-1 to 1)
+//   UV2        surface: the flow (m/s) of a stream, or (0, 1000) for a
+//              pool; fall: (across, down) in metres; splash: the place on
+//              the disc (-1 to 1)
 //
 // A cave has no sun: the water gets the dim light of the cave rock
 // (`cave_ambient`, `cave_light`, more near the camera), a soft sheen of
@@ -24,15 +25,13 @@ uniform sampler2D ripples : filter_linear_mipmap, repeat_enable;
 uniform float ripple_scale_m = 4.0;
 uniform float ripple_speed = 0.03;
 uniform float ripple_strength = 0.24;
-uniform float shore_fade_m = 0.1;
-uniform float min_alpha = 0.18;
-uniform float tint_alpha = 0.6;
-uniform float clarity_scale = 8.0;
 uniform float fresnel_alpha = 0.4;
-// The colour of shallow water and of deep water: the deep colour times these.
+// The colour of a fall: the colour of the water times this.
 uniform float shallow_lift = 1.1;
-uniform float deep_dark = 0.5;
-uniform float depth_tint_m = 2.0;
+// The water fades in over this distance from the rock, and a thin bright
+// line of water lies along the shore.
+uniform float shore_fade_m = 0.14;
+uniform float shore_line = 0.5;
 uniform vec3 foam_colour : source_color = vec3(0.80, 0.80, 0.76);
 uniform float foam_strength = 0.85;
 uniform float glow_strength = 0.5;
@@ -86,12 +85,29 @@ void vertex() {
 vec3 ripple_normal(vec2 p, vec2 flow, out float pattern) {
 	float t = TIME * ripple_speed;
 	float speed = length(flow);
-	vec2 move = flow * TIME / ripple_scale_m;
-	vec3 a = texture(ripples, p / ripple_scale_m + vec2(t, t * 0.6) - move).xyz;
-	vec3 b = texture(ripples, p / ripple_scale_m * 2.3 + vec2(-t * 0.8, t * 1.1) - move * 1.7 + vec2(0.37, 0.61)).xyz;
+	vec2 q = p / ripple_scale_m;
+	vec3 a;
+	if (speed > 0.01) {
+		// A stream: the ripples move with the flow for a short time and
+		// start again, in two turns that fade over each other. A move that
+		// grows with TIME would pull the pattern into threads at each bend.
+		vec2 move = flow * 1.5 / ripple_scale_m;
+		float p1 = fract(TIME / 1.5);
+		float p2 = fract(TIME / 1.5 + 0.5);
+		vec3 a1 = texture(ripples, q - move * p1).xyz;
+		vec3 a2 = texture(ripples, q - move * p2 + vec2(0.43, 0.19)).xyz;
+		a = mix(a1, a2, abs(p1 * 2.0 - 1.0));
+	} else {
+		a = texture(ripples, q + vec2(t, t * 0.6)).xyz;
+	}
+	// Turned by 36 degrees, so the tiles of the two do not line up.
+	vec2 qb = vec2(q.x * 0.809 - q.y * 0.588, q.x * 0.588 + q.y * 0.809);
+	vec3 b = texture(ripples, qb * 2.3 + vec2(-t * 0.8, t * 1.1) + vec2(0.37, 0.61)).xyz;
 	float strength = ripple_strength * (1.0 + speed * 0.3);
 	vec3 n = vec3(0.0, 1.0, 0.0);
-	n.xz += (a.xy * 2.0 - 1.0) * strength + (b.xy * 2.0 - 1.0) * strength * 0.6;
+	vec2 bn = b.xy * 2.0 - 1.0;
+	bn = vec2(bn.x * 0.809 + bn.y * 0.588, bn.y * 0.809 - bn.x * 0.588);
+	n.xz += (a.xy * 2.0 - 1.0) * strength + bn * strength * 0.6;
 	pattern = mix(a.z, b.z, 0.35);
 	return normalize(n);
 }
@@ -118,42 +134,42 @@ void fragment() {
 		if (CAMERA_POSITION_WORLD.y < world_pos.y - 0.05) {
 			discard;
 		}
-		float depth = UV.x;
-		float d = max(depth, 0.0);
-		float clarity = max(COLOR.a * clarity_scale, 0.05);
-		bool still = UV2.y > 500.0;
-		vec2 flow = still ? vec2(0.0) : UV2;
-		float shore_dist = still ? UV2.y - 1000.0 : 1000.0;
+		float shore_dist = UV.x;
+		vec2 flow = UV2.y > 500.0 ? vec2(0.0) : UV2;
 		float pattern;
 		vec3 n = ripple_normal(world_pos.xz, flow, pattern);
 		float speed = length(flow);
-		float edge = depth + (pattern - 0.5) * 0.06;
+		// The water laps at the shore: its edge moves a little with the
+		// ripples and with a slow swell.
+		float swell = sin(TIME * 0.9 + (world_pos.x + world_pos.z) * 0.35) * 0.015;
+		float lap = shore_dist + (pattern - 0.5) * 0.07 + swell;
 		float froth = clamp((pattern - 0.5) * 3.0 + foam * 2.0 - 1.0, 0.0, 1.0) * foam_strength * step(0.01, foam);
 		froth = max(froth, smoothstep(0.62, 0.75, pattern) * clamp((speed - 0.8) / 2.0, 0.0, 1.0) * 0.5);
-		float murk = smoothstep(0.0, depth_tint_m + 2.0 * clarity, d);
-		vec3 water = COLOR.rgb * mix(shallow_lift, deep_dark, murk);
-		vec3 base = mix(water, foam_colour, froth);
+		vec3 base = mix(COLOR.rgb, foam_colour, froth);
 		float facing = clamp(dot(n, to_eye), 0.0, 1.0);
 		float fresnel = pow(1.0 - facing, 5.0);
-		// The sheen: the water mirrors the dim cave, more at a flat view.
+		// Still water far from the shore is calm; near it, broken.
 		vec3 body_n = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.3));
-		colour = base * lit * (0.8 + 0.2 * body_n.y);
-		emission += lit * sheen * (0.05 + 0.6 * fresnel) * (1.0 - froth);
+		colour = base * lit * (0.7 + 0.3 * body_n.y) * (0.75 + 0.5 * pattern);
+		// The sheen: the water mirrors the dim cave, more at a flat view.
+		emission += lit * sheen * (0.04 + 0.5 * fresnel) * (0.5 + pattern) * (1.0 - froth);
 		// The glint of the lamp at the eye: the ripples that face it shine.
 		float spec = pow(clamp(dot(reflect(-to_eye, n), to_eye), 0.0, 1.0), 60.0);
 		emission += vec3(1.0, 0.95, 0.85) * glint * spec * (1.0 - smoothstep(glint_m * 0.3, glint_m, cam_dist)) * cave_light;
-		float opacity = 1.0 - exp(-d / clarity);
-		float tint = tint_alpha * smoothstep(0.0, 1.0, d);
-		float shore = smoothstep(0.0, shore_fade_m, edge) * smoothstep(0.0, 0.05, depth);
-		if (shore_dist < 900.0) {
-			shore *= smoothstep(-0.3, 0.6, shore_dist + (pattern - 0.5) * 0.8);
-		}
-		alpha = clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha, 0.0, 1.0) * shore;
+		// The bright line of the shore: thin, broken, gone in the deep.
+		float line = smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
+		emission += lit * shore_line * line * (0.4 + pattern) * (0.3 + 0.7 * COLOR.a);
+		alpha = clamp(max(COLOR.a, froth) + fresnel * fresnel_alpha + line * 0.12, 0.0, 1.0);
+		alpha *= smoothstep(0.0, shore_fade_m, lap);
 		if (glow > 0.5) {
-			float pulse = 0.85 + 0.15 * sin(TIME * 1.3 + world_pos.x * 0.21 + world_pos.z * 0.17);
-			// Brighter on the ripple crests and the foam, so the glow
-			// moves and the water does not read as flat paint.
-			emission += COLOR.rgb * glow_strength * (0.25 + 1.6 * pattern * pattern * pattern + froth) * pulse;
+			// The light is in the water: stronger where it is deep, in slow
+			// clouds, with small sparks. The shore stays dark.
+			float cloud = texture(ripples, world_pos.xz * 0.043 + vec2(TIME * 0.006, -TIME * 0.004)).z;
+			float body = COLOR.a * COLOR.a * smoothstep(-0.1, 1.6, shore_dist);
+			float pulse = 0.85 + 0.15 * sin(TIME * 0.7 + world_pos.x * 0.21 + world_pos.z * 0.17);
+			vec3 light = COLOR.rgb * (0.15 + body * (0.35 + 1.5 * cloud * cloud));
+			light += (COLOR.rgb + 0.25) * smoothstep(0.64, 0.8, pattern) * cloud * body * 0.9 * (1.0 - smoothstep(12.0, 40.0, cam_dist));
+			emission += light * glow_strength * pulse * (1.0 + froth);
 		}
 	} else if (mode < 1.5) {
 		// A fall: streaks that run down, foam at the edges and the foot.

@@ -1459,6 +1459,7 @@ impl BfCaves {
                 colours: &world.colours,
                 rim: &world.rim,
                 params: &params,
+                water: Some(&world.water),
             };
             let mesh = build_far_chunk(&input, key, push);
             let build_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -1493,6 +1494,7 @@ impl BfCaves {
                 colours: &world.colours,
                 rim: &world.rim,
                 params: &params,
+                water: Some(&world.water),
             };
             let mesh = build_chunk(&input, key);
             let build_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -1695,6 +1697,13 @@ impl BfCaves {
         arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
         let uvs: PackedVector2Array = data.uvs.iter().map(|u| Vector2::new(u[0], u[1])).collect();
         arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+        // Four bytes for each vertex: the default format of a custom array.
+        let baked: PackedByteArray = data
+            .baked
+            .iter()
+            .flat_map(|c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+            .collect();
+        arrays.set(ArrayType::CUSTOM0.ord() as usize, &baked.to_variant());
         arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
         let mut mesh = ArrayMesh::new_gd();
         mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);

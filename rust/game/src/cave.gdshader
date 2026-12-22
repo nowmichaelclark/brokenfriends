@@ -1,7 +1,10 @@
 // The cave walls (S-164, S-166). Rust gives the colour in the vertex colour
 // (linear light): the ground colour near a mouth, the rock colour deeper.
 // The alpha of the vertex colour is the sky visibility (0 to 1). UV.x is
-// the glow of a mineral and UV.y is its hue.
+// the glow of a mineral and UV.y is its hue (2: the face of a crystal).
+// CUSTOM0.rgb is the light of glowing water and crystals near by (half of
+// it), and CUSTOM0.a is 1 for a form with its own colour (pillars,
+// rimstone, crystals): it takes no rock family.
 // Near a mouth the light is the same as outside (Lambert, no specular),
 // and the sky visibility goes to AO. Deep in a cave (the light pass) the
 // sun and the sky of the zone do not reach: the rock has its own dim
@@ -92,6 +95,11 @@ uniform float mineral_strength = 2.0;
 uniform float mineral_sharpness = 5.0;
 uniform float mineral_near_m = 16.0;
 uniform float mineral_near_part : hint_range(0.0, 1.0) = 0.35;
+// The light of glowing water and crystals on the rock (baked).
+uniform float baked_light : hint_range(0.0, 8.0) = 3.0;
+// Forms with their own colour: how strong the thin lines are that water
+// drew down their sides.
+uniform float flow_lines : hint_range(0.0, 1.0) = 0.5;
 #ifdef FAR_WALLS
 // The far walls show only past this distance from the camera, where the
 // near walls may have no mesh (BfCaves `mesh_radius_m`).
@@ -101,6 +109,7 @@ uniform float near_cut_m = 80.0;
 varying vec2 grain_uv;
 varying vec3 world_pos;
 varying vec3 world_nrm;
+varying vec4 baked;
 
 // A cheap hash and value noise (0 to 1) for the colour regions, the
 // bands and the wet patches.
@@ -138,6 +147,7 @@ void vertex() {
 	grain_uv = n.y >= max(n.x, n.z) ? p.xz : (n.x >= n.z ? p.zy : p.xy);
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	baked = CUSTOM0;
 }
 
 void fragment() {
@@ -171,16 +181,26 @@ void fragment() {
 	// A light family is made a little darker and a dark one a little
 	// lighter, so no region glows in the dim light.
 	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
-	vec3 rock = mix(base, family * tone, family_part * inside);
+	float own = baked.a;
+	bool crystal = UV.y > 1.5;
+	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
 	// The bands: a small change of tone for each band of rock.
 	float band = floor((world_pos.y + warp) / strata_m);
 	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
-	rock *= 1.0 + s * strata_part * inside;
+	rock *= 1.0 + s * strata_part * inside * (1.0 - own);
 	// Wet patches.
 	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
+	wet *= 1.0 - own;
+	if (own > 0.5 && !crystal) {
+		// Water ran down the side: thin upright lines, and darker folds.
+		float steep = 1.0 - smoothstep(0.5, 0.85, abs(normalize(world_nrm).y));
+		float thin = noise3(vec3(world_pos.x * 2.6, world_pos.y * 0.16, world_pos.z * 2.6));
+		float fold = noise3(vec3(world_pos.x * 0.8, world_pos.y * 0.07, world_pos.z * 0.8) + 5.0);
+		rock *= 1.0 + ((thin - 0.5) * 0.9 + (fold - 0.5) * 0.7) * flow_lines * steep * inside;
+	}
 	float l = luma(rock);
 	rock = mix(rock, max(mix(vec3(l), rock, 1.3), vec3(0.0)) * 0.6, wet);
-	vec3 albedo = rock * mix(1.0, g, grain_strength) * brightness;
+	vec3 albedo = rock * mix(1.0, g, crystal ? 0.15 : grain_strength) * brightness;
 
 	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky));
 	AO_LIGHT_AFFECT = 1.0;
@@ -191,6 +211,7 @@ void fragment() {
 	// middle (`mineral_sharpness`). Near the camera it is dimmer too.
 	float far_g = smoothstep(mineral_near_m * 0.2, mineral_near_m, dist);
 	float glow = pow(UV.x, mineral_sharpness);
+	glow *= crystal ? 0.0 : 1.0;
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
 	vec3 emission = mineral * (glow * mineral_strength + UV.x * UV.x * 0.25) * mix(mineral_near_part, 1.0, far_g);
 
@@ -203,6 +224,17 @@ void fragment() {
 	float q = dist / max(near_light_m, 0.1);
 	float near = 1.0 + near_light_gain / (1.0 + q * q);
 	emission += albedo * cave_ambient * cave_light * shape * near * inside;
+	// The light of glowing water and crystals.
+	emission += baked.rgb * 2.0 * (crystal ? vec3(1.0) : (albedo + 0.012) * baked_light);
+	if (crystal) {
+		// A clear body: the edges that turn away from the eye are light,
+		// and the light of the cave shows a little through it.
+		vec3 to_eye = normalize(CAMERA_POSITION_WORLD - world_pos);
+		float rim = 1.0 - abs(dot(nw, to_eye));
+		emission += albedo * cave_ambient * cave_light * near * inside * (0.15 + 0.55 * rim * rim);
+		// Each flat face has its own tone.
+		emission *= 0.45 + 0.75 * max(dot(nw, normalize(vec3(0.55, 0.62, -0.35))), 0.0) + 0.2 * nw.y;
+	}
 	// The daylight of a shaft, for the dim patches under the holes, not
 	// for the open ground at a mouth, which the sun lights.
 	float shaft = smoothstep(0.03, 0.3, sky) * (1.0 - smoothstep(0.6, 0.9, sky));

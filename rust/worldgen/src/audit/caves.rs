@@ -58,6 +58,7 @@ pub(super) fn run(
         colours: &world.colours,
         rim: &world.rim,
         params: &params,
+        water: Some(&world.water),
     };
     let mut keys: Vec<ChunkKey> = world
         .wall_chunks

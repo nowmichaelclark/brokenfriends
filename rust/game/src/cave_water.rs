@@ -9,7 +9,7 @@
 
 use crate::caves::{BfCaves, CAVES_GROUP};
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use bf_worldgen::cave_water::{CaveWaterMesh, CAVE_CLARITY_SCALE};
+use bf_worldgen::cave_water::CaveWaterMesh;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{ArrayMesh, INode3D, MeshInstance3D, Os, Shader, ShaderMaterial, Texture2D};
@@ -103,7 +103,7 @@ impl BfCaveWater {
             return;
         };
         let start = Instant::now();
-        let meshes = world.water.meshes();
+        let meshes = world.water.meshes(&world.caves, &world.ground);
         let material = self.material();
         for m in &meshes {
             let mut node = MeshInstance3D::new_alloc();
@@ -179,7 +179,6 @@ impl BfCaveWater {
         if let Some(ripples) = crate::water::ripple_texture() {
             material.set_shader_parameter("ripples", &ripples.upcast::<Texture2D>().to_variant());
         }
-        material.set_shader_parameter("clarity_scale", &CAVE_CLARITY_SCALE.to_variant());
         self.material = Some(material.clone());
         material
     }

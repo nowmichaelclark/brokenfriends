@@ -137,7 +137,7 @@ pub(crate) fn river_near(
 ) -> Option<(f32, usize)> {
     let mut best: Option<(f32, usize)> = None;
     for (i, c) in water.river_cells.iter().enumerate() {
-        let (cx, cz) = water.world(c.sample.0, c.sample.1);
+        let [cx, cz] = c.at;
         let (dx, dz) = (cx - x, cz - z);
         if dx.abs() > reach || dz.abs() > reach {
             continue;
@@ -153,7 +153,11 @@ pub(crate) fn river_near(
 /// `true` if a river cell is calm water of a river (not a rapid or a
 /// fall), so a stream can join it.
 fn calm(water: &Water, c: &RiverCell) -> bool {
-    c.foam <= FOAM_MAX && water.bodies[c.body as usize].kind == WaterKind::River
+    // The thin start and end of a river have no wet sample.
+    c.foam <= FOAM_MAX
+        && water
+            .body_at(c.at[0], c.at[1])
+            .is_some_and(|b| b.kind == WaterKind::River)
 }
 
 /// The downhill direction at a point (unit), or (0, 0) on flat ground.
@@ -700,7 +704,7 @@ fn sink(
         calm(water, c) && c.level > rim[1] + 1.0
     })?;
     let c = water.river_cells[ci];
-    let (cx, cz) = water.world(c.sample.0, c.sample.1);
+    let [cx, cz] = c.at;
     // The stream leaves the river at its bank on the side of the hole.
     let (vx, vz) = (rim[0] - cx, rim[2] - cz);
     let vl = (vx * vx + vz * vz).sqrt().max(1e-3);
@@ -994,7 +998,9 @@ mod tests {
                 match f.joins {
                     Some(j) => assert!(j < f.number && j as usize >= before),
                     None => assert!(
-                        zone.water.body_at(end[0], end[2]).is_some(),
+                        // The shore is between two samples: `at` knows it.
+                        zone.water.at(&zone.heights, end[0], end[2]).is_some()
+                            || zone.water.body_at(end[0], end[2]).is_some(),
                         "seed {seed}: {f:?}"
                     ),
                 }

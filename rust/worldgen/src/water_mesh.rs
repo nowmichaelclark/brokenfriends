@@ -2,17 +2,17 @@
 //! Godot code, so it has unit tests. `bf-game`'s `water.rs` gives the
 //! meshes to Godot.
 //!
-//! A river is a grid of 1 m quads over its wet samples. Each vertex has
-//! the level of its sample, and the flow vector and the foam of the river
-//! cells at that place, so the surface slopes down the river. A steep
-//! quad is a cascade with foam; only a fall curtain replaces it (S-248).
+//! All water of a zone is one field on the samples: the level of the water
+//! minus the ground (2026-12-21). The mesh is the part above zero, cut
+//! exactly on the zero line, so the shore is a smooth contour and not the
+//! edge of a grid. A river and the lake that it runs into share the field, so
+//! their joint has no gap and no step. `Water::at` reads the same triangles:
+//! the bear swims in the water that the player sees.
 //!
-//! Each body is a flat grid of quads at its level. A quad is in the mesh
-//! if one of its samples is wet. The quads at the shore reach a little
-//! over the dry ground; the terrain hides that part, and the shader
-//! fades the water where the depth goes to zero. The depth (level minus
-//! ground) and the look of the body are in the vertex data, so the
-//! shader needs no depth texture.
+//! Large parts with an even bed use large quads. The depth (level minus
+//! ground) and the look of the body are in the vertex data, so the shader
+//! needs no depth texture. The curtain of a fall draws the water between its
+//! lip and its foot: the river is cut on those two lines.
 //!
 //! The quads go into square tiles of the zone. Each tile is one mesh
 //! and one draw call, so the water never needs more draw calls than
@@ -20,6 +20,7 @@
 
 use crate::water::{Water, WaterBody, WaterKind};
 use crate::HeightMap;
+use rayon::prelude::*;
 use std::collections::HashMap;
 
 /// `UV.y` (the foam) of a vertex has this added when its body glows
@@ -35,39 +36,28 @@ pub const STILL_FLAG: f32 = 1000.0;
 /// The settings of the water meshes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshParams {
-    /// The size of one quad of a small body, in metres.
-    pub cell_m: f32,
-    /// The size of one quad of a large body, in metres.
-    pub large_cell_m: f32,
-    /// A body with more area than this uses `large_cell_m`, in square
-    /// metres.
-    pub large_area_m2: f32,
-    /// A large quad near the shore is cut into four quads: when a corner
-    /// is dry or less deep than this, in metres.
-    pub shore_detail_m: f32,
-    /// A small shore quad is cut once more when a sample inside it is
-    /// deeper than this but none of its corners is: the corners missed a
-    /// thin film of water (the audit's `visible_depth_m`), in metres.
-    pub film_m: f32,
+    /// A square of samples is one quad where the depth in it differs from
+    /// the mix of its corners by less than this, in metres,
+    pub depth_error_m: f32,
+    /// plus this part of the depth.
+    pub depth_error_part: f32,
+    /// The same for the level of a river, in metres.
+    pub level_error_m: f32,
+    /// The side of the largest quad of a river, in samples (a power of 2).
+    pub river_block: usize,
     /// The size of one tile (one mesh, one draw call), in metres.
     pub tile_m: f32,
-    /// The size of one quad of a river, in metres. Rivers are shallow, so
-    /// their quads follow the 1 m detail of the ground.
-    pub river_cell_m: f32,
-    /// A river quad whose corners differ by more than this in height is
-    /// left out where the curtain of a fall covers it, in metres (S-165
-    /// draws the fall). 1 m on a quad of 1 m is 45 degrees, the slope of a
-    /// fall in `WaterParams`. Elsewhere a steep quad is a cascade (S-248).
+    /// A triangle that drops more than this is white water: it is never
+    /// opaque, in metres.
     pub max_quad_drop_m: f32,
     /// The curtain of a fall reaches this far upstream of its lip, in
     /// metres (`FallParams::lip_overlap_m` of the game).
     pub curtain_upstream_m: f32,
+    /// The curtain is this much wider than the fall, on each side.
+    pub curtain_side_m: f32,
     /// A river surface steeper than this (rise over run) starts to get
     /// foam; at twice this, it has full foam (a cascade).
     pub cascade_slope: f32,
-    /// A river vertex averages the wet samples up to this many samples
-    /// away (2: a square of 5 x 5 samples).
-    pub river_smooth_samples: usize,
     /// The clarity in the vertex alpha is clarity / this value.
     pub clarity_scale: f32,
     /// A quad is opaque (no blending, one cut of the GPU budget) when
@@ -94,22 +84,23 @@ pub struct MeshParams {
     /// the ground, in metres (the shader's `edge_fade_m`). Its quads that
     /// near the edge are never opaque.
     pub edge_fade_m: f32,
+    /// The sheet goes this far into the ground at the shore, in metres: the
+    /// ground hides it, and no gap can show.
+    pub skirt_m: f32,
 }
 
 impl Default for MeshParams {
     fn default() -> Self {
         Self {
-            cell_m: 2.0,
-            large_cell_m: 4.0,
-            large_area_m2: 20_000.0,
-            shore_detail_m: 1.5,
-            film_m: 0.075,
+            depth_error_m: 0.03,
+            depth_error_part: 0.12,
+            level_error_m: 0.02,
+            river_block: 4,
             tile_m: 1024.0,
-            river_cell_m: 1.0,
             max_quad_drop_m: 1.0,
-            curtain_upstream_m: 1.5,
+            curtain_upstream_m: 1.4,
+            curtain_side_m: 0.5,
             cascade_slope: 0.35,
-            river_smooth_samples: 2,
             clarity_scale: 8.0,
             opaque_clarities: 2.0,
             landing_min_m: 3.0,
@@ -119,6 +110,7 @@ impl Default for MeshParams {
             plume_widths: 3.0,
             plume_min_m: 14.0,
             edge_fade_m: 2.0,
+            skirt_m: 0.35,
         }
     }
 }
@@ -168,17 +160,716 @@ fn srgb(c: f32) -> f32 {
     }
 }
 
-/// Makes the meshes of all bodies, one for each tile that has water.
-pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<TileMesh> {
-    let mut tiles: HashMap<(i32, i32), TileMesh> = HashMap::new();
-    for (index, body) in water.bodies.iter().enumerate() {
-        if body.kind == WaterKind::River {
-            add_river(&mut tiles, water, heights, p, index);
-        } else {
-            add_body(&mut tiles, water, heights, p, index, body);
+/// The place and the values of one vertex.
+#[derive(Clone, Copy)]
+struct Vert {
+    pos: [f32; 3],
+    colour: [f32; 4],
+    uv: [f32; 2],
+    flow: [f32; 2],
+}
+
+impl Vert {
+    fn mix(&self, o: &Vert, t: f32) -> Vert {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Vert {
+            pos: std::array::from_fn(|k| m(self.pos[k], o.pos[k])),
+            colour: std::array::from_fn(|k| m(self.colour[k], o.colour[k])),
+            uv: std::array::from_fn(|k| m(self.uv[k], o.uv[k])),
+            flow: std::array::from_fn(|k| m(self.flow[k], o.flow[k])),
         }
     }
-    let mut out: Vec<TileMesh> = tiles.into_values().collect();
+}
+
+/// A corner of a triangle: a wet sample, or the place where the line from a
+/// wet sample to a dry one meets the shore. Two triangles that share a side
+/// give the same key, so they share the vertex.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Corner {
+    wet: u32,
+    /// The dry sample, or `u32::MAX`.
+    dry: u32,
+    /// Drawn as flowing water. A lake sample beside a river has one vertex
+    /// of each kind, at the same place.
+    flowing: bool,
+}
+
+/// Two wet samples of two bodies whose levels differ by more than this are
+/// not joined, in metres.
+pub const JOIN_STEP_M: f32 = 1.5;
+
+/// The largest square of samples that one quad can cover.
+const BLOCK_MAX: usize = 8;
+
+/// Finds how the squares of samples that are all in one body can be drawn
+/// with few triangles: `out[i]` is the side of the quad that starts at the
+/// sample `i` (0: another quad covers it, or the shore goes through it).
+fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> Vec<u8> {
+    let size = water.size;
+    let owner = &water.owner;
+    let mut side = vec![0u8; size * size];
+    side.par_chunks_mut(size).enumerate().for_each(|(z, row)| {
+        if z + 1 >= size {
+            return;
+        }
+        for (x, s) in row.iter_mut().enumerate().take(size - 1) {
+            let i = z * size + x;
+            let id = owner[i];
+            if id != 0 && owner[i + 1] == id && owner[i + size] == id && owner[i + size + 1] == id {
+                *s = 1;
+            }
+        }
+    });
+    let mut k = 2;
+    while k <= BLOCK_MAX {
+        let h = k / 2;
+        // The square can be one quad if its four parts are, and the depth
+        // and the level at each sample are near the mix of the corners.
+        let fits: Vec<(usize, usize)> = (0..size / k)
+            .into_par_iter()
+            .flat_map_iter(|bz| (0..size / k).map(move |bx| (bx * k, bz * k)))
+            .filter(|&(x, z)| {
+                if x + k >= size || z + k >= size {
+                    return false;
+                }
+                let i = z * size + x;
+                if [0, h, h * size, h * size + h]
+                    .iter()
+                    .any(|&o| side[i + o] as usize != h)
+                {
+                    return false;
+                }
+                let id = owner[i];
+                if water.bodies[id as usize - 1].kind == WaterKind::River && k > p.river_block {
+                    return false;
+                }
+                let c = [i, i + k, i + k * size, i + k * size + k];
+                let d = c.map(|j| level[j] - heights.data[j]);
+                let l = c.map(|j| level[j]);
+                for dz in 0..=k {
+                    for dx in 0..=k {
+                        let j = i + dz * size + dx;
+                        let (tx, tz) = (dx as f32 / k as f32, dz as f32 / k as f32);
+                        let mix = |v: [f32; 4]| {
+                            (v[0] * (1.0 - tx) + v[1] * tx) * (1.0 - tz)
+                                + (v[2] * (1.0 - tx) + v[3] * tx) * tz
+                        };
+                        let here = level[j] - heights.data[j];
+                        // The eye sees a wrong depth only in shallow water.
+                        let most = p.depth_error_m + p.depth_error_part * here;
+                        if (mix(d) - here).abs() > most
+                            || (mix(l) - level[j]).abs() > p.level_error_m
+                        {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect();
+        if fits.is_empty() {
+            break;
+        }
+        for (x, z) in fits {
+            let i = z * size + x;
+            for o in [h, h * size, h * size + h] {
+                side[i + o] = 0;
+            }
+            side[i] = k as u8;
+        }
+        k *= 2;
+    }
+    side
+}
+
+/// The part of the water that the curtain of a fall covers: triangles on the
+/// ground plan (x, z), with a box around them.
+struct Cover {
+    body: usize,
+    lo: [f32; 2],
+    hi: [f32; 2],
+    triangles: Vec<[[f32; 2]; 3]>,
+}
+
+/// Gives the covers of all river falls. A cover is a strip along the path as
+/// wide as the curtain, from a line above the lip to a line past the foot.
+/// The river ends exactly on these two lines.
+fn covers(water: &Water, p: &MeshParams) -> Vec<Cover> {
+    water
+        .falls
+        .iter()
+        // A stream at a cave (`joins.rs`) only touches its river at the
+        // bank: the river water stays.
+        .filter(|f| f.feature.of_river())
+        .filter_map(|f| {
+            let n = f.path.len();
+            if n < 2 {
+                return None;
+            }
+            let at = |q: [f32; 3]| [q[0], q[2]];
+            let unit = |a: [f32; 2], b: [f32; 2]| {
+                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                let l = (dx * dx + dz * dz).sqrt();
+                (l > 1e-4).then_some([dx / l, dz / l])
+            };
+            let first = f.dir;
+            let last = unit(at(f.path[n - 2]), at(f.path[n - 1])).unwrap_or(f.dir);
+            let up = p.curtain_upstream_m;
+            // (point, direction, half width)
+            let mut line: Vec<([f32; 2], [f32; 2], f32)> = Vec::new();
+            let top = at(f.path[0]);
+            line.push((
+                [top[0] - first[0] * up, top[1] - first[1] * up],
+                first,
+                f.widths[0] * 0.5 + p.curtain_side_m,
+            ));
+            for k in 0..n {
+                let here = at(f.path[k]);
+                let a = if k > 0 {
+                    unit(at(f.path[k - 1]), here)
+                } else {
+                    Some(first)
+                };
+                let b = if k + 1 < n {
+                    unit(here, at(f.path[k + 1]))
+                } else {
+                    Some(last)
+                };
+                let d = match (a, b) {
+                    (Some(a), Some(b)) => unit([0.0; 2], [a[0] + b[0], a[1] + b[1]]).unwrap_or(b),
+                    (Some(a), None) => a,
+                    (None, Some(b)) => b,
+                    _ => f.dir,
+                };
+                let w = f.widths[k.min(f.widths.len() - 1)];
+                line.push((here, d, w * 0.5 + p.curtain_side_m));
+            }
+            let foot = at(f.path[n - 1]);
+            line.push((
+                [foot[0] + last[0] * up, foot[1] + last[1] * up],
+                last,
+                f.widths[f.widths.len() - 1] * 0.5 + p.curtain_side_m,
+            ));
+            let sides: Vec<([f32; 2], [f32; 2])> = line
+                .iter()
+                .map(|&(q, d, w)| {
+                    (
+                        [q[0] - d[1] * w, q[1] + d[0] * w],
+                        [q[0] + d[1] * w, q[1] - d[0] * w],
+                    )
+                })
+                .collect();
+            let mut triangles = Vec::new();
+            for s in sides.windows(2) {
+                let ((a, b), (c, d)) = (s[0], s[1]);
+                triangles.push([a, b, d]);
+                triangles.push([a, d, c]);
+            }
+            let mut lo = [f32::MAX; 2];
+            let mut hi = [f32::MIN; 2];
+            for t in &triangles {
+                for q in t {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(q[k]);
+                        hi[k] = hi[k].max(q[k]);
+                    }
+                }
+            }
+            Some(Cover {
+                body: f.body as usize,
+                lo,
+                hi,
+                triangles,
+            })
+        })
+        .collect()
+}
+
+/// Cuts a triangle of the ground plan out of a polygon: gives the parts of
+/// the polygon outside of it (each one convex).
+fn cut_out(poly: Vec<Vert>, tri: &[[f32; 2]; 3], out: &mut Vec<Vec<Vert>>) {
+    let area = (tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1])
+        - (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0]);
+    if area.abs() < 1e-6 {
+        out.push(poly);
+        return;
+    }
+    let sign = area.signum();
+    let mut inside = poly;
+    let mut parts = Vec::new();
+    for k in 0..3 {
+        let (a, b) = (tri[k], tri[(k + 1) % 3]);
+        let side = |v: &Vert| {
+            sign * ((b[0] - a[0]) * (v.pos[2] - a[1]) - (b[1] - a[1]) * (v.pos[0] - a[0]))
+        };
+        let (mut keep, mut off) = (Vec::new(), Vec::new());
+        for i in 0..inside.len() {
+            let (p, q) = (&inside[i], &inside[(i + 1) % inside.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                keep.push(*p);
+            }
+            if sp <= 0.0 {
+                off.push(*p);
+            }
+            if sp * sq < 0.0 {
+                let m = p.mix(q, sp / (sp - sq));
+                keep.push(m);
+                off.push(m);
+            }
+        }
+        if off.len() >= 3 {
+            parts.push(off);
+        }
+        if keep.len() < 3 {
+            // The polygon does not meet the triangle.
+            out.extend(parts);
+            return;
+        }
+        inside = keep;
+    }
+    out.extend(parts);
+}
+
+/// Gives the water with its nearly dry samples too: dry samples at a shore
+/// whose ground is only a little over the water. The sheet goes under the
+/// ground there and ends past them (a sheet that ended on such a sample
+/// showed a gap beside it). The map gives, for each of them, the wet sample
+/// that lends its flow and foam.
+fn damp_samples(
+    water: &Water,
+    level: &mut [f32],
+    heights: &HeightMap,
+) -> (Water, HashMap<u32, u32>) {
+    let size = water.size;
+    let mut out = water.clone();
+    let fall: std::collections::HashSet<u32> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, &f)| f)
+        .map(|(&s, _)| s)
+        .collect();
+    let found: Vec<(usize, u16, f32, usize)> = (1..size - 1)
+        .into_par_iter()
+        .flat_map_iter(|z| (1..size - 1).map(move |x| z * size + x))
+        .filter_map(|i| {
+            if water.owner[i] != 0 {
+                return None;
+            }
+            let mut best: Option<(u16, f32, usize)> = None;
+            for j in [
+                i - 1,
+                i + 1,
+                i - size,
+                i + size,
+                i - size - 1,
+                i - size + 1,
+                i + size - 1,
+                i + size + 1,
+            ] {
+                let id = water.owner[j];
+                if id == 0 || fall.contains(&(j as u32)) {
+                    continue;
+                }
+                let Some(l) = water.dry_level(i, id) else {
+                    continue;
+                };
+                let over = heights.data[i] - l;
+                if (0.0..DAMP_M).contains(&over) && best.is_none_or(|b| l > b.1) {
+                    best = Some((id, l, j));
+                }
+            }
+            best.map(|(id, l, j)| (i, id, l, j))
+        })
+        .collect();
+    let mut lent = HashMap::new();
+    for (i, id, l, j) in found {
+        out.owner[i] = id;
+        level[i] = l;
+        lent.insert(i as u32, j as u32);
+    }
+    (out, lent)
+}
+
+/// A dry sample at a shore is under the edge of the sheet if its ground is
+/// less than this over the water, in metres.
+const DAMP_M: f32 = 0.3;
+
+/// The most distance to the shore that the vertices know, in metres.
+const SHORE_FAR_M: f32 = 5.0;
+
+/// The triangles of the whole water as corners, before the values.
+///
+/// `truly` has the owners without the damp samples.
+fn triangles_of(
+    water: &Water,
+    truly: &[u16],
+    level: &[f32],
+    heights: &HeightMap,
+    p: &MeshParams,
+) -> Vec<[Corner; 3]> {
+    let size = water.size;
+    let owner = &water.owner;
+    let side = blocks(water, level, heights, p);
+    // The samples that are a corner of a quad.
+    let mut corner = vec![false; size * size];
+    for (i, &k) in side.iter().enumerate() {
+        let k = k as usize;
+        if k > 0 {
+            for j in [i, i + k, i + k * size, i + k * size + k] {
+                corner[j] = true;
+            }
+        }
+    }
+    let river: Vec<bool> = water
+        .bodies
+        .iter()
+        .map(|b| b.kind == WaterKind::River)
+        .collect();
+    let is_river = |i: usize| owner[i] != 0 && river[owner[i] as usize - 1];
+    // The curtain of a fall draws the water at these samples.
+    let mut curtain = vec![false; size * size];
+    for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
+        curtain[s as usize] = f;
+    }
+    // The cells at the shore use each wet corner too.
+    for z in 0..size - 1 {
+        for x in 0..size - 1 {
+            let i = z * size + x;
+            let c = [i, i + 1, i + size, i + size + 1];
+            let wet = c.iter().filter(|&&j| owner[j] != 0).count();
+            if wet == 0 || (wet == 4 && c.iter().all(|&j| owner[j] == owner[i])) {
+                continue;
+            }
+            for j in c {
+                corner[j] |= owner[j] != 0;
+            }
+        }
+    }
+    (0..size - 1)
+        .into_par_iter()
+        .flat_map_iter(|z| {
+            let mut out: Vec<[Corner; 3]> = Vec::new();
+            let at = |i: usize, flowing: bool| Corner {
+                wet: i as u32,
+                dry: u32::MAX,
+                flowing,
+            };
+            for x in 0..size - 1 {
+                let i = z * size + x;
+                let k = side[i] as usize;
+                if k > 0 {
+                    if curtain[i]
+                        || curtain[i + k]
+                        || curtain[i + k * size]
+                        || curtain[i + k * size + k]
+                    {
+                        // A large quad never crosses a lip: its level is
+                        // even. A small one is left to its triangles.
+                        if k == 1 {
+                            let c = [i, i + 1, i + size, i + size + 1];
+                            let f = is_river(i);
+                            for t in [[c[0], c[1], c[2]], [c[1], c[3], c[2]]] {
+                                if t.iter().all(|&j| !curtain[j]) {
+                                    out.push(t.map(|j| at(j, f)));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    // One quad, or a fan where a neighbour is finer: each
+                    // corner of a neighbour on its sides is a vertex, so
+                    // there is no crack.
+                    let f = is_river(i);
+                    let mut ring = Vec::with_capacity(4 * k);
+                    for d in 0..k {
+                        ring.push(i + d);
+                    }
+                    for d in 0..k {
+                        ring.push(i + k + d * size);
+                    }
+                    for d in 0..k {
+                        ring.push(i + k * size + k - d);
+                    }
+                    for d in 0..k {
+                        ring.push(i + (k - d) * size);
+                    }
+                    ring.retain(|&j| corner[j]);
+                    if ring.len() == 4 {
+                        let [a, b, d, c] = [ring[0], ring[1], ring[2], ring[3]];
+                        out.push([at(a, f), at(b, f), at(c, f)]);
+                        out.push([at(b, f), at(d, f), at(c, f)]);
+                    } else {
+                        let m = i + k / 2 * size + k / 2;
+                        for q in 0..ring.len() {
+                            out.push([at(m, f), at(ring[q], f), at(ring[(q + 1) % ring.len()], f)]);
+                        }
+                    }
+                    continue;
+                }
+                let c = [i, i + 1, i + size, i + size + 1];
+                if c.iter().all(|&j| owner[j] == 0) || c.iter().all(|&j| owner[j] == owner[i]) {
+                    continue;
+                }
+                // Two dry corners across from each other: the cut goes
+                // between the other two (`Water::cut` does the same).
+                let cut = if truly[c[1]] == 0 && truly[c[2]] == 0 {
+                    [[c[0], c[1], c[3]], [c[0], c[3], c[2]]]
+                } else {
+                    [[c[0], c[1], c[2]], [c[1], c[3], c[2]]]
+                };
+                for t in cut {
+                    if t.iter().any(|&j| curtain[j]) {
+                        continue;
+                    }
+                    let wet: Vec<usize> = t.iter().copied().filter(|&j| owner[j] != 0).collect();
+                    if wet.is_empty() {
+                        continue;
+                    }
+                    let (lo, hi) = wet.iter().fold((f32::MAX, f32::MIN), |a, &j| {
+                        (a.0.min(level[j]), a.1.max(level[j]))
+                    });
+                    if hi - lo > JOIN_STEP_M && wet.iter().any(|&j| owner[j] != owner[wet[0]]) {
+                        continue;
+                    }
+                    let f = wet.iter().any(|&j| is_river(j));
+                    let mut poly: Vec<Corner> = Vec::with_capacity(4);
+                    for q in 0..3 {
+                        let (a, b) = (t[q], t[(q + 1) % 3]);
+                        let (wa, wb) = (owner[a] != 0, owner[b] != 0);
+                        if wa {
+                            poly.push(at(a, f));
+                        }
+                        if wa != wb {
+                            let (w, d) = if wa { (a, b) } else { (b, a) };
+                            poly.push(Corner {
+                                wet: w as u32,
+                                dry: d as u32,
+                                flowing: f,
+                            });
+                        }
+                    }
+                    for q in 1..poly.len() - 1 {
+                        out.push([poly[0], poly[q], poly[q + 1]]);
+                    }
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// Gives, for each sample near a shore, its distance to the shore line in
+/// metres (exact, to the segments of the line). Far samples have
+/// `SHORE_FAR_M`.
+fn shore_distances(size: usize, spacing: f32, lines: &[[[f32; 2]; 2]]) -> Vec<f32> {
+    let mut far = vec![SHORE_FAR_M; size * size];
+    let reach = SHORE_FAR_M / spacing;
+    for [a, b] in lines {
+        let x0 = (a[0].min(b[0]) - reach).floor().max(0.0) as usize;
+        let x1 = ((a[0].max(b[0]) + reach).ceil() as usize).min(size - 1);
+        let z0 = (a[1].min(b[1]) - reach).floor().max(0.0) as usize;
+        let z1 = ((a[1].max(b[1]) + reach).ceil() as usize).min(size - 1);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len2 = (dx * dx + dz * dz).max(1e-9);
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                let (px, pz) = (x as f32 - a[0], z as f32 - a[1]);
+                let t = ((px * dx + pz * dz) / len2).clamp(0.0, 1.0);
+                let d = ((px - dx * t).powi(2) + (pz - dz * t).powi(2)).sqrt() * spacing;
+                let s = &mut far[z * size + x];
+                *s = s.min(d);
+            }
+        }
+    }
+    far
+}
+
+/// Makes the meshes of all bodies, one for each tile that has water.
+///
+/// All water is one field: the level minus the ground, on the samples of the
+/// zone. The mesh is the part of it above zero, cut exactly on the zero line
+/// (marching triangles). Rivers, lakes and their joints are the same field,
+/// so they share their vertices.
+pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<TileMesh> {
+    if water.owner.is_empty() {
+        return Vec::new();
+    }
+    let size = water.size;
+    let spacing = water.spacing;
+    let half = size as f32 * 0.5;
+    let world = |s: f32| (s - half) * spacing;
+    let mut level = water.level_field();
+    let (damp, lent) = damp_samples(water, &mut level, heights);
+    let dry = water;
+    let water = &damp;
+    let foam_at: HashMap<u32, usize> = water
+        .river_samples
+        .iter()
+        .enumerate()
+        .map(|(k, &s)| (s, k))
+        .collect();
+    let triangles = triangles_of(water, &dry.owner, &level, heights, p);
+    // The place of a corner on the sample grid, and its part between the
+    // wet and the dry sample. The sheet goes `skirt` metres into the bank:
+    // the terrain cuts its squares on another line than the water does, so a
+    // sheet that ended on the shore showed a gap on a steep bank.
+    let place = |c: &Corner, skirt: f32| -> ([f32; 2], f32) {
+        let xz = |i: u32| [(i as usize % size) as f32, (i as usize / size) as f32];
+        let a = xz(c.wet);
+        if c.dry == u32::MAX {
+            return (a, 0.0);
+        }
+        let b = xz(c.dry);
+        let run = (a[0] - b[0]).hypot(a[1] - b[1]) * spacing;
+        let t = water.shore_part(&level, heights, c.wet as usize, c.dry as usize);
+        let t = (t + skirt / run).min(1.0);
+        ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], t)
+    };
+    // The shore line: the sides of the triangles between two shore corners.
+    let lines: Vec<[[f32; 2]; 2]> = triangles
+        .iter()
+        .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+        .filter(|(a, b)| a.dry != u32::MAX && b.dry != u32::MAX)
+        .map(|(a, b)| [place(&a, 0.0).0, place(&b, 0.0).0])
+        .collect();
+    let shore = shore_distances(size, spacing, &lines);
+    let landing = landings(water, p);
+    let mouths = mouths(water, p);
+    let looks: Vec<[f32; 4]> = water.bodies.iter().map(|b| body_colour(b, p)).collect();
+    let vert = |c: &Corner| -> Vert {
+        let (at, t) = place(c, p.skirt_m);
+        let i = c.wet as usize;
+        let body = water.owner[i] as usize - 1;
+        let b = &water.bodies[body];
+        let (wx, wz) = (world(at[0]), world(at[1]));
+        let (y, depth, dist) = if c.dry == u32::MAX {
+            (level[i], level[i] - heights.data[i], shore[i])
+        } else {
+            let o = water.level_beside(&level, heights, i, c.dry as usize);
+            // The depth goes through zero at the shore.
+            let (a, b) = (level[i] - heights.data[i], o - heights.data[c.dry as usize]);
+            let depth = a + (b - a) * t;
+            (level[i] + (o - level[i]) * t, depth, -p.skirt_m)
+        };
+        let k = foam_at.get(lent.get(&c.wet).unwrap_or(&c.wet)).copied();
+        let mut foam = 0.0f32;
+        let mut flow = [0.0f32; 2];
+        if let Some(k) = k {
+            foam = water.river_sample_foam[k];
+            flow = water.river_sample_flow[k];
+            foam = foam.max(cascade(water, &level, i, p));
+        }
+        foam = foam.max(landing_foam(&landing, wx, y, wz));
+        if b.look.glows() {
+            foam += GLOW_FLAG;
+        }
+        Vert {
+            pos: [wx, y, wz],
+            colour: mouth_colour(&mouths, body, &looks, wx, wz),
+            uv: [depth, foam],
+            flow: if c.flowing {
+                flow
+            } else {
+                [0.0, STILL_FLAG + dist]
+            },
+        }
+    };
+
+    let covers = covers(water, p);
+    let mut tiles: HashMap<(i32, i32), TileMesh> = HashMap::new();
+    let mut ids: HashMap<((i32, i32), Corner), i32> = HashMap::new();
+    let push = |mesh: &mut TileMesh, v: &Vert| -> i32 {
+        mesh.positions.push(v.pos);
+        mesh.colours.push(v.colour);
+        mesh.uvs.push(v.uv);
+        mesh.flows.push(v.flow);
+        mesh.positions.len() as i32 - 1
+    };
+    for t in &triangles {
+        let v = t.each_ref().map(&vert);
+        let cross = (v[1].pos[0] - v[0].pos[0]) * (v[2].pos[2] - v[0].pos[2])
+            - (v[1].pos[2] - v[0].pos[2]) * (v[2].pos[0] - v[0].pos[0]);
+        if cross <= 1e-6 {
+            continue;
+        }
+        let mid = |k: usize| (v[0].pos[k] + v[1].pos[k] + v[2].pos[k]) / 3.0;
+        let tile = tile_of(water, p, mid(0), mid(2));
+        let mesh = tiles.entry(tile).or_insert_with(|| TileMesh {
+            tile,
+            ..TileMesh::default()
+        });
+        // The curtain of a fall draws the water under it.
+        let mut parts: Option<Vec<Vec<Vert>>> = None;
+        if t[0].flowing {
+            let bound = |k: usize| {
+                let q = v.map(|v| v.pos[k]);
+                (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]))
+            };
+            let ((x0, x1), (z0, z1)) = (bound(0), bound(2));
+            for c in &covers {
+                if x1 < c.lo[0] || x0 > c.hi[0] || z1 < c.lo[1] || z0 > c.hi[1] {
+                    continue;
+                }
+                if t.iter()
+                    .all(|q| water.owner[q.wet as usize] as usize != c.body + 1)
+                {
+                    continue;
+                }
+                for tri in &c.triangles {
+                    let near = |k: usize, lo: f32, hi: f32| {
+                        let q = tri.map(|q| q[k]);
+                        q[0].max(q[1]).max(q[2]) >= lo && q[0].min(q[1]).min(q[2]) <= hi
+                    };
+                    if !near(0, x0, x1) || !near(1, z0, z1) {
+                        continue;
+                    }
+                    let mut left = Vec::new();
+                    for poly in parts.take().unwrap_or_else(|| vec![v.to_vec()]) {
+                        cut_out(poly, tri, &mut left);
+                    }
+                    parts = Some(left);
+                }
+            }
+        }
+        if let Some(parts) = parts {
+            for poly in parts {
+                let first = mesh.positions.len() as i32;
+                for q in &poly {
+                    push(mesh, q);
+                }
+                for q in 1..poly.len() as i32 - 1 {
+                    mesh.indices.extend([first, first + q, first + q + 1]);
+                }
+            }
+            continue;
+        }
+        let mut index = [0i32; 3];
+        for k in 0..3 {
+            index[k] = *ids.entry((tile, t[k])).or_insert_with(|| push(mesh, &v[k]));
+        }
+        // Deep water is opaque: it needs no blending. A steep triangle is
+        // white water, never opaque, and the edge of a lake is never.
+        let deep = p.opaque_clarities > 0.0
+            && v.iter().all(|q| {
+                q.uv[0] > q.colour[3] * p.clarity_scale * p.opaque_clarities
+                    && (q.flow[1] < STILL_FLAG * 0.5 || q.flow[1] - STILL_FLAG > p.edge_fade_m)
+            })
+            && {
+                let y = v.map(|q| q.pos[1]);
+                y[0].max(y[1]).max(y[2]) - y[0].min(y[1]).min(y[2]) < p.max_quad_drop_m
+            };
+        if deep {
+            mesh.deep_indices.extend(index);
+        } else {
+            mesh.indices.extend(index);
+        }
+    }
+    let mut out: Vec<TileMesh> = tiles
+        .into_values()
+        .filter(|t| !t.positions.is_empty())
+        .collect();
     out.sort_by_key(|t| t.tile);
     for t in &mut out {
         let mut lo = [f32::MAX; 3];
@@ -192,6 +883,110 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
         t.aabb = (lo, hi);
     }
     out
+}
+
+/// The foam of a steep surface at a wet river sample, 0 to 1.
+fn cascade(water: &Water, level: &[f32], i: usize, p: &MeshParams) -> f32 {
+    let size = water.size;
+    let (x, z) = (i % size, i / size);
+    let mut slope = 0.0f32;
+    for zz in z.saturating_sub(1)..=(z + 1).min(size - 1) {
+        for xx in x.saturating_sub(1)..=(x + 1).min(size - 1) {
+            let j = zz * size + xx;
+            if j == i || water.owner[j] != water.owner[i] {
+                continue;
+            }
+            let run = if xx != x && zz != z {
+                std::f32::consts::SQRT_2
+            } else {
+                1.0
+            };
+            slope = slope.max((level[j] - level[i]).abs() / (run * water.spacing));
+        }
+    }
+    ((slope - p.cascade_slope) / p.cascade_slope.max(0.01)).clamp(0.0, 1.0)
+}
+
+/// The mouth of a river in a lake of another look: where (x, z), how far
+/// the two waters mix, and the two bodies.
+struct Mouth {
+    at: [f32; 2],
+    reach_m: f32,
+    river: usize,
+    lake: usize,
+}
+
+/// Gives the mouth of each river that ends in a lake or pond.
+fn mouths(water: &Water, p: &MeshParams) -> Vec<Mouth> {
+    let size = water.size as u32;
+    let reach = 10u32;
+    water
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.kind == WaterKind::River)
+        .filter_map(|(r, b)| {
+            let (mx, mz) = b.spill_sample;
+            // The nearest sample of still water.
+            let mut best: Option<(u32, u16)> = None;
+            for z in mz.saturating_sub(reach)..=(mz + reach).min(size - 1) {
+                for x in mx.saturating_sub(reach)..=(mx + reach).min(size - 1) {
+                    let id = water.owner[(z * size + x) as usize];
+                    if id == 0 || water.bodies[id as usize - 1].kind == WaterKind::River {
+                        continue;
+                    }
+                    let d = x.abs_diff(mx).pow(2) + z.abs_diff(mz).pow(2);
+                    if best.is_none_or(|b| (d, id) < b) {
+                        best = Some((d, id));
+                    }
+                }
+            }
+            let (_, lake) = best?;
+            let width = water
+                .river_cells
+                .iter()
+                .filter(|c| c.body as usize == r)
+                .min_by_key(|c| c.sample.0.abs_diff(mx).pow(2) + c.sample.1.abs_diff(mz).pow(2))
+                .map_or(2.0, |c| c.width_m.max(1.0));
+            let (x, z) = water.world(mx, mz);
+            Some(Mouth {
+                at: [x, z],
+                reach_m: (width * p.plume_widths).max(p.plume_min_m),
+                river: r,
+                lake: lake as usize - 1,
+            })
+        })
+        .collect()
+}
+
+/// The colour (linear) and the clarity of the water of a body at (x, z).
+/// Where a river of another look meets a lake, the two waters mix on both
+/// sides of the joint, so there is no line between them. The mix is in sRGB,
+/// so a strong colour (rust) does not take over the lake.
+fn mouth_colour(mouths: &[Mouth], body: usize, looks: &[[f32; 4]], x: f32, z: f32) -> [f32; 4] {
+    let mut c = looks[body];
+    for m in mouths {
+        let other = if m.river == body {
+            m.lake
+        } else if m.lake == body {
+            m.river
+        } else {
+            continue;
+        };
+        let d = ((x - m.at[0]).powi(2) + (z - m.at[1]).powi(2)).sqrt();
+        let t = (1.0 - d / m.reach_m).clamp(0.0, 1.0);
+        let w = t * t * (3.0 - 2.0 * t) * 0.5;
+        if w <= 0.0 {
+            continue;
+        }
+        let o = looks[other];
+        for k in 0..3 {
+            let (a, b) = (srgb(c[k]), srgb(o[k]));
+            c[k] = linear(a + (b - a) * w);
+        }
+        c[3] += (o[3] - c[3]) * w;
+    }
+    c
 }
 
 /// The foot of a fall: a line across the pool (from `a` to `b`), the
@@ -259,55 +1054,6 @@ fn landing_foam(landings: &[Landing], x: f32, y: f32, z: f32) -> f32 {
 /// foam, in metres.
 const LANDING_LEVEL_M: f32 = 1.5;
 
-/// The mouth of a river in a lake of another look: where (x, z), its
-/// reach in metres, and the colour and clarity of the river water (as in
-/// the vertex data).
-struct Plume {
-    at: [f32; 2],
-    reach_m: f32,
-    colour: [f32; 4],
-}
-
-/// Gives the plume of each river that ends in `body` and has another
-/// look. The mouth is the river cell nearest to the mouth sample.
-fn plumes(water: &Water, p: &MeshParams, body: usize) -> Vec<Plume> {
-    let size = water.size;
-    let half = size as f32 * 0.5;
-    let world = |s: u32| (s as f32 - half) * water.spacing;
-    let me = &water.bodies[body];
-    let id = body as u16 + 1;
-    let reach = 8u32;
-    water
-        .bodies
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.kind == WaterKind::River && b.look != me.look)
-        .filter_map(|(r, b)| {
-            let (mx, mz) = b.spill_sample;
-            let touches = (mz.saturating_sub(reach)..=(mz + reach).min(size as u32 - 1)).any(|z| {
-                (mx.saturating_sub(reach)..=(mx + reach).min(size as u32 - 1))
-                    .any(|x| water.owner[z as usize * size + x as usize] == id)
-            });
-            if !touches {
-                return None;
-            }
-            let width = water
-                .river_cells
-                .iter()
-                .filter(|c| c.body as usize == r)
-                .min_by_key(|c| {
-                    (c.sample.0 as i64 - mx as i64).pow(2) + (c.sample.1 as i64 - mz as i64).pow(2)
-                })
-                .map_or(2.0, |c| c.width_m.max(1.0));
-            Some(Plume {
-                at: [world(mx), world(mz)],
-                reach_m: (width * p.plume_widths).max(p.plume_min_m),
-                colour: body_colour(b, p),
-            })
-        })
-        .collect()
-}
-
 /// The deep colour (linear) and the clarity / `clarity_scale` of a body.
 fn body_colour(body: &WaterBody, p: &MeshParams) -> [f32; 4] {
     [
@@ -318,363 +1064,6 @@ fn body_colour(body: &WaterBody, p: &MeshParams) -> [f32; 4] {
     ]
 }
 
-/// A lake vertex deeper than this reads a smoothed depth, in metres.
-const SMOOTH_DEPTH_FROM_M: f32 = 0.4;
-
-/// At the mouth, the river colour is this part of the mix.
-const PLUME_MOUTH_PART: f32 = 0.25;
-
-/// The colour of a lake vertex at (x, z): the colour of the lake, with
-/// the water of each plume mixed in near its mouth.
-fn plume_colour(plumes: &[Plume], base: [f32; 4], x: f32, z: f32) -> [f32; 4] {
-    let mut c = base;
-    for pl in plumes {
-        let d = ((x - pl.at[0]).powi(2) + (z - pl.at[1]).powi(2)).sqrt();
-        let t = (1.0 - d / pl.reach_m).clamp(0.0, 1.0);
-        let w = t * t * (3.0 - 2.0 * t) * PLUME_MOUTH_PART;
-        // Only the colour: the clarity stays the lake's, so the opaque
-        // quads (from the lake's clarity) and the shader agree. A plume
-        // clarity let blotches of sand show through (seed 7). The mix is
-        // in sRGB, so a strong colour (rust) does not take over the lake.
-        for (ck, pk) in c.iter_mut().zip(pl.colour).take(3) {
-            let (a, b) = (srgb(*ck), srgb(pk));
-            *ck = linear(a + (b - a) * w);
-        }
-    }
-    c
-}
-
-/// The signed distance to the shore of one body, on its samples and a
-/// margin around them, in metres: positive on wet samples (to the nearest
-/// dry sample), negative on dry ones (to the nearest wet sample).
-struct ShoreDistance {
-    x0: usize,
-    z0: usize,
-    w: usize,
-    h: usize,
-    metres: Vec<f32>,
-}
-
-impl ShoreDistance {
-    fn at(&self, x: usize, z: usize) -> f32 {
-        if x < self.x0 || z < self.z0 || x >= self.x0 + self.w || z >= self.z0 + self.h {
-            return -SHORE_FAR_M;
-        }
-        self.metres[(z - self.z0) * self.w + (x - self.x0)]
-    }
-}
-
-/// The distance to the shore is cut at this, in metres.
-const SHORE_FAR_M: f32 = 50.0;
-
-/// Makes the distance to the shore of a body with a chamfer transform
-/// (two passes, steps of 1 and 1.4 samples).
-fn shore_distance(water: &Water, body: &WaterBody, id: u16) -> ShoreDistance {
-    let size = water.size;
-    let margin = 4;
-    let x0 = (body.min.0 as usize).saturating_sub(margin);
-    let z0 = (body.min.1 as usize).saturating_sub(margin);
-    let x1 = (body.max.0 as usize + margin).min(size - 1);
-    let z1 = (body.max.1 as usize + margin).min(size - 1);
-    let (w, h) = (x1 - x0 + 1, z1 - z0 + 1);
-    let wet: Vec<bool> = (0..w * h)
-        .map(|i| water.owner[(z0 + i / w) * size + x0 + i % w] == id)
-        .collect();
-    let far = SHORE_FAR_M / water.spacing;
-    // The distance (in samples) from each sample to the nearest sample of
-    // the other kind.
-    let mut d: Vec<f32> = vec![far; w * h];
-    for z in 0..h {
-        for x in 0..w {
-            let i = z * w + x;
-            let edge = [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)]
-                .iter()
-                .any(|&(dx, dz)| {
-                    let (xx, zz) = (x as isize + dx, z as isize + dz);
-                    xx >= 0
-                        && zz >= 0
-                        && (xx as usize) < w
-                        && (zz as usize) < h
-                        && wet[zz as usize * w + xx as usize] != wet[i]
-                });
-            if edge {
-                d[i] = 0.5;
-            }
-        }
-    }
-    let steps = [
-        (1isize, 0isize, 1.0f32),
-        (0, 1, 1.0),
-        (1, 1, 1.414),
-        (-1, 1, 1.414),
-    ];
-    for pass in 0..2 {
-        let zs: Vec<usize> = if pass == 0 {
-            (0..h).collect()
-        } else {
-            (0..h).rev().collect()
-        };
-        let xs: Vec<usize> = if pass == 0 {
-            (0..w).collect()
-        } else {
-            (0..w).rev().collect()
-        };
-        let sign = if pass == 0 { -1isize } else { 1 };
-        for &z in &zs {
-            for &x in &xs {
-                let i = z * w + x;
-                for &(dx, dz, cost) in &steps {
-                    let (xx, zz) = (x as isize + dx * sign, z as isize + dz * sign);
-                    if xx < 0 || zz < 0 || xx as usize >= w || zz as usize >= h {
-                        continue;
-                    }
-                    let j = zz as usize * w + xx as usize;
-                    if wet[j] == wet[i] && d[j] + cost < d[i] {
-                        d[i] = d[j] + cost;
-                    }
-                }
-            }
-        }
-    }
-    let metres = d
-        .iter()
-        .zip(&wet)
-        .map(|(&v, &is_wet)| {
-            let m = (v * water.spacing).min(SHORE_FAR_M);
-            if is_wet {
-                m
-            } else {
-                -m
-            }
-        })
-        .collect();
-    ShoreDistance {
-        x0,
-        z0,
-        w,
-        h,
-        metres,
-    }
-}
-
-fn add_body(
-    tiles: &mut HashMap<(i32, i32), TileMesh>,
-    water: &Water,
-    heights: &HeightMap,
-    p: &MeshParams,
-    index: usize,
-    body: &WaterBody,
-) {
-    let size = water.size;
-    let spacing = water.spacing;
-    let cell = if body.area_m2 >= p.large_area_m2 {
-        p.large_cell_m
-    } else {
-        p.cell_m
-    };
-    let k = ((cell / spacing).round() as usize).max(1);
-    let id = index as u16 + 1;
-    let wet = |x: usize, z: usize| x < size && z < size && water.owner[z * size + x] == id;
-
-    // The lattice of the quads, aligned to multiples of `k` samples.
-    let (x0, z0) = (
-        (body.min.0 as usize).saturating_sub(1) / k * k,
-        (body.min.1 as usize).saturating_sub(1) / k * k,
-    );
-    let (x1, z1) = (
-        (body.max.0 as usize + 1).min(size - 1),
-        (body.max.1 as usize + 1).min(size - 1),
-    );
-    let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
-    let colour = body_colour(body, p);
-    let landing = landings(water, p);
-    let plume = plumes(water, p, index);
-    let half = size as f32 * 0.5;
-    let world = |s: usize| (s as f32 - half) * spacing;
-    let shore = shore_distance(water, body, id);
-    let ground_depth = |x: usize, z: usize| body.level - heights.get(x as isize, z as isize);
-    // The large quads at the shore that become four smaller quads.
-    let split_at = |x: usize, z: usize| {
-        let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
-        k >= 2
-            && [(x, z), (xe, z), (x, ze), (xe, ze)]
-                .iter()
-                .any(|&(cx, cz)| ground_depth(cx, cz) < p.shore_detail_m)
-    };
-    // A small quad has a corner in the middle of an edge of its large
-    // quad. Where the large quad on the other side of that edge is not
-    // split, it draws the edge from its two corners only. So that corner
-    // gets the mean depth of the two ends of the edge: else the depth
-    // (and the opacity) jumps along the edge, which drew a stepped,
-    // straight-edged border between deep and shallow water (seed 7,
-    // 2026-12-20).
-    let mut edge_depth: HashMap<(usize, usize), f32> = HashMap::new();
-    if k >= 2 {
-        let h = k / 2;
-        let mut z = z0;
-        while z <= z1 {
-            let mut x = x0;
-            while x <= x1 {
-                if split_at(x, z) {
-                    let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
-                    let (xi, zi, ki) = (x as isize, z as isize, k as isize);
-                    // (the middle corner, one end, the other end, the
-                    // large quad across the edge)
-                    let edges = [
-                        ((x + h, z), (x, z), (xe, z), (xi, zi - ki)),
-                        ((x + h, ze), (x, ze), (xe, ze), (xi, zi + ki)),
-                        ((x, z + h), (x, z), (x, ze), (xi - ki, zi)),
-                        ((xe, z + h), (xe, z), (xe, ze), (xi + ki, zi)),
-                    ];
-                    for (mid, a, b, (nx, nz)) in edges {
-                        let other_split = nx >= 0
-                            && nz >= 0
-                            && (nx as usize) < size
-                            && (nz as usize) < size
-                            && split_at(nx as usize, nz as usize);
-                        // Only where both ends are under water: at a dry
-                        // end the mean would hide water the data has (the
-                        // world audit's short water edge, seed 7).
-                        let (da, db) = (ground_depth(a.0, a.1), ground_depth(b.0, b.1));
-                        if !other_split && da > 0.0 && db > 0.0 {
-                            edge_depth.insert(mid, 0.5 * (da + db));
-                        }
-                    }
-                }
-                x += k;
-            }
-            z += k;
-        }
-    }
-    // One vertex for each lattice corner and tile.
-    let mut vertex_of: HashMap<((i32, i32), usize, usize), i32> = HashMap::new();
-
-    // Adds one quad if it has a wet sample. Gives true if it did.
-    let mut quad = |x: usize, z: usize, step: usize| {
-        let (xe, ze) = ((x + step).min(size - 1), (z + step).min(size - 1));
-        if xe == x || ze == z || !(z..=ze).any(|zz| (x..=xe).any(|xx| wet(xx, zz))) {
-            return;
-        }
-        let tile = tile_of(water, p, world((x + xe) / 2), world((z + ze) / 2));
-        let mesh = tiles.entry(tile).or_insert_with(|| TileMesh {
-            tile,
-            ..TileMesh::default()
-        });
-        let mut corner = |cx: usize, cz: usize| -> i32 {
-            *vertex_of.entry((tile, cx, cz)).or_insert_with(|| {
-                let ground = heights.get(cx as isize, cz as isize);
-                let (wx, wz) = (world(cx), world(cz));
-                mesh.positions.push([wx, body.level, wz]);
-                mesh.colours.push(plume_colour(&plume, colour, wx, wz));
-                let raw = edge_depth
-                    .get(&(cx, cz))
-                    .copied()
-                    .unwrap_or(body.level - ground);
-                // Away from the shore, the depth is the mean of the wet
-                // samples in the 5 x 5 square around the vertex: the opacity and the colour
-                // follow a smooth bed, not the steps of a terraced bed
-                // (a stepped border of solid and clear water, seed 7). At
-                // the shore the depth stays as it is, so the fade there is
-                // unchanged.
-                let d = if raw > SMOOTH_DEPTH_FROM_M {
-                    // Only the wet samples of this body: a dry bank in the
-                    // square would make the water near a steep shore look
-                    // shallow (seed 1 lost its green there).
-                    let (mut sum, mut n) = (0.0, 0.0f32);
-                    for dz in -2isize..=2 {
-                        for dx in -2isize..=2 {
-                            let (sx, sz) = (cx as isize + dx, cz as isize + dz);
-                            if sx >= 0 && sz >= 0 && wet(sx as usize, sz as usize) {
-                                sum += heights.get(sx, sz);
-                                n += 1.0;
-                            }
-                        }
-                    }
-                    // With a dry sample in the square the vertex is near
-                    // the shore: the raw depth keeps the water edge where
-                    // the data has it (the world audit's short water edge,
-                    // seed 7).
-                    if n >= 25.0 {
-                        (body.level - sum / n).max(SMOOTH_DEPTH_FROM_M)
-                    } else {
-                        raw
-                    }
-                } else {
-                    raw
-                };
-                mesh.uvs
-                    .push([d, landing_foam(&landing, wx, body.level, wz) + glow]);
-                mesh.flows.push([0.0, STILL_FLAG + shore.at(cx, cz)]);
-                mesh.positions.len() as i32 - 1
-            })
-        };
-        let a = corner(x, z);
-        let b = corner(xe, z);
-        let c = corner(x, ze);
-        let d = corner(xe, ze);
-        // Clockwise when seen from above: Godot draws clockwise
-        // triangles as front faces.
-        let deep_from = body.clarity_m * p.opaque_clarities;
-        // A quad near the edge of the body stays blended, so the shader can
-        // fade it out across the ground: where a lake meets a river, the
-        // water is deep at the edge, and an opaque quad drew a stepped
-        // edge (seed 7, 2026-12-20).
-        let deep = p.opaque_clarities > 0.0
-            && [a, b, c, d].iter().all(|&i| {
-                mesh.uvs[i as usize][0] > deep_from
-                    && mesh.flows[i as usize][1] - STILL_FLAG > p.edge_fade_m
-            });
-        let list = if deep {
-            &mut mesh.deep_indices
-        } else {
-            &mut mesh.indices
-        };
-        list.extend([a, b, c, b, d, c]);
-    };
-    let mut z = z0;
-    while z <= z1 {
-        let mut x = x0;
-        while x <= x1 {
-            // A large quad at the shore becomes four smaller quads, so
-            // the fade at the shore follows the ground better. The small
-            // corners are on the edges of the large quads: the surface
-            // is flat, so this leaves no gaps.
-            if split_at(x, z) {
-                let h = k / 2;
-                for (dx, dz) in [(0, 0), (h, 0), (0, h), (h, h)] {
-                    let (sx, sz) = (x + dx, z + dz);
-                    // A thin film between the corners (a mudflat of a few
-                    // cm, seed 40 lake #8): the corners are shallower than
-                    // the film, so it never showed. Quads of 1 sample put a
-                    // corner on each sample.
-                    let (sxe, sze) = ((sx + h).min(size - 1), (sz + h).min(size - 1));
-                    let corners_thin = [(sx, sz), (sxe, sz), (sx, sze), (sxe, sze)]
-                        .iter()
-                        .all(|&(cx, cz)| ground_depth(cx, cz) <= p.film_m);
-                    let hides_film = h >= 2
-                        && corners_thin
-                        && (sz..=sze).any(|zz| {
-                            (sx..=sxe).any(|xx| wet(xx, zz) && ground_depth(xx, zz) > p.film_m)
-                        });
-                    if hides_film {
-                        for zz in sz..sz + h {
-                            for xx in sx..sx + h {
-                                quad(xx, zz, 1);
-                            }
-                        }
-                    } else {
-                        quad(sx, sz, h);
-                    }
-                }
-            } else {
-                quad(x, z, k);
-            }
-            x += k;
-        }
-        z += k;
-    }
-}
-
 /// Gives the tile (x, z) of a world position.
 fn tile_of(water: &Water, p: &MeshParams, wx: f32, wz: f32) -> (i32, i32) {
     let corner = water.size as f32 * 0.5 * water.spacing;
@@ -682,285 +1071,6 @@ fn tile_of(water: &Water, p: &MeshParams, wx: f32, wz: f32) -> (i32, i32) {
         ((wx + corner) / p.tile_m).floor() as i32,
         ((wz + corner) / p.tile_m).floor() as i32,
     )
-}
-
-/// The values of a river vertex: the level, the flow and the foam.
-#[derive(Clone, Copy)]
-struct RiverVertex {
-    level: f32,
-    flow: [f32; 2],
-    foam: f32,
-}
-
-/// Gives true if the curtain of a fall of this body covers the point
-/// (x, z) in world space: it is within the half width of the fall plus
-/// `margin_m` of the path, or of the part of the path that reaches
-/// `upstream_m` above the lip. Past the foot, the curtain covers only
-/// `upstream_m` more (it goes that far into the pool): a round end of
-/// half the width left a hole in the river below a fall (2026-12-19).
-fn under_curtain(
-    water: &Water,
-    body: usize,
-    x: f32,
-    z: f32,
-    upstream_m: f32,
-    margin_m: f32,
-) -> bool {
-    water
-        .falls
-        .iter()
-        // A stream at a cave (`joins.rs`) only touches its river at the
-        // bank: the river water stays.
-        .filter(|f| f.body as usize == body && f.feature.of_river())
-        .any(|f| {
-            // The half width at each point, as the curtain draws it.
-            let reach_at = |k: usize| {
-                let k = k.saturating_sub(1).min(f.widths.len() - 1);
-                f.widths[k] * 0.5 + margin_m
-            };
-            let top = f.top();
-            // Above the lip (more than `upstream_m` up the river) the
-            // curtain covers nothing. The round joints of a wide fall's
-            // path reached half its width up the river and cut a hole of
-            // 60 m in it (seed 3 river #69, playtest 2026-12-20).
-            let along = (x - top[0]) * f.dir[0] + (z - top[2]) * f.dir[1];
-            if along < -(upstream_m + margin_m) {
-                return false;
-            }
-            let up = [
-                top[0] - f.dir[0] * upstream_m,
-                top[1],
-                top[2] - f.dir[1] * upstream_m,
-            ];
-            let n = f.path.len();
-            let last = f.path[n - 1];
-            let before = f.path[n - 2];
-            let (lx, lz) = (last[0] - before[0], last[2] - before[2]);
-            let ll = (lx * lx + lz * lz).sqrt().max(1e-4);
-            let down = [
-                last[0] + lx / ll * upstream_m,
-                last[1],
-                last[2] + lz / ll * upstream_m,
-            ];
-            // The segments from the start above the lip to the end in the
-            // pool, with a flat end at both.
-            let points: Vec<[f32; 3]> = std::iter::once(up)
-                .chain(f.path.iter().copied())
-                .chain(std::iter::once(down))
-                .collect();
-            let segments = points.len() - 1;
-            points.windows(2).enumerate().any(|(k, w)| {
-                let (a, b) = (w[0], w[1]);
-                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-                let len2 = dx * dx + dz * dz;
-                let raw = if len2 > 1e-6 {
-                    ((x - a[0]) * dx + (z - a[2]) * dz) / len2
-                } else {
-                    0.0
-                };
-                if (k == 0 && raw < 0.0) || (k == segments - 1 && raw > 1.0) {
-                    return false;
-                }
-                let t = raw.clamp(0.0, 1.0);
-                let (px, pz) = (a[0] + dx * t, a[2] + dz * t);
-                let reach = reach_at(k) + (reach_at(k + 1) - reach_at(k)) * t;
-                (x - px).powi(2) + (z - pz).powi(2) <= reach * reach
-            })
-        })
-}
-
-/// Adds the quads of one river. A quad is in the mesh if one of its
-/// samples is wet.
-///
-/// A vertex on a wet sample has the level of that sample
-/// (`Water::river_sample_level`, S-248): the surface goes down the river
-/// with no steps and is no higher than the water there. A vertex on a dry
-/// sample at the shore averages the levels of the wet samples near it
-/// (`river_smooth_samples`), but it is never above its own ground, so
-/// the water never lies over a dry bank. The flow and the foam are
-/// averages of the cells near the vertex. A steep vertex (a cascade) gets
-/// more foam.
-///
-/// A quad that drops more than `max_quad_drop_m` is left out only where
-/// the curtain of a fall covers it. Every other steep quad is drawn as a
-/// cascade, so a steep river has no holes.
-fn add_river(
-    tiles: &mut HashMap<(i32, i32), TileMesh>,
-    water: &Water,
-    heights: &HeightMap,
-    p: &MeshParams,
-    index: usize,
-) {
-    let size = water.size;
-    let spacing = water.spacing;
-    let body = &water.bodies[index];
-    let k = ((p.river_cell_m / spacing).round() as usize).max(1);
-    let r = p.river_smooth_samples;
-    let glow = if body.look.glows() { GLOW_FLAG } else { 0.0 };
-    let colour = body_colour(body, p);
-    let landing = landings(water, p);
-    let half = size as f32 * 0.5;
-    let world = |s: usize| (s as f32 - half) * spacing;
-
-    // A dense grid of the river samples in the box of the river, with a
-    // margin: fast look-ups for the averages.
-    let margin = k + r + 1;
-    let gx0 = (body.min.0 as usize).saturating_sub(margin);
-    let gz0 = (body.min.1 as usize).saturating_sub(margin);
-    let gx1 = (body.max.0 as usize + margin).min(size - 1);
-    let gz1 = (body.max.1 as usize + margin).min(size - 1);
-    let gw = gx1 - gx0 + 1;
-    // The cell and the level of each wet sample.
-    let mut grid = vec![(u32::MAX, 0.0f32); gw * (gz1 - gz0 + 1)];
-    let mut quads: Vec<(usize, usize)> = Vec::new();
-    for ((&s, &c), &l) in water
-        .river_samples
-        .iter()
-        .zip(&water.river_sample_cell)
-        .zip(&water.river_sample_level)
-    {
-        if water.river_cells[c as usize].body as usize != index {
-            continue;
-        }
-        let (x, z) = (s as usize % size, s as usize / size);
-        grid[(z - gz0) * gw + (x - gx0)] = (c, l);
-        // The quads that have this sample as a corner.
-        let (qx, qz) = (x / k * k, z / k * k);
-        for (ax, az) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let (ox, oz) = (qx as isize - ax * k as isize, qz as isize - az * k as isize);
-            if (ax == 1 && x % k != 0) || (az == 1 && z % k != 0) || ox < 0 || oz < 0 {
-                continue;
-            }
-            quads.push((ox as usize, oz as usize));
-        }
-    }
-    quads.sort_unstable_by_key(|&(x, z)| (z, x));
-    quads.dedup();
-    let wet_at = |x: usize, z: usize| -> Option<(&crate::water::RiverCell, f32)> {
-        if x < gx0 || z < gz0 || x > gx1 || z > gz1 {
-            return None;
-        }
-        match grid[(z - gz0) * gw + (x - gx0)] {
-            (u32::MAX, _) => None,
-            (c, l) => water.river_cells.get(c as usize).map(|cell| (cell, l)),
-        }
-    };
-    // The values of a vertex.
-    let vertex = |cx: usize, cz: usize| -> Option<RiverVertex> {
-        let mut sum = RiverVertex {
-            level: 0.0,
-            flow: [0.0; 2],
-            foam: 0.0,
-        };
-        let mut n = 0.0f32;
-        for z in cz.saturating_sub(r)..=(cz + r).min(size - 1) {
-            for x in cx.saturating_sub(r)..=(cx + r).min(size - 1) {
-                if let Some((c, l)) = wet_at(x, z) {
-                    sum.level += l;
-                    sum.flow[0] += c.flow[0];
-                    sum.flow[1] += c.flow[1];
-                    sum.foam = sum.foam.max(c.foam);
-                    n += 1.0;
-                }
-            }
-        }
-        if n == 0.0 {
-            return None;
-        }
-        let ground = heights.get(cx as isize, cz as isize);
-        let level = match wet_at(cx, cz) {
-            Some((_, l)) => l,
-            None => (sum.level / n).min(ground),
-        };
-        // The slope of the surface at the vertex: the largest drop to a
-        // wet sample beside it, for each metre. A cascade gets foam.
-        let here = wet_at(cx, cz).map_or(level, |(_, l)| l);
-        let mut slope = 0.0f32;
-        for (dx, dz) in [
-            (-1isize, -1isize),
-            (0, -1),
-            (1, -1),
-            (-1, 0),
-            (1, 0),
-            (-1, 1),
-            (0, 1),
-            (1, 1),
-        ] {
-            let (x, z) = (cx as isize + dx, cz as isize + dz);
-            if x < 0 || z < 0 {
-                continue;
-            }
-            if let Some((_, l)) = wet_at(x as usize, z as usize) {
-                let run = if dx != 0 && dz != 0 {
-                    std::f32::consts::SQRT_2
-                } else {
-                    1.0
-                } * spacing;
-                slope = slope.max((l - here).abs() / run);
-            }
-        }
-        let cascade = ((slope - p.cascade_slope) / p.cascade_slope.max(0.01)).clamp(0.0, 1.0);
-        Some(RiverVertex {
-            level,
-            flow: [sum.flow[0] / n, sum.flow[1] / n],
-            foam: sum.foam.max(cascade),
-        })
-    };
-
-    let mut vertex_of: HashMap<((i32, i32), usize, usize), i32> = HashMap::new();
-    for (x, z) in quads {
-        let (xe, ze) = ((x + k).min(size - 1), (z + k).min(size - 1));
-        if xe == x || ze == z {
-            continue;
-        }
-        let corners = [(x, z), (xe, z), (x, ze), (xe, ze)];
-        let values: Vec<RiverVertex> = corners
-            .iter()
-            .filter_map(|&(cx, cz)| vertex(cx, cz))
-            .collect();
-        if values.len() < 4 {
-            continue;
-        }
-        // A quad under the curtain of a fall: the fall draws the water
-        // there. (A flat quad over the sheet showed as a dark or white
-        // slab on it, 2026-12-19.)
-        let lo = values.iter().map(|v| v.level).fold(f32::MAX, f32::min);
-        let hi = values.iter().map(|v| v.level).fold(f32::MIN, f32::max);
-        let steep = hi - lo > p.max_quad_drop_m;
-        let (mx, mz) = ((world(x) + world(xe)) * 0.5, (world(z) + world(ze)) * 0.5);
-        if under_curtain(water, index, mx, mz, p.curtain_upstream_m, 0.5) {
-            continue;
-        }
-        let tile = tile_of(water, p, world((x + xe) / 2), world((z + ze) / 2));
-        let mesh = tiles.entry(tile).or_insert_with(|| TileMesh {
-            tile,
-            ..TileMesh::default()
-        });
-        let mut ids = [0i32; 4];
-        for (j, (&(cx, cz), v)) in corners.iter().zip(&values).enumerate() {
-            ids[j] = *vertex_of.entry((tile, cx, cz)).or_insert_with(|| {
-                let ground = heights.get(cx as isize, cz as isize);
-                mesh.positions.push([world(cx), v.level, world(cz)]);
-                mesh.colours.push(colour);
-                let land = landing_foam(&landing, world(cx), v.level, world(cz));
-                mesh.uvs.push([v.level - ground, v.foam.max(land) + glow]);
-                mesh.flows.push(v.flow);
-                mesh.positions.len() as i32 - 1
-            });
-        }
-        let [a, b, c, d] = ids;
-        // A steep quad is white water: it is never in the opaque list.
-        let deep_from = body.clarity_m * p.opaque_clarities;
-        let deep = !steep
-            && p.opaque_clarities > 0.0
-            && ids.iter().all(|&i| mesh.uvs[i as usize][0] > deep_from);
-        let list = if deep {
-            &mut mesh.deep_indices
-        } else {
-            &mut mesh.indices
-        };
-        list.extend([a, b, c, b, d, c]);
-    }
 }
 
 #[cfg(test)]
@@ -1072,7 +1182,6 @@ mod tests {
         assert!(!m.deep_indices.is_empty());
         assert!(!m.indices.is_empty());
         assert_eq!(m.triangles(), none.triangles());
-        assert!(m.deep_indices.len().is_multiple_of(6));
     }
 
     #[test]
@@ -1112,29 +1221,33 @@ mod tests {
         use crate::highlands::{generate, HighlandsParams};
         let zone = generate(7, 1024, 2.0, &HighlandsParams::default());
         let w = &zone.water;
-        let p = MeshParams {
-            river_cell_m: 2.0,
-            ..MeshParams::default()
-        };
-        let meshes = build_meshes(w, &zone.heights, &p);
+        let meshes = build_meshes(w, &zone.heights, &MeshParams::default());
         let flowing = meshes
             .iter()
             .flat_map(|m| &m.flows)
             .filter(|f| f[1] < STILL_FLAG * 0.5 && (f[0] != 0.0 || f[1] != 0.0))
             .count();
         assert!(flowing > 100, "flowing vertices {flowing}");
-        // Each river vertex is within the levels of the river samples. A
-        // dry vertex at the shore lies on its ground, which can be lower.
-        let lo = w.river_sample_level.iter().fold(f32::MAX, |a, &b| a.min(b));
-        let hi = w
-            .river_cells
-            .iter()
-            .map(|c| c.level)
-            .fold(f32::MIN, f32::max);
+        // Each river vertex is within the levels that the mesh reads: those
+        // of the river samples and of the dry samples beside them. A dry
+        // vertex at the shore lies on its ground, which can be lower. At the
+        // edge of the zone the sheet bends down to the ground too
+        // (`Water::level_beside`): it is a film there.
+        let film = 0.02;
+        let levels = || {
+            let edge = w.river_edge.iter().map(|e| e.level);
+            w.river_sample_level.iter().copied().chain(edge)
+        };
+        let lo = levels().fold(f32::MAX, f32::min) - 1e-3;
+        let hi = levels().fold(f32::MIN, f32::max) + 1e-3;
         for m in &meshes {
             for ((v, f), uv) in m.positions.iter().zip(&m.flows).zip(&m.uvs) {
                 if f[1] < STILL_FLAG * 0.5 && (f[0] != 0.0 || f[1] != 0.0) {
-                    assert!((v[1] >= lo || uv[0] <= 0.0) && v[1] <= hi);
+                    assert!(
+                        (v[1] >= lo || uv[0] <= film) && v[1] <= hi,
+                        "vertex {v:?} depth {} is not in {lo} to {hi}",
+                        uv[0]
+                    );
                 }
             }
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
@@ -1177,6 +1290,7 @@ mod tests {
             water.river_cells.push(RiverCell {
                 body: 0,
                 sample: (x as u32, 16),
+                at: [x as f32 - 16.0, 0.0],
                 level: level(x),
                 bed: level(x) - 0.3,
                 flow: [2.0, 0.0],
@@ -1196,23 +1310,28 @@ mod tests {
                 water.river_samples.push(s as u32);
                 water.river_sample_cell.push((x - 4) as u32);
                 water.river_sample_level.push(level(x));
+                water.river_sample_flow.push([2.0, 0.0]);
+                water.river_sample_foam.push(0.0);
+                water.river_sample_fall.push(false);
             }
         }
         (water, heights)
     }
 
-    /// The (x, z) of the centre of each river quad that the mesh draws.
-    fn drawn_quads(meshes: &[TileMesh]) -> Vec<(i32, i32)> {
-        let mut out = Vec::new();
+    /// How much of the ground plan the meshes draw in a box, in m2: the
+    /// area of each triangle whose centre is in it.
+    fn drawn(meshes: &[TileMesh], x: [f32; 2], z: [f32; 2]) -> f32 {
+        let mut sum = 0.0;
         for m in meshes {
-            for q in m.indices.chunks(6).chain(m.deep_indices.chunks(6)) {
-                let c = |k: usize| m.positions[q[k] as usize];
-                let (x, z) = ((c(0)[0] + c(4)[0]) * 0.5, (c(0)[2] + c(4)[2]) * 0.5);
-                out.push((x.floor() as i32, z.floor() as i32));
+            for t in m.indices.chunks(3).chain(m.deep_indices.chunks(3)) {
+                let [a, b, c] = [0, 1, 2].map(|i| m.positions[t[i] as usize]);
+                let mid = |k: usize| (a[k] + b[k] + c[k]) / 3.0;
+                if (x[0]..=x[1]).contains(&mid(0)) && (z[0]..=z[1]).contains(&mid(2)) {
+                    sum += ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])) * 0.5;
+                }
             }
         }
-        out.sort_unstable();
-        out
+        sum
     }
 
     #[test]
@@ -1221,13 +1340,9 @@ mod tests {
         // but no fall drew it, so a steep river had holes.
         let (water, heights) = steep_river();
         let meshes = build_meshes(&water, &heights, &MeshParams::default());
-        let quads = drawn_quads(&meshes);
-        // Each quad between two wet samples is drawn: 23 x 7.
-        let inner = quads
-            .iter()
-            .filter(|&&(x, z)| (-12..=10).contains(&x) && (-4..=2).contains(&z))
-            .count();
-        assert_eq!(inner, 23 * 7);
+        // All of the water between the wet samples is drawn: 23 x 7 m.
+        let inner = drawn(&meshes, [-12.0, 11.0], [-4.0, 3.0]);
+        assert!((inner - 23.0 * 7.0).abs() < 0.01, "area {inner}");
         // A steep quad is a cascade: it has full foam and is never opaque.
         assert!(meshes.iter().all(|m| m.deep_indices.is_empty()));
         let foamy = meshes
@@ -1248,9 +1363,10 @@ mod tests {
     }
 
     #[test]
-    fn a_fall_cuts_only_the_quads_under_its_curtain() {
+    fn a_fall_cuts_only_the_water_under_its_curtain() {
         use crate::waterfalls::{FallFeature, Waterfall};
         let (mut water, heights) = steep_river();
+        let before = build_meshes(&water, &heights, &MeshParams::default());
         // A fall of 4 m width on the centre line, from x = 0 to x = 4 (world).
         water.falls.push(Waterfall {
             number: 0,
@@ -1269,45 +1385,67 @@ mod tests {
             feature: FallFeature::Plain,
             hole: None,
         });
-        let all = drawn_quads(&build_meshes(&water, &heights, &MeshParams::default()));
-        assert!(all.len() < 23 * 7 + 40);
-        // The quads under the curtain (1.5 m above the lip to 1.5 m past
-        // the foot, 2.5 m to each side) are gone, the others are drawn.
-        for x in -12..=10 {
-            for z in -4..=2 {
-                let (cx, cz) = (x as f32 + 0.5, z as f32 + 0.5);
-                // A box from 1.5 m above the lip to 1.5 m past the foot
-                // (flat ends), the half width plus 0.5 m to each side.
-                let covered = (-1.5..=5.5).contains(&cx) && cz.abs() <= 2.5;
-                assert_eq!(
-                    all.binary_search(&(x, z)).is_ok(),
-                    !covered,
-                    "quad ({x}, {z})"
-                );
-            }
-        }
+        let p = MeshParams::default();
+        let after = build_meshes(&water, &heights, &p);
+        let all = |m: &[TileMesh]| drawn(m, [-16.0, 16.0], [-16.0, 16.0]);
+        // The water ends exactly on the line above the lip and on the line
+        // past the foot, and at the two sides of the curtain.
+        let (long, wide) = (
+            4.0 + 2.0 * p.curtain_upstream_m,
+            4.0 + 2.0 * p.curtain_side_m,
+        );
+        let cut = all(&before) - all(&after);
+        assert!((cut - long * wide).abs() < 0.05, "cut {cut} m2");
+        let x = [0.1 - p.curtain_upstream_m, 3.9 + p.curtain_upstream_m];
+        assert!(drawn(&after, x, [-2.4, 2.4]) < 0.05);
     }
 
     #[test]
-    fn large_quads_are_cut_at_the_shore() {
+    fn the_shore_of_a_round_bowl_is_round() {
+        // The ground is a bowl whose slope is 0.3: its shore at 1 m is a
+        // circle of 10.3 m, which knows nothing of the grid.
+        let (mut water, _) = pond();
+        let bowl = |x: f32, z: f32| 1.0 + 0.3 * ((x - 32.0).hypot(z - 32.0) - 10.3);
+        let heights = HeightMap::from_fn(64, 1.0, |x, z| bowl(x as f32, z as f32));
+        for (o, g) in water.owner.iter_mut().zip(&heights.data) {
+            *o = u16::from(*g < 1.0);
+        }
+        let meshes = build_meshes(&water, &heights, &MeshParams::default());
+        let mut n = 0;
+        for m in &meshes {
+            for t in m.indices.chunks(3) {
+                for k in 0..3 {
+                    let (i, j) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let (a, b) = (m.uvs[i][0], m.uvs[j][0]);
+                    let (p, q) = (m.positions[i], m.positions[j]);
+                    // No side of the sheet is over the ground at its end.
+                    assert!(p[1] <= 1.0 + 1e-6);
+                    if (a > 0.0) != (b > 0.0) {
+                        let s = a / (a - b);
+                        let x = p[0] + (q[0] - p[0]) * s;
+                        let z = p[2] + (q[2] - p[2]) * s;
+                        assert!((x.hypot(z) - 10.3).abs() < 0.04, "{}", x.hypot(z));
+                        n += 1;
+                    }
+                }
+            }
+        }
+        assert!(n > 60, "{n} places on the shore");
+    }
+
+    #[test]
+    fn the_query_reads_the_drawn_water() {
         let (water, heights) = pond();
-        let coarse = MeshParams {
-            cell_m: 4.0,
-            shore_detail_m: 0.0,
-            ..MeshParams::default()
-        };
-        let fine = MeshParams {
-            cell_m: 4.0,
-            shore_detail_m: 1.5,
-            ..MeshParams::default()
-        };
-        let a = &build_meshes(&water, &heights, &coarse)[0];
-        let b = &build_meshes(&water, &heights, &fine)[0];
-        // The pond is 1 m deep: all quads are at the shore and are cut.
-        assert!(b.triangles() > a.triangles());
-        let area = |m: &TileMesh| m.triangles();
-        // Cut quads cover less dry ground: less than 4 times the count.
-        assert!(area(b) < area(a) * 4);
-        assert!(b.indices.iter().all(|&i| (i as usize) < b.positions.len()));
+        for m in &build_meshes(&water, &heights, &MeshParams::default()) {
+            for t in m.indices.chunks(3) {
+                let v = [0, 1, 2].map(|k| m.positions[t[k] as usize]);
+                let mid = |k: usize| (v[0][k] + v[1][k] + v[2][k]) / 3.0;
+                let (x, z) = (mid(0), mid(2));
+                if mid(1) - heights.sample_world(x, z) > 0.01 {
+                    let here = water.at(&heights, x, z).expect("water");
+                    assert!((here.level - mid(1)).abs() < 0.01);
+                }
+            }
+        }
     }
 }

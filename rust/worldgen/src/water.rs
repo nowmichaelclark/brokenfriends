@@ -16,7 +16,7 @@ use crate::drainage::{fill_basins, Basin};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
 use crate::recipe::{value, Dial, Dials, Draw, Knob};
-pub use crate::rivers::{RiverCell, RiverStep};
+pub use crate::rivers::{RiverCell, RiverEdge, RiverStep};
 use std::collections::VecDeque;
 
 /// The settings of the water bodies. Lengths are in metres.
@@ -54,19 +54,9 @@ pub struct WaterParams {
     pub river_part_min: f32,
     /// The highest seeded part of the bed depth that a river fills.
     pub river_part_max: f32,
-    /// A river is at least this deep at the centre of its bed, in metres.
-    pub river_min_depth_m: f32,
-    /// A steep river is deeper: this part of the drop of the bed to the
-    /// next cell is added to the least depth. Thus the ground does not
-    /// show through the water of a rapid.
-    pub steep_depth_part: f32,
     /// A river stays this much below the lowest bank next to it, in
     /// metres. Thus the water never stands above the ground beside it.
     pub bank_margin_m: f32,
-    /// Near its mouth, a river gets this much deeper for each metre away
-    /// from the water that it flows into. Thus its surface comes down to
-    /// the lake.
-    pub mouth_slope: f32,
     /// A drop of more than this from one river cell to the next is a
     /// rapid, in metres.
     pub rapid_drop_m: f32,
@@ -97,6 +87,8 @@ pub struct WaterParams {
     pub flow_max_mps: f32,
     /// A river with fewer coarse cells than this is left out.
     pub river_min_cells: u32,
+    /// The shape of the river channels (`channel.rs`).
+    pub channel: crate::channel::ChannelParams,
 }
 
 impl Default for WaterParams {
@@ -115,10 +107,7 @@ impl Default for WaterParams {
             wet_min_area_m2: 50_000.0,
             river_part_min: 0.4,
             river_part_max: 0.8,
-            river_min_depth_m: 0.25,
-            steep_depth_part: 0.5,
             bank_margin_m: 0.1,
-            mouth_slope: 0.05,
             rapid_drop_m: 0.5,
             fall_drop_m: 2.5,
             fall_slope: 1.0,
@@ -130,6 +119,7 @@ impl Default for WaterParams {
             flow_slope_k: 6.0,
             flow_max_mps: 3.5,
             river_min_cells: 6,
+            channel: crate::channel::ChannelParams::default(),
         }
     }
 }
@@ -329,11 +319,26 @@ pub struct Water {
     /// For each item of `river_samples`: the level of the water there
     /// (S-248). It goes down the river between the levels of the cells.
     pub river_sample_level: Vec<f32>,
+    /// For each item of `river_samples`: the flow in m/s (x, z) and the
+    /// foam from 0 to 1.
+    pub river_sample_flow: Vec<[f32; 2]>,
+    pub river_sample_foam: Vec<f32>,
+    /// For each item of `river_samples`: under or beside the curtain of a
+    /// fall. The curtain draws the water there, not the river.
+    pub river_sample_fall: Vec<bool>,
+    /// The dry samples beside the rivers, from low to high, with the level
+    /// that the river has there. The shore is between them and the wet
+    /// samples.
+    pub river_edge: Vec<RiverEdge>,
     /// The rapids and the waterfalls of the rivers.
     pub river_steps: Vec<RiverStep>,
     /// The waterfalls: the fall steps of the rivers, joined (S-165).
     pub falls: Vec<crate::waterfalls::Waterfall>,
 }
+
+/// A dry sample beside water has its level at least this far under its
+/// ground, in metres.
+const DRY_UNDER_M: f32 = 0.02;
 
 /// The water at one place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -741,103 +746,300 @@ impl Water {
     }
 
     /// Gives the water at a world position, with the depth from the
-    /// ground of `heights`. A place at the shore with no water gives
-    /// `None`. In a river, the level and the flow are those of the
-    /// nearest sample.
-    pub fn at(&self, heights: &HeightMap, wx: f32, wz: f32) -> Option<WaterHere<'_>> {
-        let (x, z) = self.nearest_sample(wx, wz)?;
-        let body = self.body_at_sample(x, z)?;
-        let (level, flow) = match body.kind {
-            WaterKind::River => {
-                let i = self.river_sample_index(x, z)?;
-                let cell = &self.river_cells[self.river_sample_cell[i] as usize];
-                (self.river_sample_level[i], cell.flow)
-            }
-            _ => (body.level, [0.0, 0.0]),
-        };
-        let depth = level - heights.sample_world(wx, wz);
-        (depth > 0.0).then_some(WaterHere {
-            body,
-            level,
-            depth,
-            flow,
-        })
-    }
-
-    /// Gives the water at a world position like `at`, but in a river the
-    /// level is the bilinear mix of the wet samples of the same river
-    /// around the place (the flow is still that of the nearest sample).
-    /// The bear and the camera use it (2026-12-20).
+    /// ground of `heights`. A place with no water gives `None`.
     ///
-    /// The level of a river sample can step by 0.3 m from one sample to
-    /// the next near a bank. With the nearest sample, a bear that walked
-    /// along a diagonal bank got a new depth at each sample and started
-    /// and ended a swim every metre (Mikey's play, seed 1, river #44).
-    /// The mix gives a level with no steps, as the ground has.
-    pub fn at_smooth(&self, heights: &HeightMap, wx: f32, wz: f32) -> Option<WaterHere<'_>> {
-        let near = self.at_level_of_nearest(wx, wz)?;
-        let body = near.0;
-        let level = match body.kind {
-            WaterKind::River => self.river_level_mix(body, wx, wz).unwrap_or(near.1),
-            _ => near.1,
-        };
-        let depth = level - heights.sample_world(wx, wz);
-        (depth > 0.0).then_some(WaterHere {
-            body,
-            level,
-            depth,
-            flow: near.2,
-        })
-    }
-
-    /// The body, the level and the flow of the nearest sample.
-    fn at_level_of_nearest(&self, wx: f32, wz: f32) -> Option<(&WaterBody, f32, [f32; 2])> {
-        let (x, z) = self.nearest_sample(wx, wz)?;
-        let body = self.body_at_sample(x, z)?;
-        Some(match body.kind {
-            WaterKind::River => {
-                let i = self.river_sample_index(x, z)?;
-                let cell = &self.river_cells[self.river_sample_cell[i] as usize];
-                (body, self.river_sample_level[i], cell.flow)
-            }
-            _ => (body, body.level, [0.0, 0.0]),
-        })
-    }
-
-    /// The bilinear mix of the levels of the four samples around a place
-    /// that are wet samples of the river `body`. `None` if none of them
-    /// has weight.
-    fn river_level_mix(&self, body: &WaterBody, wx: f32, wz: f32) -> Option<f32> {
-        let half = self.size as f32 * 0.5;
-        let (fx, fz) = (wx / self.spacing + half, wz / self.spacing + half);
-        let (x0, z0) = (fx.floor(), fz.floor());
-        if x0 < 0.0 || z0 < 0.0 {
+    /// It reads the same triangles as the mesh (`water_mesh.rs`): the level
+    /// between the samples, and the shore where the level meets the ground.
+    /// So the bear swims in the water that the player sees, and a bear that
+    /// walks along a bank gets no steps (Mikey's play, seed 1, river #44).
+    pub fn at(&self, heights: &HeightMap, wx: f32, wz: f32) -> Option<WaterHere<'_>> {
+        if self.owner.is_empty() {
             return None;
         }
-        let (tx, tz) = (fx - x0, fz - z0);
-        let (x0, z0) = (x0 as usize, z0 as usize);
-        let mut sum = 0.0f32;
-        let mut weight = 0.0f32;
-        for (dx, dz, w) in [
-            (0, 0, (1.0 - tx) * (1.0 - tz)),
-            (1, 0, tx * (1.0 - tz)),
-            (0, 1, (1.0 - tx) * tz),
-            (1, 1, tx * tz),
-        ] {
-            let (x, z) = (x0 + dx, z0 + dz);
-            if w <= 0.0 || x >= self.size || z >= self.size {
-                continue;
-            }
-            if self.body_at_sample(x, z).map(|b| b.number) != Some(body.number) {
-                continue;
-            }
-            let Some(i) = self.river_sample_index(x, z) else {
-                continue;
-            };
-            sum += self.river_sample_level[i] * w;
-            weight += w;
+        let half = self.size as f32 * 0.5;
+        let (fx, fz) = (wx / self.spacing + half, wz / self.spacing + half);
+        let last = self.size as f32 - 1.0;
+        if !(0.0..=last).contains(&fx) || !(0.0..=last).contains(&fz) {
+            return None;
         }
-        (weight > 1e-4).then(|| sum / weight)
+        let x0 = (fx as usize).min(self.size - 2);
+        let z0 = (fz as usize).min(self.size - 2);
+        let (tx, tz) = (fx - x0 as f32, fz - z0 as f32);
+        let i = z0 * self.size + x0;
+        // The two triangles of the cell, as the mesh cuts it: from corner 1
+        // to corner 2, or from 0 to 3 if those two are dry.
+        let (n, e, s) = (i + 1, i + self.size + 1, i + self.size);
+        let corners = if self.owner[n] == 0 && self.owner[s] == 0 {
+            if tx >= tz {
+                [(i, 1.0 - tx), (n, tx - tz), (e, tz)]
+            } else {
+                [(i, 1.0 - tz), (e, tx), (s, tz - tx)]
+            }
+        } else if tx + tz <= 1.0 {
+            [(i, 1.0 - tx - tz), (n, tx), (s, tz)]
+        } else {
+            [(n, 1.0 - tz), (e, tx + tz - 1.0), (s, 1.0 - tx)]
+        };
+        // The body of the wet corner with the most weight.
+        let (main, _) = corners.iter().filter(|&&(j, _)| self.owner[j] != 0).fold(
+            None,
+            |b: Option<(usize, f32)>, &(j, w)| match b {
+                Some(b) if b.1 >= w => Some(b),
+                _ => Some((j, w)),
+            },
+        )?;
+        let id = self.owner[main];
+        let body = self.bodies.get(id as usize - 1)?;
+        let own = self.level_of(main)?;
+        let (mut level, mut flow, mut flow_w) = (0.0, [0.0f32; 2], 0.0f32);
+        for (j, w) in corners {
+            let l = match self.owner[j] {
+                0 => self
+                    .dry_level(j, id)
+                    .unwrap_or(own)
+                    .min(heights.data[j] - DRY_UNDER_M),
+                _ => {
+                    let l = self.level_of(j).unwrap_or(own);
+                    if self.owner[j] != id && (l - own).abs() > crate::water_mesh::JOIN_STEP_M {
+                        own
+                    } else {
+                        l
+                    }
+                }
+            };
+            level += w * l;
+            if self.owner[j] == id {
+                if let Some(k) = self.river_sample_index(j % self.size, j / self.size) {
+                    let f = self.river_sample_flow[k];
+                    flow = [flow[0] + w * f[0], flow[1] + w * f[1]];
+                }
+                flow_w += w;
+            }
+        }
+        let depth = level - heights.sample_world(wx, wz);
+        let k = 1.0 / flow_w.max(1e-4);
+        (depth > 0.0).then_some(WaterHere {
+            body,
+            level,
+            depth,
+            flow: [flow[0] * k, flow[1] * k],
+        })
+    }
+
+    /// The level at a wet sample.
+    fn level_of(&self, i: usize) -> Option<f32> {
+        self.level_at_sample(i % self.size, i / self.size)
+    }
+
+    /// The level that the body `id` would have at a dry sample beside it.
+    /// `None`: the river does not know it.
+    pub(crate) fn dry_level(&self, i: usize, id: u16) -> Option<f32> {
+        let body = &self.bodies[id as usize - 1];
+        if body.kind != WaterKind::River {
+            return Some(body.level);
+        }
+        let k = self
+            .river_edge
+            .binary_search_by_key(&(i as u32), |e| e.sample)
+            .ok()?;
+        let e = &self.river_edge[k];
+        (e.body == id - 1).then_some(e.level)
+    }
+
+    /// The level at each sample of the zone: of the water at a wet sample,
+    /// of the river beside it at a dry one, and NaN elsewhere.
+    pub fn level_field(&self) -> Vec<f32> {
+        let mut level: Vec<f32> = self
+            .owner
+            .iter()
+            .map(|&o| match o {
+                0 => f32::NAN,
+                id => self.bodies[id as usize - 1].level,
+            })
+            .collect();
+        for e in &self.river_edge {
+            level[e.sample as usize] = e.level;
+        }
+        for (&s, &l) in self.river_samples.iter().zip(&self.river_sample_level) {
+            level[s as usize] = l;
+        }
+        level
+    }
+
+    /// The level that the water at the wet sample `wet` would have at the
+    /// dry sample `dry` beside it. `level` is the `level_field`.
+    ///
+    /// It is always under the ground there: the shore is between the two
+    /// samples. If the ground is lower than the water (under a fall, or past
+    /// the reach of `settle`), the surface bends down to the ground, so no
+    /// sheet stops in the air.
+    pub(crate) fn level_beside(
+        &self,
+        level: &[f32],
+        heights: &HeightMap,
+        wet: usize,
+        dry: usize,
+    ) -> f32 {
+        self.dry_level(dry, self.owner[wet])
+            .unwrap_or(level[wet])
+            .min(heights.data[dry] - DRY_UNDER_M)
+    }
+
+    /// Where the shore is between a wet and a dry sample: 0 at the wet one,
+    /// 1 at the dry one.
+    pub(crate) fn shore_part(
+        &self,
+        level: &[f32],
+        heights: &HeightMap,
+        wet: usize,
+        dry: usize,
+    ) -> f32 {
+        let a = level[wet] - heights.data[wet];
+        let b = self.level_beside(level, heights, wet, dry) - heights.data[dry];
+        if a <= 0.0 {
+            return 0.0;
+        }
+        a / (a - b)
+    }
+
+    /// Makes the water agree with ground that changed after it was made (a
+    /// stream cut its bed to the shore, an obstacle dug a pit): water flows
+    /// into lower ground beside it, and ground above the water is dry. Call
+    /// it once, when the ground is final.
+    pub fn settle(&mut self, heights: &HeightMap) {
+        if self.owner.is_empty() {
+            return;
+        }
+        let size = self.size;
+        let mut level = self.level_field();
+        let mut river: std::collections::BTreeMap<u32, (u32, f32, [f32; 2], f32, bool)> = self
+            .river_samples
+            .iter()
+            .enumerate()
+            .map(|(k, &s)| {
+                let v = (
+                    self.river_sample_cell[k],
+                    self.river_sample_level[k],
+                    self.river_sample_flow[k],
+                    self.river_sample_foam[k],
+                    self.river_sample_fall[k],
+                );
+                (s, v)
+            })
+            .collect();
+        let mut changed = false;
+        let mut dried: Vec<RiverEdge> = Vec::new();
+        for i in 0..size * size {
+            let id = self.owner[i];
+            if id != 0 && heights.data[i] >= level[i] {
+                self.owner[i] = 0;
+                changed = true;
+                if river.remove(&(i as u32)).is_some() {
+                    dried.push(RiverEdge {
+                        sample: i as u32,
+                        body: id - 1,
+                        level: level[i],
+                    });
+                }
+            }
+        }
+        // The water flows at most this far past its shore. A lake takes only a
+        // hollow that it can fill: where a stream cut its rim, it does not run
+        // down the valley (it bends down to the bed of the stream).
+        const REACH: usize = 24;
+        let mut tried = vec![false; size * size];
+        for first in 0..size * size {
+            let id = self.owner[first];
+            let (x, z) = (first % size, first / size);
+            if id == 0 || x == 0 || z == 0 || x + 1 >= size || z + 1 >= size {
+                continue;
+            }
+            let is_river = self.bodies[id as usize - 1].kind == WaterKind::River;
+            // (the new sample, the wet one before it, its level, the steps)
+            let mut new: Vec<(usize, usize, f32, usize)> = Vec::new();
+            let mut closed = true;
+            let mut k = 0;
+            let mut from = (first, 0);
+            loop {
+                let (i, steps) = from;
+                let (x, z) = (i % size, i / size);
+                if x == 0 || z == 0 || x + 1 >= size || z + 1 >= size {
+                    closed = false;
+                } else {
+                    for j in [i - 1, i + 1, i - size, i + size] {
+                        if self.owner[j] != 0 || tried[j] {
+                            continue;
+                        }
+                        // A river flows only where its channel knows the
+                        // level.
+                        let Some(l) = self.dry_level(j, id) else {
+                            continue;
+                        };
+                        if heights.data[j] >= l {
+                            continue;
+                        }
+                        if steps >= REACH {
+                            closed = false;
+                            continue;
+                        }
+                        tried[j] = true;
+                        new.push((j, i, l, steps + 1));
+                    }
+                }
+                if k >= new.len() {
+                    break;
+                }
+                from = (new[k].0, new[k].3);
+                k += 1;
+            }
+            if !closed && !is_river {
+                continue;
+            }
+            for (j, i, l, _) in new {
+                self.owner[j] = id;
+                level[j] = l;
+                changed = true;
+                if let Some(&(cell, _, _, _, fall)) = river.get(&(i as u32)) {
+                    river.insert(j as u32, (cell, l, [0.0; 2], 0.0, fall));
+                }
+                let b = &mut self.bodies[id as usize - 1];
+                let (jx, jz) = ((j % size) as u32, (j / size) as u32);
+                b.min = (b.min.0.min(jx), b.min.1.min(jz));
+                b.max = (b.max.0.max(jx), b.max.1.max(jz));
+            }
+        }
+        // The deepest place of each body, on the new ground.
+        let mut deepest: Vec<(f32, u32)> = vec![(0.0, u32::MAX); self.bodies.len()];
+        for i in 0..size * size {
+            if self.owner[i] == 0 {
+                continue;
+            }
+            let d = level[i] - heights.data[i];
+            let b = &mut deepest[self.owner[i] as usize - 1];
+            if d > b.0 {
+                *b = (d, i as u32);
+            }
+        }
+        for (b, (d, i)) in self.bodies.iter_mut().zip(deepest) {
+            if i != u32::MAX {
+                b.max_depth_m = d;
+                b.deepest_sample = (i % size as u32, i / size as u32);
+            }
+        }
+        if !changed {
+            return;
+        }
+        self.river_edge.extend(dried);
+        self.river_edge.sort_by_key(|e| e.sample);
+        self.river_edge.dedup_by_key(|e| e.sample);
+        let owner = &self.owner;
+        self.river_edge.retain(|e| owner[e.sample as usize] == 0);
+        self.river_samples = river.keys().copied().collect();
+        self.river_sample_cell = river.values().map(|v| v.0).collect();
+        self.river_sample_level = river.values().map(|v| v.1).collect();
+        self.river_sample_flow = river.values().map(|v| v.2).collect();
+        self.river_sample_foam = river.values().map(|v| v.3).collect();
+        self.river_sample_fall = river.values().map(|v| v.4).collect();
     }
 
     /// Gives the nearest sample (x, z) of a world position, if it is in
@@ -1325,37 +1527,18 @@ mod zone_tests {
         let (w, h) = (&zone.water, &zone.heights);
         let (a, b) = ([293.5f32, 181.4], [310.6f32, 198.5]);
         let n = 400;
-        let mut old_jump = 0.0f32;
-        let mut new_jump = 0.0f32;
-        let mut last: Option<(f32, f32)> = None;
+        let mut jump = 0.0f32;
+        let mut last: Option<f32> = None;
         for k in 0..=n {
             let t = k as f32 / n as f32;
             let (x, z) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-            let old = w.at(h, x, z).map(|q| q.level);
-            let new = w.at_smooth(h, x, z).map(|q| q.level);
-            if let (Some(o), Some(nw), Some((lo, ln))) = (old, new, last) {
-                old_jump = old_jump.max((o - lo).abs());
-                new_jump = new_jump.max((nw - ln).abs());
+            let level = w.at(h, x, z).map(|q| q.level);
+            if let (Some(l), Some(o)) = (level, last) {
+                jump = jump.max((l - o).abs());
             }
-            last = old.zip(new);
+            last = level;
         }
-        assert!(
-            old_jump > 0.2,
-            "the play place: the nearest level steps ({old_jump})"
-        );
-        assert!(
-            new_jump < 0.05,
-            "the smooth level steps by {new_jump} m in 4 cm"
-        );
-        // On a wet sample the two levels are the same.
-        for (k, &s) in w.river_samples.iter().enumerate().step_by(997) {
-            let (sx, sz) = (s as usize % w.size, s as usize / w.size);
-            let (x, z) = w.world(sx as u32, sz as u32);
-            let (Some(o), Some(nw)) = (w.at(h, x, z), w.at_smooth(h, x, z)) else {
-                continue;
-            };
-            assert!((o.level - nw.level).abs() < 1e-3, "sample {k}");
-        }
+        assert!(jump < 0.05, "the level steps by {jump} m in 6 cm");
     }
 
     #[test]

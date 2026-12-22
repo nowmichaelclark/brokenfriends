@@ -140,6 +140,9 @@ fn make_world(
     // of the zone water, so the water and the falls draw them.
     if let Some(caves) = &caves {
         bf_worldgen::joins::join_cave_water(&mut zone, caves, &recipe.caves);
+        // The streams cut the ground: no obstacle stands where they let the
+        // water in.
+        zone.water.settle(&zone.heights);
     }
     let mut obstacle_params = recipe.obstacles.clone();
     if let Some(caves) = &caves {
@@ -153,6 +156,8 @@ fn make_world(
     // The obstacles come after the terrain. The ash crusts dig their
     // pits into the heights.
     let obstacles = place_obstacles(&mut zone, &obstacle_params);
+    // The streams and the pits changed the ground: the water follows it.
+    zone.water.settle(&zone.heights);
     World {
         zone,
         obstacles,
@@ -871,12 +876,12 @@ impl BfTerrain {
     }
 
     /// Gives the lake or pond at a place, with the depth of the water
-    /// (S-160). `None` if the place is dry. In a river the level is the
-    /// smooth mix of the samples around the place (`Water::at_smooth`), so
-    /// the swim does not start and end at each sample.
+    /// (S-160). `None` if the place is dry. It reads the triangles that
+    /// the water mesh draws (`Water::at`), so the swim agrees with the
+    /// picture and does not start and end at each sample.
     pub fn water_at(&self, x: f32, z: f32) -> Option<WaterAt> {
         let zone = self.zone.as_ref()?;
-        let here = zone.water.at_smooth(&zone.heights, x, z)?;
+        let here = zone.water.at(&zone.heights, x, z)?;
         let b = here.body;
         Some(WaterAt {
             number: b.number,

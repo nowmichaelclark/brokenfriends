@@ -166,6 +166,10 @@ pub(super) fn run(
     let mut over = Acc::new("water_edge_over");
     let mut bank = Acc::new("water_over_bank");
     let mut hangs = Acc::new("water_hangs");
+    let mut air = Acc::new("water_end_in_air");
+    let mut jag = Acc::new("water_shore_jag");
+    let mut step = Acc::new("water_step");
+    let mut query = Acc::new("water_query");
     if water.owner.is_empty() {
         facts.push(("water", "none".into()));
         return vec![
@@ -175,6 +179,10 @@ pub(super) fn run(
             over.finish(),
             bank.finish(),
             hangs.finish(),
+            air.finish(),
+            jag.finish(),
+            step.finish(),
+            query.finish(),
         ];
     }
     let size = heights.size;
@@ -418,6 +426,125 @@ pub(super) fn run(
             });
         }
     }
+    // The drawn surface itself: its outer edge, its joints and its level.
+    let sample_at = |x: f32, z: f32| -> usize {
+        let f = |v: f32| ((v / spacing + half).round().max(0.0) as usize).min(size - 1);
+        f(z) * size + f(x)
+    };
+    // The vertices of two tiles are not shared: a side has the bits of its
+    // two places as its key.
+    type Side = ([u32; 2], [u32; 2]);
+    let mut sides: std::collections::HashMap<Side, (u32, [[f32; 3]; 2])> =
+        std::collections::HashMap::new();
+    let mut shore: Vec<[[f32; 3]; 2]> = Vec::new();
+    let border = (half - 2.0) * spacing;
+    for t in &tiles {
+        for tri in t
+            .indices
+            .chunks_exact(3)
+            .chain(t.deep_indices.chunks_exact(3))
+        {
+            let v = [tri[0], tri[1], tri[2]].map(|i| t.positions[i as usize]);
+            let uv = [tri[0], tri[1], tri[2]].map(|i| t.uvs[i as usize]);
+            let own = [tri[0], tri[1], tri[2]].map(|i| t.flows[i as usize]);
+            for k in 0..3 {
+                let (a, b) = (v[k], v[(k + 1) % 3]);
+                let bits = |p: [f32; 3]| [p[0].to_bits(), p[2].to_bits()];
+                let (ka, kb) = (bits(a), bits(b));
+                let key = if ka < kb { (ka, kb) } else { (kb, ka) };
+                sides.entry(key).or_insert((0, [a, b])).0 += 1;
+                // The joint of a river with other water.
+                let (ia, ib) = (sample_at(a[0], a[2]), sample_at(b[0], b[2]));
+                let (oa, ob) = (water.owner[ia], water.owner[ib]);
+                if oa != 0 && ob != 0 && oa != ob && own[0][1] < 500.0 && !near_fall[ia] {
+                    let run = (b[0] - a[0]).hypot(b[2] - a[2]);
+                    step.see((a[1] - b[1]).abs() - 0.5 * run, || Place {
+                        x: a[0],
+                        z: a[2],
+                        note: note(ia),
+                    });
+                }
+            }
+            // The shore on this triangle: the line where the sheet goes into
+            // the ground (what the player sees).
+            let mut cut: Vec<[f32; 3]> = Vec::new();
+            for k in 0..3 {
+                let (p, q) = (k, (k + 1) % 3);
+                // From the same end in both triangles of a side, so that the
+                // two give the same place.
+                let (p, q) = if v[p][0] < v[q][0] || (v[p][0] == v[q][0] && v[p][2] < v[q][2]) {
+                    (p, q)
+                } else {
+                    (q, p)
+                };
+                let at = |s: f32| [0, 1, 2].map(|c| v[p][c] + (v[q][c] - v[p][c]) * s);
+                let over = |s: f32| {
+                    let m = at(s);
+                    m[1] - heights.sample_world(m[0], m[2]) > 0.0
+                };
+                let first = over(0.0);
+                if first != over(1.0) {
+                    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                    for _ in 0..12 {
+                        let mid = (lo + hi) * 0.5;
+                        if over(mid) == first {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    cut.push(at((lo + hi) * 0.5));
+                }
+            }
+            if let [a, b] = cut[..] {
+                let i = sample_at((a[0] + b[0]) * 0.5, (a[2] + b[2]) * 0.5);
+                if a != b && !near_fall[i] && !pit[i] && a[0].abs() < border && a[2].abs() < border
+                {
+                    shore.push([a, b]);
+                }
+            }
+            let mid = |f: &dyn Fn(usize) -> f32| (f(0) + f(1) + f(2)) / 3.0;
+            let (x, y, z) = (mid(&|k| v[k][0]), mid(&|k| v[k][1]), mid(&|k| v[k][2]));
+            let i = sample_at(x, z);
+            if mid(&|k| uv[k][0]) > 0.05 && !pit[i] && y - heights.sample_world(x, z) > 0.05 {
+                let d = water
+                    .at(heights, x, z)
+                    .map_or(PARAMS.max_distance_m, |h| (h.level - y).abs());
+                query.see(d, || Place {
+                    x,
+                    z,
+                    note: note(i),
+                });
+            }
+        }
+    }
+    for (n, [a, b]) in sides.into_values() {
+        if n != 1 {
+            continue;
+        }
+        let m = [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5);
+        let i = sample_at(m[0], m[2]);
+        if near_fall[i] || pit[i] || m[0].abs() > border || m[2].abs() > border {
+            continue;
+        }
+        let up = [a, b, m]
+            .iter()
+            .map(|p| p[1] - heights.cell_low_world(p[0], p[2]))
+            .fold(f32::MIN, f32::max)
+            .min(m[1] - heights.sample_world(m[0], m[2]) + 0.05);
+        air.see(up, || Place {
+            x: m[0],
+            z: m[2],
+            note: note(i),
+        });
+    }
+    for (value, at) in jags(&shore) {
+        jag.see(value, || Place {
+            x: at[0],
+            z: at[1],
+            note: note(sample_at(at[0], at[1])),
+        });
+    }
     vec![
         short.finish(),
         short_river.finish(),
@@ -425,12 +552,160 @@ pub(super) fn run(
         over.finish(),
         bank.finish(),
         hangs.finish(),
+        air.finish(),
+        jag.finish(),
+        step.finish(),
+        query.finish(),
     ]
+}
+
+/// The window of the jag rule, in metres.
+const JAG_WINDOW_M: f32 = 6.0;
+/// A tooth lower than this does not count, in metres: the line is made
+/// simpler by this much first (Douglas and Peucker).
+const JAG_TOOTH_M: f32 = 0.18;
+
+/// Measures the saw teeth of the shore lines. The sides are joined to lines
+/// and cleaned of detail under `JAG_TOOTH_M`. In each window the turns to
+/// the left and to the right are added up: the smaller sum, times 2, in half
+/// turns, is the part that cancels. A line that goes round a bay turns one
+/// way only.
+fn jags(sides: &[[[f32; 3]; 2]]) -> Vec<(f32, [f32; 2])> {
+    use std::collections::HashMap;
+    let key = |p: [f32; 3]| [p[0].to_bits(), p[2].to_bits()];
+    let mut at: HashMap<[u32; 2], Vec<usize>> = HashMap::new();
+    let mut order: Vec<usize> = (0..sides.len()).collect();
+    order.sort_by_key(|&i| (key(sides[i][0]), key(sides[i][1])));
+    for &i in &order {
+        for p in sides[i] {
+            at.entry(key(p)).or_default().push(i);
+        }
+    }
+    let mut used = vec![false; sides.len()];
+    let mut out = Vec::new();
+    for &start in &order {
+        if used[start] {
+            continue;
+        }
+        used[start] = true;
+        let mut line = std::collections::VecDeque::from([sides[start][0], sides[start][1]]);
+        for front in [false, true] {
+            loop {
+                let end = if front { line[0] } else { line[line.len() - 1] };
+                let Some(&i) = at[&key(end)].iter().find(|&&i| !used[i]) else {
+                    break;
+                };
+                used[i] = true;
+                let next = if key(sides[i][0]) == key(end) {
+                    sides[i][1]
+                } else {
+                    sides[i][0]
+                };
+                if front {
+                    line.push_front(next);
+                } else {
+                    line.push_back(next);
+                }
+            }
+        }
+        let line: Vec<[f32; 2]> = line.iter().map(|p| [p[0], p[2]]).collect();
+        let line = simpler(&line, JAG_TOOTH_M);
+        if line.len() < 4 {
+            continue;
+        }
+        let mut turns: Vec<(f32, f32, [f32; 2])> = Vec::new();
+        let mut run = 0.0f32;
+        for w in line.windows(3) {
+            let (a, b) = (
+                [w[1][0] - w[0][0], w[1][1] - w[0][1]],
+                [w[2][0] - w[1][0], w[2][1] - w[1][1]],
+            );
+            run += a[0].hypot(a[1]);
+            let turn = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
+            turns.push((run, turn, w[1]));
+        }
+        let mut lo = 0;
+        for hi in 0..turns.len() {
+            while turns[hi].0 - turns[lo].0 > JAG_WINDOW_M {
+                lo += 1;
+            }
+            let (left, right) = turns[lo..=hi].iter().fold((0.0f32, 0.0f32), |s, t| {
+                (s.0 + t.1.max(0.0), s.1 - t.1.min(0.0))
+            });
+            out.push((left.min(right) * 2.0 / std::f32::consts::PI, turns[hi].2));
+        }
+    }
+    out
+}
+
+/// Makes a line simpler: points nearer to it than `most` go (Douglas and
+/// Peucker).
+fn simpler(line: &[[f32; 2]], most: f32) -> Vec<[f32; 2]> {
+    let mut keep = vec![false; line.len()];
+    let last = line.len() - 1;
+    keep[0] = true;
+    keep[last] = true;
+    let mut stack = vec![(0, last)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (p, q) = (line[a], line[b]);
+        let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+        let len2 = dx * dx + dz * dz;
+        let far = |r: [f32; 2]| {
+            let t = if len2 > 1e-9 {
+                (((r[0] - p[0]) * dx + (r[1] - p[1]) * dz) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (r[0] - p[0] - dx * t).hypot(r[1] - p[1] - dz * t)
+        };
+        let (mut best, mut d) = (a, most);
+        for (k, &r) in line.iter().enumerate().take(b).skip(a + 1) {
+            if far(r) > d {
+                d = far(r);
+                best = k;
+            }
+        }
+        if best != a {
+            keep[best] = true;
+            stack.push((a, best));
+            stack.push((best, b));
+        }
+    }
+    line.iter()
+        .zip(&keep)
+        .filter(|(_, &k)| k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saw_tooth_shore_is_found_and_a_bay_is_not() {
+        let line = |f: &dyn Fn(f32) -> [f32; 2]| -> f32 {
+            let p: Vec<[f32; 3]> = (0..60)
+                .map(|k| {
+                    let q = f(k as f32);
+                    [q[0], 0.0, q[1]]
+                })
+                .collect();
+            let s: Vec<[[f32; 3]; 2]> = p.windows(2).map(|w| [w[0], w[1]]).collect();
+            jags(&s).iter().map(|j| j.0).fold(0.0, f32::max)
+        };
+        let tooth = line(&|k| [k * 0.7, if k as i32 % 2 == 0 { 0.0 } else { 0.7 }]);
+        assert!(tooth > 2.0, "saw tooth {tooth}");
+        let stairs = line(&|k| [(k / 2.0).floor(), ((k + 1.0) / 2.0).floor()]);
+        assert!(stairs > 2.0, "stairs {stairs}");
+        let bay = line(&|k| [8.0 * (k * 0.05).cos(), 8.0 * (k * 0.05).sin()]);
+        assert!(bay < 0.1, "bay {bay}");
+        let wave = line(&|k| [k * 0.7, 1.0 * (k * 0.35).sin()]);
+        assert!(wave < 1.0, "wave {wave}");
+    }
 
     #[test]
     fn distance_map_is_exact() {

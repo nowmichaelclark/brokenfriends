@@ -757,7 +757,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // The large riverbeds get water (S-162).
     add_rivers(
         &mut water,
-        &heights,
+        &mut heights,
         &RiverInput {
             coarse_size: csize,
             step,

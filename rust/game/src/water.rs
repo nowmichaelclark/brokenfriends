@@ -74,34 +74,20 @@ pub struct BfWater {
     #[init(val = true)]
     show_water: bool,
 
-    /// The size of one quad of a small lake or pond, in metres.
+    /// A square of water is one quad where its depth differs from the mix
+    /// of its corners by less than this, in metres (plus a part of the
+    /// depth). More gives fewer triangles.
     #[export]
-    #[init(val = MeshParams::default().cell_m)]
-    cell_m: f32,
-
-    /// The size of one quad of a large lake, in metres.
-    #[export]
-    #[init(val = MeshParams::default().large_cell_m)]
-    large_cell_m: f32,
-
-    /// A lake with more area than this uses `large_cell_m`, in square metres.
-    #[export]
-    #[init(val = MeshParams::default().large_area_m2)]
-    large_area_m2: f32,
+    #[init(val = MeshParams::default().depth_error_m)]
+    depth_error_m: f32,
 
     /// The size of one water tile (one mesh, one draw call), in metres.
     #[export]
     #[init(val = MeshParams::default().tile_m)]
     tile_m: f32,
 
-    /// The size of one quad of a river, in metres.
-    #[export]
-    #[init(val = MeshParams::default().river_cell_m)]
-    river_cell_m: f32,
-
-    /// A river quad whose corners differ by more than this in height is
-    /// left out where the curtain of a fall covers it (S-165 draws it), in
-    /// metres. Elsewhere it is a cascade (S-248).
+    /// A water triangle that drops more than this is white water: it is
+    /// never opaque, in metres.
     #[export]
     #[init(val = MeshParams::default().max_quad_drop_m)]
     max_quad_drop_m: f32,
@@ -111,12 +97,6 @@ pub struct BfWater {
     #[export]
     #[init(val = MeshParams::default().cascade_slope)]
     cascade_slope: f32,
-
-    /// A river vertex averages the river levels up to this many samples
-    /// away, so the surface has no steps between the river cells.
-    #[export]
-    #[init(val = MeshParams::default().river_smooth_samples as i32)]
-    river_smooth_samples: i32,
 
     /// The number of ripple layers: 2, 1 (the first cut of the GPU
     /// budget) or 0.
@@ -205,12 +185,6 @@ pub struct BfWater {
     #[export]
     #[init(val = 0.5)]
     lip_m: f32,
-
-    /// A large quad near the shore is cut into four: when a corner is
-    /// dry or less deep than this, in metres.
-    #[export]
-    #[init(val = MeshParams::default().shore_detail_m)]
-    shore_detail_m: f32,
 
     /// The water gets the sun shadows. Only for `shaded` water. Off
     /// saves the shadow look-ups for each water pixel.
@@ -669,15 +643,12 @@ impl BfWater {
                 self.opaque_clarities = value.parse().unwrap_or(self.opaque_clarities)
             }
             "fog_off" => self.fog_off_test = on,
+            "depth_error_m" => self.depth_error_m = value.parse().unwrap_or(self.depth_error_m),
             "tile_m" => self.tile_m = value.parse().unwrap_or(self.tile_m),
-            "cell_m" => self.cell_m = value.parse().unwrap_or(self.cell_m),
-            "river_cell_m" => self.river_cell_m = value.parse().unwrap_or(self.river_cell_m),
             "max_quad_drop_m" => {
                 self.max_quad_drop_m = value.parse().unwrap_or(self.max_quad_drop_m)
             }
             "cascade_slope" => self.cascade_slope = value.parse().unwrap_or(self.cascade_slope),
-            "large_cell_m" => self.large_cell_m = value.parse().unwrap_or(self.large_cell_m),
-            "large_area_m2" => self.large_area_m2 = value.parse().unwrap_or(self.large_area_m2),
             "fresnel_alpha" => self.fresnel_alpha = value.parse().unwrap_or(self.fresnel_alpha),
             "specular" => self.specular = value.parse().unwrap_or(self.specular),
             "flow_cycle_s" => self.flow_cycle_s = value.parse().unwrap_or(self.flow_cycle_s),
@@ -700,15 +671,10 @@ impl BfWater {
 
     fn mesh_params(&self) -> MeshParams {
         MeshParams {
-            cell_m: self.cell_m.max(0.5),
-            large_cell_m: self.large_cell_m.max(0.5),
-            large_area_m2: self.large_area_m2,
             tile_m: self.tile_m.max(32.0),
-            river_cell_m: self.river_cell_m.max(0.5),
             max_quad_drop_m: self.max_quad_drop_m,
             cascade_slope: self.cascade_slope.max(0.01),
-            river_smooth_samples: self.river_smooth_samples.clamp(0, 8) as usize,
-            shore_detail_m: self.shore_detail_m,
+            depth_error_m: self.depth_error_m.max(0.0),
             opaque_clarities: self.opaque_clarities.max(0.0),
             ..MeshParams::default()
         }

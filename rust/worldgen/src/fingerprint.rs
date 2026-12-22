@@ -405,7 +405,12 @@ pub fn game_zone(seed: u32) -> GameZone {
     let heights_before_obstacles = zone.heights.checksum();
     // The caves read the heights before the obstacles dig their pits.
     let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+    crate::joins::join_cave_water(&mut zone, &caves, &CaveParams::default());
+    // The streams cut the ground: no obstacle stands where they let the
+    // water in.
+    zone.water.settle(&zone.heights);
     let obstacles = place_obstacles(&mut zone, &game_obstacle_params(&caves));
+    zone.water.settle(&zone.heights);
     GameZone {
         zone,
         caves,
@@ -428,9 +433,14 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
     );
     let heights_before_obstacles = zone.heights.checksum();
     let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
+    crate::joins::join_cave_water(&mut zone, &caves, &recipe.caves);
+    // The streams cut the ground: no obstacle stands where they let the
+    // water in.
+    zone.water.settle(&zone.heights);
     let mut params = recipe.obstacles.clone();
     params.keep_out = game_obstacle_params(&caves).keep_out;
     let obstacles = place_obstacles(&mut zone, &params);
+    zone.water.settle(&zone.heights);
     GameZone {
         zone,
         caves,

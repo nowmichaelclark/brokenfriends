@@ -708,6 +708,8 @@ fn form_colour(caves: &Caves, mat: Mat, pos: [f32; 3]) -> Option<[f32; 3]> {
 /// The rings of samples around a chunk that the saddle test reads. Each
 /// pass needs one more.
 pub const SADDLE_RINGS: usize = 3;
+/// The most passes of the saddle test after those, inside the chunk only.
+const OWN_PASSES: usize = 5;
 
 /// Takes a field of `m`³ samples and gives the inner samples, without the
 /// `SADDLE_RINGS` on each side, with the saddles split. A voxel face whose
@@ -729,7 +731,10 @@ pub fn split_saddles(big: &[f32], m: usize) -> Vec<f32> {
         [0, dx, dx + dz, dz],
         [0, dy, dy + dz, dz],
     ];
-    for _ in 0..SADDLE_RINGS {
+    // The samples that no other chunk has: a chain of saddles can go on
+    // there after the passes that all chunks share.
+    let own = SADDLE_RINGS + 2..(m - SADDLE_RINGS).saturating_sub(2);
+    for pass in 0..SADDLE_RINGS + OWN_PASSES {
         let mut flip: Vec<usize> = Vec::new();
         for z in 0..m {
             for y in 0..m {
@@ -755,8 +760,18 @@ pub fn split_saddles(big: &[f32], m: usize) -> Vec<f32> {
                 }
             }
         }
+        if pass >= SADDLE_RINGS {
+            flip.retain(|i| {
+                [i % m, i / m % m, i / m / m]
+                    .iter()
+                    .all(|q| own.contains(q))
+            });
+        }
         flip.sort_unstable();
         flip.dedup();
+        if flip.is_empty() {
+            break;
+        }
         for i in flip {
             // An exact 0 counts as air: its rock value is just under 0.
             v[i] = if v[i] == 0.0 { -1e-6 } else { -v[i] };
@@ -1314,6 +1329,28 @@ impl CaveWorld {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// Random fields have many saddles. The split leaves few, and it never
+    /// opens a wall: no rock sample becomes air.
+    #[test]
+    fn split_saddles_only_adds_rock() {
+        let (n, m) = (12, 12 + 2 * SADDLE_RINGS);
+        let big: Vec<f32> = (0..m * m * m)
+            .map(|i| crate::noise::hash01(i as i32, 5, 9) - 0.5)
+            .collect();
+        let small = split_saddles(&big, m);
+        assert_eq!(small.len(), n * n * n);
+        let mut changed = 0;
+        for (i, v) in small.iter().enumerate() {
+            let at = [i % n, i / n % n, i / n / n].map(|q| q + SADDLE_RINGS);
+            let old = big[at[0] + m * (at[1] + m * at[2])];
+            if (old < 0.0) != (*v < 0.0) {
+                changed += 1;
+                assert!(old >= 0.0, "a rock sample became air");
+            }
+        }
+        assert!(changed > 0);
+    }
 
     /// The field of a ball of rock (negative inside) at `c` with radius `r`.
     fn ball_field(origin: [f32; 3], c: [f32; 3], r: f32) -> Vec<f32> {

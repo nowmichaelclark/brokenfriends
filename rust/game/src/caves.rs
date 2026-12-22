@@ -61,15 +61,19 @@ const BEAM_SHADER: &str = include_str!("cave_beam.gdshader");
 const BACKSTOP_SHADER: &str = "shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled, shadows_disabled;
 uniform vec3 colour = vec3(0.0);
+uniform bool at_far_plane = false;
 void vertex() {
 	POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
-	POSITION.z = 1e-7 * POSITION.w;
+	if (at_far_plane) {
+		POSITION.z = 1e-7 * POSITION.w;
+	}
 }
 void fragment() {
 	ALBEDO = colour;
 }
 ";
-/// The radius of the shell mesh. Its depth is the far plane.
+/// The radius of the shell mesh. The node scales it to the end of the haze:
+/// all walls there have its colour. With no haze, its depth is the far plane.
 const BACKSTOP_M: f32 = 20.0;
 
 /// The name of the global shader uniform with the sky visibility at the
@@ -648,20 +652,19 @@ pub struct BfCaves {
     #[init(val = 3.0)]
     far_push_m: f32,
 
-    /// Deep in a cave (a sky visibility below this) a dark shell behind
-    /// all walls hides the sky where no wall is drawn yet.
-    #[export]
-    #[init(val = 0.12)]
-    backstop_sky: f32,
-
-    /// The same shell nearer to a mouth (a sky visibility below this),
-    /// while no part of a mouth is in the picture.
+    /// In a cave with less sky visibility than this, a dark shell at the
+    /// end of the haze hides all things outside the hill, while no mouth
+    /// is in the picture.
     #[export]
     #[init(val = 0.9)]
-    backstop_turned_sky: f32,
+    backstop_sky: f32,
 
     /// The dark shell behind the walls (`backstop_sky`).
     backstop: Option<Gd<MeshInstance3D>>,
+
+    /// For each mouth: the place of the eye at the last ray test, and if
+    /// the opening was in sight (`mouth_in_frame`).
+    mouth_seen: Vec<Option<(Vector3, bool)>>,
 
     /// The width of the chamber of the camera now, in metres (smooth; 0
     /// out of a cave). The haze distances follow it.
@@ -813,6 +816,7 @@ impl BfCaves {
         self.free_nodes();
         self.chunks.clear();
         self.far.clear();
+        self.mouth_seen.clear();
         self.generation += 1;
         self.stats = CaveStats::default();
         self.inside_shown = true;
@@ -839,6 +843,7 @@ impl BfCaves {
             self.chunks.entry(key).or_default().rim = true;
         }
         self.far.clear();
+        self.mouth_seen.clear();
         for key in far_chunks(&world.caves, self.far_min_width_m) {
             self.far.insert(key, Chunk::default());
         }
@@ -2021,13 +2026,13 @@ impl BfCaves {
         } else {
             1.0
         };
-        let no_mouth = sky_here < self.backstop_sky.max(self.cut_sky * 2.0)
-            && !self.mouth_in_view(&world, camera, c);
-        // Near a mouth, but turned to the dark: the end of a long view can be
-        // past the far walls, and the sky showed there as a white disc.
-        let turned_in =
-            sky_here < self.backstop_turned_sky && !self.mouth_in_frame(&world, camera, c);
-        self.show_backstop(turned_in || no_mouth && sky_here < self.backstop_sky, cam);
+        let no_mouth =
+            sky_here < self.cut_sky.max(0.06) * 2.0 && !self.mouth_in_view(&world, camera, c);
+        // The end of a long view can be past the far walls, and things
+        // outside the hill showed there as a white disc.
+        let shell =
+            sky_here < self.backstop_sky && !self.mouth_in_frame(&world, camera, c, sky_here);
+        self.show_backstop(shell, cam);
         let dark = self.deep_cut && sky_here < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
         let want = dark && no_mouth;
         let (on, wait) = cut_step(
@@ -2076,9 +2081,26 @@ impl BfCaves {
             self.base_mut().add_child(&node);
             self.backstop = Some(node);
         }
+        let haze = self.cave_haze;
+        // The far walls stop past the end of the haze. Things outside the
+        // hill (the sunlit ground, smoke) showed through that gap.
+        // The flat sides of the sphere are up to 5% nearer than its points.
+        let r = if haze {
+            self.haze_now().1 * 1.06
+        } else {
+            BACKSTOP_M
+        };
         if let Some(b) = &mut self.backstop {
+            b.set_scale(Vector3::ONE * (r / BACKSTOP_M).max(0.1));
             b.set_global_position(cam);
             b.set_visible(true);
+            if let Some(mut m) = b
+                .get_mesh()
+                .and_then(|m| m.surface_get_material(0))
+                .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
+            {
+                m.set_shader_parameter("at_far_plane", &(!haze).to_variant());
+            }
         }
     }
 
@@ -2105,16 +2127,29 @@ impl BfCaves {
         })
     }
 
-    /// Tells if a part of a mouth can be in the picture. A near mouth counts
-    /// if any part of it is in the frame, also behind rock. A far one
-    /// counts if no rock is before its middle.
-    fn mouth_in_frame(&self, world: &CaveWorld, camera: &Gd<Camera3D>, c: [f32; 3]) -> bool {
+    /// Tells if a part of a mouth can be in the picture. Near the daylight,
+    /// a near mouth counts if any part of it is in the frame, also behind
+    /// rock. Any other counts if a ray gets to one of nine points of its
+    /// opening: round a bend, only its edge can show.
+    /// What the rays find depends only on the eye, so a result stays until
+    /// the eye has moved. One mouth for each frame gets a new test.
+    fn mouth_in_frame(
+        &mut self,
+        world: &CaveWorld,
+        camera: &Gd<Camera3D>,
+        c: [f32; 3],
+        sky: f32,
+    ) -> bool {
         const NEAR_M: f32 = 60.0;
-        const FAR_M: f32 = 500.0;
-        world.caves.mouths().any(|m| {
-            let p = [m.pos[0], m.pos[1] + m.radius_m * 0.5, m.pos[2]];
-            let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        const FAR_M: f32 = 300.0;
+        const DEEP_SKY: f32 = 0.12;
+        const MOVED_M: f32 = 0.5;
+        let mut fresh = 0;
+        let eye = Vector3::new(c[0], c[1], c[2]);
+        world.caves.mouths().enumerate().any(|(i, m)| {
+            let mid = Vector3::new(m.pos[0], m.pos[1] + m.radius_m * 0.5, m.pos[2]);
+            let to = mid - eye;
+            let len = to.length();
             let r = m.radius_m * 1.6 + 2.0;
             if len > FAR_M {
                 return false;
@@ -2122,20 +2157,47 @@ impl BfCaves {
             if len < r + 5.0 {
                 return true;
             }
-            let steps = [-r, 0.0, r];
-            let framed = steps.iter().any(|x| {
-                steps.iter().any(|y| {
-                    steps.iter().any(|z| {
-                        camera.is_position_in_frustum(Vector3::new(p[0] + x, p[1] + y, p[2] + z))
-                    })
-                })
+            let side = to.cross(Vector3::UP);
+            let side = if side.length() < 0.01 * len {
+                Vector3::RIGHT
+            } else {
+                side.normalized()
+            };
+            let up = side.cross(to).normalized();
+            let ring = (0..8).map(|i| {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                side * a.cos() + up * a.sin()
             });
-            framed
-                && (len < NEAR_M
-                    || world
-                        .caves
-                        .ray_hit(&world.ground, c, d.map(|v| v / len), (len - 1.0).max(0.0))
-                        .is_none())
+            let ways: Vec<Vector3> = std::iter::once(Vector3::ZERO).chain(ring).collect();
+            if !ways
+                .iter()
+                .any(|w| camera.is_position_in_frustum(mid + *w * r))
+            {
+                return false;
+            }
+            if len < NEAR_M && sky >= DEEP_SKY {
+                return true;
+            }
+            if self.mouth_seen.len() <= i {
+                self.mouth_seen.resize(i + 1, None);
+            }
+            if let Some((at, seen)) = self.mouth_seen[i] {
+                if at.distance_to(eye) < MOVED_M || fresh > 0 {
+                    return seen;
+                }
+            }
+            fresh += 1;
+            let seen = ways.iter().any(|w| {
+                let d = mid + *w * (m.radius_m * 0.75) - eye;
+                let l = d.length();
+                let d = d / l;
+                world
+                    .caves
+                    .ray_hit(&world.ground, c, [d.x, d.y, d.z], (l - m.radius_m).max(1.0))
+                    .is_none()
+            });
+            self.mouth_seen[i] = Some((eye, seen));
+            seen
         })
     }
 

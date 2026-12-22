@@ -33,7 +33,7 @@
 //! `cos`, `exp` or `powf` from the standard library.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::cave_light::Lamps;
@@ -312,6 +312,11 @@ pub struct WaterCell {
     /// The sky visibility just above the water.
     pub sky: f32,
 }
+
+/// A cell beside a stream whose floor is deeper than this is past an open
+/// end. It is more than the 0.4 m of the picture (`cave_shore.rs`), which
+/// reads a level that is a little lower there.
+const STRIP_DEEP_M: f32 = 0.7;
 
 /// A cell that is only in part water (see `CaveWater::strip`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1297,8 +1302,12 @@ impl CaveWater {
         self.strip.clear();
         let cell = self.cell_m;
         for b in &self.bodies {
-            let wet: HashSet<(i32, i32)> =
-                b.cells.iter().filter(|c| c.1.wet).map(|c| c.0).collect();
+            let wet: HashMap<(i32, i32), f32> = b
+                .cells
+                .iter()
+                .filter(|c| c.1.wet)
+                .map(|c| (c.0, c.1.level))
+                .collect();
             let ring: HashMap<(i32, i32), WaterCell> =
                 b.cells.iter().filter(|c| !c.1.wet).copied().collect();
             // All cells beside a wet one, with its level.
@@ -1306,7 +1315,7 @@ impl CaveWater {
             for (c, w) in b.cells.iter().filter(|c| c.1.wet) {
                 for d in N8 {
                     let q = (c.0 + d.0, c.1 + d.1);
-                    if !wet.contains(&q) {
+                    if !wet.contains_key(&q) {
                         let free = WaterCell {
                             floor: f32::NAN,
                             ..*w
@@ -1317,7 +1326,15 @@ impl CaveWater {
                 }
             }
             for (c, w) in &beside {
-                if b.gour.is_none() && w.floor < w.level - 0.4 {
+                // A stream falls from cell to cell: the mean of the wet cells
+                // beside this one.
+                let levels = N8.iter().filter_map(|d| wet.get(&(c.0 + d.0, c.1 + d.1)));
+                let (sum, count) = levels.fold((0.0, 0), |a, l| (a.0 + l, a.1 + 1));
+                let w = WaterCell {
+                    level: sum / count.max(1) as f32,
+                    ..*w
+                };
+                if b.gour.is_none() && w.floor < w.level - STRIP_DEEP_M {
                     // Past an open end: the surface does not show there.
                     continue;
                 }

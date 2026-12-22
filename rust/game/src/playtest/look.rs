@@ -2422,11 +2422,11 @@ mod tests {
         }
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
-        // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
+        // view, 4 cave water kinds, 6 special cave rooms, 11 obstacles, the wall, 1 swimming bear, 2 bears,
         // 1 wide view, 4 far mouths and 3 sinkhole views (look_mouths.rs).
         assert_eq!(
             k.len(),
-            9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 3 + 4 + 3
+            9 + 4 + 1 + 5 + 3 + 1 + 4 + 6 + 11 + 1 + 1 + 2 + 1 + 3 + 4 + 3
         );
     }
 

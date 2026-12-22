@@ -227,14 +227,14 @@ pub const RULES: &[RuleSpec] = &[
         // The cave rework (2026-12-19): more mesh, more double faces.
         // The second cave pass (2026-12-20): the rough rock, the rock
         // layers and the new rock forms make thin folds that Surface Nets
-        // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180). The
-        // 50-seed gate is a guess in the same ratio [unverified].
+        // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180).
         // 2026-12-20, caves past the smoke wall: the mesh splits each
         // voxel face whose corners change sign all around (a saddle), so
         // no two sheets touch at an edge. 50 seeds give 14 at most.
-        gate_count: 30,
-        gate_worst: 10.0,
-        seed_count: 30,
+        // 2026-12-22: the split makes more passes. 12 seeds give 0.
+        gate_count: 4,
+        gate_worst: 4.0,
+        seed_count: 4,
         seed_worst: 2.5,
     },
     RuleSpec {
@@ -264,7 +264,7 @@ pub const RULES: &[RuleSpec] = &[
         what: "A cave water surface that shows where the bear finds no water: its \
                distance from the shore",
         unit: "m",
-        limit: 0.5,
+        limit: 0.3,
         gate_count: 0,
         gate_worst: NO,
         seed_count: 0,

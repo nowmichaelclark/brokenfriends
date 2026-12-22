@@ -26,6 +26,15 @@ and `cave_water.gdshader`. `CaveWorld::water` holds it.
 - `BfTerrain::water_at_point` gives cave water first; the bear swims in
   it (kinds `cave_pool`, `cave_stream`). A point in a cave 3 m or more
   under a lake is not in the lake.
+- **The shore** (2026-12-22, `cave_shore.rs`). The surface is cut along
+  the rock by the cave field, not along the cells, and goes 0.35 m into
+  the rock. Each vertex knows its distance to the shore, so the water is
+  thin and clear at the rim and dark in the deep. The rock is damp up to
+  half a metre over the water. Where the grid ends in open air, the
+  surface fades. The bear also finds water in the cells that are only in
+  part water (`strip`), so swimming agrees with the picture.
+- Audit rules: `cave_water_edge` (the surface ends in the air) and
+  `cave_water_ghost` (water shows where the bear finds none).
 - One mesh per system, 1 draw call each, drawn within 420 m. It takes the
   light and the haze of the rock material each frame.
   `--bf-cave-water=off` hides it. Look tour kinds `cave_pool`,

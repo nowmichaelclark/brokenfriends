@@ -10,7 +10,8 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Vertex spacing is 1 m.** The zone has 2048 × 2048 heights. Shapes
   smaller than 2 m do not show.
 - **Physics engine: Jolt.** It is the default for new 3D projects in
-  Godot 4.7 [unverified].
+  Godot since 4.6 [checked: Godot 4.6 release page,
+  https://godotengine.org/releases/4.6/, 2026-12-22].
 - **The window starts maximized** at a base size of 1920 × 1080.
 - **All keys are fixed in code.** They are not in the Input Map, thus
   the player cannot change them.

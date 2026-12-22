@@ -777,6 +777,14 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     best
 }
 
+/// Tells if a corner of the voxel at `pos` is in cave air.
+fn cell_has_cave(caves: &Caves, pos: [f32; 3]) -> bool {
+    let base = pos.map(|v| (v / VOXEL_M).floor());
+    CORNERS
+        .iter()
+        .any(|c| caves.cave_value([0, 1, 2].map(|k| (base[k] + c[k] as f32) * VOXEL_M)) < 0.0)
+}
+
 /// Keeps the ground part of a raw mesh only near the mouths, joins it to
 /// the terrain and gives the colours.
 pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> ChunkMesh {
@@ -830,9 +838,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         }
         // The distance to the cave air. A vertex in the rock of the cave
         // field is ground surface, not cave wall, however steep the
-        // ground is.
+        // ground is. But a vertex of a thin cave wall can also lie a little
+        // in the rock. So the vertex goes only if its cell has no cave air
+        // at all: without this test, thin walls deep in the rock got
+        // pinholes (the audit rule `cave_open_edge`).
         let rock = input.caves.cave_value(pos);
-        if d > ring && rock > p.ground_eps_m {
+        if d > ring && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
             continue;
         }
         // The part of the ground in this vertex: 0 on the lip and the

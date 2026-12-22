@@ -210,22 +210,13 @@ pub const RULES: &[RuleSpec] = &[
                the rim ring, cut at 64 m",
         unit: "m",
         limit: 0.5,
-        // 2026-12-20, caves past the smoke wall: 50 seeds give 47 at most.
-        gate_count: 100,
-        gate_worst: 80.0,
-        // The cave rework (2026-12-19) makes about 2.5 times the cave
-        // mesh and 3 times the mouths; the seams grow with them.
-        // 2026-12-20: the fall channels (`fall_shape.rs`) move the ground,
-        // so the caves of seed 1 move and its chunk seams give 382 (no
-        // fall within 150 m of the worst seam).
-        // 2026-12-20, the caves on main: the mesh drops ground surface on
-        // steep cliffs, and seam vertices snap to 1/256 m, so both chunks
-        // give the same bits. Seeds 1, 7 and 42 give 94 to 100.
-        // 2026-12-20, more cave mouths: each seam vertex is made again
-        // from the global cell and its corner values, so both chunks
-        // give the same bits. Seeds 1, 7 and 42 give 16 to 28.
-        seed_count: 50,
-        seed_worst: 80.0,
+        // 2026-12-22: 0 on 11 seeds (plain and seeded). Two causes went:
+        // the ground rule took vertices of thin walls (`cave_mesh.rs`), and
+        // an entrance tunnel crossed a gorge (`dig_entry`).
+        gate_count: 0,
+        gate_worst: 0.5,
+        seed_count: 0,
+        seed_worst: 0.5,
     },
     RuleSpec {
         id: "cave_double_face",

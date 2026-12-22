@@ -229,4 +229,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     mesh.
 - **`BfFollowCamera`** is the third-person camera. The mouse or the
   right stick turns it around the bear. It reads the heightmap and
-  comes nearer when the ground is in the way.
+  comes nearer when the ground is in the way. It stops above each
+  triangle of the ground mesh near it. (The top of the 1 m cell is metres
+  too high on a steep wall.) If the look point is in the
+  ground on such a wall, the camera moves the point out of it
+  (`look_clearance_m`).

@@ -1684,6 +1684,7 @@ fn shape(
                     let had = wet.get(&(i as u32)).map(|(cell, _)| *cell);
                     if river && had.is_none_or(|cell| site.mine.contains(&cell)) {
                         heights.data[i] += (ground[i] - heights.data[i]) * k;
+                        riverbed[i] = (riverbed[i] as f32 * (1.0 - k)) as u8;
                         if k > 0.5 && had.is_some() {
                             wet.remove(&(i as u32));
                             water.owner[i] = 0;
@@ -1793,9 +1794,13 @@ fn shape(
             // Bare rock on the faces and the walls, gravel in the bed.
             let steep = c.steep_at(sigma);
             let moved = (new - old).abs() > 0.05;
+            // The sand of the old wide stamp goes with its ground.
+            let keep = riverbed[i] as f32 * (1.0 - pad * free);
+            if pad > 0.0 && !still && !side {
+                riverbed[i] = keep as u8;
+            }
             if moved || out <= 0.0 {
                 let sand = if steep || out > 1.5 { 0 } else { 255 };
-                let keep = riverbed[i] as f32;
                 riverbed[i] = (keep + (sand as f32 - keep) * ends) as u8;
             }
             if still {
@@ -1831,11 +1836,11 @@ fn shape(
     }
 }
 
-/// A strip of still water that is less than about 5 samples wide.
+/// A strip of still water that is at most 3 samples wide.
 fn thin_lake(water: &Water, x: usize, z: usize, size: usize) -> bool {
     let own = water.owner[z * size + x];
     let ends = |dx: isize, dz: isize| {
-        (1..=4).any(|k| {
+        (1..=2).any(|k| {
             let (xx, zz) = (x as isize + dx * k, z as isize + dz * k);
             xx >= 0
                 && zz >= 0

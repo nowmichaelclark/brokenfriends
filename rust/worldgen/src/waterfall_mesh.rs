@@ -365,6 +365,7 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
     let most_broken = (0.30 / (q + 0.18)).clamp(0.12, 0.9);
 
     let river = f.feature.of_river();
+    let hold = if river { 0.015 } else { 0.09 };
     // The surface that carries the water at a step, and if it is a pool.
     let surface = |k: usize| -> (f32, bool) {
         let s = fr.sigma(k);
@@ -450,7 +451,8 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
         let fy = w.y + vy * dt - 0.5 * g * dt * dt;
         let fvy = vy - g * dt;
         let drop_here = w.y - sy;
-        if fy > sy + if w.air { 0.0 } else { 0.015 } {
+        // Water holds on to round rock: it leaves only at a sharp edge.
+        if fy > sy + if w.air { 0.0 } else { hold } {
             if !w.air {
                 w.air = true;
                 start_y = w.y;

@@ -256,6 +256,26 @@ pub(super) fn run(
         }
     }
 
+    // The sheet also draws the steep water above and below the path of a
+    // fall. The rule `fall_hole` checks that no hole is left there.
+    for f in &water.falls {
+        for p in &f.course.pts {
+            let r = ((p.half + p.pool + 3.0) / spacing).ceil() as isize;
+            let (cx, cz) = (
+                (p.x / spacing + half).round() as isize,
+                (p.z / spacing + half).round() as isize,
+            );
+            for (dx, dz) in (-r..=r).flat_map(|a| (-r..=r).map(move |b| (a, b))) {
+                let (px, pz) = (cx + dx, cz + dz);
+                if px < 0 || pz < 0 || px as usize >= size || pz as usize >= size {
+                    continue;
+                }
+                let i = pz as usize * size + px as usize;
+                near_fall[i] = near_fall[i] || f.covers(world(i), world_z(i), 1.0);
+            }
+        }
+    }
+
     // The obstacle pits are dug after the water is made. The water rules look
     // away from them (`obstacle_in_water` counts them).
     let mut pit = vec![false; size * size];

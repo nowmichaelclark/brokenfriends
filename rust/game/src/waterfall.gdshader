@@ -46,7 +46,7 @@ uniform float far_lift = 0.008;
 // A glowing fall: how much brighter than the light it is.
 uniform float glow_gain = 1.25;
 uniform float mist_far_m = 250.0;
-uniform float mist_alpha = 0.3;
+uniform float mist_alpha = 0.5;
 uniform float splash_far_m = 160.0;
 // 1.0 shows the effect, 0.0 hides it (the cuts of the GPU budget).
 uniform float mist_on = 1.0;

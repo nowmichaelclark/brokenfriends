@@ -1081,7 +1081,7 @@ pub(crate) fn build_sites(
         if let End::Side(main) = end_at {
             let at = |r: &Raw| {
                 let (x, z) = water.nearest_sample(r.x, r.z)?;
-                Some(z as usize * size + x as usize)
+                Some(z * size + x)
             };
             let meets = (lip_raw + 1..line.len()).find_map(|i| {
                 let j = at(&line[i]).filter(|&j| taken[j])?;
@@ -1609,6 +1609,9 @@ const SHORE_OUT_M: f32 = 0.4;
 /// Two sites on one river that are closer than this join.
 const MEET_M: f32 = 60.0;
 
+/// The wet samples of all rivers: the river cell and the level of each.
+type WetSamples = BTreeMap<u32, (u32, f32)>;
+
 /// How the line of a site ends.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
@@ -1703,7 +1706,7 @@ fn shape(
     heights: &mut HeightMap,
     riverbed: &mut [u8],
     water: &mut Water,
-    (wet, edges): (&mut BTreeMap<u32, (u32, f32)>, &mut HashMap<u32, f32>),
+    (wet, edges): (&mut WetSamples, &mut HashMap<u32, f32>),
     (ground, taken): (&mut [f32], &mut [bool]),
     site: &Site,
 ) {

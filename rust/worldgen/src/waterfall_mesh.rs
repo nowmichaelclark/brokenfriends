@@ -1142,13 +1142,17 @@ mod tests {
                 for j in 1..s.columns - 1 {
                     let (a, b) = ((r - 1) * s.columns + j, r * s.columns + j);
                     // In the same jump: not over a rock between them.
-                    let one = s.water[b].fallen >= s.water[a].fallen;
+                    // Water with no fall behind it still lies on the rock.
+                    let one = s.water[b].fallen >= s.water[a].fallen && s.water[b].fallen > 0.0;
                     if s.water[a].air && s.water[b].air && one {
                         free += 1;
                         assert!(
                             s.positions[b][1] <= s.positions[a][1] + 0.05,
-                            "fall {} row {r} column {j}",
-                            f.number
+                            "fall {} row {r} column {j}: up {} m, fallen {} and {}",
+                            f.number,
+                            s.positions[b][1] - s.positions[a][1],
+                            s.water[a].fallen,
+                            s.water[b].fallen
                         );
                     }
                 }
@@ -1166,6 +1170,6 @@ mod tests {
             (a.0 + t.falls, a.1 + t.effects.positions.len() / 4)
         });
         assert_eq!(falls, zone.water.falls.len());
-        assert!(cards <= falls * (p.mist_max + p.splash_max) as usize);
+        assert!(cards <= falls * (p.mist_max + p.splash_max));
     }
 }

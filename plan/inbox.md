@@ -59,7 +59,6 @@ session sorts them.
 - Obstacles: the F6 dev key needs a "last obstacle" key too, to go back.
 - Autoplay: a "shake" detector (the bear's position or the body turns back and forth fast while it stands), as `diagnostics.md` names it for wander.
 - Autoplay: a coverage map of the places that wander visited, as a PNG in the nightly report.
-- Autoplay: in wander, more climbs: walk into the nearest steep face for some of the segments.
 - Autoplay: compare the tour numbers of each night (stuck, climb loops, tasks reached) and show a change in the release notes.
 - Tumble: a rolling stone that hits the bear hard could start a tumble at once (now only the landing can).
 - Seams: a slow stuffing leak from a torn seam, and a part that gets thinner with less stuffing (re-mesh on a worker thread).

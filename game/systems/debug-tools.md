@@ -98,8 +98,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       count in a fall and for 2 s after it.
   - **Wander.** Seeded random input: a new stick direction each 0.6 to
     3 s, jog, jumps and let-go. Each 40 s, the bear goes to a new random
-    place, sometimes with one limb less. Each third place is the floor
-    of a cave chamber (`wander_cave_N`).
+    place, sometimes with one limb less. Of each four places, one is the
+    floor of a cave chamber (`wander_cave_N`) and one is part of the way
+    up a steep face (`wander_climb_N`).
   - **What it counts.** A bear below the ground (`through_ground`, more
     than 0.3 m below the heightmap, not on a wall), a bear that the
     game put back on the ground from 0.5 m or more below it, small

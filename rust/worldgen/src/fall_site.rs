@@ -909,7 +909,41 @@ pub(crate) fn build_sites(
             }
         }
     }
-    for k in sorted {
+    let mut turn = 0;
+    let mut again = true;
+    loop {
+        if turn == sorted.len() {
+            // A site can take in only the first cells of the next fall. The
+            // rest of that fall gets its own site, joined to the first.
+            if !std::mem::replace(&mut again, false) {
+                break;
+            }
+            for o in 0..chains.len() {
+                if !gone[o] || falls[o].joins.is_some() {
+                    continue;
+                }
+                let rest: Vec<u32> = chains[o]
+                    .iter()
+                    .copied()
+                    .skip_while(|c| made.contains(c))
+                    .take_while(|c| !made.contains(c))
+                    .collect();
+                if rest.len() < 3 {
+                    continue;
+                }
+                for &c in &rest {
+                    in_chain.insert(c, o);
+                }
+                chains[o] = rest;
+                (gone[o], want_of[o]) = (false, None);
+                sorted.push(o);
+            }
+            if turn == sorted.len() {
+                break;
+            }
+        }
+        let k = sorted[turn];
+        turn += 1;
         if gone[k] {
             continue;
         }
@@ -1345,6 +1379,7 @@ pub(crate) fn build_sites(
         .collect();
     crate::waterfalls::choose_features(&mut falls, wp);
     water.falls = falls;
+    drop_scraps(water, &mut wet, &taken);
     write_samples(water, heights, &wet, &edges);
     // A bridge without a course has no bed.
     for c in bridges {
@@ -1353,6 +1388,7 @@ pub(crate) fn build_sites(
             water.river_cells[c as usize].next = u32::MAX;
         }
     }
+    water.settle(heights);
     recount(water, heights);
 }
 
@@ -1563,6 +1599,9 @@ const LAKE_NEAR_M: f32 = 13.0;
 
 /// The longest bridge from the end of a river to the head of the next one.
 const BRIDGE_M: f32 = 80.0;
+
+/// A piece of river water with fewer samples than this is a scrap.
+const SCRAP_SAMPLES: usize = 50;
 
 /// The shore of calm water is this far past the width of the course.
 const SHORE_OUT_M: f32 = 0.4;
@@ -1945,6 +1984,46 @@ fn shape(
     smooth_rims(heights, water, edges, &rims);
 }
 
+/// Takes away the scraps of the old wide beds: a few wet samples that have no
+/// way through water to a river.
+fn drop_scraps(water: &mut Water, wet: &mut BTreeMap<u32, (u32, f32)>, taken: &[bool]) {
+    let size = water.size as i64;
+    let lines: HashSet<u32> = water
+        .river_cells
+        .iter()
+        .filter_map(|c| water.nearest_sample(c.at[0], c.at[1]))
+        .map(|(x, z)| (z * water.size + x) as u32)
+        .collect();
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut scraps: Vec<u32> = Vec::new();
+    for &first in wet.keys() {
+        if !seen.insert(first) {
+            continue;
+        }
+        let mut part = vec![first];
+        let mut k = 0;
+        while k < part.len() {
+            for d in [1, -1, size, -size] {
+                let j = (part[k] as i64 + d) as u32;
+                if wet.contains_key(&j) && seen.insert(j) {
+                    part.push(j);
+                }
+            }
+            k += 1;
+        }
+        // A small piece on the line of a river, or in the channel of a site,
+        // is a part of its water.
+        let real = |i: &u32| taken[*i as usize] || lines.contains(i);
+        if part.len() < SCRAP_SAMPLES && !part.iter().any(real) {
+            scraps.append(&mut part);
+        }
+    }
+    for i in scraps {
+        wet.remove(&i);
+        water.owner[i as usize] = 0;
+    }
+}
+
 /// The eight samples around a sample.
 fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
     let k = size as i64;
@@ -2097,7 +2176,8 @@ fn write_samples(
                 .filter_map(|j| Some((j, wet.get(&j)?)))
                 .all(|(j, v)| same(j, v).is_some())
         {
-            edge.insert(i, *e);
+            let level = e.level.min(heights.data[i as usize] - 0.02);
+            edge.insert(i, RiverEdge { level, ..*e });
         }
     }
     for (&s, v) in wet {

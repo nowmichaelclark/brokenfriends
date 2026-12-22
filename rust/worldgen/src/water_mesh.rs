@@ -1474,6 +1474,10 @@ mod tests {
             colour: [0.3, 0.3, 0.3],
             feature: FallFeature::Plain,
             hole: None,
+            cells: Vec::new(),
+            form: Default::default(),
+            unit_flow: 0.3,
+            course: Default::default(),
         });
         let p = MeshParams::default();
         let after = build_meshes(&water, &heights, &p);

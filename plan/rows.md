@@ -220,19 +220,13 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-226
 
-**Build: traits and promises** (`recipe.md`, "Traits" and "Limits"). Add the trait table, the promise check after the zone is made, the tries (`attempt`, 3 at most), the fallback with no trait, and the log line for each failed promise. The first trait is "the great lake": it needs `wet` above 0.3, it sets the water knobs, and its promise is one lake of 40,000 m² or more. Show the trait in `describe()`. The audit (S-227) must show that fewer than 10% of 50 seeds need a second try. If not, change the trait so that it builds its lake on purpose.
+**Build: traits and promises** (`recipe.md`, "Traits" and "Limits"). Add the trait table, the promise check after the zone is made, the tries (`attempt`, 3 at most), the fallback with no trait, and the log line for each failed promise. The first trait is "the great lake": it needs `wet` above 0.3, it sets the water knobs, and its promise is one lake of 40,000 m² or more. Show the trait in `describe()`. The recipe audit (`audit/recipes.rs`, level 2; add the promises to it) must show that fewer than 10% of 50 seeds need a second try. If not, change the trait so that it builds its lake on purpose.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
-## S-227
-
-**Fix tool: the audit checks recipes** (`recipe.md`, "How the world audit checks a recipe"). Add to the world audit of S-214: level 1 (10,000 recipes: ranges, `fix` rules, hero counts, a table for each dial), level 2 (the seeded zones of seeds 1, 7 and 42 in `cargo test` and of 50 seeds each night: shape rules, promises, time to make the zone), level 3 (corners: each knob at `lo` and at `hi`, a part of the list each night). Write the "Recipes" section of `audit.md`. Done when the audit runs with the empty knob tables of S-218 and fails in a test that gives it a knob with a range that breaks a rule.
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, high.
-
 ## S-228
 
-**Speed: cost numbers and the corner test** (`recipe.md`, "The speed budget"). Add `--bf-recipe=corner:<system>`. For each system that has knobs, run the Benchmark and its tour with the corner recipe on the Intel GPU, one process for each. Add the cost numbers to the audit (water triangles in view, fall area, props in one chunk ring, chamber triangles, transparent layers) and set each limit from the measured views. If a corner is over its target, make the range smaller and write the reason in the knob table. Write the numbers in `play-notes.md`.
+**Speed: cost numbers and the corner test** (`recipe.md`, "The speed budget"). Add `--bf-recipe=corner:<system>`. For each system that has knobs, run the Benchmark and its tour with the corner recipe on the Intel GPU, one process for each. Add the cost numbers to the recipe audit (`audit/recipes.rs`; water triangles in view, fall area, props in one chunk ring, chamber triangles, transparent layers) and set each limit from the measured views. If a corner is over its target, make the range smaller and write the reason in the knob table. Write the numbers in `play-notes.md`.
 
 Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 

@@ -5,7 +5,9 @@
 # https://github.com/nowmichaelclark/brokenfriends/releases/tag/game-latest
 # The "audit" job (S-214) runs the world audit on 50 seeds (rules on the
 # data of a zone, no Godot, no GPU) and puts audit-nightly.md on the same
-# release.
+# release. The "recipes" job (S-227) checks 10,000 recipes, audits 50
+# seeded zones and a seventh of the corner zones (one knob at an end of its
+# range), and puts recipes-nightly.md there.
 name: Nightly autoplay
 
 on:
@@ -116,3 +118,51 @@ jobs:
         run: |
           code="${{ steps.audit.outputs.code }}"
           if [ "$code" != "0" ]; then echo "The world audit is over a gate (exit code $code)." >&2; exit 1; fi
+
+  recipes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.0" # same as rust/rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 10,000 recipes, and the corners of this day of the week
+        id: recipes
+        run: |
+          set +e
+          cargo run --release -p bf-worldgen --example recipe_audit -- \
+            --corners "$(( $(date -u +%u) - 1 ))/7" --out "$PWD/recipes.md" --gate
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      # No --gate: seeds 6 and 11 are over a gate of the water since
+      # 2026-12-20 (plan/variety.md). The report lists them.
+      - name: World audit on 50 seeded zones
+        run: cargo run --release -p bf-worldgen --example audit -- --count 50 --seeded --out "$PWD/seeded.md"
+
+      - name: Show the reports and put them on the release
+        if: always()
+        working-directory: .
+        run: |
+          {
+            cat rust/recipes.md 2>/dev/null || echo "The recipe audit wrote no report."
+            echo
+            cat rust/seeded.md 2>/dev/null || echo "The audit of the seeded zones wrote no report."
+          } > recipes-nightly.md
+          cat recipes-nightly.md >> "$GITHUB_STEP_SUMMARY"
+          gh release upload game-latest recipes-nightly.md --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Fail if a recipe breaks a rule
+        run: |
+          code="${{ steps.recipes.outputs.code }}"
+          if [ "$code" != "0" ]; then echo "A recipe breaks a rule (exit code $code)." >&2; exit 1; fi

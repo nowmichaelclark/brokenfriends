@@ -364,7 +364,7 @@ inside the target.
 The audit of S-214 checks the shape rules of a zone. S-227 adds three
 levels.
 
-1. **Recipes only: 10,000 seeds, less than 1 s** [unverified]. Each
+1. **Recipes only: 10,000 seeds in 0.01 s.** Each
    value is inside its range. Each `fix` rule holds. The hero and
    trait counts agree with the weights. `plain` gives the base. The
    report has a table for each dial (how many zones in each fifth of
@@ -378,6 +378,14 @@ levels.
    zone with that knob at `lo` and one at `hi`, and all other values
    plain. The shape rules must hold. This finds a range that is too
    wide before a player finds it.
+
+**State (2026-12-22, S-227).** The three levels are built
+(`rust/worldgen/src/audit/recipes.rs`; run `--example recipe_audit`),
+without promises (S-226) and cost numbers (S-228). The 10,000 recipes
+pass. Of the 28 corners on seed 3, one has a fault: with
+`ridge_sharpness` 0.9, a lake mesh hangs (`water_hangs`, 395 places).
+The nature wave (PR 74) changes the water and the gates, so read the
+corners again after it.
 
 The report `audit.md` gets a "Recipes" section: the dial tables, the
 failed promises with their seeds, and the worst cost numbers. For

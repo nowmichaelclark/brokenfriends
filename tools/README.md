@@ -47,7 +47,7 @@ something without Mikey (R29).
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `--example preview -- --fingerprint --seed N`, store `EXPECTED`, say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` | Data only. |
-| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
+| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad. |
 
 Details: `game/systems/debug-tools.md` and `check-tools.md`.
@@ -56,7 +56,6 @@ Details: `game/systems/debug-tools.md` and `check-tools.md`.
 
 | Tool | Row |
 |---|---|
-| Recipe audit (ranges, promises, corners) | S-227 |
 | Corner recipes and cost numbers (worst recipe speed) | S-228 |
 
 ## Wishes

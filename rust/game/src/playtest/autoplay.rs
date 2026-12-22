@@ -877,7 +877,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             match ctx
                 .caves
                 .zip(ctx.water)
-                .and_then(|(c, w)| places::cave_way(c, w, SAFE_RADIUS_M))
+                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M))
             {
                 Some(way) => {
                     let mouth = way.points[0];
@@ -934,7 +934,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             let pick = rng.next_u64();
             match ctx
                 .caves
-                .and_then(|c| places::chamber_place(c, SAFE_RADIUS_M - 40.0, pick))
+                .and_then(|c| places::chamber_place(c.into(), SAFE_RADIUS_M - 40.0, pick))
             {
                 Some(p) => {
                     task.legs = vec![

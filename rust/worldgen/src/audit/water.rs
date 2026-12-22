@@ -550,20 +550,13 @@ pub(super) fn run(
             }
         }
     }
-    let mut at_sheet = vec![false; size * size];
-    for (&s, _) in water
-        .river_samples
-        .iter()
-        .zip(&water.river_sample_fall)
-        .filter(|(_, f)| **f)
-    {
-        let (x, z) = (s as usize % size, s as usize / size);
-        for zz in z.saturating_sub(1)..=(z + 1).min(size - 1) {
-            for xx in x.saturating_sub(1)..=(x + 1).min(size - 1) {
-                at_sheet[zz * size + xx] = true;
-            }
-        }
+    // The river mesh leaves out each triangle with a corner that the sheet of
+    // a fall draws: the joint is one side of a cell from there.
+    let mut sheet = vec![false; size * size];
+    for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
+        sheet[s as usize] = f;
     }
+    let to_sheet = distance_map(&sheet, size);
     let lines = cover_lines(water, &MeshParams::default());
     for (n, [a, b]) in sides.into_values() {
         if n != 1 {
@@ -579,18 +572,14 @@ pub(super) fn run(
             .map(|p| p[1] - heights.cell_low_world(p[0], p[2]))
             .fold(f32::MIN, f32::max)
             .min(m[1] - heights.sample_world(m[0], m[2]) + 0.05);
-        // The river goes on in the sheet of a fall here: `fall_hole` and
-        // `fall_gap` check that joint.
-        if at_sheet[i] {
-            continue;
-        }
-        if near_fall[i] {
+        if near_fall[i] || to_sheet[i] * spacing <= JOINT_M {
             // Under the ground nobody sees the edge.
             let off = if up > 0.12 {
                 lines
                     .iter()
                     .map(|l| line_distance([m[0], m[2]], l))
                     .fold(PARAMS.max_distance_m, f32::min)
+                    .min((to_sheet[i].min(max_d) * spacing - JOINT_M).max(0.0))
             } else {
                 0.0
             };
@@ -636,6 +625,10 @@ fn line_distance(q: [f32; 2], l: &[[f32; 2]; 2]) -> f32 {
     let t = ((px * dx + pz * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
     (px - dx * t).hypot(pz - dz * t)
 }
+
+/// The side of the river mesh at the sheet of a fall is this far from the
+/// samples of the sheet, in metres (the diagonal of a cell).
+const JOINT_M: f32 = 1.42;
 
 /// The window of the jag rule, in metres.
 const JAG_WINDOW_M: f32 = 6.0;

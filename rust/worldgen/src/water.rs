@@ -808,7 +808,8 @@ impl Water {
         for (j, w) in corners {
             let l = match self.owner[j] {
                 0 => self
-                    .dry_level(j, id)
+                    .damp_level(j, heights)
+                    .or_else(|| self.dry_level(j, id))
                     .or_else(|| self.edge_level(j))
                     .unwrap_or(own)
                     .min(heights.data[j] - DRY_UNDER_M),
@@ -872,6 +873,30 @@ impl Water {
             .binary_search_by_key(&(i as u32), |e| e.sample)
             .ok()
             .map(|k| self.river_edge[k].level)
+    }
+
+    /// The level of the river at a dry sample whose ground is only a little
+    /// over it: the mesh draws the sheet under the ground there
+    /// (`water_mesh::damp_samples`), also beside other water.
+    fn damp_level(&self, i: usize, heights: &HeightMap) -> Option<f32> {
+        let k = self
+            .river_edge
+            .binary_search_by_key(&(i as u32), |e| e.sample)
+            .ok()?;
+        let e = &self.river_edge[k];
+        let damp = (0.0..crate::water_mesh::DAMP_M).contains(&(heights.data[i] - e.level));
+        let (x, z) = (i % self.size, i / self.size);
+        let near = |v: usize| v.saturating_sub(1)..=(v + 1).min(self.size - 1);
+        (damp
+            && near(z).any(|z| {
+                near(x).any(|x| {
+                    self.owner[z * self.size + x] == e.body + 1
+                        && self
+                            .river_sample_index(x, z)
+                            .is_some_and(|k| !self.river_sample_fall[k])
+                })
+            }))
+        .then_some(e.level)
     }
 
     /// The level at each sample of the zone: of the water at a wet sample,

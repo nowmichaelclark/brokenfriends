@@ -576,7 +576,7 @@ fn damp_samples(
 
 /// A dry sample at a shore is under the edge of the sheet if its ground is
 /// less than this over the water, in metres.
-const DAMP_M: f32 = 0.3;
+pub(crate) const DAMP_M: f32 = 0.3;
 
 /// The most distance to the shore that the vertices know, in metres.
 const SHORE_FAR_M: f32 = 5.0;
@@ -615,6 +615,15 @@ fn triangles_of(
     for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
         curtain[s as usize] = f;
     }
+    // Two dry corners across from each other: the cut goes between the other
+    // two (`Water::at` does the same).
+    let halves = |c: [usize; 4]| {
+        if truly[c[1]] == 0 && truly[c[2]] == 0 {
+            [[c[0], c[1], c[3]], [c[0], c[3], c[2]]]
+        } else {
+            [[c[0], c[1], c[2]], [c[1], c[3], c[2]]]
+        }
+    };
     // The cells at the shore use each wet corner too.
     for z in 0..size - 1 {
         for x in 0..size - 1 {
@@ -652,7 +661,7 @@ fn triangles_of(
                         if k == 1 {
                             let c = [i, i + 1, i + size, i + size + 1];
                             let f = is_river(i);
-                            for t in [[c[0], c[1], c[2]], [c[1], c[3], c[2]]] {
+                            for t in halves(c) {
                                 if t.iter().all(|&j| !curtain[j]) {
                                     out.push(t.map(|j| at(j, f)));
                                 }
@@ -680,8 +689,9 @@ fn triangles_of(
                     ring.retain(|&j| corner[j]);
                     if ring.len() == 4 {
                         let [a, b, d, c] = [ring[0], ring[1], ring[2], ring[3]];
-                        out.push([at(a, f), at(b, f), at(c, f)]);
-                        out.push([at(b, f), at(d, f), at(c, f)]);
+                        for t in halves([a, b, c, d]) {
+                            out.push(t.map(|j| at(j, f)));
+                        }
                     } else {
                         let m = i + k / 2 * size + k / 2;
                         for q in 0..ring.len() {
@@ -694,14 +704,7 @@ fn triangles_of(
                 if c.iter().all(|&j| owner[j] == 0) || c.iter().all(|&j| owner[j] == owner[i]) {
                     continue;
                 }
-                // Two dry corners across from each other: the cut goes
-                // between the other two (`Water::cut` does the same).
-                let cut = if truly[c[1]] == 0 && truly[c[2]] == 0 {
-                    [[c[0], c[1], c[3]], [c[0], c[3], c[2]]]
-                } else {
-                    [[c[0], c[1], c[2]], [c[1], c[3], c[2]]]
-                };
-                for t in cut {
+                for t in halves(c) {
                     if t.iter().any(|&j| curtain[j]) {
                         continue;
                     }
@@ -806,7 +809,9 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
         let b = xz(c.dry);
         let run = (a[0] - b[0]).hypot(a[1] - b[1]) * spacing;
         let t = water.shore_part(&level, heights, c.wet as usize, c.dry as usize);
-        let t = (t + skirt / run).min(1.0);
+        // Never quite on the dry sample: two corners there would make a
+        // triangle with no area, and the sheet would lose it.
+        let t = (t + skirt / run).min(0.96);
         ([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], t)
     };
     // The shore line: the sides of the triangles between two shore corners.

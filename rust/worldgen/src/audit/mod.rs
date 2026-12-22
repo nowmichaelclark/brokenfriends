@@ -281,6 +281,16 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 1.0,
     },
     RuleSpec {
+        id: "ground_spike",
+        what: "The ground at a sample over the higher of two neighbours across from each other: a wall one sample thick, or a spike",
+        unit: "m",
+        limit: 3.0,
+        gate_count: 1,
+        gate_worst: 1.0,
+        seed_count: 1,
+        seed_worst: 1.0,
+    },
+    RuleSpec {
         id: "ground_sheer",
         what: "Two neighbour samples of the ground (1 m apart) with a step of more than 15 m between them: a slab",
         unit: "m",

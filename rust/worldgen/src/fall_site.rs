@@ -686,6 +686,8 @@ pub(crate) fn build_sites(
     }
     let wants = &shaped.wants;
     let mut ground = shaped.ground;
+    // The hills before the rivers.
+    let hills = ground.clone();
     // The width of the river itself. The stamps of a wide fall are wider.
     let (natural, (coarse, step)) = (shaped.natural, shaped.cells);
     // The width that the old stamps cut.
@@ -1380,6 +1382,7 @@ pub(crate) fn build_sites(
     crate::waterfalls::choose_features(&mut falls, wp);
     water.falls = falls;
     drop_scraps(water, &mut wet, &taken);
+    fill_notches(water, heights, &mut wet);
     write_samples(water, heights, &wet, &edges);
     // A bridge without a course has no bed.
     for c in bridges {
@@ -1388,7 +1391,16 @@ pub(crate) fn build_sites(
             water.river_cells[c as usize].next = u32::MAX;
         }
     }
+    close_dry_cuts(water, heights, riverbed, &hills);
     water.settle(heights);
+    thin_walls(water, heights, &hills);
+    // A bank can cut a spike off, and the other way round.
+    for _ in 0..2 {
+        shave(water, heights);
+        seal(water, heights);
+    }
+    shave(water, heights);
+    slope_shores(water, heights);
     recount(water, heights);
 }
 
@@ -1793,8 +1805,16 @@ fn shape(
                 let e = &c.pts[c.pts.len() - 1];
                 let at_start = first < (x - e.x).hypot(z - e.z);
                 let met = if at_start { site.met.0 } else { site.met.1 };
-                let k = pad_at(ix, iz);
-                if met && k > 0.0 && !taken[i] {
+                // Where the river goes on alone, its own banks stay.
+                let far = first.min((x - e.x).hypot(z - e.z));
+                let half = if at_start { c.pts[0].half } else { e.half };
+                let own = if met {
+                    1.0
+                } else {
+                    smooth((far - half - 3.0) / 6.0)
+                };
+                let k = pad_at(ix, iz) * own;
+                if k > 0.0 && !taken[i] {
                     let owner = water.owner[i];
                     let river =
                         owner == 0 || water.bodies[owner as usize - 1].kind == WaterKind::River;
@@ -1851,8 +1871,11 @@ fn shape(
             let ends = begin * left;
             // Where the course goes over into the river's own bed, the old
             // ground stays.
-            let free =
-                (if site.met.0 { 1.0 } else { begin }) * (if site.met.1 { 1.0 } else { left });
+            // Beside the river, the old stamp goes at once: it is as wide as
+            // the fall, not as the river.
+            let beside = smooth((out - 4.0) / 6.0);
+            let free = (if site.met.0 { 1.0 } else { begin.max(beside) })
+                * (if site.met.1 { 1.0 } else { left.max(beside) });
             let old = heights.data[i];
             // The hill without the old stamps. Not under a side river.
             let side = wet
@@ -2033,6 +2056,442 @@ fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
     [1, -1, k, -k, k + 1, k - 1, 1 - k, -k - 1]
         .into_iter()
         .filter_map(move |d| u32::try_from(i as i64 + d).ok())
+}
+
+/// The distance of each sample to the nearest one of a set, in metres, up to
+/// about `most` (two passes over the zone, then a blur: the steps of the
+/// passes would show on a steep slope).
+fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> Vec<f32> {
+    let (one, two) = (spacing, spacing * std::f32::consts::SQRT_2);
+    let mut d: Vec<f32> = (0..n * n)
+        .map(|i| if set(i) { 0.0 } else { most })
+        .collect();
+    for z in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = z * n + x;
+            let near = (d[i - 1].min(d[i - n]) + one).min(d[i - n - 1].min(d[i - n + 1]) + two);
+            d[i] = d[i].min(near);
+        }
+    }
+    for z in (1..n - 1).rev() {
+        for x in (1..n - 1).rev() {
+            let i = z * n + x;
+            let near = (d[i + 1].min(d[i + n]) + one).min(d[i + n + 1].min(d[i + n - 1]) + two);
+            d[i] = d[i].min(near);
+        }
+    }
+    const R: usize = 3;
+    for _ in 0..2 {
+        for step in [1, n] {
+            let from = &d;
+            let new: Vec<f32> = (0..n * n)
+                .into_par_iter()
+                .map(|i| {
+                    let k = if step == 1 { i % n } else { i / n };
+                    if k < R || k + R >= n {
+                        return from[i];
+                    }
+                    let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
+                    sum / (2 * R + 1) as f32
+                })
+                .collect();
+            d = new;
+        }
+    }
+    d
+}
+
+/// Gives the hills back where a river cut deep and no water is near: the
+/// flat half disc above the lip of a wide fall, its trench, and the slot of
+/// a dry channel through a hill.
+fn close_dry_cuts(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
+    /// The walls beside the water stay for this far, and go over into the
+    /// hill in the next metres.
+    const KEEP_M: f32 = 9.0;
+    const OVER_M: f32 = 22.0;
+    /// A cut is deep from here on. A shallow dry bed stays, but not the rim
+    /// of a deep one: this far from it.
+    const DEEP_M: f32 = 5.0;
+    const RIM_M: f32 = 12.0;
+    let (n, sp) = (water.size, water.spacing);
+    // A lake that ran into a cut goes back to its own shore and floor.
+    let lake = |i: usize| {
+        let o = water.owner[i] as usize;
+        o != 0 && water.bodies[o - 1].kind != WaterKind::River
+    };
+    let river = |i: usize| water.owner[i] != 0 && !lake(i);
+    let far = far_from(river, n, sp, KEEP_M + OVER_M + 3.0);
+    let rim = {
+        let h = &heights.data;
+        far_from(
+            |i| (hills[i] - h[i]).abs() > DEEP_M,
+            n,
+            sp,
+            2.0 * RIM_M + 3.0,
+        )
+    };
+    heights
+        .data
+        .par_iter_mut()
+        .zip(riverbed.par_iter_mut())
+        .zip(hills.par_iter().zip(far.par_iter().zip(&rim)))
+        .for_each(|((h, bed), (&hill, (&d, &rim)))| {
+            let cut = hill - *h;
+            if d <= KEEP_M || cut.abs() < 1e-3 || rim > 2.0 * RIM_M {
+                return;
+            }
+            let k = smooth((d - KEEP_M) / OVER_M) * (1.0 - smooth(rim / RIM_M - 1.0));
+            *h += cut * k;
+            *bed = (f32::from(*bed) * (1.0 - k)) as u8;
+        });
+}
+
+/// Takes the walls that are one sample thick out of the ground, and the
+/// slits: two cuts of rivers side by side leave them. Only where the rivers
+/// and the falls changed the hills.
+fn thin_walls(water: &Water, heights: &mut HeightMap, hills: &[f32]) {
+    /// A wall or a slit is this much over or under its two sides, in metres.
+    const MOST_M: f32 = 1.2;
+    /// What stays of it, in metres.
+    const LEFT_M: f32 = 0.5;
+    let size = water.size;
+    let level = water.level_field();
+    let cut: Vec<bool> = heights
+        .data
+        .iter()
+        .zip(hills)
+        .map(|(a, b)| (a - b).abs() > 0.05)
+        .collect();
+    let all: Vec<usize> = (1..size - 1)
+        .into_par_iter()
+        .flat_map_iter(|z| (1..size - 1).map(move |x| z * size + x))
+        .filter(|&i| {
+            water.owner[i] == 0 && (cut[i] || near8(i as u32, size).any(|j| cut[j as usize]))
+        })
+        .collect();
+    let sides = [1, size, size + 1, size - 1];
+    for _ in 0..12 {
+        let h = &heights.data;
+        let new: Vec<(usize, f32)> = all
+            .par_iter()
+            .filter_map(|&i| {
+                let low = sides
+                    .iter()
+                    .map(|&d| h[i - d].max(h[i + d]))
+                    .fold(f32::MAX, f32::min);
+                if h[i] > low + MOST_M {
+                    // A bank still holds its water.
+                    let hold = near8(i as u32, size)
+                        .filter(|&j| water.owner[j as usize] != 0)
+                        .map(|j| level[j as usize] + 0.35)
+                        .fold(low + LEFT_M, f32::max);
+                    return (hold < h[i] - 0.01).then_some((i, hold));
+                }
+                let high = sides
+                    .iter()
+                    .map(|&d| h[i - d].min(h[i + d]))
+                    .fold(f32::MIN, f32::max);
+                let dry = near8(i as u32, size).all(|j| water.owner[j as usize] == 0);
+                (dry && h[i] < high - MOST_M).then_some((i, high - LEFT_M))
+            })
+            .collect();
+        if new.is_empty() {
+            break;
+        }
+        for (i, y) in new {
+            heights.data[i] = y;
+        }
+    }
+}
+
+/// Gives the lake shores at the falls a short slope across the water line. A
+/// wall that stands right in a lake follows the grid of the samples in steps:
+/// the slope comes from the smooth outline of the lake.
+fn slope_shores(water: &Water, heights: &mut HeightMap) {
+    const NEAR_M: f32 = 14.0;
+    /// The slope of the shore: the height for a change of the outline from
+    /// all dry to all wet.
+    const RISE_M: f32 = 5.0;
+    /// Only at a wall: the ground at the shore is this far over the lake.
+    const WALL_M: f32 = 1.0;
+    let size = water.size;
+    let half = size as f32 * 0.5;
+    let at = |v: f32| (v / water.spacing + half).clamp(4.0, size as f32 - 5.0) as usize;
+    let mut sheet = vec![false; size * size];
+    for (&s, _) in water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+    {
+        for j in near8(s, size) {
+            sheet[j as usize] = true;
+        }
+    }
+    let lake = |i: usize| -> Option<f32> {
+        let b = &water.bodies[(water.owner[i] as usize).checked_sub(1)?];
+        (b.kind != crate::water::WaterKind::River).then_some(b.level)
+    };
+    let mut new: BTreeMap<usize, f32> = BTreeMap::new();
+    for f in water.falls.iter().filter(|f| !f.course.pts.is_empty()) {
+        let [x0, z0, x1, z1] = f.course.bounds(NEAR_M).map(at);
+        for i in (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| z * size + x)) {
+            if sheet[i] || new.contains_key(&i) {
+                continue;
+            }
+            // Not where a river is: its own shores are smooth.
+            let (mut wet, mut all, mut level, mut wall, mut river) =
+                (0.0, 0.0, None, 0.0f32, false);
+            for dz in -2i64..=2 {
+                for dx in -2i64..=2 {
+                    let j = (i as i64 + dz * size as i64 + dx) as usize;
+                    let w = (3.0 - dx.abs() as f32) * (3.0 - dz.abs() as f32);
+                    all += w;
+                    if let Some(l) = lake(j) {
+                        wet += w;
+                        level = level.or(Some(l));
+                    } else {
+                        river |= water.owner[j] != 0;
+                        if dx.abs().max(dz.abs()) <= 1 {
+                            wall = wall.max(heights.data[j]);
+                        }
+                    }
+                }
+            }
+            let Some(l) = level else { continue };
+            if river || wall < l + WALL_M {
+                continue;
+            }
+            let y = l + (0.5 - wet / all) * RISE_M;
+            let g = heights.data[i];
+            if lake(i).is_some() {
+                new.insert(i, g.max(y).min(l - 0.03));
+            } else if near8(i as u32, size).any(|j| lake(j as usize).is_some()) {
+                new.insert(i, g.min(y).max(l + 0.03));
+            }
+        }
+    }
+    for (i, y) in new {
+        heights.data[i] = y;
+    }
+}
+
+/// Makes a dry sample wet that has the same river on two sides across from
+/// each other: one missing sample is a notch in the shore.
+fn fill_notches(water: &mut Water, heights: &mut HeightMap, wet: &mut BTreeMap<u32, (u32, f32)>) {
+    let size = water.size as u32;
+    let mut new: BTreeMap<u32, (u32, f32, f32)> = BTreeMap::new();
+    for (&s, v) in wet.iter() {
+        for step in [1, size] {
+            let (i, t) = (s + step, s + 2 * step);
+            let Some(w) = wet.get(&t) else { continue };
+            if water.owner[i as usize] == 0
+                && water.owner[s as usize] == water.owner[t as usize]
+                && (v.1 - w.1).abs() < 0.5
+            {
+                let bed = 0.5 * (heights.data[s as usize] + heights.data[t as usize]);
+                new.insert(i, (v.0, 0.5 * (v.1 + w.1), bed));
+            }
+        }
+    }
+    for (i, (cell, level, bed)) in new {
+        let y = &mut heights.data[i as usize];
+        *y = y.min(bed).min(level - 0.1);
+        water.owner[i as usize] = water.river_cells[cell as usize].body as u16 + 1;
+        wet.insert(i, (cell, level));
+    }
+}
+
+/// `true` if a river gets from a cell to the cell of a wet sample in a few
+/// steps: they are one stream, not two arms side by side.
+fn flows(water: &Water, cell: u32, to: u32) -> bool {
+    const STEPS: usize = 8;
+    let size = water.size as u32;
+    let Some(k) = water.river_sample_index((to % size) as usize, (to / size) as usize) else {
+        return false;
+    };
+    let goal = water.river_sample_cell[k];
+    let mut at = cell;
+    for _ in 0..STEPS {
+        if at == goal {
+            return true;
+        }
+        match water.river_cells.get(at as usize) {
+            Some(c) => at = c.next,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Takes thin spikes of ground out of the lakes at the falls: what is left
+/// of an old stream bed that the lake has all round it.
+fn shave(water: &mut Water, heights: &mut HeightMap) {
+    const NEAR_M: f32 = 14.0;
+    /// So many of the 8 samples around a spike are the lake.
+    const ROUND: usize = 6;
+    let size = water.size;
+    let half = size as f32 * 0.5;
+    let at = |v: f32| (v / water.spacing + half).clamp(1.0, size as f32 - 2.0) as usize;
+    let boxes: Vec<[usize; 4]> = water
+        .falls
+        .iter()
+        .filter(|f| !f.course.pts.is_empty())
+        .map(|f| f.course.bounds(NEAR_M).map(at))
+        .collect();
+    for [x0, z0, x1, z1] in boxes {
+        for _ in 0..4 {
+            let mut new: Vec<(usize, u16, f32)> = Vec::new();
+            for i in (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| z * size + x)) {
+                if water.owner[i] != 0 {
+                    continue;
+                }
+                let lake = |j: &u32| {
+                    let o = water.owner[*j as usize];
+                    o != 0 && water.bodies[o as usize - 1].kind != crate::water::WaterKind::River
+                };
+                let round: Vec<u32> = near8(i as u32, size).filter(lake).collect();
+                if round.len() >= ROUND {
+                    let sum: f32 = round.iter().map(|&j| heights.data[j as usize]).sum();
+                    let id = water.owner[round[0] as usize];
+                    new.push((i, id, sum / round.len() as f32));
+                }
+            }
+            if new.is_empty() {
+                break;
+            }
+            for &(i, id, y) in &new {
+                heights.data[i] = y;
+                water.owner[i] = id;
+            }
+            let wet: std::collections::HashSet<u32> = new.iter().map(|n| n.0 as u32).collect();
+            water.river_edge.retain(|e| !wet.contains(&e.sample));
+        }
+    }
+}
+
+/// The last look at the banks. No water of a river stands over dry ground
+/// beside it: the ground comes up. Where a river runs beside much lower
+/// water that it does not fall into, the samples between them are a bank.
+fn seal(water: &mut Water, heights: &mut HeightMap) {
+    /// The bank is this far over the water, in metres.
+    const OVER_M: f32 = 0.12;
+    /// A deeper place beside the water is a cliff, not a bank.
+    const MOST_M: f32 = 4.0;
+    /// A bank between two waters is higher: the sheet does not go under it.
+    const DAM_M: f32 = 0.35;
+    /// A step of the water from one sample to the next in rapids, in metres.
+    const STEEP_M: f32 = 1.0;
+    /// A bank does not know a level this far under its river, in metres.
+    const STALE_M: f32 = 1.0;
+    /// The ground behind a thin bank is this far under the water.
+    const THIN_M: f32 = 0.5;
+    let size = water.size;
+    let level = water.level_field();
+    let sheet: std::collections::HashSet<u32> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+        .flat_map(|(&s, _)| near8(s, size).chain([s]))
+        .collect();
+    let mut up: BTreeMap<u32, f32> = BTreeMap::new();
+    let mut dam: Vec<(usize, u32)> = Vec::new();
+    // Each dry sample beside a river knows its level.
+    let mut new: BTreeMap<u32, (u16, f32)> = BTreeMap::new();
+    let mut fresh: BTreeMap<u32, f32> = BTreeMap::new();
+    for (k, &s) in water.river_samples.iter().enumerate() {
+        if sheet.contains(&s) {
+            continue;
+        }
+        let (own, l) = (water.owner[s as usize], level[s as usize]);
+        let mut low = false;
+        // Beside steep water, the slope is the bank.
+        let steep = near8(s, size).any(|j| {
+            water.owner.get(j as usize) == Some(&own) && (level[j as usize] - l).abs() > STEEP_M
+        });
+        for j in near8(s, size).filter(|&j| (j as usize) < size * size) {
+            let to = water.owner[j as usize];
+            let ground = heights.data[j as usize];
+            if to == 0 && !sheet.contains(&j) {
+                if level[j as usize].is_nan() {
+                    let e = new.entry(j).or_insert((own - 1, l));
+                    if l > e.1 {
+                        *e = (own - 1, l);
+                    }
+                }
+                // The river bends down to a dry sample that knows its level.
+                // A level far under the river is from before the site.
+                let l = match water.dry_level(j as usize, own) {
+                    Some(e) if e < l - STALE_M => {
+                        let v = fresh.entry(j).or_insert(l);
+                        *v = v.max(l);
+                        l
+                    }
+                    Some(e) => e.min(l),
+                    None => l,
+                };
+                // A thin bank over a cliff: the sheet ends inside it.
+                let thin = near8(j, size).any(|n| {
+                    let n = n as usize;
+                    n < size * size && water.owner[n] == 0 && heights.data[n] < l - THIN_M
+                });
+                let over = if thin { DAM_M } else { OVER_M };
+                if !steep && ground < l + over && ground > l - MOST_M {
+                    let u = up.entry(j).or_insert(ground);
+                    *u = u.max(l + DAM_M);
+                }
+            }
+            low |= to != 0
+                && l - level[j as usize] > crate::water_mesh::JOIN_STEP_M
+                && (to != own || !flows(water, water.river_sample_cell[k], j));
+        }
+        if low {
+            dam.push((k, s));
+        }
+    }
+    for (j, y) in up {
+        heights.data[j as usize] = y;
+    }
+    for e in &mut water.river_edge {
+        if let Some(&l) = fresh.get(&e.sample) {
+            e.level = l.min(heights.data[e.sample as usize] - 0.02);
+        }
+    }
+    for (sample, (body, level)) in new {
+        let level = level.min(heights.data[sample as usize] - 0.02);
+        water.river_edge.push(RiverEdge {
+            sample,
+            body,
+            level,
+        });
+    }
+    for &(k, s) in &dam {
+        let l = water.river_sample_level[k];
+        let y = &mut heights.data[s as usize];
+        *y = y.max(l + DAM_M);
+        water.river_edge.push(RiverEdge {
+            sample: s,
+            body: water.owner[s as usize] - 1,
+            level: l,
+        });
+        water.owner[s as usize] = 0;
+    }
+    water.river_edge.sort_by_key(|e| e.sample);
+    let gone: std::collections::HashSet<usize> = dam.iter().map(|d| d.0).collect();
+    fn keep<T>(v: &mut Vec<T>, gone: &std::collections::HashSet<usize>) {
+        let mut k = 0;
+        v.retain(|_| {
+            k += 1;
+            !gone.contains(&(k - 1))
+        });
+    }
+    keep(&mut water.river_samples, &gone);
+    keep(&mut water.river_sample_cell, &gone);
+    keep(&mut water.river_sample_level, &gone);
+    keep(&mut water.river_sample_flow, &gone);
+    keep(&mut water.river_sample_foam, &gone);
+    keep(&mut water.river_sample_fall, &gone);
 }
 
 /// Takes the saw teeth off the dry banks: a crest that crosses the grid of

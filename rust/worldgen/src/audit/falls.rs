@@ -94,6 +94,29 @@ fn sheer(zone: &crate::highlands::Zone) -> Acc {
     acc
 }
 
+/// Ground that stands over both of its neighbours across from each other: a
+/// wall one sample thick, or a spike.
+fn spike(zone: &crate::highlands::Zone) -> Acc {
+    let mut acc = Acc::new("ground_spike");
+    let (h, size) = (&zone.heights, zone.heights.size);
+    let half = size as f32 * 0.5;
+    for z in 1..size - 1 {
+        for x in 1..size - 1 {
+            let i = z * size + x;
+            let over = [1, size, size + 1, size - 1]
+                .map(|d| h.data[i] - h.data[i - d].max(h.data[i + d]))
+                .into_iter()
+                .fold(f32::MIN, f32::max);
+            acc.see(over, || Place {
+                x: (x as f32 - half) * h.spacing,
+                z: (z as f32 - half) * h.spacing,
+                note: format!("ground {:.1} m", h.data[i]),
+            });
+        }
+    }
+    acc
+}
+
 struct Rules {
     float: Acc,
     dry_foam: Acc,
@@ -252,6 +275,7 @@ pub(super) fn run(
     };
     let water = &zone.water;
     let sheer = sheer(&zone);
+    let spike = spike(&zone);
     let mut drawn = 0;
     for f in &water.falls {
         if let Some(s) = sheet_of(f, water, &zone.heights, &p) {
@@ -270,7 +294,7 @@ pub(super) fn run(
         format!("{} ({drawn} drawn) on {rivers} rivers", water.falls.len()),
     ));
     [
-        r.float, r.dry_foam, r.gap, r.unfed, r.no_end, r.torn, r.buried, r.hole, sheer,
+        r.float, r.dry_foam, r.gap, r.unfed, r.no_end, r.torn, r.buried, r.hole, sheer, spike,
     ]
     .into_iter()
     .map(Acc::finish)

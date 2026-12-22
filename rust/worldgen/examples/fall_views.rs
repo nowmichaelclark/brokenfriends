@@ -185,8 +185,17 @@ fn main() {
             let w = game_zone(a.parse().expect("a seed")).zone.water;
             for b in w.bodies.iter().filter(|b| b.kind != WaterKind::River) {
                 println!(
-                    "{a} {:?} level {:.2} spill {:.2} area {:.0} box {:?} {:?}",
-                    b.kind, b.level, b.spill, b.area_m2, b.min, b.max
+                    "{a} {:?} level {:.2} spill {:.2} area {:.0} box {:?} {:?} samples {}",
+                    b.kind,
+                    b.level,
+                    b.spill,
+                    b.area_m2,
+                    b.min,
+                    b.max,
+                    w.owner
+                        .iter()
+                        .filter(|&&o| o != 0 && std::ptr::eq(b, &w.bodies[o as usize - 1]))
+                        .count()
                 );
             }
             let rivers = w

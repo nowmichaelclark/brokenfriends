@@ -215,14 +215,45 @@ impl Course {
         let far = (0..n).step_by(8).min_by(|&a, &b| d2(a).total_cmp(&d2(b)))?;
         let (lo, hi) = (far.saturating_sub(8), (far + 8).min(n - 1));
         let i = (lo..=hi).min_by(|&a, &b| d2(a).total_cmp(&d2(b)))?;
+        // How far the place is past the cross line of a point. The cross
+        // lines turn evenly from point to point, so the distance along the
+        // line has no steps, also far out on the outside of a bend.
+        let past = |i: usize| {
+            let p = &self.pts[i];
+            (x - p.x) * p.dir[0] + (z - p.z) * p.dir[1]
+        };
+        let (mut i, mut a) = (i, past(i));
+        for _ in 0..16 {
+            if a >= 0.0 {
+                if i == n - 1 {
+                    break;
+                }
+                let b = past(i + 1);
+                if b < 0.0 {
+                    let t = a / (a - b);
+                    let (p, q) = (&self.pts[i], &self.pts[i + 1]);
+                    let mix = |a: f32, b: f32| a + (b - a) * t;
+                    let (dx, dz) = (x - mix(p.x, q.x), z - mix(p.z, q.z));
+                    let d = [mix(p.dir[0], q.dir[0]), mix(p.dir[1], q.dir[1])];
+                    let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-3);
+                    let across = (dz * d[0] - dx * d[1]) / l;
+                    return Some((self.s_of(i) + t * COURSE_STEP_M, across));
+                }
+                (i, a) = (i + 1, b);
+            } else {
+                if i == 0 {
+                    break;
+                }
+                i -= 1;
+                a = past(i);
+            }
+        }
         let p = &self.pts[i];
-        let (dx, dz) = (x - p.x, z - p.z);
-        let along = dx * p.dir[0] + dz * p.dir[1];
-        let across = -dx * p.dir[1] + dz * p.dir[0];
-        if (i == 0 && along < -COURSE_STEP_M) || (i == n - 1 && along > COURSE_STEP_M) {
+        let across = (z - p.z) * p.dir[0] - (x - p.x) * p.dir[1];
+        if (i == 0 && a < -COURSE_STEP_M) || (i == n - 1 && a > COURSE_STEP_M) {
             return None;
         }
-        Some((self.s_of(i) + along.clamp(-1.0, 1.0), across))
+        Some((self.s_of(i) + a.clamp(-1.0, 1.0), across))
     }
 
     /// `true` where the water runs steeper than a rapid: the sheet draws
@@ -661,6 +692,7 @@ pub(crate) fn build_sites(
     let size = heights.size;
     let half_size = size as f32 * 0.5;
     let spacing = heights.spacing;
+    let bridges = bridge(water);
     // The main cell above each cell (the widest, then the first).
     let cells_n = water.river_cells.len();
     let mut up_main = vec![u32::MAX; cells_n];
@@ -1180,13 +1212,12 @@ pub(crate) fn build_sites(
                 course: &course,
                 stamp: &stamp,
                 wall,
-                body: f.body,
                 cells: &pts_line.iter().map(|r| r.cell).collect::<Vec<_>>(),
                 mine: &mine,
                 source,
                 met: (
-                    matches!(start_at, End::Met | End::Side(_)),
-                    matches!(end_at, End::Met | End::Side(_)),
+                    matches!(start_at, End::Met | End::Side(_)) || lake_above.is_some(),
+                    end_at != End::Free,
                 ),
                 size,
                 half_size,
@@ -1233,7 +1264,63 @@ pub(crate) fn build_sites(
     water.river_samples = wet.keys().copied().collect();
     water.river_sample_cell = wet.values().map(|v| v.0).collect();
     water.river_sample_level = wet.values().map(|v| v.1).collect();
+    // A bridge without a course has no bed.
+    for c in bridges {
+        let next = water.river_cells[c as usize].next;
+        if !(made.contains(&c) && made.contains(&next)) {
+            water.river_cells[c as usize].next = u32::MAX;
+        }
+    }
     recount(water, heights);
+}
+
+/// Joins a river that ends on dry ground to the head of a river close by.
+///
+/// The coarse drainage of the highlands filled a hollow there with a pool,
+/// and the bed of a wide fall cut the hollow away: no lake is left, and the
+/// water would end at nothing. Gives the cells that have a new `next`.
+fn bridge(water: &mut Water) -> Vec<u32> {
+    let cells = &water.river_cells;
+    let mut fed = vec![false; cells.len()];
+    for c in cells.iter().filter(|c| c.next != u32::MAX) {
+        fed[c.next as usize] = true;
+    }
+    let place = |i: usize| water.world(cells[i].sample.0, cells[i].sample.1);
+    let dry = |i: usize| {
+        let (x, z) = place(i);
+        still_near(water, x, z, LAKE_NEAR_M).is_none()
+    };
+    let heads: Vec<usize> = (0..cells.len()).filter(|&i| !fed[i] && dry(i)).collect();
+    let mut taken = HashSet::new();
+    let mut out = Vec::new();
+    for i in (0..cells.len()).filter(|&i| cells[i].next == u32::MAX && fed[i] && dry(i)) {
+        let (x, z) = place(i);
+        let mut best: Option<(f32, usize)> = None;
+        for &h in &heads {
+            let (hx, hz) = place(h);
+            let d = (hx - x).hypot(hz - z);
+            let level = cells[h].level;
+            let below = level <= cells[i].level + 0.3 && level > cells[i].level - 12.0;
+            if d > BRIDGE_M || !below || taken.contains(&h) || best.is_some_and(|b| b.0 <= d) {
+                continue;
+            }
+            let mut end = h;
+            while cells[end].next != u32::MAX {
+                end = cells[end].next as usize;
+            }
+            if end != i {
+                best = Some((d, h));
+            }
+        }
+        if let Some((_, h)) = best {
+            taken.insert(h);
+            out.push((i as u32, h as u32));
+        }
+    }
+    for &(i, h) in &out {
+        water.river_cells[i as usize].next = h;
+    }
+    out.into_iter().map(|(i, _)| i).collect()
 }
 
 /// Gives a fall its course, and the path, the widths and the sizes that
@@ -1325,7 +1412,7 @@ fn from_lake(water: &Water, first: &Raw, then: &Raw, wide: f32) -> Option<(Vec<R
         let b = water.body_at_sample(sx, sz)?;
         (b.kind != WaterKind::River).then_some(b.level)
     };
-    let level = still_near(water, first.x, first.z, 9.0)?;
+    let level = still_near(water, first.x, first.z, LAKE_NEAR_M)?;
     // Away from the first cell, on the way that has the most lake: the
     // straight way back counts a little more.
     let (bx, bz) = (first.x - then.x, first.z - then.z);
@@ -1337,7 +1424,7 @@ fn from_lake(water: &Water, first: &Raw, then: &Raw, wide: f32) -> Option<(Vec<R
         if turn < -0.2 {
             continue;
         }
-        let wet = (1..=12)
+        let wet = (1..=LAKE_NEAR_M as i32 + 3)
             .filter(|&k| still(first.x + c * k as f32, first.z + s * k as f32).is_some())
             .count() as f32;
         let score = wet * (0.6 + 0.4 * turn);
@@ -1349,7 +1436,7 @@ fn from_lake(water: &Water, first: &Raw, then: &Raw, wide: f32) -> Option<(Vec<R
         return None;
     }
     let mut out = Vec::new();
-    let reach = (5.0 + wide * 0.5).min(60.0) as usize;
+    let reach = (LAKE_NEAR_M + 3.0).max(5.0 + wide * 0.5).min(60.0) as usize;
     let mut met = false;
     for k in 1..=reach {
         let (x, z) = (
@@ -1377,43 +1464,23 @@ fn from_lake(water: &Water, first: &Raw, then: &Raw, wide: f32) -> Option<(Vec<R
 /// enough for the pool of a fall at the mouth.
 fn into_lake(water: &Water, line: &[Raw], wide: f32) -> Option<Vec<Raw>> {
     let n = line.len();
-    let (a, b) = (line[n.saturating_sub(4)], line[n - 1]);
-    let (dx, dz) = (b.x - a.x, b.z - a.z);
-    let l = (dx * dx + dz * dz).sqrt();
-    if l < 1e-3 {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut level = None;
-    let reach = (6.0 + wide * 0.5).min(40.0) as usize;
-    for k in 1..=reach {
-        let (x, z) = (b.x + dx / l * k as f32, b.z + dz / l * k as f32);
-        let Some((sx, sz)) = water.nearest_sample(x, z) else {
-            break;
-        };
-        match water.body_at_sample(sx, sz) {
-            Some(body) if body.kind != WaterKind::River => {
-                level = Some(body.level);
-                out.push(Raw {
-                    x,
-                    z,
-                    level: body.level,
-                    bed: body.level - 0.3,
-                    width: b.width,
-                    cell: b.cell,
-                });
-            }
-            _ if level.is_none() && k <= 5 => out.push(Raw { x, z, ..b }),
-            _ => break,
-        }
-    }
-    let l = level?;
-    for r in out.iter_mut() {
-        r.level = r.level.min(l);
-        r.bed = r.bed.min(l - 0.3);
-    }
-    Some(out)
+    let (more, l) = from_lake(water, &line[n - 1], &line[n.saturating_sub(4)], wide)?;
+    Some(
+        more.into_iter()
+            .rev()
+            .map(|r| Raw {
+                bed: r.bed.min(l - 0.3),
+                ..r
+            })
+            .collect(),
+    )
 }
+
+/// A river that starts or ends this close to a lake is joined to it.
+const LAKE_NEAR_M: f32 = 13.0;
+
+/// The longest bridge from the end of a river to the head of the next one.
+const BRIDGE_M: f32 = 80.0;
 
 /// Two sites on one river that are closer than this join.
 const MEET_M: f32 = 60.0;
@@ -1443,15 +1510,14 @@ struct Site<'a> {
     stamp: &'a [f32],
     /// How steep the side walls of the cut are (rise over run).
     wall: f32,
-    body: u32,
     /// The river cell of each point of the course.
     cells: &'a [u32],
     /// All river cells of the course.
     mine: &'a HashSet<u32>,
     /// The river comes out of the ground at the start of the course.
     source: bool,
-    /// The course starts or ends where the course of another fall does:
-    /// there it does not fade out.
+    /// The course starts or ends at the course of another fall or in a
+    /// lake: there it does not fade out.
     met: (bool, bool),
     size: usize,
     half_size: f32,
@@ -1539,6 +1605,24 @@ fn shape(
     let (x0, x1) = (clamp(to(b[0])), clamp(to(b[2]) + 1));
     let (z0, z1) = (clamp(to(b[1])), clamp(to(b[3]) + 1));
     let (start, end) = c.range();
+    // A thin strip of a lake along the edge of an old stamp goes with the
+    // stamp: it would be a slot in the ground.
+    let mut strips = Vec::new();
+    for iz in z0..=z1 {
+        for ix in x0..=x1 {
+            let i = iz * site.size + ix;
+            let o = water.owner[i] as usize;
+            if o == 0 || water.bodies[o - 1].kind == WaterKind::River || pads.at(ix, iz) <= 0.0 {
+                continue;
+            }
+            if ground[i] > water.bodies[o - 1].level + 0.3 && thin_lake(water, ix, iz, site.size) {
+                strips.push(i);
+            }
+        }
+    }
+    for i in strips {
+        water.owner[i] = 0;
+    }
     for iz in z0..=z1 {
         for ix in x0..=x1 {
             let i = iz * site.size + ix;
@@ -1589,10 +1673,10 @@ fn shape(
             if taken[i] {
                 continue;
             }
-            let pad = pads.at(ix, iz);
-            if out > reach && pad <= 0.0 {
+            if out > reach && pads.at(ix, iz) <= 0.0 {
                 continue;
             }
+            let pad = pads.at(ix, iz);
             let still = water.owner[i] != 0
                 && water.bodies[water.owner[i] as usize - 1].kind != WaterKind::River;
             // The site starts and ends softly, over a longer way on its
@@ -1683,7 +1767,7 @@ fn shape(
                 let k = ((sigma / COURSE_STEP_M + c.lip as f32).round().max(0.0) as usize)
                     .min(site.cells.len() - 1);
                 wet.insert(i as u32, (site.cells[k], q.water));
-                water.owner[i] = site.body as u16 + 1;
+                water.owner[i] = water.river_cells[site.cells[k] as usize].body as u16 + 1;
             } else if let Some((cell, level)) = had {
                 let own = site.mine.contains(&cell);
                 if own && (out > 0.0 || q.water <= new) && (ends > 0.5 || (site.source && s < 6.0))
@@ -1702,6 +1786,24 @@ fn shape(
             }
         }
     }
+}
+
+/// A strip of still water that is less than about 5 samples wide.
+fn thin_lake(water: &Water, x: usize, z: usize, size: usize) -> bool {
+    let own = water.owner[z * size + x];
+    let ends = |dx: isize, dz: isize| {
+        (1..=4).any(|k| {
+            let (xx, zz) = (x as isize + dx * k, z as isize + dz * k);
+            xx >= 0
+                && zz >= 0
+                && (xx as usize) < size
+                && (zz as usize) < size
+                && water.owner[zz as usize * size + xx as usize] != own
+        })
+    };
+    [(1, 0), (0, 1), (1, 1), (1, -1)]
+        .iter()
+        .any(|&(dx, dz)| ends(dx, dz) && ends(-dx, -dz))
 }
 
 /// The level of a lake or pond within 3 samples.

@@ -2,7 +2,8 @@
 # longer time (S-133, plan/diagnostics.md, "Autoplay"). It uses seeded
 # random input ("wander") on more seeds. The report goes on the
 # "game-latest" release as autoplay-nightly.md (plain worlds) and
-# autoplay-nightly-seeded.md (the worlds of play):
+# autoplay-nightly-seeded.md (the worlds of play). A third run also does
+# random actions of the dev menu (autoplay-nightly-menu.md):
 # https://github.com/nowmichaelclark/brokenfriends/releases/tag/game-latest
 # The "audit" job (S-214) runs the world audit on 50 seeds (rules on the
 # data of a zone, no Godot, no GPU) and puts audit-nightly.md on the same
@@ -33,12 +34,18 @@ jobs:
             report: autoplay-nightly.md
           - recipe: seeded
             report: autoplay-nightly-seeded.md
+          # New zones, jumps and systems off at random times: it looks
+          # for crashes. The camera and "stuck" numbers mean little here.
+          - recipe: seeded
+            report: autoplay-nightly-menu.md
+            menu: "--bf-autoplay-menu"
+            minutes: "4"
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       SEEDS: "1,2,3,5,7,11,42,99"
-      MINUTES: "6"
+      MINUTES: ${{ matrix.minutes || '6' }}
     steps:
       - name: Download the latest Linux build
         run: |
@@ -52,7 +59,7 @@ jobs:
           set +e
           timeout 3600 stdbuf -oL -eL broken-friends-linux/BrokenFriends.x86_64 --headless --fixed-fps 60 -- \
             --bf-autoplay=wander --bf-autoplay-seeds="$SEEDS" --bf-autoplay-minutes="$MINUTES" \
-            --bf-recipe="${{ matrix.recipe }}" --bf-autoplay-out="$PWD/wander.md" > wander.log 2>&1
+            --bf-recipe="${{ matrix.recipe }}" --bf-autoplay-out="$PWD/wander.md" ${{ matrix.menu }} > wander.log 2>&1
           code=$?
           set -e
           cat wander.log
@@ -65,7 +72,7 @@ jobs:
         run: |
           build=$(cat broken-friends-linux/BUILD.txt 2>/dev/null || echo unknown)
           {
-            echo "# Nightly autoplay (${{ matrix.recipe }} worlds)"
+            echo "# Nightly autoplay (${{ matrix.recipe }} worlds) ${{ matrix.menu }}"
             echo
             echo "Date: $(date -u +%Y-%m-%d), build ${build}, seeds ${SEEDS}, ${MINUTES} min each."
             echo "Exit code: ${{ steps.wander.outputs.code }}. Error lines in the log: ${{ steps.wander.outputs.errors }}."

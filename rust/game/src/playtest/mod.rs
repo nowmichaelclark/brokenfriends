@@ -14,6 +14,7 @@ pub mod detect;
 pub mod frame_parts;
 pub mod look;
 pub mod menu;
+pub mod menu_bot;
 pub mod physics_check;
 pub mod report;
 pub mod stats;

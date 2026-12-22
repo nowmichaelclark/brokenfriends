@@ -1,7 +1,8 @@
 # Demo 2: water and caves
 
-Status: draft, 2026-11-15, from Brain row S-142. Mikey decided the
-goal (R3, R4, R24, R25). The method and the items marked **assumed**
+Status: in work. The spec is from 2026-11-15 (S-142). "Built since the
+spec" (below) says what is on `main` and where it differs. Mikey decided
+the goal (R3, R4, R24, R25). The method and the items marked **assumed**
 are proposals. The research is in the Workshop Wiki (R26); this file
 keeps only the spec.
 
@@ -39,21 +40,37 @@ measure the GPU time itself.
 
 | Row | Job | Needs |
 |---|---|---|
-| S-160 | Still water: lakes, ponds, the water shader, a simple float, the Water view test | – |
-| S-161 | The cave layer in `bf-worldgen` (Rust only, preview images) | – |
-| S-162 | Rivers with water, flow and rapids | S-160 |
-| S-163 | Swimming and wet fur | S-160 |
-| S-164 | The first walkable cave: meshes, collision, mouths, the Cave tour test | S-161 |
-| S-165 | Waterfalls | S-162 |
-| S-166 | Cave light | S-164 |
+| S-160 (built) | Still water: lakes, ponds, the water shader, a simple float, the Water view test | – |
+| S-161 (built) | The cave layer in `bf-worldgen` (Rust only, preview images) | – |
+| S-162 (built) | Rivers with water, flow and rapids | S-160 |
+| S-163 (built) | Swimming and wet fur | S-160 |
+| S-164 (built) | The first walkable cave: meshes, collision, mouths, the Cave tour test | S-161 |
+| S-165 (built) | Waterfalls | S-162 |
+| S-166 (built) | Cave light | S-164 |
 | S-167 | Play: Mikey's first look | S-160, S-163, S-164 |
-| S-168 | Pools in caves | S-160, S-166 |
-| S-169 | The far walls of big chambers (cave level of detail) | S-164 |
+| S-168 (built) | Pools in caves | S-160, S-166 |
+| S-169 (built) | The far walls of big chambers (cave level of detail) | S-164 |
 | S-170 | The ragdoll, lost limbs and swim gaits in water | S-163 |
 | S-171 | Autoplay for water and caves | S-163, S-164 |
 | S-172 | Obstacles with water and caves | S-132, S-162, S-164 |
 | S-173 | Play: the demo 2 playtest | all build rows |
-| S-174 | Brain: tuning rows from S-167 (numbers S-175 to S-179) | S-167 |
+| S-174 | Tune: tuning rows from S-167 | S-167 |
+
+## Built since the spec
+
+The build changed after the spec, mostly from Mikey's plays of December
+2026. Where the two differ, the build is right. `game/systems/` has the
+details.
+
+- **Rivers:** a bed has water from 50 000 m² of wet area, not 150 000 m².
+- **Falls:** from a creek to a great fall, with steep cliffs (`water.md`).
+- **Caves:** caverns up to 380 m wide, one to eight ways in, and rooms
+  under the smoke wall. The far walls use 4 m voxels (`caves.md`).
+- **Cave water:** pools, streams and falls, with their own mesh and
+  shader, not those of `BfWater` (`cave-water.md`).
+- **Cave light:** dim but easy to see (Mikey, 2026-12-20).
+- **New parts:** streams from springs and seeps, and rock forms on the
+  surface (`caves.md`, "The world joins", and `rocks.md`).
 
 ## The systems
 
@@ -306,7 +323,7 @@ within 600 m of the start point.
 - Caves behind waterfalls.
 - Caves that change while the game runs (digging, collapse), except
   the crumbling floor of R23.
-- Sound of water (Ballad Falls comes later).
+- Sound of water. Ballad Falls music plays since 2026-12-19.
 
 ## Done when
 

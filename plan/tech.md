@@ -1,8 +1,9 @@
 # How the game is built
 
-Status: draft, 2026-11-13, changed for demo 2 on 2026-11-15. This doc
-comes from the research on world generation. Items marked **proposed** need a "yes" from Mikey (see
-`decisions.md`).
+Status: in use. Written 2026-11-13, changed for demo 2 on 2026-11-15,
+made to agree with the build on 2026-12-22 (S-207). Items marked
+**proposed** need a "yes" from Mikey (see `decisions.md`). What each
+part does now is in `game/README.md` and `game/systems/`.
 
 ## The structure (Option A, chosen by Mikey)
 
@@ -17,11 +18,11 @@ comes from the research on world generation. Items marked **proposed** need a "y
   it. The SDF is not stored. An SDF gives the distance to the nearest
   surface at each point. Rust makes meshes from the SDF near the
   player (with Surface Nets, 32 m chunks, 1 m voxels) and gives them
-  to Godot. Each cave mouth is a hole in the Terrain3D surface (the
+  to Godot. Big chambers also get coarse far walls (4 m voxels). Each cave mouth is a hole in the Terrain3D surface (the
   hole bit of the control map), and a cave mesh fills the rim.
 - **Water (demo 2).** The drainage step gives lakes, ponds and wet
-  rivers with seeded levels and looks. Rust makes one mesh for each
-  body, with the water depth and the flow in the vertex data. The
+  rivers with seeded levels and looks. Rust puts all bodies into tiles
+  of 1024 m, with the water depth and the flow in the vertex data. The
   water shader reads no screen or depth texture.
 - **Zones.** The world is not endless. It is a set of finite zones.
   Each zone is 2–8 km across, with its centre at the origin. The world
@@ -40,14 +41,15 @@ game/                 Godot 4.7.1 project (Mobile renderer)
   bf.gdextension      loads the Rust library, reloadable = true
 rust/                 one Cargo workspace with one target/ folder
   worldgen/           bf-worldgen: Rust only, no Godot. Noise, biome
-                      height functions, erosion, drainage. Unit tests
-                      and a preview tool that writes PNG images.
-                      Demo 2 adds water bodies (water.rs) and the cave
-                      graph and SDF (caves.rs).
+                      height functions, erosion, drainage, water,
+                      falls, caves (caves/), rock forms (rocks/), the
+                      recipe of a zone, the world audit (audit/) and
+                      the mesh code. Unit tests and a preview tool
+                      that writes PNG images.
   game/               bf-game: the GDExtension (a cdylib). Player,
-                      camera, terrain bridge, scatter, debug overlay.
-                      Demo 2 adds BfWater, swimming, waterfalls and the
-                      cave chunks with their shaders.
+                      camera, terrain bridge, water, falls, caves,
+                      rocks, scatter, obstacles, music, cutscenes, the
+                      recorder, the bot and the test tools.
 ```
 
 `bf-worldgen` does not use Godot. To test the generation without
@@ -98,8 +100,8 @@ strip = true
   version 1.90). The `mold` linker is optional. Measure before you
   change the linker.
 - The first build compiles all of `godot` and takes some minutes.
-  Small changes after that will probably take a few seconds
-  [unverified: S-101 measures this on Mikey's laptop].
+  Small changes after that take a few seconds (`game/README.md`,
+  "Rebuild times").
 - Hot reload has limits. If you change the fields or the base class of
   a class, restart the editor (Project → Reload Current Project).
 
@@ -122,8 +124,8 @@ apply to our generation:
   solid to 300 m." This suits our caves: the surface is a heightmap,
   and each column stores its cave spans.
 
-Zone generation takes 2 to 5 s now [unverified on Mikey's laptop].
-That is OK for a load. These methods become important for caves and
+Zone generation takes about 5 s now on GitHub's computers (4.9 to 5.2 s
+on 50 seeds, nightly audit of 2026-12-22). That is OK for a load. These methods become important for caves and
 for changes while the game runs.
 
 ## Calls from Rust to Terrain3D
@@ -214,14 +216,16 @@ all of it. This is more work, but it removes the C++ dependency.
 
 Mikey plays builds that GitHub makes (decision R10). The workflow
 `.github/workflows/game-build.yml` does these steps after each push to
-`main`:
+`main` that changes `rust/`, `game/`, `tools/` or the workflow:
 
 1. Build the Rust library in release mode on Linux and on Windows.
 2. Install the pinned Terrain3D addon.
 3. Export the game for Linux and Windows with Godot 4.7.1 and
    `game/export_presets.cfg`.
-4. Start the Linux build headless. Make sure that it makes a zone.
-5. Put the two zips on the `game-latest` release.
+4. Start the Linux build headless. Make sure that it makes a zone and
+   that the recorder writes a zip.
+5. Play the autoplay tour on seeds 1, 7 and 42.
+6. Put the two zips on the `game-latest` release.
 
 The editor loads the library from the debug path. Thus, the workflow
 copies the release library to `rust/target/debug/` before the import.
@@ -252,7 +256,9 @@ Cloud containers usually have no GPU, and some have no Vulkan.
 
 | Need | Crate |
 |---|---|
-| Godot bindings | `godot` (pin the version; the 2D build used 0.5.5) |
+| Godot bindings | `godot`, pinned to 0.5.5. Change it only together with the Godot version. |
+| Music | `dlcore`, the audio core of Ballad Falls, pinned to a commit (`BfMusic`) |
+| Cutscenes | `bentfables`, the scene player of Bent Fables, pinned to a commit (`BfCutscene`) |
 | Noise | our own gradient noise in `bf-worldgen` (`noise.rs`). It has derivatives and gives the same bits on all computers. |
 | Erosion look | our port of the erosion filter by Rune Skovbo Johansen (`erosion_filter.rs`, MPL-2.0, from the CPU code in `bevy_erosion_filter`) |
 | Threads | `rayon` |

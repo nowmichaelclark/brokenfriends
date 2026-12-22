@@ -197,12 +197,6 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, low.
 **Build: a Cave tour without caves, for the base cost.** With `--bf-caves=off` the Cave tour finds no cave and flies nowhere. Keep the cave data for the path, and hide only the cave meshes, rims and holes. Then the outside part gives the cost of the caves seen from outside (budget 0.3 ms).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
-## S-207
-
-**Hygiene: make the docs agree with the plan.** `tech.md`, `demo-1.md`, `demo-2.md`, `diagnostics.md`, `local-setup.md` and `game/README.md` can have text from before demo 2 and from before the session types (R27). Fix each doc; do not change a rule. The session briefs are already done (S-206).
-
-Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
-
 ## S-208
 
 **Hygiene: the weak spots of the first demo 2 wave.** Read the weak spots in the commits of S-160 to S-166 and S-180. For each one, name the row that has it, or add a row for the correct session, or write one line in `inbox.md`. Examples with no row: the water mesh build of 60 to 150 ms on the main thread (S-162), the stepped walls at river mouths (seed 7, river #49), the examples that only CI builds (S-161), the release library through a symlink (S-180).

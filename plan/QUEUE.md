@@ -77,6 +77,5 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 ## Hygiene, Research and Bird's-eye (`/hygiene`, `/research`, `/birdseye`)
 | # | Row | Model, effort | Status |
 |---|---|---|---|
-| S-207 | Make `tech.md`, the specs and `game/README.md` agree with the plan | Sonnet 5.5, medium | **ready** |
 | S-208 | The weak spots of the first demo 2 wave become rows | Sonnet 5.5, medium | **ready** |
 | S-211 | Bird's-eye: sort the inbox and the open lists; check the direction and the cycle | Opus 5.5, high | after the first Tune session |

@@ -17,6 +17,7 @@ use crate::bear::{BfBear, BEAR_GROUP, GRIP_META, SOFT_META};
 use crate::obstacle_sim::{
     step_phase, BearIn, Crust, ObstacleSim, Puff, PuffKind, SimParams, StepPhase,
 };
+use crate::smoke_edge::SMOKE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::obstacles::{Kind, Lid, Obstacle, KIND_NAMES};
 use bf_worldgen::HeightMap;
@@ -51,6 +52,29 @@ const LID_RINGS: usize = 4;
 
 fn to_godot(v: Vec3) -> Vector3 {
     Vector3::new(v.x, v.y, v.z)
+}
+
+/// The nearest obstacle of a kind for `go_to_next`: more than 8 m from
+/// the bear, and at least `margin_m` before the smoke wall. The zone is a
+/// square with obstacles everywhere, so some stand deep in the smoke,
+/// where the bear dies at once. `front` gives the radius of the wall at
+/// an angle (0: there is no wall).
+fn next_obstacle(
+    obstacles: &[Obstacle],
+    kind: usize,
+    from: [f32; 2],
+    margin_m: f32,
+    front: impl Fn(f32) -> f32,
+) -> Option<&Obstacle> {
+    let distance = |o: &Obstacle| (o.pos[0] - from[0]).hypot(o.pos[2] - from[1]);
+    let in_clear_air = |o: &Obstacle| {
+        let front_m = front(o.pos[2].atan2(o.pos[0]));
+        front_m <= 0.0 || o.pos[0].hypot(o.pos[2]) <= front_m - margin_m
+    };
+    obstacles
+        .iter()
+        .filter(|o| o.kind.index() == kind && distance(o) > 8.0 && in_clear_air(o))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 /// One puff of dust or steam on the screen.
@@ -424,6 +448,12 @@ pub struct BfObstacles {
     #[init(val = 180.0)]
     crust_draw_range_m: f32,
 
+    /// "Next obstacle" (F6) goes to no obstacle that is nearer than this
+    /// to the smoke wall, or in the smoke, in metres.
+    #[export]
+    #[init(val = 25.0)]
+    tour_smoke_margin_m: f32,
+
     sim: Option<ObstacleSim>,
     puffs: Vec<LivePuff>,
     puff_mesh: Option<Gd<MultiMesh>>,
@@ -577,7 +607,7 @@ impl BfObstacles {
     /// Puts the bear near the next obstacle (dev key: F6). Each push
     /// goes to the next type: crust, stones, gust, push vent, launch
     /// vent. Of that type, it selects the nearest obstacle that is more
-    /// than 8 m away. The result tells which obstacle it is: `kind`,
+    /// than 8 m away and not in the smoke. The result tells which obstacle it is: `kind`,
     /// `id`, `pos` and `dir`. It is empty if the zone has no obstacles.
     #[func]
     pub fn go_to_next(&mut self) -> VarDictionary {
@@ -591,18 +621,24 @@ impl BfObstacles {
             return found;
         };
         let from = bear.get_global_position();
+        let smoke = tree.get_first_node_in_group(SMOKE_GROUP);
         for _ in 0..KIND_NAMES.len() {
             let kind = self.tour % KIND_NAMES.len();
             self.tour += 1;
-            let distance = |o: &Obstacle| {
-                let (dx, dz) = (o.pos[0] - from.x, o.pos[2] - from.z);
-                (dx * dx + dz * dz).sqrt()
+            let front = |angle: f32| {
+                smoke.as_ref().map_or(0.0, |s| {
+                    s.clone()
+                        .call("front_m_at", &[angle.to_variant()])
+                        .to::<f32>()
+                })
             };
-            let nearest = sim
-                .obstacles()
-                .iter()
-                .filter(|o| o.kind.index() == kind && distance(o) > 8.0)
-                .min_by(|a, b| distance(a).total_cmp(&distance(b)));
+            let nearest = next_obstacle(
+                sim.obstacles(),
+                kind,
+                [from.x, from.z],
+                self.tour_smoke_margin_m,
+                front,
+            );
             let Some(o) = nearest else {
                 continue;
             };
@@ -1610,4 +1646,46 @@ fn crack_texture() -> Option<Gd<ImageTexture>> {
             1.0,
         ]
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bush(id: u32, x: f32, z: f32) -> Obstacle {
+        Obstacle {
+            id,
+            pos: [x, 0.0, z],
+            dir: [1.0, 0.0],
+            period: 1.0,
+            phase: 0.0,
+            difficulty: 0.5,
+            kind: Kind::ThornSnag { radius: 1.0 },
+        }
+    }
+
+    #[test]
+    fn the_next_obstacle_is_the_nearest_one_before_the_smoke() {
+        let kind = Kind::ThornSnag { radius: 1.0 }.index();
+        let list = [
+            bush(1, 752.0, 0.0),
+            bush(2, 690.0, 0.0),
+            bush(3, 600.0, 0.0),
+            bush(4, 0.0, -100.0),
+        ];
+        let front = |_: f32| 700.0;
+        let id =
+            |from, f: &dyn Fn(f32) -> f32| next_obstacle(&list, kind, from, 25.0, f).map(|o| o.id);
+        // From a place near the wall: 1 is in the smoke, 2 is too near it.
+        assert_eq!(id([740.0, 0.0], &front), Some(3));
+        // With no wall, the nearest one wins, but not one within 8 m.
+        assert_eq!(id([740.0, 0.0], &|_| 0.0), Some(1));
+        assert_eq!(id([750.0, 0.0], &|_| 0.0), Some(2));
+        // The wall is not a circle: each obstacle has its own angle.
+        let lobes = |a: f32| if a < -1.0 { 50.0 } else { 900.0 };
+        assert_eq!(id([0.0, -80.0], &lobes), Some(3));
+        // Each one of the kind is in the smoke, or the kind is not there.
+        assert_eq!(id([0.0, 0.0], &|_| 60.0), None);
+        assert!(next_obstacle(&list, kind + 1, [0.0, 0.0], 25.0, front).is_none());
+    }
 }

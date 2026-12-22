@@ -1402,6 +1402,7 @@ pub(crate) fn build_sites(
     }
     shave(water, heights);
     slope_shores(water, heights);
+    trim_edges(water);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
         let o = water.owner[i] as usize;
@@ -2117,8 +2118,8 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
 fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
     /// The walls beside the water stay for this far, and go over into the
     /// hill in the next metres.
-    const KEEP_M: f32 = 9.0;
-    const OVER_M: f32 = 22.0;
+    const KEEP_M: f32 = 5.0;
+    const OVER_M: f32 = 14.0;
     /// A cut is deep from here on. A shallow dry bed stays, but not the rim
     /// of a deep one: this far from it.
     const DEEP_M: f32 = 5.0;
@@ -2432,6 +2433,33 @@ fn shave(water: &mut Water, heights: &mut HeightMap) {
             }
             let wet: std::collections::HashSet<u32> = new.iter().map(|n| n.0 as u32).collect();
             water.river_edge.retain(|e| !wet.contains(&e.sample));
+        }
+    }
+}
+
+/// A dry sample at a river has the level of the water beside it now. Its old
+/// level can be metres over a new pool: the river mesh then goes up the bank
+/// in a spike.
+fn trim_edges(water: &mut Water) {
+    /// A shore can be this far over the water beside it, in metres.
+    const UP_M: f32 = 0.3;
+    let level = water.level_field();
+    let size = water.size;
+    let fall: std::collections::HashSet<u32> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+        .map(|(&s, _)| s)
+        .collect();
+    let owner = &water.owner;
+    for e in &mut water.river_edge {
+        let top = near8(e.sample, size)
+            .filter(|&j| owner.get(j as usize) == Some(&(e.body + 1)) && !fall.contains(&j))
+            .map(|j| level[j as usize])
+            .fold(f32::MIN, f32::max);
+        if top > f32::MIN {
+            e.level = e.level.min(top + UP_M);
         }
     }
 }

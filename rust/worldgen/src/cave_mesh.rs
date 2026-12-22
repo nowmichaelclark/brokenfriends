@@ -583,6 +583,8 @@ pub fn far_chunks(caves: &Caves, min_width_m: f32) -> Vec<ChunkKey> {
 /// The rock at the edge of a mouth shows as if it were this deep, in
 /// metres (`ChunkMesh::grounds`).
 const BARE_LIP_M: f32 = 2.0;
+/// How far beside a rim vertex the open air of a lip is looked for, in metres.
+const LIP_LOOK_M: f32 = 2.2;
 
 /// At this depth under the ground (in metres) and deeper, a vertex has only
 /// the rock colour. The largest depth in [`ChunkMesh::grounds`].
@@ -856,6 +858,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         if on_ground && edge >= SKIRT_TO_M {
             continue;
         }
+        let at = pos;
         let (mut pos, mut nrm) = (pos, nrm);
         if flat > 0.0 {
             out.has_rim = true;
@@ -894,7 +897,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // Rock in the open light has the colour of its world: the ground
         // colour above it, a little darker, with the tone of the rock.
         // Deep in the cave the rock has its own colours.
-        let t = smoothstep(0.4, 0.95, sky) * p.world_colour_part.clamp(0.0, 1.0);
+        let t = smoothstep(0.1, 0.8, sky) * p.world_colour_part.clamp(0.0, 1.0);
         let grey = |c: [f32; 3]| 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
         let tone = 0.8 * (grey(c) / grey(p.rock_colour).max(1e-3)).clamp(0.7, 1.3);
         let c = [0, 1, 2].map(|k| c[k] + (top[k] * tone - c[k]) * t);
@@ -908,7 +911,28 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         let bare = if d > ring {
             0.0
         } else {
-            BARE_LIP_M * (1.0 - rock.max(0.0) / 1.2).max(0.0)
+            let near = (1.0 - rock.max(0.0) / 1.2).max(0.0);
+            // A lip has open air close beside it and lower down. A floor
+            // that runs out level into the ground has none: it keeps the
+            // ground colour, or its meeting line shows.
+            let lip = if near > 0.0 {
+                let c = |q: [f32; 3]| input.caves.cave_value(q);
+                let to_air = unit([0, 1, 2].map(|k| {
+                    let (mut a, mut b) = (at, at);
+                    a[k] -= 0.5;
+                    b[k] += 0.5;
+                    c(a) - c(b)
+                }));
+                let beside = [
+                    at[0] + to_air[0] * LIP_LOOK_M,
+                    at[1] - 1.2,
+                    at[2] + to_air[2] * LIP_LOOK_M,
+                ];
+                smoothstep(-0.2, 0.6, -c(beside))
+            } else {
+                0.0
+            };
+            BARE_LIP_M * near * lip
         };
         let depth = ((h - pos[1]) * (1.0 - flat))
             .max(bare)

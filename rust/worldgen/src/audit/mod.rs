@@ -30,6 +30,7 @@
 //! The tool is in `tools/README.md` ("World audit").
 
 mod caves;
+mod mouths;
 mod props;
 mod rocks;
 mod start;
@@ -258,6 +259,48 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 0.0,
         seed_count: 0,
         seed_worst: 0.0,
+    },
+    RuleSpec {
+        id: "mouth_outline_jag",
+        what: "A point of the line that cuts the terrain at a cave mouth, by the edge value \
+               that the terrain shader reads: how far the line is from an even one",
+        unit: "m",
+        limit: 0.35,
+        // 2026-12-22: 50 seeds give 30 and 0.92 m at most. The hole bits
+        // before gave 158 and 269 on seeds 3 and 5 (seeded), now 1 and 5.
+        gate_count: 60,
+        gate_worst: 1.2,
+        seed_count: 30,
+        seed_worst: 0.95,
+    },
+    RuleSpec {
+        id: "mouth_ring_gap",
+        what: "The same line where the terrain is drawn with triangles of 2, 4 and 8 m: the \
+               open slit between the terrain and the rim mesh, seen from the nearest place \
+               that draws such triangles",
+        unit: "px",
+        limit: 3.0,
+        // 2026-12-22: 50 plain seeds give 111 and 15.1 px at most. Seed 27
+        // (seeded) has 47.8 px at (258, 41), at the foot of a cliff with a
+        // waterfall: not solved, no sky seen there from four sides.
+        gate_count: 150,
+        gate_worst: 50.0,
+        seed_count: 32,
+        seed_worst: 6.0,
+    },
+    RuleSpec {
+        id: "mouth_open_top",
+        what: "The length of the open ground on the line into a hillside mouth, in widths of \
+               the tunnel: a long one is a trench or a pit with no rock over the way in",
+        unit: "widths",
+        limit: 2.5,
+        // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
+        // mouths are over). The shape of the entrances is the next job
+        // (plan/wave-nature.md): lower these gates with it.
+        gate_count: 12,
+        gate_worst: 14.0,
+        seed_count: 8,
+        seed_worst: 12.5,
     },
     RuleSpec {
         id: "start_slope",

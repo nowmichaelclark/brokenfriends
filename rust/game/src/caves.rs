@@ -1925,12 +1925,13 @@ impl BfCaves {
         );
         let reach = self.mesh_radius_m.max(MIN_MESH_RADIUS_M) - 12.0;
         let rock = self.params.rock_colour;
+        let falloff = world.caves.params.sky_falloff_m.max(0.1);
         self.caps.update(
             camera,
             &world.caves,
             world.caves.in_cave(&world.ground, [cam.x, cam.y, cam.z]),
             reach,
-            |points, tris| cap_mesh(rock, points, tris),
+            |points, tris, in_m| cap_mesh(rock, points, tris, (-in_m / falloff).exp()),
         );
         // A big chamber has its haze end farther away, so its far walls show.
         let c = [cam.x, cam.y, cam.z];
@@ -2100,14 +2101,14 @@ fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
 }
 
 /// The disc of the mouth caps, with the arrays of a cave chunk: dark rock
-/// with no sky.
-fn cap_mesh(rock: [f32; 3], points: Vec<Vector3>, tris: Vec<i32>) -> Gd<ArrayMesh> {
+/// with the `sky` of its place (for the smog in front of it).
+fn cap_mesh(rock: [f32; 3], points: Vec<Vector3>, tris: Vec<i32>, sky: f32) -> Gd<ArrayMesh> {
     let n = points.len();
     let mut arrays = VarArray::new();
     arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
     let positions: PackedVector3Array = points.into_iter().collect();
     let normals: PackedVector3Array = (0..n).map(|_| Vector3::BACK).collect();
-    let dark = Color::from_rgba(rock[0] * 0.5, rock[1] * 0.5, rock[2] * 0.5, 0.0);
+    let dark = Color::from_rgba(rock[0] * 0.2, rock[1] * 0.2, rock[2] * 0.2, sky);
     let colours: PackedColorArray = (0..n).map(|_| dark).collect();
     let uvs: PackedVector2Array = (0..n).map(|_| Vector2::ZERO).collect();
     let indices: PackedInt32Array = tris.into_iter().collect();

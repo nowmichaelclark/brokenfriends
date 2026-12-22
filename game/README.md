@@ -209,9 +209,10 @@ Mikey does not build on his laptop (decision R10).
   the bear falls through the ground, or if the camera clips pass 10. The stuck and climb loop counts
   show as notes on the run. The zips go on the `game-latest` release.
 - Each night (`.github/workflows/nightly-autoplay.yml`), the bot
-  wanders for 4 minutes on each of 8 seeds with the latest Linux zip.
+  wanders for 6 minutes on each of 8 seeds with the latest Linux zip.
   The report goes on the `game-latest` release as
-  `autoplay-nightly.md`. A second job runs the world audit on 50 seeds
+  `autoplay-nightly.md` (plain worlds) and `autoplay-nightly-seeded.md`
+  (the worlds of play). A second job runs the world audit on 50 seeds
   and puts `audit-nightly.md` there.
 - To export by hand: build with `cargo build --release`, copy
   `libbf_game.so` from `rust/target/release/` to `rust/target/debug/`,

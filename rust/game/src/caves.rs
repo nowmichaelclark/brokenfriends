@@ -26,8 +26,11 @@ use crate::bear::{BEAR_GROUP, GRIP_META, SOFT_META};
 use crate::cave_mesh::{
     build_chunk, chunk_distance, CaveMeshParams, CaveWorld, ChunkInput, ChunkKey, ChunkMesh,
 };
+use crate::mouth_caps::MouthCaps;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use bf_worldgen::cave_mesh::{build_far_chunk, far_chunk_centre, far_chunks, FAR_CHUNK_M};
+use bf_worldgen::cave_mesh::{
+    build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
+};
 use bf_worldgen::caves::{Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;
@@ -314,11 +317,24 @@ pub struct BfCaves {
     #[init(val = 1.0)]
     grain_strength: f32,
 
-    /// The vertices of the ring under the terrain edge go down this far,
-    /// in metres. This hides the cracks at the mouths.
+    /// The cave mesh lies this far under the ground at the line where the
+    /// terrain is cut, in metres.
     #[export]
     #[init(val = CaveMeshParams::default().rim_sink_m)]
     rim_sink_m: f32,
+
+    /// Past that line the mesh goes on under the terrain and bends down
+    /// this far, in metres. It hides the gaps at a mouth far away, where
+    /// the terrain is made of coarse rings.
+    #[export]
+    #[init(val = CaveMeshParams::default().skirt_m)]
+    skirt_m: f32,
+
+    /// How much the rock in the open light at a mouth takes the ground
+    /// colour of its world (0 to 1).
+    #[export]
+    #[init(val = CaveMeshParams::default().world_colour_part)]
+    world_colour_part: f32,
 
     /// A vertex less than this below the ground, with a normal that
     /// points up, is a part of the ground surface, in metres.
@@ -330,12 +346,6 @@ pub struct BfCaves {
     #[export]
     #[init(val = Color::from_rgb(0.44, 0.32, 0.25))]
     rock_colour: Color,
-
-    /// The colour changes from the ground colour to the rock colour in
-    /// this depth below the ground, in metres.
-    #[export]
-    #[init(val = CaveMeshParams::default().colour_depth_m)]
-    colour_depth_m: f32,
 
     /// The `cave_no_collision` event: the bear is this near to a cave
     /// chunk that has no collision, in metres.
@@ -660,6 +670,8 @@ pub struct BfCaves {
     far_material: Option<Gd<ShaderMaterial>>,
     /// The shafts of light of the zone.
     beams: Vec<Gd<MeshInstance3D>>,
+    /// The dark ends of the ways in, for an eye outside.
+    caps: MouthCaps,
     /// The warm-up meshes and the frames that they still show.
     warmup: Vec<Gd<MeshInstance3D>>,
     warmup_light: Option<Gd<OmniLight3D>>,
@@ -786,6 +798,9 @@ impl BfCaves {
             self.chunks.entry(key).or_default();
         }
         self.make_beams(&world);
+        let material = self.material();
+        let mut parent = self.to_gd().upcast::<Node3D>();
+        self.caps = MouthCaps::new(&world.caves, &mut parent, &material);
         self.start_warmup();
         for &key in &world.rim_chunks {
             self.chunks.entry(key).or_default().rim = true;
@@ -1141,8 +1156,9 @@ impl BfCaves {
         CaveMeshParams {
             ground_eps_m: self.ground_eps_m.max(0.05),
             rim_sink_m: self.rim_sink_m.max(0.0),
+            skirt_m: self.skirt_m.max(0.0),
+            world_colour_part: self.world_colour_part,
             rock_colour: [lin(c.r), lin(c.g), lin(c.b)],
-            colour_depth_m: self.colour_depth_m.max(0.1),
             mineral_cell_m: self.mineral_cell_m.max(0.5),
             mineral_chance: self.mineral_chance.clamp(0.0, 1.0),
             mineral_radius_m: self.mineral_radius_m.max(0.1),
@@ -1431,6 +1447,7 @@ impl BfCaves {
                 ground: &world.ground,
                 colours: &world.colours,
                 rim: &world.rim,
+                edge: &world.edge,
                 params: &params,
             };
             let mesh = build_far_chunk(&input, key, push);
@@ -1465,6 +1482,7 @@ impl BfCaves {
                 ground: &world.ground,
                 colours: &world.colours,
                 rim: &world.rim,
+                edge: &world.edge,
                 params: &params,
             };
             let mesh = build_chunk(&input, key);
@@ -1670,7 +1688,7 @@ impl BfCaves {
         arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
         arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
         let mut mesh = ArrayMesh::new_gd();
-        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        add_cave_surface(&mut mesh, &mut arrays, &data.grounds);
         mesh.surface_set_material(0, material);
         let mut node = MeshInstance3D::new_alloc();
         node.set_name(name);
@@ -1832,6 +1850,7 @@ impl BfCaves {
     }
 
     fn free_nodes(&mut self) {
+        self.caps.free();
         for mut b in self.beams.drain(..) {
             b.queue_free();
         }
@@ -1903,6 +1922,15 @@ impl BfCaves {
         RenderingServer::singleton().global_shader_parameter_set(
             &StringName::from(CAVE_SKY_GLOBAL),
             &self.sky_at_bear.to_variant(),
+        );
+        let reach = self.mesh_radius_m.max(MIN_MESH_RADIUS_M) - 12.0;
+        let rock = self.params.rock_colour;
+        self.caps.update(
+            camera,
+            &world.caves,
+            world.caves.in_cave(&world.ground, [cam.x, cam.y, cam.z]),
+            reach,
+            |points, tris| cap_mesh(rock, points, tris),
         );
         // A big chamber has its haze end farther away, so its far walls show.
         let c = [cam.x, cam.y, cam.z];
@@ -2030,8 +2058,23 @@ impl BfCaves {
 /// The frames that the warm-up meshes show.
 const WARMUP_FRAMES: u32 = 3;
 
+/// Adds a surface with the ground colour and the depth of each vertex in
+/// CUSTOM0 (four bytes: the root of the colour, the depth).
+fn add_cave_surface(mesh: &mut Gd<ArrayMesh>, arrays: &mut VarArray, grounds: &[[f32; 4]]) {
+    let mut bytes = PackedByteArray::new();
+    bytes.resize(grounds.len() * 4);
+    for (dst, g) in bytes.as_mut_slice().chunks_exact_mut(4).zip(grounds) {
+        let root = |v: f32| (v.max(0.0).sqrt() * 255.0).round().min(255.0) as u8;
+        let depth = (g[3] / ALL_ROCK_M * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst.copy_from_slice(&[root(g[0]), root(g[1]), root(g[2]), depth]);
+    }
+    arrays.set(ArrayType::CUSTOM0.ord() as usize, &bytes.to_variant());
+    // The format of CUSTOM0 is 0 (RGBA8, 0 to 1), so no flags are needed.
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, arrays);
+}
+
 /// One triangle 3 mm wide with the arrays of a cave chunk (positions,
-/// normals, colours, UVs, indices), so the same pipelines compile.
+/// normals, colours, UVs, CUSTOM0, indices), so the same pipelines compile.
 fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
     let s = 0.003;
     let positions = PackedVector3Array::from(&[
@@ -2051,8 +2094,34 @@ fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
     arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let mut mesh = ArrayMesh::new_gd();
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    add_cave_surface(&mut mesh, &mut arrays, &[[0.2, 0.2, 0.2, ALL_ROCK_M]; 3]);
     mesh.surface_set_material(0, material);
+    mesh
+}
+
+/// The disc of the mouth caps, with the arrays of a cave chunk: dark rock
+/// with no sky.
+fn cap_mesh(rock: [f32; 3], points: Vec<Vector3>, tris: Vec<i32>) -> Gd<ArrayMesh> {
+    let n = points.len();
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    let positions: PackedVector3Array = points.into_iter().collect();
+    let normals: PackedVector3Array = (0..n).map(|_| Vector3::BACK).collect();
+    let dark = Color::from_rgba(rock[0] * 0.5, rock[1] * 0.5, rock[2] * 0.5, 0.0);
+    let colours: PackedColorArray = (0..n).map(|_| dark).collect();
+    let uvs: PackedVector2Array = (0..n).map(|_| Vector2::ZERO).collect();
+    let indices: PackedInt32Array = tris.into_iter().collect();
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    add_cave_surface(
+        &mut mesh,
+        &mut arrays,
+        &vec![[0.1, 0.1, 0.1, ALL_ROCK_M]; n],
+    );
     mesh
 }
 

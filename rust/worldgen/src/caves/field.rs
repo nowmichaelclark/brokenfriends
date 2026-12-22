@@ -33,6 +33,11 @@ const HOLE_PROBE_M: f32 = 0.25;
 /// limit lets a rock form stop at its reach with no step in the field.
 pub(crate) const DEEP_M: f32 = 12.0;
 
+/// The lip of a mouth is worn round over this distance, in metres: the
+/// smooth join of the open air and the cave air. A sharp lip made teeth in
+/// the 1 m mesh. It takes away at most a quarter of this.
+pub(crate) const LIP_ROUND_M: f32 = 1.8;
+
 #[derive(Clone, Debug)]
 pub(crate) enum Form {
     /// A flattened ball (an ellipsoid with axes `rx`, `hy`, `rx`) with a
@@ -934,7 +939,7 @@ impl Caves {
     /// air), negative in rock. This is the field that a cave chunk meshes.
     pub fn air_value(&self, ground: &HeightMap, p: [f32; 3]) -> f32 {
         let above = p[1] - ground.sample_world(p[0], p[2]);
-        above.max(-self.cave_value(p))
+        smax(above, -self.cave_value(p), LIP_ROUND_M)
     }
 
     /// Gives true if the point is in cave air under the ground. A point
@@ -1022,7 +1027,7 @@ impl Caves {
                 let y = origin[1] + iy as f32 * step;
                 for ix in 0..dims[0] {
                     let i = ix + dims[0] * (iy + dims[1] * iz);
-                    out[i] = (y - heights[iz * dims[0] + ix]).max(-out[i]);
+                    out[i] = smax(y - heights[iz * dims[0] + ix], -out[i], LIP_ROUND_M);
                 }
             }
         }

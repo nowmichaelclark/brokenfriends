@@ -8,8 +8,11 @@
 //! seeded random input of "wander" and the report. The Godot node is
 //! `crate::autoplay::BfAutoplay`.
 
+use super::autoplay_places as places;
 use super::camera::CameraCounts;
 use super::physics_check::{Spot, SpotKind};
+use bf_worldgen::cave_mesh::CaveWorld;
+use bf_worldgen::water::Water;
 use bf_worldgen::HeightMap;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -193,6 +196,8 @@ pub fn start_height(ground: f32, water: f32) -> f32 {
 pub enum Request {
     /// Put the bear on the ground at (x, z) (`BfBear::go_to`).
     Teleport { x: f32, z: f32 },
+    /// Put the bear on a cave floor (S-171).
+    TeleportTo([f32; 3]),
     /// Give the bear these limbs: left arm, right arm, left leg, right leg.
     Limbs([bool; 4]),
 }
@@ -202,6 +207,8 @@ pub enum Request {
 pub enum Leg {
     /// Put the bear on the ground at (x, z).
     Teleport { x: f32, z: f32 },
+    /// Put the bear on a cave floor (x, y, z).
+    TeleportTo([f32; 3]),
     /// Give the bear a set of limbs.
     Limbs([bool; 4]),
     /// Move to a point. A jump comes when the bear does not move for a
@@ -212,13 +219,23 @@ pub enum Leg {
         near: f32,
         max_s: f32,
     },
+    /// Move along the points of a way (S-171), with a jump as in `Go`. Done near
+    /// the last point or after `max_s`.
+    Follow {
+        points: Vec<[f32; 3]>,
+        jog: bool,
+        near: f32,
+        max_s: f32,
+    },
     /// Push into a wall in the direction `dir` and climb. A hop comes
     /// each 2.5 s. Done after `climb_s` on the wall, after a mantle,
-    /// or after `max_s`. At the end, the let-go button drops the bear.
+    /// or after `max_s`. At the end, the let-go button drops the bear if
+    /// `let_go` is set. If not, the next leg starts on the wall.
     Climb {
         dir: [f32; 2],
         climb_s: f32,
         max_s: f32,
+        let_go: bool,
     },
     /// Jog in `dir` and jump at the edge point. Done after the landing
     /// or after `max_s`.
@@ -240,7 +257,8 @@ pub enum Leg {
 impl Leg {
     fn name(&self) -> &'static str {
         match self {
-            Leg::Teleport { .. } => "teleport",
+            Leg::Teleport { .. } | Leg::TeleportTo(_) => "teleport",
+            Leg::Follow { .. } => "follow",
             Leg::Limbs(_) => "limbs",
             Leg::Go { .. } => "go",
             Leg::Climb { .. } => "climb",
@@ -268,8 +286,18 @@ pub enum TaskKind {
     Smoke,
     /// Move with each set of limbs.
     Limbs,
+    /// Swim across a lake and get out on the other bank (S-171).
+    Swim,
+    /// Go into a cave mouth and down to a chamber (S-171).
+    Cave,
+    /// Go into the curtain of the tallest fall (S-204).
+    Fall,
     /// A part of a wander run: a teleport and random input.
     Wander(u32),
+    /// The same in a chamber of a cave (S-171).
+    WanderCave(u32),
+    /// The same from part of the way up a steep face.
+    WanderClimb(u32),
 }
 
 impl TaskKind {
@@ -281,7 +309,12 @@ impl TaskKind {
             TaskKind::Obstacle(i) => format!("obstacle_{}", i + 1),
             TaskKind::Smoke => "smoke_edge".into(),
             TaskKind::Limbs => "limb_sets".into(),
+            TaskKind::Swim => "swim".into(),
+            TaskKind::Cave => "cave".into(),
+            TaskKind::Fall => "fall".into(),
             TaskKind::Wander(i) => format!("wander_{}", i + 1),
+            TaskKind::WanderCave(i) => format!("wander_cave_{}", i + 1),
+            TaskKind::WanderClimb(i) => format!("wander_climb_{}", i + 1),
         }
     }
 }
@@ -292,6 +325,7 @@ pub fn tour_tasks() -> Vec<TaskKind> {
     v.extend((0..bf_worldgen::obstacles::KIND_COUNT as u8).map(TaskKind::Obstacle));
     v.push(TaskKind::Smoke);
     v.push(TaskKind::Limbs);
+    v.extend([TaskKind::Swim, TaskKind::Cave, TaskKind::Fall]);
     v
 }
 
@@ -299,10 +333,18 @@ pub fn tour_tasks() -> Vec<TaskKind> {
 /// new random place.
 pub const WANDER_CHUNK_S: f32 = 40.0;
 
-/// The tasks of a wander run of `minutes` on one seed.
+/// The tasks of a wander run of `minutes` on one seed. Of each four
+/// tasks, the third is in a cave (S-171) and the fourth is on a steep
+/// face.
 pub fn wander_tasks(minutes: f32) -> Vec<TaskKind> {
     let n = ((minutes.max(0.1) * 60.0) / WANDER_CHUNK_S).ceil() as u32;
-    (0..n).map(TaskKind::Wander).collect()
+    (0..n)
+        .map(|i| match i % 4 {
+            2 => TaskKind::WanderCave(i / 4),
+            3 => TaskKind::WanderClimb(i / 4),
+            k => TaskKind::Wander(i / 4 * 2 + k),
+        })
+        .collect()
 }
 
 /// An obstacle that `BfObstacles::go_to_next` chose.
@@ -315,7 +357,7 @@ pub struct ObstacleInfo {
 }
 
 /// What the task builder knows about the game.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub heights: &'a HeightMap,
     pub seed: i64,
@@ -329,6 +371,10 @@ pub struct Ctx<'a> {
     /// metres from the centre. The first is at `smoke_angle(seed)`.
     /// Empty: no wall.
     pub smoke_fronts: &'a [(f32, f32)],
+    /// The water of the zone. `None`: no water tasks.
+    pub water: Option<&'a Water>,
+    /// The caves of the zone. `None`: no cave tasks.
+    pub caves: Option<&'a CaveWorld>,
 }
 
 /// The things that must happen in a task. They do not fail the build:
@@ -340,6 +386,8 @@ pub struct Expect {
     /// The bear must get this far from its place at the start of the
     /// task (after the teleport), in metres.
     pub moved_m: f32,
+    /// The last "go" or "follow" leg must reach its point.
+    pub arrive: bool,
 }
 
 /// One task: a name, its legs and what must happen.
@@ -370,21 +418,33 @@ pub fn smoke_angles(seed: i64) -> Vec<f32> {
 }
 
 /// Chooses the way into the smoke: the first angle where the ground
-/// from 16 m before the front to 20 m after it is walkable (less than
-/// 30 degrees). Gives the angle, the front and whether the ground is
-/// walkable. If no way is walkable, it gives the first angle.
-pub fn smoke_path(h: &HeightMap, fronts: &[(f32, f32)]) -> Option<(f32, f32, bool)> {
-    let fronts: Vec<(f32, f32)> = fronts.iter().copied().filter(|f| f.1 > 0.0).collect();
-    let walkable = |&(a, front): &(f32, f32)| {
-        (-16..=20).all(|i| {
-            let r = front + i as f32;
-            slope_deg(h, a.cos() * r, a.sin() * r) < 30.0
-        })
+/// from 16 m before the front to 20 m after it is walkable: less than
+/// 30 degrees and dry (a bear swims at 1.3 m/s, so the smoke killed it
+/// before it came out of a lake). Gives the angle, the front and whether
+/// the ground is walkable. If no way is walkable in full (rugged worlds),
+/// it gives the angle with the fewest bad metres. A wet metre counts as
+/// two: the bear can slide down a steep one, but a lake stops the task.
+pub fn smoke_path(h: &HeightMap, wet: Wet, fronts: &[(f32, f32)]) -> Option<(f32, f32, bool)> {
+    let bad_metres = |a: f32, front: f32| -> u32 {
+        (-16..=20)
+            .map(|i| {
+                let r = front + i as f32;
+                let p = [a.cos() * r, a.sin() * r];
+                2 * u32::from(wet(p)) + u32::from(slope_deg(h, p[0], p[1]) >= 30.0)
+            })
+            .sum()
     };
-    match fronts.iter().find(|f| walkable(f)) {
-        Some(&(a, front)) => Some((a, front, true)),
-        None => fronts.first().map(|&(a, front)| (a, front, false)),
+    let mut best: Option<(f32, f32, u32)> = None;
+    for &(a, front) in fronts.iter().filter(|f| f.1 > 0.0) {
+        let bad = bad_metres(a, front);
+        if best.is_none_or(|b| bad < b.2) {
+            best = Some((a, front, bad));
+        }
+        if bad == 0 {
+            break;
+        }
     }
+    best.map(|(a, front, bad)| (a, front, bad == 0))
 }
 
 fn len2(v: [f32; 2]) -> f32 {
@@ -438,6 +498,9 @@ pub struct Ledge {
     pub drop_m: f32,
 }
 
+/// Tells if a place (x, z) is under water.
+pub type Wet<'a> = &'a dyn Fn([f32; 2]) -> bool;
+
 /// The points of a square grid around `from`, nearest first.
 fn search_points(from: [f32; 2], radius: f32, step: f32) -> Vec<[f32; 2]> {
     let n = (radius / step).ceil() as i32;
@@ -459,8 +522,14 @@ fn search_points(from: [f32; 2], radius: f32, step: f32) -> Vec<[f32; 2]> {
 }
 
 /// Finds the nearest steep face (steeper than `min_deg`, at least
-/// 2.5 m high) with walkable ground below it.
-pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Option<Face> {
+/// 2.5 m high) with walkable dry ground below it.
+pub fn find_face(
+    h: &HeightMap,
+    wet: Wet,
+    from: [f32; 2],
+    radius: f32,
+    min_deg: f32,
+) -> Option<Face> {
     let min_slope = min_deg.to_radians().tan();
     for p in search_points(from, radius, 2.0) {
         let g = gradient(h, p[0], p[1]);
@@ -469,7 +538,7 @@ pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Op
         }
         let up = norm2(g);
         let approach = [p[0] - up[0] * 3.0, p[1] - up[1] * 3.0];
-        if slope_deg(h, approach[0], approach[1]) > 30.0 {
+        if slope_deg(h, approach[0], approach[1]) > 30.0 || wet(approach) {
             continue;
         }
         let above = [p[0] + up[0] * 2.0, p[1] + up[1] * 2.0];
@@ -487,8 +556,16 @@ pub fn find_face(h: &HeightMap, from: [f32; 2], radius: f32, min_deg: f32) -> Op
 }
 
 /// Finds the nearest ledge: a walkable edge where the ground 1.5 m
-/// further is at least `min_drop` lower, with flat ground before it.
-pub fn find_ledge(h: &HeightMap, from: [f32; 2], radius: f32, min_drop: f32) -> Option<Ledge> {
+/// further is at least `min_drop` lower, with flat ground before it. The
+/// approach and the edge are dry: a bear in a river swims over the edge
+/// and does not jump.
+pub fn find_ledge(
+    h: &HeightMap,
+    wet: Wet,
+    from: [f32; 2],
+    radius: f32,
+    min_drop: f32,
+) -> Option<Ledge> {
     let dirs: Vec<[f32; 2]> = (0..8)
         .map(|i| {
             let a = i as f32 * TAU / 8.0;
@@ -509,6 +586,10 @@ pub fn find_ledge(h: &HeightMap, from: [f32; 2], radius: f32, min_drop: f32) -> 
             let approach = [p[0] - d[0] * 4.0, p[1] - d[1] * 4.0];
             let back = h.sample_world(approach[0], approach[1]);
             if (back - here).abs() > 1.0 || slope_deg(h, approach[0], approach[1]) > 25.0 {
+                continue;
+            }
+            // Each metre of the run-up.
+            if (0..=4).any(|i| wet([p[0] - d[0] * i as f32, p[1] - d[1] * i as f32])) {
                 continue;
             }
             return Some(Ledge {
@@ -542,6 +623,15 @@ pub fn wander_place(h: &HeightMap, rng: &mut Rng) -> [f32; 2] {
     best
 }
 
+/// The limbs of a wander task: in 30% of them, one limb is gone.
+fn wander_limbs(rng: &mut Rng) -> [bool; 4] {
+    let mut set = [true; 4];
+    if rng.chance(0.3) {
+        set[(rng.next_u64() % 4) as usize] = false;
+    }
+    set
+}
+
 /// The limb sets of the tour: one leg, no legs, one arm, then all.
 pub const TOUR_LIMB_SETS: [(&str, [bool; 4]); 4] = [
     ("one_leg", [true, true, true, false]),
@@ -553,6 +643,10 @@ pub const TOUR_LIMB_SETS: [(&str, [bool; 4]); 4] = [
 /// Makes the task of a kind.
 pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
     let here = [ctx.bear[0], ctx.bear[2]];
+    let wet = |p: [f32; 2]| {
+        ctx.water
+            .is_some_and(|w| w.at(ctx.heights, p[0], p[1]).is_some())
+    };
     let mut rng = Rng::new((ctx.seed as u64).wrapping_mul(1_000_003) ^ kind_salt(kind));
     let mut task = Task {
         name: kind.name(),
@@ -581,8 +675,8 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             task.note = format!("to ({:.0}, {:.0})", to[0], to[1]);
         }
         TaskKind::Climb => {
-            let face = find_face(ctx.heights, here, 200.0, 58.0)
-                .or_else(|| find_face(ctx.heights, ctx.start, 400.0, 58.0));
+            let face = find_face(ctx.heights, &wet, here, 200.0, 58.0)
+                .or_else(|| find_face(ctx.heights, &wet, ctx.start, 400.0, 58.0));
             match face {
                 Some(f) => {
                     task.legs = vec![
@@ -595,6 +689,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                             dir: f.dir,
                             climb_s: 10.0,
                             max_s: 18.0,
+                            let_go: true,
                         },
                         Leg::Idle { seconds: 1.5 },
                     ];
@@ -605,8 +700,8 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             }
         }
         TaskKind::LedgeJump => {
-            let ledge = find_ledge(ctx.heights, here, 200.0, 1.2)
-                .or_else(|| find_ledge(ctx.heights, ctx.start, 400.0, 1.2));
+            let ledge = find_ledge(ctx.heights, &wet, here, 200.0, 1.2)
+                .or_else(|| find_ledge(ctx.heights, &wet, ctx.start, 400.0, 1.2));
             match ledge {
                 Some(l) => {
                     task.legs = vec![
@@ -684,7 +779,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             }
             None => task.note = "no obstacle in the zone".into(),
         },
-        TaskKind::Smoke => match smoke_path(ctx.heights, ctx.smoke_fronts) {
+        TaskKind::Smoke => match smoke_path(ctx.heights, &wet, ctx.smoke_fronts) {
             None => task.note = "no smoke wall".into(),
             Some((a, front, flat)) => {
                 let out = [a.cos(), a.sin()];
@@ -702,10 +797,11 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                         z: start[1],
                     },
                     Leg::Idle { seconds: 0.5 },
-                    // The front moves up to 0.35 m/s, so the points have a margin.
+                    // The front moves up to 0.35 m/s, so the points have a
+                    // margin. The bear stands at the last one for 12 s.
                     go(front + 10.0, 9.0),
                     go(front - 14.0, 11.0),
-                    go(front + 8.0, 9.0),
+                    go(front + 18.0, 13.0),
                     // Stand in the smoke until the bear dies.
                     Leg::UntilDeath {
                         dir: [0.0, 0.0],
@@ -718,7 +814,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                     "angle {:.0} deg, front {:.0} m{}",
                     a.to_degrees(),
                     front,
-                    if flat { "" } else { ", steep" }
+                    if flat { "" } else { ", steep or wet" }
                 );
             }
         },
@@ -746,15 +842,151 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 .collect::<Vec<_>>()
                 .join(", ");
         }
+        TaskKind::Swim => {
+            match ctx
+                .water
+                .and_then(|w| places::find_swim(w, ctx.heights, SAFE_RADIUS_M))
+            {
+                Some(s) => {
+                    task.legs = vec![
+                        Leg::Teleport {
+                            x: s.from[0],
+                            z: s.from[1],
+                        },
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Go {
+                            to: s.to,
+                            jog: false,
+                            near: 0.8,
+                            // The paddle is 0.8 m/s.
+                            max_s: s.water_m / 0.6 + 12.0,
+                        },
+                        Leg::Idle { seconds: 1.0 },
+                    ];
+                    task.expect.events = vec!["swim_start", "swim_end"];
+                    task.expect.arrive = true;
+                    task.note = format!(
+                        "water #{}, {:.0} m from ({:.0}, {:.0}) to ({:.0}, {:.0})",
+                        s.body, s.water_m, s.from[0], s.from[1], s.to[0], s.to[1]
+                    );
+                }
+                None => task.note = "no lake to swim across".into(),
+            }
+        }
+        TaskKind::Cave => {
+            match ctx
+                .caves
+                .zip(ctx.water)
+                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M))
+            {
+                Some(way) => {
+                    let mouth = way.points[0];
+                    task.note = format!(
+                        "mouth at ({:.0}, {:.0}), {:.0} m to a chamber {:.0} m wide",
+                        mouth[0], mouth[2], way.length_m, way.chamber_width_m
+                    );
+                    task.legs = vec![
+                        Leg::TeleportTo(way.from),
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Follow {
+                            // The jog is 3.2 m/s, but the way has steep parts.
+                            max_s: way.length_m / 1.2 + 20.0,
+                            points: way.points,
+                            jog: true,
+                            near: 1.5,
+                        },
+                        Leg::Idle { seconds: 1.0 },
+                    ];
+                    task.expect.events = vec!["cave_enter"];
+                    task.expect.arrive = true;
+                }
+                None => task.note = "no way into a cave".into(),
+            }
+        }
+        TaskKind::Fall => match ctx
+            .water
+            .and_then(|w| places::tallest_fall(w, SAFE_RADIUS_M))
+        {
+            Some(f) => {
+                task.legs = vec![
+                    Leg::Teleport {
+                        x: f.from[0],
+                        z: f.from[1],
+                    },
+                    Leg::Idle { seconds: 0.5 },
+                    Leg::Climb {
+                        dir: f.dir,
+                        climb_s: 6.0,
+                        max_s: 8.0,
+                        let_go: true,
+                    },
+                    Leg::Idle { seconds: 1.0 },
+                ];
+                task.expect.events = vec!["fall_in"];
+                task.note = format!(
+                    "fall #{}, {:.0} m high, foot at ({:.0}, {:.0})",
+                    f.number, f.height_m, f.from[0], f.from[1]
+                );
+            }
+            None => task.note = "no fall in the zone".into(),
+        },
+        TaskKind::WanderCave(_) => {
+            let pick = rng.next_u64();
+            match ctx
+                .caves
+                .and_then(|c| places::chamber_place(c.into(), SAFE_RADIUS_M - 40.0, pick))
+            {
+                Some(p) => {
+                    task.legs = vec![
+                        Leg::TeleportTo(p),
+                        Leg::Wander {
+                            seconds: WANDER_CHUNK_S,
+                            seed: rng.next_u64(),
+                        },
+                    ];
+                    task.note = format!("in a cave at ({:.0}, {:.0}, {:.0})", p[0], p[1], p[2]);
+                }
+                None => task.note = "no chamber in the zone".into(),
+            }
+        }
+        TaskKind::WanderClimb(_) => {
+            let near = wander_place(ctx.heights, &mut rng);
+            let limbs = wander_limbs(&mut rng);
+            // The random input starts part of the way up, so the bear
+            // moves on the face, jumps off it and lets go of it.
+            let climb_s = rng.range(2.0, 8.0);
+            match find_face(ctx.heights, &wet, near, 200.0, 58.0) {
+                Some(f) => {
+                    task.legs = vec![
+                        Leg::Teleport {
+                            x: f.approach[0],
+                            z: f.approach[1],
+                        },
+                        Leg::Limbs(limbs),
+                        Leg::Idle { seconds: 0.5 },
+                        Leg::Climb {
+                            dir: f.dir,
+                            climb_s,
+                            max_s: climb_s + 6.0,
+                            let_go: false,
+                        },
+                        Leg::Wander {
+                            seconds: WANDER_CHUNK_S - 10.0,
+                            seed: rng.next_u64(),
+                        },
+                    ];
+                    // With one arm, the bear cannot hold the steepest faces.
+                    if limbs[0] && limbs[1] {
+                        task.expect.events = vec!["grab"];
+                    }
+                    task.note = format!("face at ({:.0}, {:.0})", f.face[0], f.face[1]);
+                }
+                None => task.note = "no steep face found".into(),
+            }
+        }
         TaskKind::Wander(_) => {
             let place = wander_place(ctx.heights, &mut rng);
-            let limbs = if rng.chance(0.3) {
-                let mut set = [true; 4];
-                set[(rng.next_u64() % 4) as usize] = false;
-                set
-            } else {
-                [true; 4]
-            };
+            let limbs = wander_limbs(&mut rng);
             task.legs = vec![
                 Leg::Teleport {
                     x: place[0],
@@ -780,7 +1012,12 @@ fn kind_salt(kind: TaskKind) -> u64 {
         TaskKind::Obstacle(i) => 10 + u64::from(i),
         TaskKind::Smoke => 4,
         TaskKind::Limbs => 5,
+        TaskKind::Swim => 6,
+        TaskKind::Cave => 7,
+        TaskKind::Fall => 8,
         TaskKind::Wander(i) => 1000 + u64::from(i),
+        TaskKind::WanderCave(i) => 5000 + u64::from(i),
+        TaskKind::WanderClimb(i) => 9000 + u64::from(i),
     }
 }
 
@@ -836,6 +1073,8 @@ struct LegState {
     /// For "Go": the place and the time of the last real movement.
     last_moved_pos: [f32; 3],
     last_moved_t: f32,
+    /// For "Follow": the point that the bear goes to.
+    next_point: usize,
     /// For "Wander".
     rng: Option<Rng>,
     /// For "Wander": the camera turns, with their own numbers, so the moves
@@ -845,6 +1084,24 @@ struct LegState {
     segment: Pad,
     jump_rate: f32,
     outcome: &'static str,
+}
+
+impl LegState {
+    /// Tells if something holds the bear: it did not move for 1 s on the
+    /// ground. The bot then jumps.
+    fn is_held(&mut self, v: &View) -> bool {
+        let p = self.last_moved_pos;
+        let d = [v.pos[0] - p[0], v.pos[1] - p[1], v.pos[2] - p[2]];
+        let moved = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if self.t < v.dt * 1.5 || moved > 0.3 {
+            self.last_moved_pos = v.pos;
+            self.last_moved_t = self.t;
+        } else if self.t - self.last_moved_t > 1.0 && v.state == BearState::Ground {
+            self.last_moved_t = self.t;
+            return true;
+        }
+        false
+    }
 }
 
 /// The result of one task.
@@ -879,6 +1136,8 @@ pub struct TaskRun {
     moved_m: f32,
     seen: Vec<bool>,
     leg_log: Vec<String>,
+    /// The last "go" or "follow" leg reached its point.
+    arrived: bool,
 }
 
 impl TaskRun {
@@ -895,6 +1154,7 @@ impl TaskRun {
             moved_m: 0.0,
             seen,
             leg_log: Vec::new(),
+            arrived: false,
         }
     }
 
@@ -945,17 +1205,25 @@ impl TaskRun {
                 } else {
                     self.state.outcome
                 };
+                if matches!(leg, Leg::Go { .. } | Leg::Follow { .. }) {
+                    self.arrived = outcome == "reached";
+                }
                 self.leg_log
                     .push(format!("{} {} {:.1}s", leg.name(), outcome, self.state.t));
                 self.leg += 1;
                 self.state = LegState::default();
-                if matches!(leg, Leg::Teleport { .. }) {
+                if matches!(leg, Leg::Teleport { .. } | Leg::TeleportTo(_)) {
                     // Measure the movement from the new place.
                     self.origin = None;
                 }
             }
         }
-        if self.origin.is_none() && !matches!(request, Some(Request::Teleport { .. })) {
+        if self.origin.is_none()
+            && !matches!(
+                request,
+                Some(Request::Teleport { .. } | Request::TeleportTo(_))
+            )
+        {
             self.origin = Some(v.pos);
         }
         pad.jump |= self.jump.step(v.dt);
@@ -974,6 +1242,7 @@ impl TaskRun {
         let climbing = matches!(v.state, BearState::Climb | BearState::Mantle);
         match *leg {
             Leg::Teleport { x, z } => (Pad::default(), Some(Request::Teleport { x, z }), true),
+            Leg::TeleportTo(p) => (Pad::default(), Some(Request::TeleportTo(p)), true),
             Leg::Limbs(set) => (Pad::default(), Some(Request::Limbs(set)), true),
             Leg::Idle { seconds } => (Pad::default(), None, s.t >= seconds),
             Leg::Jump => {
@@ -995,21 +1264,47 @@ impl TaskRun {
                     s.outcome = "timeout";
                     return (Pad::default(), None, true);
                 }
-                // A jump when the bear did not move for 1 s on the ground.
-                let moved = {
-                    let p = s.last_moved_pos;
-                    let d = [v.pos[0] - p[0], v.pos[1] - p[1], v.pos[2] - p[2]];
-                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
-                };
-                if s.t < v.dt * 1.5 || moved > 0.3 {
-                    s.last_moved_pos = v.pos;
-                    s.last_moved_t = s.t;
-                } else if s.t - s.last_moved_t > 1.0 && v.state == BearState::Ground {
+                if s.is_held(v) {
                     self.jump.press();
-                    s.last_moved_t = s.t;
                 }
                 let pad = Pad {
                     dir: norm2(to_target),
+                    jog,
+                    ..Pad::default()
+                };
+                (pad, None, false)
+            }
+            Leg::Follow {
+                ref points,
+                jog,
+                near,
+                max_s,
+            } => {
+                let flat = |p: &[f32; 3]| len2([p[0] - here[0], p[2] - here[1]]);
+                // The next point counts as passed when the bear is near it,
+                // or nearer to the point after it than it is.
+                while let Some(p) = points.get(s.next_point) {
+                    let passed = points
+                        .get(s.next_point + 1)
+                        .is_some_and(|q| flat(q) < len2([q[0] - p[0], q[2] - p[2]]));
+                    if flat(p) > near && !passed {
+                        break;
+                    }
+                    s.next_point += 1;
+                }
+                let Some(p) = points.get(s.next_point) else {
+                    s.outcome = "reached";
+                    return (Pad::default(), None, true);
+                };
+                if s.t >= max_s {
+                    s.outcome = "timeout";
+                    return (Pad::default(), None, true);
+                }
+                if s.is_held(v) {
+                    self.jump.press();
+                }
+                let pad = Pad {
+                    dir: norm2([p[0] - here[0], p[2] - here[1]]),
                     jog,
                     ..Pad::default()
                 };
@@ -1019,6 +1314,7 @@ impl TaskRun {
                 dir,
                 climb_s,
                 max_s,
+                let_go,
             } => {
                 if climbing {
                     s.climbed_s += v.dt;
@@ -1034,7 +1330,9 @@ impl TaskRun {
                     return (Pad::default(), None, true);
                 }
                 if s.climbed_s >= climb_s || s.t >= max_s {
-                    if v.state == BearState::Climb {
+                    if v.state == BearState::Climb && !let_go {
+                        s.outcome = "still_on";
+                    } else if v.state == BearState::Climb {
                         self.let_go.press();
                         s.outcome = "let_go";
                     } else if s.was_climbing {
@@ -1151,6 +1449,9 @@ impl TaskRun {
                 missed.push(prefix.to_string());
             }
         }
+        if self.task.expect.arrive && !self.arrived {
+            missed.push("arrival".to_string());
+        }
         let moved_ok = self.moved_m >= self.task.expect.moved_m;
         let reached = !self.task.legs.is_empty() && missed.is_empty() && moved_ok;
         TaskResult {
@@ -1195,6 +1496,12 @@ pub struct Counts {
     pub deaths: u32,
     /// The obstacle events by "what:type", for example "hit:rolling_stones".
     pub obstacles: BTreeMap<String, u32>,
+    /// The swims, the ways out of the water by a pull-up, the ways into a
+    /// cave and the falls that the bear went into (S-171, S-204).
+    pub swims: u32,
+    pub bank_exits: u32,
+    pub caves: u32,
+    pub falls: u32,
     /// The deepest place below the terrain, in metres.
     pub deepest_m: f32,
     /// The camera clips (S-213).
@@ -1228,6 +1535,14 @@ impl Counts {
             self.grabs += 1;
         } else if name == "jump" {
             self.jumps += 1;
+        } else if name.starts_with("swim_start") {
+            self.swims += 1;
+        } else if name.starts_with("bank_exit") {
+            self.bank_exits += 1;
+        } else if name == "cave_enter" {
+            self.caves += 1;
+        } else if name.starts_with("fall_in") {
+            self.falls += 1;
         } else if name.starts_with("death:") {
             self.deaths += 1;
         } else if let Some(rest) = name.strip_prefix("obstacle:") {
@@ -1413,6 +1728,11 @@ impl AutoReport {
                     .collect();
                 s.push_str(&format!("- obstacle events: {}\n", list.join(", ")));
             }
+            let c = &r.counts;
+            s.push_str(&format!(
+                "- water and caves: {} swims, {} bank pull-ups, {} times into a cave, {} times into a fall\n",
+                c.swims, c.bank_exits, c.caves, c.falls
+            ));
             s.push('\n');
         }
         s
@@ -1555,6 +1875,9 @@ mod tests {
         h
     }
 
+    /// A zone with no water.
+    const DRY: fn([f32; 2]) -> bool = |_| false;
+
     /// A zone with a step down: 5 m high for x < 20, 0 m after that.
     fn ledge_zone() -> HeightMap {
         let size = 256;
@@ -1617,28 +1940,35 @@ mod tests {
     #[test]
     fn finds_the_wall() {
         let h = wall_zone();
-        let face = find_face(&h, [-30.0, 0.0], 100.0, 58.0).expect("a face");
+        let face = find_face(&h, &DRY, [-30.0, 0.0], 100.0, 58.0).expect("a face");
         assert!(face.dir[0] > 0.9, "into the wall is +x: {:?}", face.dir);
         assert!(face.approach[0] < face.face[0]);
         assert!(slope_deg(&h, face.approach[0], face.approach[1]) < 30.0);
         // No face on flat ground.
         let flat = HeightMap::new(128, 1.0);
-        assert!(find_face(&flat, [0.0, 0.0], 50.0, 58.0).is_none());
+        assert!(find_face(&flat, &DRY, [0.0, 0.0], 50.0, 58.0).is_none());
+        // A lake at the foot of the face.
+        assert!(find_face(&h, &|_| true, [-30.0, 0.0], 100.0, 58.0).is_none());
     }
 
     #[test]
     fn finds_the_ledge() {
         let h = ledge_zone();
-        let l = find_ledge(&h, [0.0, 0.0], 100.0, 1.2).expect("a ledge");
+        let l = find_ledge(&h, &DRY, [0.0, 0.0], 100.0, 1.2).expect("a ledge");
         assert!(l.dir[0] > 0.9, "the jump goes to +x: {:?}", l.dir);
         assert!(l.drop_m >= 1.2);
         assert!(l.approach[0] < l.edge[0]);
+        // A river along the ledge: the bot takes the part that is dry.
+        let river = |p: [f32; 2]| p[1] < 12.0;
+        let l = find_ledge(&h, &river, [0.0, 0.0], 100.0, 1.2).expect("a dry ledge");
+        assert!(l.edge[1] >= 12.0 && l.approach[1] >= 12.0, "{l:?}");
+        assert!(find_ledge(&h, &|_| true, [0.0, 0.0], 100.0, 1.2).is_none());
     }
 
     #[test]
     fn the_tour_has_all_tasks() {
         let tasks = tour_tasks();
-        assert_eq!(tasks.len(), 5 + bf_worldgen::obstacles::KIND_COUNT);
+        assert_eq!(tasks.len(), 8 + bf_worldgen::obstacles::KIND_COUNT);
         let h = wall_zone();
         let o = ObstacleInfo {
             kind: "gust".into(),
@@ -1652,11 +1982,18 @@ mod tests {
             bear: [-40.0, 0.0, 0.0],
             obstacle: Some(&o),
             smoke_fronts: &[(1.0, 700.0)],
+            water: None,
+            caves: None,
         };
         for kind in tasks {
             let task = build(kind, &ctx);
             if kind == TaskKind::LedgeJump {
                 // The wall zone has no drop that a bear can walk to.
+                continue;
+            }
+            if matches!(kind, TaskKind::Swim | TaskKind::Cave | TaskKind::Fall) {
+                // No water and no cave here: the note says so.
+                assert!(task.legs.is_empty() && task.note.starts_with("no "));
                 continue;
             }
             assert!(
@@ -1722,6 +2059,7 @@ mod tests {
             expect: Expect {
                 events: vec![],
                 moved_m: 8.0,
+                arrive: false,
             },
             note: String::new(),
         };
@@ -1739,6 +2077,7 @@ mod tests {
             expect: Expect {
                 events: vec!["grab", "jump"],
                 moved_m: 0.0,
+                arrive: false,
             },
             note: String::new(),
         };
@@ -1867,11 +2206,18 @@ mod tests {
         // -x (angle pi).
         let h = wall_zone();
         let fronts = [(0.0, 14.0), (std::f32::consts::PI, 14.0)];
-        let (a, front, flat) = smoke_path(&h, &fronts).unwrap();
+        let (a, front, flat) = smoke_path(&h, &DRY, &fronts).unwrap();
         assert!(flat && (a - std::f32::consts::PI).abs() < 1e-6 && front == 14.0);
         let steep = [(0.0, 14.0)];
-        assert_eq!(smoke_path(&h, &steep), Some((0.0, 14.0, false)));
-        assert_eq!(smoke_path(&h, &[]), None);
+        assert_eq!(smoke_path(&h, &DRY, &steep), Some((0.0, 14.0, false)));
+        assert_eq!(smoke_path(&h, &DRY, &[]), None);
+        // A lake on the flat side: no way is walkable and dry.
+        let lake = |p: [f32; 2]| p[0] < -15.0;
+        assert_eq!(smoke_path(&h, &lake, &fronts), Some((0.0, 14.0, false)));
+        // A pond of 2 m there is not as bad as the wall.
+        let pond = |p: [f32; 2]| (-20.0..-18.0).contains(&p[0]);
+        let (a, _, flat) = smoke_path(&h, &pond, &fronts).unwrap();
+        assert!(!flat && (a - std::f32::consts::PI).abs() < 1e-6, "{a}");
         assert_eq!(smoke_angles(7).len(), SMOKE_ANGLES);
     }
 
@@ -1921,5 +2267,45 @@ mod tests {
     fn wander_tasks_cover_the_minutes() {
         assert_eq!(wander_tasks(2.0).len(), 3);
         assert_eq!(wander_tasks(0.1).len(), 1);
+        // One in four is in a cave and one in four is on a steep face.
+        use TaskKind::{Wander, WanderCave, WanderClimb};
+        assert_eq!(
+            wander_tasks(4.0),
+            [
+                Wander(0),
+                Wander(1),
+                WanderCave(0),
+                WanderClimb(0),
+                Wander(2),
+                Wander(3)
+            ]
+        );
+    }
+
+    #[test]
+    fn follow_goes_along_the_points() {
+        // A corner: 10 m in x, then 10 m in z.
+        let points = vec![[4.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 10.0]];
+        let task = |max_s: f32| Task {
+            name: "cave".into(),
+            legs: vec![Leg::Follow {
+                points: points.clone(),
+                jog: true,
+                near: 0.5,
+                max_s,
+            }],
+            expect: Expect {
+                arrive: true,
+                ..Expect::default()
+            },
+            note: String::new(),
+        };
+        let r = simulate(task(20.0), 20.0, &[]);
+        assert!(r.reached, "{:?}", r.legs);
+        assert!(r.moved_m > 13.0, "{}", r.moved_m);
+        // Too little time: the task says that the bear did not arrive.
+        let r = simulate(task(1.0), 20.0, &[]);
+        assert!(!r.reached);
+        assert_eq!(r.missed, ["arrival"]);
     }
 }

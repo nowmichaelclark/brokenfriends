@@ -1,6 +1,6 @@
 # Local setup: Claude Code sessions on Mikey's Fedora laptop
 
-Status: 2026-11-30. Mikey runs all sessions in Claude Code, in the
+Status: 2026-12-22. Mikey runs all sessions in Claude Code, in the
 desktop app or a terminal (`/cycle start` needs the app). Claude Code does all the work; Mikey gives the
 instructions. Fedora 45 KDE Plasma.
 
@@ -64,14 +64,14 @@ About 6 GB in total:
    its own model and effort. Type `/cycle` if you do not know which session
    is next.
 3. To run one row in the model of the row (`plan/QUEUE.md`, column
-   "Model, effort"), select that model and type `Run S-136`. Claude Code
-   reads the skill of the table that has the row. `/build S-136` also
+   "Model, effort"), select that model and type `Run S-NNN`. Claude Code
+   reads the skill of the table that has the row. `/build S-NNN` also
    works, but it uses the model of the skill.
 4. When Claude Code asks for permission to run a command, read it and
    decide. If you do not understand a command, ask Claude Code what it
    does before you say yes.
-5. One session for each row. Start a new Claude Code session for the
-   next row, so the context stays small.
+5. A `/build` or `/fix` session can do several rows. For `Run S-NNN`,
+   start a new session for the next row, so the context stays small.
 
 ## Playtests
 

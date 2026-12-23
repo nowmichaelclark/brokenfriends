@@ -19,6 +19,7 @@
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::camera_probe::CameraProbe;
 use crate::caves::{BfCaves, CAVES_GROUP};
+use crate::dev_menu::{BfDevMenu, DEV_MENU_GROUP};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::obstacles::OBSTACLES_GROUP;
 use crate::playtest::autoplay::{
@@ -30,6 +31,7 @@ use crate::playtest::detect::{
     ground_does_not_hold, held_by_current, Detectors, Found, FrameInput,
 };
 use crate::playtest::menu::LIMB_NAMES;
+use crate::playtest::menu_bot::{moves_the_world, MenuBot};
 use crate::playtest::physics_check::{BearSample, BodySample, PhysicsChecks, PhysicsParams};
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
@@ -196,11 +198,54 @@ pub struct BfAutoplay {
     /// run. More fails the run. The command line `--bf-camera-limit=N`
     /// sets it. Without it, the clips are only counted.
     camera_limit: Option<u32>,
+    /// Only the tasks with a name that starts so. Empty: all tasks.
+    only_tasks: Vec<String>,
+    /// `--bf-autoplay-trace=FILE`: one line for each step (S-257).
+    trace: Option<std::io::BufWriter<std::fs::File>>,
+    /// `--bf-autoplay-menu`: random use of the dev menu during the run.
+    use_menu: bool,
+    menu_bot: Option<MenuBot>,
+    /// The bear is in a cave (S-171).
+    in_cave: bool,
+    /// The bear is in the curtain of a fall (S-204), and the time since
+    /// then in seconds. A bear at its foot goes in and out all the time.
+    in_fall: bool,
+    #[init(val = 1000.0)]
+    since_fall: f32,
     active: Option<Active>,
     /// A run from the command line. It starts when the first zone shows.
     pending: Option<(Mode, Vec<i64>, f32, Option<String>)>,
+    /// The nodes that run while the world is on hold before the run, with
+    /// their process modes before that.
+    held_modes: Vec<(Gd<Node>, ProcessMode)>,
     label: Option<Gd<Label>>,
     base: Base<Node>,
+}
+
+/// All the arguments of the process, with those that Godot uses itself.
+///
+/// `Os::get_cmdline_args` leaves out each argument that the engine
+/// reads, so `--fixed-fps` is never in it (Godot 4.7.1). The rocks and
+/// the scatter looked for it there and never found it (S-257).
+pub fn command_line(os: &Gd<Os>) -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .chain(
+            os.get_cmdline_args()
+                .as_slice()
+                .iter()
+                .map(|a| a.to_string()),
+        )
+        .collect()
+}
+
+/// Lets a node run while the tree is paused. Keeps its old mode one time.
+fn keep_awake(mut node: Gd<Node>, saved: &mut Vec<(Gd<Node>, ProcessMode)>) {
+    if saved.iter().any(|(n, _)| *n == node) {
+        return;
+    }
+    saved.push((node.clone(), node.get_process_mode()));
+    node.set_process_mode(ProcessMode::ALWAYS);
 }
 
 #[godot_api]
@@ -225,6 +270,9 @@ impl INode for BfAutoplay {
 
     fn physics_process(&mut self, delta: f64) {
         if self.active.is_none() {
+            if self.pending.is_some() {
+                self.hold_world();
+            }
             self.start_pending();
             return;
         }
@@ -311,7 +359,10 @@ impl BfAutoplay {
     }
 
     /// Reads `--bf-autoplay=tour`, `--bf-autoplay-seeds=1,7,42`,
-    /// `--bf-autoplay-minutes=3` and `--bf-autoplay-out=<file.md>`.
+    /// `--bf-autoplay-minutes=3`, `--bf-autoplay-out=<file.md>` and
+    /// `--bf-autoplay-tasks=swim,cave` (only the tasks with these names, or
+    /// with a name that starts so). `--bf-autoplay-menu` also does random
+    /// actions of the dev menu.
     fn read_command_line(&mut self) {
         let mut mode = None;
         let mut seeds = None;
@@ -338,6 +389,19 @@ impl BfAutoplay {
                 if let Ok(m) = m.parse::<f32>() {
                     minutes = m.max(0.1);
                 }
+            } else if let Some(list) = arg.strip_prefix("--bf-autoplay-tasks=") {
+                self.only_tasks = list
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+            } else if let Some(path) = arg.strip_prefix("--bf-autoplay-trace=") {
+                match std::fs::File::create(path) {
+                    Ok(f) => self.trace = Some(std::io::BufWriter::new(f)),
+                    Err(e) => godot_error!("BfAutoplay: no trace in {path}: {e}"),
+                }
+            } else if arg == "--bf-autoplay-menu" {
+                self.use_menu = true;
             } else if let Some(n) = arg.strip_prefix("--bf-camera-limit=") {
                 self.camera_limit = n.parse().ok();
             } else if let Some(path) = arg.strip_prefix("--bf-autoplay-out=") {
@@ -348,6 +412,59 @@ impl BfAutoplay {
             let seeds = seeds.unwrap_or_else(|| TOUR_SEEDS.to_vec());
             self.pending = Some((mode, seeds, minutes, out));
         }
+    }
+
+    /// Writes the bear and the number of nodes of each system that makes
+    /// bodies (S-257). Two runs of the same tour must give the same file;
+    /// `cmp` finds the first line that differs.
+    fn write_trace(&mut self, pos: Vector3, vel: Vector3, events: &[String]) {
+        use std::io::Write as _;
+        if self.trace.is_none() {
+            return;
+        }
+        let tree = self.base().get_tree();
+        let count = |group: &str| {
+            tree.get_first_node_in_group(group)
+                .map_or(0, |n| n.get_child_count())
+        };
+        let nodes = [
+            count(CAVES_GROUP),
+            count(crate::rocks::ROCKS_GROUP),
+            count(crate::scatter::SCATTER_GROUP),
+            count(OBSTACLES_GROUP),
+        ];
+        let (task, t) = self
+            .active
+            .as_ref()
+            .map_or((0, 0.0), |a| (a.task_index, a.seed_t));
+        if let Some(f) = &mut self.trace {
+            let _ = writeln!(
+                f,
+                "{t:.3} task {task} pos {} {} {} vel {} {} {} caves {} rocks {} scatter {} obstacles {} {}",
+                pos.x, pos.y, pos.z, vel.x, vel.y, vel.z, nodes[0], nodes[1], nodes[2], nodes[3],
+                events.join(" ")
+            );
+        }
+    }
+
+    /// Pauses the world from the first step until the run starts (S-257).
+    /// The first zone takes a different time on each computer and in each
+    /// run. If the bear plays in that time, it stands at another place when
+    /// the zone of the run comes, and the rocks and the scatter make their
+    /// bodies in another order. Jolt then rounds some contacts in another
+    /// way, and after some seconds the bear goes another way.
+    fn hold_world(&mut self) {
+        if !self.held_modes.is_empty() {
+            return;
+        }
+        let Some(terrain) = self.node(TERRAIN_GROUP) else {
+            return;
+        };
+        let mut held = Vec::new();
+        keep_awake(self.to_gd().upcast::<Node>(), &mut held);
+        keep_awake(terrain, &mut held);
+        self.held_modes = held;
+        self.base().get_tree().set_pause(true);
     }
 
     /// Starts the run from the command line when the first zone shows.
@@ -439,12 +556,11 @@ impl BfAutoplay {
         });
         // The bot, the terrain and the caves run while the bot pauses the
         // world for a new zone or for the cave chunks (`wait_for_world`).
-        let mut saved = Vec::new();
+        let mut saved = std::mem::take(&mut self.held_modes);
         let me = self.to_gd().upcast::<Node>();
         let nodes = [Some(me), self.node(TERRAIN_GROUP), self.node(CAVES_GROUP)];
-        for mut node in nodes.into_iter().flatten() {
-            saved.push((node.clone(), node.get_process_mode()));
-            node.set_process_mode(ProcessMode::ALWAYS);
+        for node in nodes.into_iter().flatten() {
+            keep_awake(node, &mut saved);
         }
         if let Some(a) = &mut self.active {
             a.saved_modes = saved;
@@ -475,6 +591,12 @@ impl BfAutoplay {
             Mode::Tour => tour_tasks(),
             Mode::Wander => wander_tasks(a.minutes),
         };
+        if !self.only_tasks.is_empty() {
+            let only = &self.only_tasks;
+            a.tasks
+                .retain(|t| only.iter().any(|o| t.name().starts_with(o.as_str())));
+        }
+        self.menu_bot = self.use_menu.then(|| MenuBot::new(seed as u64));
         a.task_index = 0;
         a.run = None;
         a.detectors = Detectors::default();
@@ -569,6 +691,7 @@ impl BfAutoplay {
 
     /// One step of the tasks: look, count, act.
     fn task_step(&mut self, dt: f32) {
+        self.menu_step(dt);
         let (Some(mut bear), Some(terrain)) = (self.bear(), self.terrain()) else {
             self.finish(true);
             return;
@@ -584,9 +707,36 @@ impl BfAutoplay {
         }
         // The task can move the bear (an obstacle), so look after it.
         let grace = self.teleport_grace_seconds.max(0.0);
-        let events = bear.bind_mut().take_tap_events();
+        let mut events = bear.bind_mut().take_tap_events();
         let state_dict = bear.bind().recorder_state();
         let pos = bear.get_global_position();
+        self.write_trace(pos, bear.get_velocity(), &events);
+        // The bear in a cave or not (S-171): the middle of the bear, because
+        // the rock starts at its feet.
+        for e in &events {
+            if e.starts_with("fall_in") {
+                self.in_fall = true;
+            } else if e == "fall_out" {
+                self.in_fall = false;
+            } else if e.starts_with("dev:go_to") || e == "restart" {
+                self.in_fall = false;
+                self.since_fall = 1000.0;
+            }
+        }
+        self.since_fall = if self.in_fall {
+            0.0
+        } else {
+            self.since_fall + dt
+        };
+        let in_fall = self.since_fall < 2.0;
+        let in_cave = self
+            .node(CAVES_GROUP)
+            .and_then(|n| n.try_cast::<BfCaves>().ok())
+            .is_some_and(|c| c.bind().is_in_cave(pos + Vector3::UP * 0.2));
+        if in_cave != self.in_cave {
+            self.in_cave = in_cave;
+            events.push(if in_cave { "cave_enter" } else { "cave_leave" }.into());
+        }
         let state_name = state_dict
             .get("state")
             .map(|v| v.to_string())
@@ -716,6 +866,8 @@ impl BfAutoplay {
         }
         for f in found {
             match f {
+                // The fall pushes the bear back: that is the rule of S-165.
+                Found::Stuck if in_fall => {}
                 Found::Stuck => {
                     let flow = if state_name == "swim" {
                         terrain
@@ -820,6 +972,10 @@ impl BfAutoplay {
                 let y = crate::playtest::autoplay::start_height(ground, water);
                 bear.bind_mut().go_to(Vector3::new(x, y, z));
             }
+            Some(Request::TeleportTo([x, y, z])) => {
+                a.grace_left = grace;
+                bear.bind_mut().go_to(Vector3::new(x, y + 0.3, z));
+            }
             Some(Request::Limbs(set)) => {
                 for (name, present) in LIMB_NAMES.iter().zip(set) {
                     bear.bind_mut().set_limb(GString::from(*name), present);
@@ -828,6 +984,36 @@ impl BfAutoplay {
             None => {}
         }
         self.send_pad(pad);
+    }
+
+    /// Does the next random action of the dev menu, if one is due.
+    fn menu_step(&mut self, dt: f32) {
+        let terrain = self.node(TERRAIN_GROUP);
+        let Some(bot) = &mut self.menu_bot else {
+            return;
+        };
+        let busy = terrain.is_some_and(|mut t| t.call("is_generating", &[]).booleanize());
+        // Headless, a zone takes minutes of game time. Fewer actions then,
+        // so most of them come in a zone that is done.
+        let action = bot.step(if busy { dt * 0.1 } else { dt });
+        let grace = self.teleport_grace_seconds.max(3.0);
+        if let Some(a) = &mut self.active {
+            if busy || action.is_some_and(moves_the_world) {
+                a.grace_left = a.grace_left.max(grace);
+            }
+        }
+        let Some(action) = action else {
+            return;
+        };
+        godot_print!(
+            "BfAutoplay: menu {action:?}{}",
+            if busy { " (a zone is in work)" } else { "" }
+        );
+        if let Some(menu) = self.node(DEV_MENU_GROUP) {
+            if let Ok(mut menu) = menu.try_cast::<BfDevMenu>() {
+                menu.bind_mut().queue(action);
+            }
+        }
     }
 
     /// Builds the next task of the seed. Gives false if there is none.
@@ -896,6 +1082,8 @@ impl BfAutoplay {
                 bear: [pos.x, pos.y, pos.z],
                 obstacle: obstacle.as_ref(),
                 smoke_fronts: &smoke_fronts,
+                water: Some(&zone.water),
+                caves: t.cave_world().map(|c| c.as_ref()),
             };
             build(kind, &ctx)
         };
@@ -1031,6 +1219,8 @@ impl BfAutoplay {
             }
             return false;
         }
+        // The dev menu can make a zone at any time, so there is no wait.
+        let caves_busy = caves_busy && self.menu_bot.is_none();
         if caves_busy && !a.cave_gave_up {
             let since = *a.cave_wait.get_or_insert_with(|| {
                 a.cave_waits += 1;

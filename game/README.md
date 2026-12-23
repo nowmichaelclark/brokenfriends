@@ -20,7 +20,9 @@ Read only the files that your row touches.
 | The bear | `systems/bear.md` | `BfBear`, climbing, wading and swimming, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
 | Debug and test tools | `systems/debug-tools.md` | `BfDevMenu`, `BfTestRunner`, `BfAutoplay`, `BfDebugOverlay`, `BfFlyCamera`, `BfRecorder` |
+| Look tour and checks | `systems/check-tools.md` | `BfLookTour`, `BfMouthCheck`, `BfSwimCheck` |
 | Replay | `systems/replay.md` | The replay tape of the bear and `BfReplay` (S-124) |
+| Music and cutscenes | The top of `music.rs` and `cutscene.rs` | `BfMusic` plays Ballad Falls live, `BfCutscene` plays a Bent Fables scene from `cutscenes/` |
 
 When you add a new part, give it a file in `systems/` and a line here.
 The choices that Mikey can change are in `assumed.md`.
@@ -34,7 +36,7 @@ GitHub builds the game after each push to `main`. You do not need
 Rust or the Godot editor.
 
 1. Open https://github.com/nowmichaelclark/brokenfriends/releases/tag/game-latest
-2. Download `broken-friends-linux.zip` (about 30 MB). On Windows,
+2. Download `broken-friends-linux.zip` (about 40 MB). On Windows,
    download `broken-friends-windows.zip`.
 3. Unzip it. On Fedora:
    `unzip -o ~/Downloads/broken-friends-linux.zip -d ~/Games`
@@ -85,7 +87,7 @@ makes the zip of the crashed session.
 | New zone | F4 | dev menu |
 | Save playtest | | dev menu |
 | Go to the next obstacle (dev) | F6 | dev menu |
-| Caves on or off, go to the nearest cave mouth (dev) | | dev menu (last two items) |
+| Caves on or off, go to the nearest cave mouth (dev) | | dev menu |
 | Playtest mark | F9 | tap Back/Select |
 | Stop the autoplay bot | Esc | Start |
 
@@ -110,9 +112,9 @@ Run this in `rust/`:
 cargo run --release -p bf-worldgen --example preview -- --seed 1 --seed 7 --seed 42
 ```
 
-For each seed, the tool writes four PNG images into `rust/preview/`: a
-height image, a map with shadows, a view from the air, and a view from
-the eyes of the bear. It also writes images of the caves: a map of the
+For each seed, the tool writes five PNG images into `rust/preview/`: a
+height image, a map with shadows, the same map with the water, a view
+from the air, and a view from the eyes of the bear. It also writes images of the caves: a map of the
 cave graph (`seed_N_caves_map.png`), four horizontal slices through
 chambers (`seed_N_caves_yH.png`), and for each system a vertical slice
 along the way from the mouth to the deepest chamber
@@ -133,8 +135,8 @@ then push F4 in the game, or call `regenerate()`. More values are in
 
 ## Build and run on Fedora (for development)
 
-1. Install Rust: `curl https://sh.rustup.rs -sSf | sh`. The workspace
-   needs Rust 1.94 or later.
+1. Install Rust: `curl https://sh.rustup.rs -sSf | sh`. The build
+   uses the pinned version in `rust/rust-toolchain.toml` (1.97.0).
 2. Download Godot 4.7.1 (standard version, not .NET) from
    godotengine.org. Put the program on your `PATH` with the name
    `godot`.
@@ -203,13 +205,15 @@ Mikey does not build on his laptop (decision R10).
   and checks that it makes a zone. A second run with `--bf-record`
   checks that the recorder writes a zip with `report.md` next to the
   game. Then the autoplay bot plays the tour on seeds 1, 7 and 42,
-  headless. The build fails if the game crashes, prints an error, or
-  if the bear falls through the ground. The stuck and climb loop counts
+  headless. The build fails if the game crashes, prints an error, if
+  the bear falls through the ground, or if the camera clips pass 10. The stuck and climb loop counts
   show as notes on the run. The zips go on the `game-latest` release.
 - Each night (`.github/workflows/nightly-autoplay.yml`), the bot
-  wanders for 4 minutes on each of 8 seeds with the latest Linux zip.
+  wanders for 6 minutes on each of 8 seeds with the latest Linux zip.
   The report goes on the `game-latest` release as
-  `autoplay-nightly.md`.
+  `autoplay-nightly.md` (plain worlds) and `autoplay-nightly-seeded.md`
+  (the worlds of play). A second job runs the world audit on 50 seeds
+  and puts `audit-nightly.md` there.
 - To export by hand: build with `cargo build --release`, copy
   `libbf_game.so` from `rust/target/release/` to `rust/target/debug/`,
   run `godot --headless --path game --import`, then

@@ -2,8 +2,8 @@
 
 use crate::bear::BEAR_GROUP;
 use crate::lost_limb::BEAR_PARTS_LAYER;
-use crate::motion::{body_room, clear_distance, follow_lift, room_pitch, swing_yaw};
-use crate::terrain::TERRAIN_GROUP;
+use crate::motion::{body_room, clear_distance, follow_lift, out_of_ground, room_pitch, swing_yaw};
+use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::input::MouseMode;
 use godot::classes::{
     Camera3D, CollisionObject3D, ICamera3D, Input, InputEvent, InputEventKey,
@@ -37,6 +37,12 @@ pub struct BfFollowCamera {
     #[export]
     #[init(val = 0.15)]
     ground_clearance: f32,
+
+    /// The least distance from the ground to the point that the camera
+    /// looks at, in metres. It matters only on a very steep wall.
+    #[export]
+    #[init(val = 0.1)]
+    look_clearance_m: f32,
 
     /// The least height of the camera above a lake or a pond, in metres.
     #[export]
@@ -222,55 +228,46 @@ impl ICamera3D for BfFollowCamera {
         // Come nearer if the ground is in the way. Near a cave, a ray
         // through the cave field finds the walls and the roof (S-164).
         let mut in_cave = false;
-        let terrain_node = tree.get_first_node_in_group(TERRAIN_GROUP);
-        let near_cave = terrain_node
-            .clone()
-            .map(|mut t| {
-                let at = [
-                    target.x.to_variant(),
-                    target.y.to_variant(),
-                    target.z.to_variant(),
-                ];
-                in_cave = t.call("in_cave", &at).booleanize();
-                t.call("near_cave", &at).booleanize()
-            })
-            .unwrap_or(false);
+        // One look asks the terrain hundreds of times when there is no
+        // room, so the camera reads the Rust type and not the node.
+        let terrain_node = tree
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|n| n.try_cast::<BfTerrain>().ok());
+        let terrain = terrain_node.as_ref().map(|t| t.bind());
+        let near_cave = terrain.as_ref().is_some_and(|t| {
+            in_cave = t.in_cave(target.x, target.y, target.z);
+            t.near_cave(target.x, target.y, target.z)
+        });
+        // On a very steep wall, the look point can be in the ground.
+        let mut target = target;
+        if let Some(t) = terrain.as_ref().filter(|_| !near_cave) {
+            let [x, y, z] = out_of_ground(
+                [target.x, target.y, target.z],
+                self.look_clearance_m,
+                |x, z| t.height_at(x, z),
+            );
+            target = Vector3::new(x, y, z);
+        }
         let bodies = self.body_query(&bear, terrain_node.as_ref());
-        let terrain = std::cell::RefCell::new(terrain_node);
         let ground_room = |dir: Vector3| -> f32 {
-            let mut terrain = terrain.borrow_mut();
-            let Some(terrain) = terrain.as_mut() else {
+            let Some(terrain) = &terrain else {
                 return self.distance;
             };
             if near_cave {
-                let hit = terrain
-                    .call(
-                        "cave_ray",
-                        &[
-                            target.to_variant(),
-                            dir.to_variant(),
-                            self.distance.to_variant(),
-                        ],
-                    )
-                    .to::<f32>();
+                let hit = terrain.cave_ray(target, dir, self.distance);
                 if hit < self.distance {
                     (hit - self.cave_clearance_m).max(0.05)
                 } else {
                     self.distance
                 }
             } else {
-                // `clear_distance` wants `Fn`: keep the node in a cell.
-                let terrain = std::cell::RefCell::new(terrain);
                 clear_distance(
                     [target.x, target.y, target.z],
                     [dir.x, dir.y, dir.z],
                     self.distance,
                     self.ground_clearance,
                     |x, z| {
-                        let h = terrain
-                            .borrow_mut()
-                            .call("camera_heights_at", &[x.to_variant(), z.to_variant()])
-                            .to::<Vector2>();
+                        let h = terrain.camera_heights_at(x, z);
                         (h.x, h.y)
                     },
                 )
@@ -351,20 +348,13 @@ impl ICamera3D for BfFollowCamera {
         let mut position = target + dir * self.current_distance.max(0.05);
         // Stay above a lake or a pond (S-160): the water has no under side.
         // In a cave, a lake far above is not in the way.
-        if let Some(mut terrain) = tree
-            .get_first_node_in_group(TERRAIN_GROUP)
-            .filter(|_| !in_cave)
-        {
-            let level = terrain
-                .call(
-                    "water_level_at",
-                    &[position.x.to_variant(), position.z.to_variant()],
-                )
-                .to::<f32>();
+        if let Some(t) = terrain.as_ref().filter(|_| !in_cave) {
+            let level = t.water_level_at(position.x, position.z);
             if level.is_finite() {
                 position.y = position.y.max(level + self.water_clearance_m);
             }
         }
+        drop(terrain);
         self.base_mut().set_global_position(position);
         self.base_mut().look_at(target);
     }
@@ -448,7 +438,11 @@ fn is_cave_body(rest: &VarDictionary) -> bool {
 impl BfFollowCamera {
     /// Makes the physics queries of this frame, or `None` before `ready`
     /// or outside a world.
-    fn body_query(&mut self, bear: &Gd<Node3D>, terrain: Option<&Gd<Node>>) -> Option<BodyQuery> {
+    fn body_query(
+        &mut self,
+        bear: &Gd<Node3D>,
+        terrain: Option<&Gd<BfTerrain>>,
+    ) -> Option<BodyQuery> {
         let space = self.base().get_world_3d()?.get_direct_space_state()?;
         // The sphere holds the near plane of the camera.
         let near = self.base().get_near();
@@ -502,7 +496,7 @@ impl BfFollowCamera {
 
 /// The physics body of the Terrain3D collision, a child of the terrain
 /// node. The camera leaves it out: the heightmap test is made for it.
-fn terrain_collision_rid(terrain: &Gd<Node>) -> Option<Rid> {
+fn terrain_collision_rid(terrain: &Gd<BfTerrain>) -> Option<Rid> {
     let node = terrain.get_node_or_null("Terrain3D")?;
     let mut collision = node.get("collision").try_to::<Gd<Object>>().ok()?;
     let rid = collision.call("get_rid", &[]).try_to::<Rid>().ok()?;

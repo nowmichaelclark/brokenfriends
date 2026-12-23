@@ -81,8 +81,8 @@ pub fn angle_difference(from: f32, to: f32) -> f32 {
 /// direction from the target to the camera. `wanted` is the distance
 /// without ground. `clearance` is the least height above the ground.
 /// `height` gives two ground heights at a position (x, z): the surface
-/// (where the bear stands) and the top (the highest point of the mesh
-/// cell, at or above the surface).
+/// (where the bear stands) and the top (no triangle of the mesh near the
+/// position is above it; at or above the surface).
 ///
 /// The line may come nearer to the surface near the target (the bear
 /// stands on it), but the camera itself always keeps the full
@@ -119,6 +119,36 @@ pub fn clear_distance(
         }
     }
     clear
+}
+
+/// Gives a look point that is at least `margin` out of the ground.
+///
+/// The ground height is smooth over a cell of 1 m, but the collision cuts
+/// each cell into two triangles. On a very steep wall the triangles can
+/// be nearly a metre below the smooth height, so a bear on such a wall
+/// is "under the ground", and `clear_distance` finds no room in any
+/// direction. Then the camera goes into the bear. This function moves
+/// the point out along the normal of the ground. It does not change a
+/// point that is out of the ground already.
+pub fn out_of_ground(point: [f32; 3], margin: f32, height: impl Fn(f32, f32) -> f32) -> [f32; 3] {
+    const E: f32 = 0.05;
+    let mut p = point;
+    // Each step goes to the plane of the ground at the point. The ground
+    // is not a plane, so it takes a few steps.
+    for _ in 0..6 {
+        let h = height(p[0], p[2]);
+        let gx = (height(p[0] + E, p[2]) - height(p[0] - E, p[2])) / (2.0 * E);
+        let gz = (height(p[0], p[2] + E) - height(p[0], p[2] - E)) / (2.0 * E);
+        let len = (1.0 + gx * gx + gz * gz).sqrt();
+        let need = margin - (p[1] - h) / len;
+        if need <= 0.001 {
+            break;
+        }
+        p[0] -= gx / len * need;
+        p[1] += need / len;
+        p[2] -= gz / len * need;
+    }
+    p
 }
 
 /// Finds the pitch at which the camera has room (Mikey's mark 5,
@@ -240,6 +270,28 @@ mod tests {
     use super::*;
 
     const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn a_look_point_in_a_wall_comes_out() {
+        // A wall that rises 5 m for each metre in x.
+        let wall = |x: f32, _z: f32| (x * 5.0).max(0.0);
+        // The distance from the wall, along its normal.
+        let out = |p: [f32; 3]| (p[1] - wall(p[0], p[2])) / 26.0f32.sqrt();
+        let deep = [1.0, 4.5, 0.0];
+        assert!(out(deep) < 0.0);
+        let p = out_of_ground(deep, 0.1, wall);
+        assert!((out(p) - 0.1).abs() < 0.01, "{}", out(p));
+        // It moves to the side, not up over the wall.
+        assert!((p[1] - deep[1]).abs() < 0.1 && p[0] < deep[0]);
+        // Before, the camera had no room in any direction. Now it has.
+        let both = |x: f32, z: f32| (wall(x, z), wall(x, z));
+        let away = [-1.0, 0.0, 0.0];
+        assert_eq!(clear_distance(deep, away, 1.8, 0.15, both), 0.0);
+        assert!(clear_distance(p, away, 1.8, 0.15, both) > 1.7);
+        // A point in the air stays where it is.
+        let air = [0.2, 3.0, 0.0];
+        assert_eq!(out_of_ground(air, 0.1, wall), air);
+    }
 
     #[test]
     fn jump_on_the_floor() {

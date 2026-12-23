@@ -224,9 +224,15 @@ impl Caves {
             .find_map(|(si, mi)| self.tour_from(ground, max_path_m, si, mi))
     }
 
-    /// The Cave tour from one mouth, or `None` if its tunnels reach no
-    /// chamber.
-    fn tour_from(&self, ground: &HeightMap, max_path_m: f32, si: usize, mi: usize) -> Option<Tour> {
+    /// The Cave tour from mouth `mi` of system `si`, or `None` if its
+    /// tunnels reach no chamber.
+    pub fn tour_from(
+        &self,
+        ground: &HeightMap,
+        max_path_m: f32,
+        si: usize,
+        mi: usize,
+    ) -> Option<Tour> {
         let sys = &self.systems[si];
         let mouth = &sys.mouths[mi];
 

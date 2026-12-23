@@ -310,8 +310,8 @@ pub struct BfScatter {
 impl INode3D for BfScatter {
     fn ready(&mut self) {
         self.base_mut().add_to_group(SCATTER_GROUP);
-        self.fixed_fps = godot::classes::Os::singleton()
-            .get_cmdline_args()
+        // Godot's own list has no `--fixed-fps` (S-257).
+        self.fixed_fps = crate::autoplay::command_line(&godot::classes::Os::singleton())
             .as_slice()
             .iter()
             .any(|a| a.to_string().starts_with("--fixed-fps"));
@@ -680,8 +680,8 @@ impl BfScatter {
                 ShadowCastingSetting::OFF
             });
             // The chunk is one node. Godot measures its distance from the
-            // middle [unverified], so the end of the range gets half the
-            // diagonal of the chunk.
+            // middle of its box (see `VIEW_MARGIN_META`), so the end of
+            // the range gets half the diagonal of the chunk.
             let max_m = self.range_m(class);
             let margin = chunk_m * 0.71;
             node.add_to_group(VIEW_RANGED_GROUP);

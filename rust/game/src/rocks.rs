@@ -123,8 +123,8 @@ pub struct BfRocks {
 impl INode3D for BfRocks {
     fn ready(&mut self) {
         self.base_mut().add_to_group(ROCKS_GROUP);
-        self.fixed_fps = Os::singleton()
-            .get_cmdline_args()
+        // Godot's own list has no `--fixed-fps` (S-257).
+        self.fixed_fps = crate::autoplay::command_line(&Os::singleton())
             .as_slice()
             .iter()
             .any(|a| a.to_string().starts_with("--fixed-fps"));

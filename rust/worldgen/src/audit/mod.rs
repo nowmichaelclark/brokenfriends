@@ -31,6 +31,7 @@
 
 mod caves;
 mod props;
+pub mod recipes;
 mod rocks;
 mod start;
 mod water;

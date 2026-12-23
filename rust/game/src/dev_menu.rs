@@ -62,6 +62,8 @@ pub struct BfDevMenu {
     /// The time that Back is held now, in seconds. After the menu opens,
     /// it stays above the limit until the button is let go.
     back_held: f64,
+    /// An action from the bot. The next frame does it.
+    queued: Option<Action>,
     base: Base<CanvasLayer>,
 }
 
@@ -80,6 +82,9 @@ impl ICanvasLayer for BfDevMenu {
     }
 
     fn process(&mut self, delta: f64) {
+        if let Some(action) = self.queued.take() {
+            self.run(action);
+        }
         if is_open() {
             // The new zone shows some seconds after a change of the
             // recipe. Show its text then.
@@ -203,6 +208,12 @@ impl BfDevMenu {
 }
 
 impl BfDevMenu {
+    /// Does an action in the next frame, as if a button asked for it
+    /// (`--bf-autoplay-menu`). Not at once: many actions call the bot.
+    pub fn queue(&mut self, action: Action) {
+        self.queued = Some(action);
+    }
+
     fn handled(&self) {
         if let Some(mut viewport) = self.base().get_viewport() {
             viewport.set_input_as_handled();

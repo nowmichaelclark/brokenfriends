@@ -32,6 +32,10 @@ const MAX_MESH_LODS: i32 = 7;
 /// Terrain3D through `shader_override`.
 const LIGHT_SHADER: &str = include_str!("terrain_light.gdshader");
 
+/// The near plane of the follow camera is not wider than this to each
+/// side of the camera, in metres.
+const CAMERA_REACH_M: f32 = 0.12;
+
 /// Terrain3D can hold 32 x 32 regions.
 const REGION_MAP_SIZE: i32 = 32;
 
@@ -659,18 +663,17 @@ impl BfTerrain {
     }
 
     /// Two ground heights for the follow camera at (x, z): x is the
-    /// surface (the bilinear height, where the bear stands), y is the
-    /// highest of the four heightmap samples around the point (no
-    /// triangle of the terrain mesh is above it). The line to the camera
-    /// must stay above the surface; the camera itself keeps its clearance
-    /// above the highest sample (S-212, bug 3; Mikey's marks 5 and 6 of
-    /// 2026-11-29).
+    /// surface (the bilinear height, where the bear stands), y is a
+    /// height that no triangle of the terrain mesh near the point passes.
+    /// The line to the camera must stay above the surface; the camera
+    /// itself keeps its clearance above y (S-212, bug 3; Mikey's marks 5
+    /// and 6 of 2026-11-29).
     #[func]
     pub fn camera_heights_at(&self, x: f32, z: f32) -> Vector2 {
         self.zone.as_ref().map_or(Vector2::ZERO, |zone| {
             Vector2::new(
                 zone.heights.sample_world(x, z),
-                zone.heights.cell_max_world(x, z),
+                zone.heights.mesh_top_world(x, z, CAMERA_REACH_M),
             )
         })
     }

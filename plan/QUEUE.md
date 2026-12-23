@@ -1,65 +1,59 @@
 # The queue
-Updated: 2026-12-20 (Fix: the camera avoids obstacle bodies, S-247; the autoplay gives the same run on each computer, S-250. Before: one recipe for the game, S-219.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-12-22 (Hygiene: the docs, S-207, and the queue after the December pull requests, S-208.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
 ## Phase
-**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. **Speed** (Intel GPU): the Benchmark needs about 12.5 ms; lake and cave views need 15 to 18 ms before water; the numbers are in `play-notes.md`. **Recipe** (`recipe.md`, S-210): a seed will choose the character of a zone (dials, knobs, limits). Mikey has four questions to answer in it. The base rows are done: the fingerprint test (S-217), the core `recipe.rs` (S-218) and the one recipe for the game (S-219, `--bf-recipe=plain|seeded`). The knob tables are empty, so `seeded` still makes the plain zone.
+**Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. PRs 39 to 73 (to 2026-12-20) added falls of all sizes, caverns, water in caves, streams from springs, rock forms, seeded worlds (`variety.md`), and live music. **The nature wave** (PR 74, a draft with its own branches `claude/wave-*` and `claude/water-wave`) makes the water, the falls, the mouths, the caves and the rocks again. Do not change those files before it merges. **Speed**: the numbers in `play-notes.md` are from 2026-11-15, before all of this (S-258). **Recipe** (`recipe.md`): Mikey has four questions to answer in it. PR 64 filled some knob tables; the rows say what is left.
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
-- **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-171 and S-251. A Fix session for S-212, S-253 and S-134 can run at any time.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-258. A worker numbers its new rows from the range in its brief.
+- **Next session: finish the nature wave (PR 74)**, then Mikey plays, then Speed (S-258). Beside the wave, no row can run now: each ready row needs the laptop, or waits for the play gate.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-261. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
 |---|---|---|
 | S-137 | Demo 1 feel on the Intel GPU: 10 minutes, one line on the ground, scatter, walk, climb, smoke | **ready** |
 | S-167 | First look at water and caves, and the new water look (was S-184) | **ready** |
-| S-173 | The demo 2 playtest: falls, cave light, pools, far walls | waiting on S-168, S-169, S-170, S-172 |
+| S-173 | The demo 2 playtest: falls, cave light, pools, far walls | waiting on S-170, S-172 |
 | S-143 | The same as S-137 on the Vivobook | waiting on the Vivobook |
 | S-229 | Seeded zones: five seeds, a contact sheet, the four questions of `recipe.md` | waiting on S-220, S-221, S-222, S-223, S-224, S-225 |
 
 ## Builder (`/build`). "Play" is the play row that shows the work to Mikey.
 | # | Row | Play | Model, effort | Status |
 |---|---|---|---|---|
-| S-195 | The cave light on the water | S-173 | Sonnet 5.5, low | **ready** |
-| S-168 | Pools in caves | S-173 | Sonnet 5.5, medium | waiting on S-195 |
-| S-169 | The far walls of big chambers | S-173 | Opus 5.5, high | **ready** |
-| S-172 | Obstacles with water and caves | S-173 | Sonnet 5.5, high | **ready** |
-| S-201 | Look at the falls and tune them | S-173 | Sonnet 5.5, medium | **ready** |
+| S-172 | Obstacles with water and caves | S-173 | Sonnet 5.5, high | waiting on the merge of PR 74 |
+| S-201 | Look at the falls and tune them | S-173 | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 | S-170 | Ragdoll, lost limbs and swim gaits in water | S-173 | Sonnet 5.5, high | **ready** |
 | S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
-| S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | **ready** |
-| S-171 | Autoplay for water and caves (a tool) | – | Sonnet 5.5, medium | **ready** |
-| S-204 | Falls in the autoplay (a tool) | – | Sonnet 5.5, low | waiting on S-171 |
+| S-251 | Dev menu: the mouth teleport lands in view of the mouth; caves off closes the holes | – | Sonnet 5.5, low | waiting on the merge of PR 74 |
 | S-255 | Replay the next playtest of Mikey and write its drift (a tool check) | – | Sonnet 5.5, low | waiting on a playtest zip from S-137 or S-167 |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
-| S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | **ready** |
-| S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | **ready** |
+| S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | waiting on the merge of PR 74 |
+| S-222 | Recipe: caves | S-229 | Sonnet 5.5, high | waiting on the merge of PR 74 |
 | S-223 | Recipe: obstacles | S-229 | Sonnet 5.5, medium | **ready** |
-| S-224 | Recipe: scatter and seeded prop shapes | S-229 | Sonnet 5.5, medium | **ready** |
+| S-224 | Recipe: scatter and seeded prop shapes | S-229 | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 | S-225 | Recipe: smog, sky and smoke edge | S-229 | Sonnet 5.5, medium | **ready** |
-| S-226 | Recipe: traits and promises, the first trait | S-229 | Opus 5.5, high | waiting on S-220, S-227 |
+| S-226 | Recipe: traits and promises, the first trait | S-229 | Opus 5.5, high | waiting on S-220 |
 
 ## Speed (`/speed`)
 | # | Row | Model, effort | Status |
 |---|---|---|---|
-| S-182 | A water sweep script | Sonnet 5.5, low | **ready**: first |
-| S-183 | Why a lake view without water costs 14.5 ms | Sonnet 5.5, medium | **ready** |
-| S-181 | Cut the water to 1.0 ms or less | Sonnet 5.5, medium | **ready** (after S-182) |
+| S-258 | The water, the falls, the caves and the rocks again: no GPU numbers since 2026-11-15 | Sonnet 5.5, medium | waiting on the merge of PR 74 |
+| S-183 | Why a lake view without water costs 14.5 ms | Sonnet 5.5, medium | waiting on S-258 |
+| S-181 | Cut the water to 1.0 ms or less | Sonnet 5.5, medium | waiting on S-258 |
 | S-205 | A Cave tour without caves, for the base cost | Sonnet 5.5, medium | **ready** |
 | S-252 | The cost of the swim splash and the wet fur | Sonnet 5.5, low | **ready** |
 | S-256 | The cost of the follow camera after S-247 | Sonnet 5.5, low | **ready** |
-| S-228 | Recipe: cost numbers and the corner test | Sonnet 5.5, medium | waiting on S-220, S-227 |
+| S-228 | Recipe: cost numbers and the corner test | Sonnet 5.5, medium | waiting on S-220 |
 
 ## Fix (`/fix`)
 | # | Row | Model, effort | Status |
 |---|---|---|---|
-| S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
-| S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | in review: cloud PR of 2026-12-19 (smooth bed carve, falls rework), waits on Mikey's look at the pictures |
-| S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
-| S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
-| S-257 | One lost limb still lands differently from run to run | Sonnet 5.5, medium | **ready** (after the cave rework) |
-| S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |
+| S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | waiting on the merge of PR 74 |
+| S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | waiting on the merge of PR 74 |
+| S-259 | A narrow cave tunnel holds the bear and the camera (seed 1) | Sonnet 5.5, medium | waiting on the merge of PR 74 |
+| S-260 | The bodies of the cave chunks come in another order in each run | Sonnet 5.5, low | waiting on the merge of PR 74 |
+| S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | waiting on the merge of PR 74 |
 
 ## Tune (`/tune`)
 | # | Row | Model, effort | Status |
@@ -77,6 +71,4 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 ## Hygiene, Research and Bird's-eye (`/hygiene`, `/research`, `/birdseye`)
 | # | Row | Model, effort | Status |
 |---|---|---|---|
-| S-207 | Make `tech.md`, the specs and `game/README.md` agree with the plan | Sonnet 5.5, medium | **ready** |
-| S-208 | The weak spots of the first demo 2 wave become rows | Sonnet 5.5, medium | **ready** |
 | S-211 | Bird's-eye: sort the inbox and the open lists; check the direction and the cycle | Opus 5.5, high | after the first Tune session |

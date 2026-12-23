@@ -158,10 +158,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Overlay and dev menu.** The overlay line `scatter:` shows the
     chunks, the props, the bodies and the build time of one chunk. The
     last item of the dev menu turns the scatter off, to measure its cost.
-  - **Cost.** About 40 draw calls for the rocks, 40 for the shrubs and
-    20 for the pebbles at the full range, when the bear stands in the
-    open [unverified: counted by hand, not measured]. The pebbles are
-    about 2000 in range, and the triangles are about 40 000 [unverified].
+  - **Cost.** Counted around the start of seeds 1, 7 and 42 (plain,
+    2026-12-22), in all directions and not only in view: 52 to 57 draw
+    calls (rocks 32 to 38, shrubs 9 to 12, pebbles 8 to 10), 522 to 1085
+    pebbles and 65 000 to 71 000 triangles, most of them rocks.
     The cloud container cannot measure the frame time. Mikey's laptop
     does (the overlay and the recorder).
 - **`BfAtmosphere`** makes the air. In code, it makes the sky, the

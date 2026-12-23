@@ -151,22 +151,6 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
-## S-212
-
-**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (at the stepping stones: the collision and the heightmap do not agree there; look again after the nature wave). The contact sheets and the tour report of 2026-11-29 are on Mikey's computer in `~/dev/bf-look/2026-11-29/`; he has seen the steep shore and deep chamber sheets.
-
-Mikey's first list (2026-11-15, his words in short; he says there are more):
-
-1. **The water does not follow the ground and looks square**, not natural. First idea [unverified]: the water edge follows the quads of the mesh (2 m for lakes, 1 m for rivers), and the shore fade reads the depth only at the vertices (weak spot of S-160). Look at lake and river shores on seeds 1, 7 and 42, on steep and on flat banks. S-181 (Speed) has the idea of a dithered shore edge; do the two rows together or one after the other, because both change `water.gdshader` and the water mesh.
-2. **A thing like bright smog deep in the caves.** Mikey is not sure that it is the smog. First ideas [unverified]: the cave fog takes the smog colour too far from a mouth (S-166), or a thing from outside still draws in the deep cave (the smoke wall cards, the sky, dust, mist; the deep-cave cut hides only the terrain). Run the Cave tour, make pictures in the chambers of seeds 1, 7 and 42, and turn the parts off one at a time.
-3. **The camera sometimes goes through the ground.** First idea [unverified]: the follow camera reads the heightmap, and a ray only near a cave (S-164), so rocks, crust lids, cave rims and steep ground behind the bear can cut the view (`inbox.md` has two lines on this). Add a recorder probe that counts the frames with the camera below the ground or in a mesh, with the place, so the autoplay finds the places.
-
-Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
-
-**State (2026-12-22, from the pull requests, no new pictures).** Bug 1: PRs 39, 47, 63 and 73 made the beds, the shores and the river mouths again, and the nature wave (PR 74) builds the shore as a contour. Bug 2: the light pass of 2026-12-20 gave the deep caves their own dim light (`dark_level` 0.06). PR 74 is merged (2026-12-23): make the pictures again and close what is gone.
-
-Where: Claude Code (local). Model: Opus 5.5, high.
-
 ## S-220
 
 **Build: the water recipe** (`recipe.md`, "What each system row does"). System: `worldgen/water.rs`, `rivers.rs`, `waterfalls.rs`. Dial: `wet`; `strange` for the looks. Move the look weights of `pick_look`, `RIVER_LOOK_WEIGHTS` and the look tables (colour, clarity, density, viscosity) into data in `WaterParams`. Knobs, as a start: `lake_part_min`, `full_lake_chance`, `pond_part`, `wet_min_area_m2`, `river_part_min`, `river_part_max`, `flow_max_mps`. The bias of the look weights for `strange`: more milky, rust, mud and tar. Keep `bank_margin_m`, `min_depth_m` and the fall limits fixed.
@@ -231,14 +215,14 @@ Where: Mikey's laptop.
 
 ## S-262
 
-**Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
+**Fix: the faults that stay from the nature wave** (PR #74). The night of 2026-12-23 fixed the big ones: the cave layout is steady (98% of the rooms stay after a small change of the ground), no flat blocks beside falls, no walls in lake floors, no square colour edges in the water, soft banks, a smoke wall that covers the water, no teeth at the foot of rocks. Take the rest from the top; each one with its cause.
 
-- Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-501, 329); a hard edge of the splash on seed 14.
-- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seed 12).
-- Water that stays (audit of 50 plain seeds, 2026-12-23): ragged edges (`water_shore_jag`, 6, 14, 17, 22, 31, 38, 44; seeded 12 at (548, 605): banks 4 m high with teeth); small steps (`water_step`, 4, 14, 20, 50); a river 8 m too high (22 (399, -274)); a side stream that ends on the face of another fall (3 (138, 539)); a fall under the bank of the pool beside it (1 (229, 201), 5 m; seeded 2 (-472, -132), 11 m: `seal` in `fall_site.rs` holds the pool and covers the fall); a thin bank between a pool and a lower fall (1 (765, -628)); seeps that float up to 1 m (`fall_float`, 11, 19, 35, 37, 46).
-- The cave layout changes with each small change of the ground, so a water fix can turn a cave rule red in another place. The 3 m of `round_shores` (`fall_site.rs`) is partly chosen for that. Make the layout steady first.
-- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up.
-- Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seeded seed 1, mouth at (-301, -19), and on plain seed 7, mouth at (-170, -446), 12 px; a mouth more than 300 m away down a straight tunnel does not show.
+- Water (audit of 50 plain and 50 seeded zones, 2026-12-23): ragged edges (`water_shore_jag`, 347 places plain, 369 seeded; seeded 12 at (548, 605)); a wide river 6 to 8 m over its lake (plain 22 (399, -274)); a side stream that ends on the face of another fall (plain 3 (138, 539)); a fall 5 m under the bank of its pool (plain 1 (229, 201)); small steps (`water_step`); seeps that float to 1 m (`fall_float`); a few lake floor walls of 9 to 30 m (`lake_floor_wall`).
+- Banks: ribs stay on cliffs over 6 m (`bank_ribs`, 838 places on 5 plain seeds, 2002 before). A few more steep slabs than before beside falls (`ground_sheer`, inside its gate).
+- Shadows: the edge of a hill shadow has teeth where a crest crosses the 1 m grid at an angle. Rounder crests (radius 4 m, 0.9 m lower at most) were tried on 2026-12-24: little gain, and some rocks moved to other places.
+- Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
+- Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
+- The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).
 - Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 
@@ -249,14 +233,6 @@ Where: Claude Code. Model: Opus 5.5, high.
 **Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
 
 Where: Claude Code. Model: Opus 5.5, high.
-
-## S-251
-
-**Build: a better landing for the mouth teleport** (found by S-187). `Caves::nearest_landing` has no line-of-sight check. On seed 1 the bear lands behind a ridge, 30 m from a sinkhole, and the mouth barely shows. On seed 42 a river is between the bear and the mouth. Prefer a spot from which the mouth is in view, on the same side of the water, and nearer. Also, "Caves: off" hides only the cave meshes: the terrain holes at the mouths stay. Close the holes too, or say in the menu line that they stay. The dev menu panel is now 840 px high (S-219); it is cut on a window lower than about 900 px. Done when `--bf-test=mouth-check` checks the line of sight and passes on seeds 1, 7 and 42, with a picture of each landing.
-
-**State (2026-12-23).** The nature wave (PR 74, merged) changed the mouths and the hole mask: read the mouth code again before you start.
-
-Where: Claude Code (local). Model: Sonnet 5.5, low.
 
 ## S-252
 
@@ -285,6 +261,8 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 ## S-259
 
 **Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above. Two more places (2026-12-23): on plain seed 7, the tour goes in at (328, -160) and climbs and falls 10 times under a wall that leans over at (240, 102.4, -209.5); on seeded seed 29, the camera is 0.2 m from the bear at (272.9, -206.6, 150.7).
+
+**State (2026-12-24).** The tunnels are open. The cause was solid rock: the sponge rooms and the rock forms of one cave filled the tunnels that go through them. The audit rule `cave_way_closed` found such a tunnel on 33 of 50 plain and 33 of 50 seeded zones, and now on none. The bot goes from a mouth to the big chamber on plain seed 1, on seeded seed 29 and on 10 of 10 new zones. The mouth of plain seed 7 at (328, -160) is not there now. What stays is the place on seed 12: look if the field and the mesh still differ there.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 

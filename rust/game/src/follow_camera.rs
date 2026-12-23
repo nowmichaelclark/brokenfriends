@@ -2,7 +2,9 @@
 
 use crate::bear::BEAR_GROUP;
 use crate::lost_limb::BEAR_PARTS_LAYER;
-use crate::motion::{body_room, clear_distance, follow_lift, out_of_ground, room_pitch, swing_yaw};
+use crate::motion::{
+    body_room, clear_distance, follow_lift, out_of_ground, room_past_a_wall, room_pitch, swing_yaw,
+};
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::input::MouseMode;
 use godot::classes::{
@@ -248,7 +250,11 @@ impl ICamera3D for BfFollowCamera {
             );
             target = Vector3::new(x, y, z);
         }
-        let bodies = self.body_query(&bear, terrain_node.as_ref());
+        // Near a cave, the test of the heightmap does not run, so the
+        // sphere must see the terrain too: a ray that goes along the
+        // slope of a mouth left the camera 0.03 m from the ground.
+        let covered = terrain_node.as_ref().filter(|_| !near_cave);
+        let bodies = self.body_query(&bear, covered);
         let ground_room = |dir: Vector3| -> f32 {
             let Some(terrain) = &terrain else {
                 return self.distance;
@@ -281,7 +287,7 @@ impl ICamera3D for BfFollowCamera {
             match &bodies {
                 Some(b) if ground > 0.0 => {
                     let floor = self.body_min_distance_m.clamp(0.0, ground);
-                    b.room(target, dir, ground).0.max(floor)
+                    b.room(target, dir, ground).max(floor)
                 }
                 _ => ground,
             }
@@ -336,9 +342,18 @@ impl ICamera3D for BfFollowCamera {
             needed,
             self.lift_return_degrees.to_radians() * delta,
         );
-        let pitch = (self.pitch + self.lift).clamp(lo, hi.max(self.pitch));
+        let hi_lift = hi.max(self.pitch);
+        let mut pitch = (self.pitch + self.lift).clamp(lo, hi_lift);
+        let mut wanted = room(yaw, pitch);
+        // The lift goes back slowly. If there is no room on the way (a
+        // stone, a slope), go to the pitch with room at once, or the
+        // camera goes into the bear.
+        if wanted < self.min_distance_m && wanted < found.1 {
+            self.lift = needed;
+            pitch = found.0.clamp(lo, hi_lift);
+            wanted = room(yaw, pitch);
+        }
         let dir = direction(yaw, pitch);
-        let wanted = room(yaw, pitch);
         self.current_distance = if wanted < self.current_distance {
             wanted
         } else {
@@ -366,8 +381,13 @@ const SWING_OFFSETS_DEGREES: [f32; 9] = [
     45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0, 157.5, -157.5,
 ];
 
+/// The distance between two starts of the sphere along a line that
+/// starts in a body, in metres.
+const START_STEP_M: f32 = 0.2;
+
 /// The physics queries of one frame: the bodies of the world, without
-/// the bear and without the terrain (the heightmap test covers it).
+/// the bear. Not near a cave, they are also without the terrain (the
+/// heightmap test covers it).
 struct BodyQuery {
     space: Gd<PhysicsDirectSpaceState3D>,
     cast: Gd<PhysicsShapeQueryParameters3D>,
@@ -376,10 +396,9 @@ struct BodyQuery {
 }
 
 impl BodyQuery {
-    /// The room along `dir` from `target`, up to `wanted` metres, and
-    /// whether the first body in the way is a cave mesh. Cost: one sphere
-    /// cast; one more query to name the body that it hits; one ray only
-    /// if the sphere starts in a body.
+    /// The room along `dir` from `target`, up to `wanted` metres. Cost:
+    /// one overlap test and one sphere cast; one ray and a few more tests
+    /// only if the sphere starts in a body.
     ///
     /// The cave meshes count (2026-12-20). Before, they were left out: the
     /// cave ray covers the cave field, and the meshes come from a thread
@@ -387,52 +406,45 @@ impl BodyQuery {
     /// forms), and on seed 2 the camera went into the cave rock about 60
     /// times in Mikey's play. The autoplay waits for the cave chunks
     /// (`wait_for_world`), so the bot runs stay the same on each computer.
-    fn room(&self, target: Vector3, dir: Vector3, wanted: f32) -> (f32, bool) {
-        let mut cast = self.cast.clone();
-        let mut space = self.space.clone();
-        let exclude = cast.get_exclude();
-        cast.set_transform(Transform3D::new(Basis::IDENTITY, target));
-        cast.set_motion(dir * wanted);
-        let result = space.cast_motion(&cast);
-        let safe = result.get(0).unwrap_or(1.0);
-        let hit_at = result.get(1).unwrap_or(1.0);
-        if safe >= 1.0 {
-            return (wanted, false);
-        }
-        // The body at the hit.
-        cast.set_transform(Transform3D::new(
-            Basis::IDENTITY,
-            target + dir * wanted * hit_at,
-        ));
-        cast.set_motion(Vector3::ZERO);
-        let cave = is_cave_body(&space.get_rest_info(&cast));
-        if hit_at > 0.0 {
-            return (body_room(Some(safe), None, wanted, self.radius), cave);
+    fn room(&self, target: Vector3, dir: Vector3, wanted: f32) -> f32 {
+        if let Some(room) = self.sphere_room(target, dir, wanted) {
+            return room;
         }
         let mut ray = self.ray.clone();
+        let mut space = self.space.clone();
         ray.set_from(target);
         ray.set_to(target + dir * wanted);
-        ray.set_exclude(&exclude);
+        ray.set_exclude(&self.cast.get_exclude());
         let hit = space.intersect_ray(&ray);
         let ray_hit = hit
             .get("position")
             .and_then(|v| v.try_to::<Vector3>().ok())
             .map(|p| (p - target).length());
-        (body_room(None, ray_hit, wanted, self.radius), cave)
+        let ray_room = body_room(None, ray_hit, wanted, self.radius);
+        room_past_a_wall(ray_room, START_STEP_M, |d| {
+            self.sphere_room(target + dir * d, dir, ray_room - d)
+                .map(|room| d + room)
+        })
     }
-}
 
-/// The name of the body in a rest info, for the debug lines.
-fn body_name(rest: &VarDictionary) -> String {
-    rest.get("collider_id")
-        .and_then(|v| v.try_to::<i64>().ok())
-        .and_then(|id| Gd::<Node>::try_from_instance_id(InstanceId::from_i64(id)).ok())
-        .map_or_else(|| "?".into(), |n| n.get_name().to_string())
-}
-
-/// Tells if a rest info names a cave mesh (`CaveBody_...`, `caves.rs`).
-fn is_cave_body(rest: &VarDictionary) -> bool {
-    body_name(rest).starts_with("CaveBody")
+    /// The way that the sphere can move from `from` along `dir`, up to
+    /// `wanted` metres, or `None` if it starts in a body. The start needs
+    /// its own test: `cast_motion` does not see a body that the sphere
+    /// touches at the start. It said that the full line was free, and the
+    /// camera went through the wall that the bear hung on.
+    fn sphere_room(&self, from: Vector3, dir: Vector3, wanted: f32) -> Option<f32> {
+        let mut cast = self.cast.clone();
+        let mut space = self.space.clone();
+        cast.set_transform(Transform3D::new(Basis::IDENTITY, from));
+        cast.set_motion(Vector3::ZERO);
+        let touches = space.intersect_shape_ex(&cast).max_results(1).done();
+        if !touches.is_empty() {
+            return None;
+        }
+        cast.set_motion(dir * wanted);
+        let safe = space.cast_motion(&cast).get(0).unwrap_or(1.0);
+        Some(body_room(Some(safe), None, wanted, self.radius))
+    }
 }
 
 impl BfFollowCamera {

@@ -284,7 +284,7 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 ## S-259
 
-**Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above.
+**Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above. Two more places (2026-12-23): on plain seed 7, the tour goes in at (328, -160) and climbs and falls 10 times under a wall that leans over at (240, 102.4, -209.5); on seeded seed 29, the camera is 0.2 m from the bear at (272.9, -206.6, 150.7).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 

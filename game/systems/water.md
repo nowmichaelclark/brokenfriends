@@ -188,7 +188,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       `bank_ribs` look at the lakes beside the falls: `soft_banks`
       (`fall_site.rs`) gives a high bank a smooth foot. `rim_crest`
       counts sharp crests beside water: `round_rims` makes the walls of
-      high pools round. No cave mouth opens within 15 m of the side of a
+      high pools round. `lake_mouth_dry`: `shallow_arms` makes a lake
+      deeper where a river comes in. No cave mouth opens within 15 m of the side of a
       fall.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.

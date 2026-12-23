@@ -255,6 +255,17 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 15.1,
     },
     RuleSpec {
+        id: "lake_mouth_dry",
+        what: "A lake where a river comes in, 3 m or more from dry ground: how much \
+               less than 0.3 m deep it is. It looks like bare ground",
+        unit: "m",
+        limit: 0.1,
+        gate_count: 25,
+        gate_worst: 0.4,
+        seed_count: 2,
+        seed_worst: 0.3,
+    },
+    RuleSpec {
         id: "water_query",
         what: "The middle of a drawn water triangle (deeper than 5 cm): the \
                drawn level against the level that the bear swims in (`Water::at`). \

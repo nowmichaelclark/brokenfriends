@@ -2459,6 +2459,11 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
         let o = water.owner[i] as usize;
         (o != 0 && !fall[i] && water.bodies[o - 1].kind != WaterKind::River).then(|| o - 1)
     };
+    // A river that comes into a lake cut its bed only down to the level of
+    // the lake. There the lake had no depth: bare ground with foam on it and
+    // a wall at its end (seeded seed 404 at (328, -232)). It gets deeper
+    // with the distance from the shore.
+    let far = far_from(|i| water.owner[i] == 0, n, water.spacing, 8.0);
     let h = &mut heights.data;
     let mut arm: Vec<usize> = Vec::new();
     for i in 0..h.len() {
@@ -2468,6 +2473,10 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
         if let Some(b) = lake(i).filter(|_| dug) {
             h[i] = h[i].max(hills[i].min(water.bodies[b].level - ARM_M));
             arm.push(i);
+            if riverbed[i] > 0 {
+                let deep = (SLOPE * (far[i] - 1.0)).clamp(0.0, ARM_M);
+                h[i] = h[i].min(water.bodies[b].level - deep);
+            }
         }
     }
     let mut raise = |i: usize, sides: [isize; 4]| {

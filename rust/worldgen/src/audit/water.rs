@@ -240,6 +240,35 @@ fn bank_ribs(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
     }
 }
 
+/// Gives how much each sample of a lake is less deep than 0.3 m where a
+/// river comes in, 3 m or more from dry ground: there the lake looks like
+/// bare ground.
+fn dry_mouths(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const FAR: usize = 3;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    for i in FAR * n..(n - FAR) * n {
+        let (x, z) = (i % n, i / n);
+        let o = water.owner[i] as usize;
+        if o == 0 || g.zone.riverbed[i] == 0 || x < FAR || x + FAR >= n {
+            continue;
+        }
+        let b = &water.bodies[o - 1];
+        let depth = b.level - h.data[i];
+        if b.kind == WaterKind::River || depth > 0.3 {
+            continue;
+        }
+        let dry = |zz: usize| water.owner[zz * n + x - FAR..=zz * n + x + FAR].contains(&0);
+        if !(z - FAR..=z + FAR).any(dry) {
+            see(
+                0.3 - depth,
+                (x as f32 - half) * h.spacing,
+                (z as f32 - half) * h.spacing,
+            );
+        }
+    }
+}
+
 /// Gives how much each dry sample near water is over the mean of its four
 /// neighbours: a sharp crest. Where it crosses the grid at an angle, it has
 /// teeth.
@@ -289,6 +318,7 @@ pub(super) fn run(
     let mut floor = Acc::new("lake_floor_wall");
     let mut ribs = Acc::new("bank_ribs");
     let mut rims = Acc::new("rim_crest");
+    let mut mouths = Acc::new("lake_mouth_dry");
     let mut query = Acc::new("water_query");
     let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
@@ -308,6 +338,7 @@ pub(super) fn run(
             floor.finish(),
             ribs.finish(),
             rims.finish(),
+            mouths.finish(),
             query.finish(),
             wall.finish(),
         ];
@@ -351,6 +382,13 @@ pub(super) fn run(
             x,
             z,
             note: "beside a lake or a pond".into(),
+        });
+    });
+    dry_mouths(g, |short, x, z| {
+        mouths.see(short, || Place {
+            x,
+            z,
+            note: "in the bed of a river".into(),
         });
     });
     rim_crests(g, |over, x, z| {
@@ -804,6 +842,7 @@ pub(super) fn run(
         floor.finish(),
         ribs.finish(),
         rims.finish(),
+        mouths.finish(),
         query.finish(),
         wall.finish(),
     ]

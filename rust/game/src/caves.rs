@@ -31,7 +31,7 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
-use bf_worldgen::caves::{Tour, TOUR_REACH_M};
+use bf_worldgen::caves::{sees_mouth, Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -1000,8 +1000,9 @@ impl BfCaves {
     /// Puts the bear on dry ground in front of the nearest cave mouth
     /// (the dev menu, S-187), looking at the mouth. The bear leaves a
     /// swim; the fur stays as wet as it is. The result has `pos` (the
-    /// landing), `mouth` (the mouth), `kind` and `distance` (the way
-    /// from the bear to the mouth in metres). It is empty if the caves
+    /// landing), `mouth` (the mouth), `in_view` (the mouth is in view from
+    /// it), `kind` and `distance` (the way from the bear to the mouth in
+    /// metres). It is empty if the caves
     /// are off or the zone has no mouth with a dry spot.
     #[func]
     pub fn go_to_nearest_mouth(&mut self) -> VarDictionary {
@@ -1037,6 +1038,7 @@ impl BfCaves {
         found.set("pos", pos);
         found.set("mouth", mouth);
         found.set("kind", format!("{:?}", l.mouth.kind));
+        found.set("in_view", sees_mouth(&world.ground, &l.mouth, l.pos, &wet));
         found.set("distance", (mouth.x - from.x).hypot(mouth.z - from.z));
         found
     }

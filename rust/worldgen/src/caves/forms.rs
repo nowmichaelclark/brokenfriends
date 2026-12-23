@@ -538,11 +538,14 @@ pub(crate) fn add_forms(systems: &mut [CaveSystem], seed: u32, p: &CaveParams) {
     // All tunnels and rooms of all systems, so a canyon meets none.
     let others = Obstacles::new(systems);
     for (si, sys) in systems.iter_mut().enumerate() {
-        let mut rng = Rng::new(seed, si as i32 * 10);
+        // The numbers come from the key of the system, not from its place in
+        // the list.
+        let seed = seed ^ sys.key;
+        let mut rng = Rng::new(seed, 0);
         add_rooms(sys, &mut rng, p);
-        let mut rng = Rng::new(seed, si as i32 * 10 + 1);
+        let mut rng = Rng::new(seed, 1);
         add_trenches(sys, si, &others, &mut rng, p);
-        let mut rng = Rng::new(seed, si as i32 * 10 + 2);
+        let mut rng = Rng::new(seed, 2);
         add_pillars(sys, &mut rng, p);
         for n in &sys.extra.canyons {
             for q in &n.path {
@@ -1079,6 +1082,20 @@ fn sponge(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> boo
     for r in sys.rocks.iter().filter(|r| r.node == ci) {
         for (q, rr) in r.path.iter().zip(&r.radii) {
             open.push((*q, add(*q, [0.0, 1.0, 0.0], 5.0), rr + 1.0));
+        }
+    }
+    // The tunnels go through the sponge at the wall, also those that only
+    // pass: without this it closed them (S-259).
+    let near = |q: &[f32; 3]| {
+        let d = sub(*q, c.pos);
+        let (rx, hy) = (c.radius_m + 12.0, c.half_height_m + 12.0);
+        len([d[0] / rx, d[1] / hy, d[2] / rx]) < 1.0
+    };
+    for e in sys.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
+        for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
+            if near(&w[0]) || near(&w[1]) {
+                open.push((w[0], w[1], r[0].max(r[1]) + 0.8));
+            }
         }
     }
     // A clear place in the middle, with a view up.

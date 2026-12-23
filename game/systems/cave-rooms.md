@@ -20,6 +20,17 @@ zone, `caves::seeded` sets the chances from the wildness and the dials
 - **Strange rooms** come only in wild zones. A **sponge** has walls from a
   gyroid, a wave surface with holes in all directions. **Ribs** are rings
   of stone along a tunnel.
+- **A steady layout** (S-262). A small change of the ground does not move
+  the caves far from it. Each step, try, room and tunnel in
+  `caves/build.rs` takes its own random numbers (`Rng::fork`), and the
+  numbers of a system come from the place of its first mouth
+  (`CaveSystem::key`), not from its place in a list. The roof height goes in
+  steps of 2 m. Use `fork` for each new step. Test:
+  `a_small_change_of_the_ground_keeps_the_caves`.
+- **Open ways** (S-259). No rock form closes a tunnel. `keep_list` holds the
+  doors and the first part of each tunnel clear, `free_the_ways` takes out a
+  form that still stands in a tunnel after its bends, and a sponge gets a
+  lane for each tunnel. Audit rule: `cave_way_closed`.
 - **Order of the shapes.** Air joins first, then rock takes air away, then
   `Owner::Carve` cuts clear air. Crystals and rimstone come last. They
   have their own exact mesh in the chunk, after the wall triangles

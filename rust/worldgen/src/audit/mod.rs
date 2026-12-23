@@ -40,6 +40,7 @@ pub mod recipes;
 mod rocks;
 mod start;
 mod water;
+mod ways;
 
 use crate::fingerprint::{game_zone, GameZone};
 use std::fmt::Write as _;
@@ -395,6 +396,17 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 0.5,
         seed_count: 0,
         seed_worst: 0.5,
+    },
+    RuleSpec {
+        id: "cave_way_closed",
+        what: "The longest part of a cave tunnel with only rock in the middle \
+               (S-259): the bear cannot get through",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: 0.0,
+        seed_count: 0,
+        seed_worst: 0.0,
     },
     RuleSpec {
         id: "cave_double_face",
@@ -755,6 +767,10 @@ pub struct Finding {
     pub list: Vec<(f32, Place)>,
 }
 
+/// The bear can come this far from the centre of the zone, in metres: the
+/// front of the smoke wall (about 590 m) and the way into it.
+const REACH_M: f32 = 640.0;
+
 /// The most places that a finding lists.
 const LISTED: usize = 4000;
 
@@ -923,8 +939,8 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
     audit_part(seed, g, zone_s, None)
 }
 
-/// Runs the rules of one part (`water`, `props`, `caves`, `start` or
-/// `rocks`), or all of them. The other rules show nothing.
+/// Runs the rules of one part (`water`, `falls`, `props`, `caves`, `ways`,
+/// `start` or `rocks`), or all of them. The other rules show nothing.
 pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> SeedAudit {
     let t = Instant::now();
     let on = |part: &str| only.is_none_or(|o| o == part);
@@ -943,6 +959,9 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
     }
     if on("caves") {
         found.extend(caves::run(g, &mut facts));
+    }
+    if on("caves") || on("ways") {
+        found.extend(ways::run(g, &mut facts));
     }
     if on("start") {
         found.extend(start::run(g, &mut facts));
@@ -1067,6 +1086,39 @@ pub fn report(audits: &[SeedAudit]) -> String {
             r.unit,
             audits.len(),
         );
+    }
+
+    let _ = writeln!(
+        out,
+        "\n## In reach: only places to {REACH_M} m from the centre\n\n\
+         The smoke wall kills the bear past that. The worst place of the tables above can be \
+         where nobody goes. From the first {LISTED} faults of each seed.\n\n\
+         | Rule | Seeds with a fault | Faults | Worst | Worst seed and place |\n|---|---|---|---|---|"
+    );
+    for (i, r) in RULES.iter().enumerate() {
+        let near = |a: &SeedAudit| {
+            let list = a.findings[i].list.iter();
+            list.filter(|(_, p)| p.x.hypot(p.z) < REACH_M)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<(u32, Vec<(f32, Place)>)> = audits.iter().map(|a| (a.seed, near(a))).collect();
+        let worst = all
+            .iter()
+            .flat_map(|(s, v)| v.iter().map(move |f| (*s, f)))
+            .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        if let Some((seed, (w, p))) = worst {
+            let _ = writeln!(
+                out,
+                "| `{}` | {}/{} | {} | {w:.3} {} | seed {seed} {} |",
+                r.id,
+                all.iter().filter(|a| !a.1.is_empty()).count(),
+                audits.len(),
+                all.iter().map(|a| a.1.len()).sum::<usize>(),
+                r.unit,
+                place_text(p)
+            );
+        }
     }
 
     for a in audits {

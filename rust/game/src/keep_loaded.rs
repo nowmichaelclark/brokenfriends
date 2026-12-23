@@ -86,10 +86,25 @@ mod system {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+    use std::ffi::{c_int, c_void};
+
+    extern "C" {
+        fn abs(n: c_int) -> c_int;
+    }
+
+    /// The test runs in a program, and `dlopen` refuses a program. So it
+    /// takes the C library, which is a library like the one of the game.
+    /// `tools/check.sh` looks at the real one.
     #[test]
-    fn the_system_gives_the_library_once_more() {
-        assert!(super::keep_loaded());
+    fn the_system_gives_a_library_once_more() {
+        let there = abs as unsafe extern "C" fn(c_int) -> c_int as *const c_void;
+        assert!(super::system::keep(there));
+    }
+
+    #[test]
+    fn an_address_outside_all_libraries_is_refused() {
+        assert!(!super::system::keep(std::ptr::null()));
     }
 }

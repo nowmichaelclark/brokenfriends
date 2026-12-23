@@ -294,10 +294,69 @@ fn every_node_has_a_path_to_a_mouth() {
     }
 }
 
+/// Two seeded zones that together have all kinds of special rooms.
+fn seeded_zones() -> &'static [(u32, crate::fingerprint::GameZone)] {
+    static ZONES: std::sync::OnceLock<Vec<(u32, crate::fingerprint::GameZone)>> =
+        std::sync::OnceLock::new();
+    ZONES.get_or_init(|| {
+        [7, 21]
+            .map(|seed| {
+                let base = crate::recipe::Base::default();
+                let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
+                (seed, crate::fingerprint::game_zone_of(&recipe))
+            })
+            .into()
+    })
+}
+
+/// The caves of the plain test zones and of the seeded ones.
+fn plain_and_seeded() -> Vec<(u32, &'static Caves)> {
+    let plain = SEEDS.iter().map(|&s| (s, &zone(s).1));
+    let seeded = seeded_zones().iter().map(|(s, g)| (*s, &g.caves));
+    plain.chain(seeded).collect()
+}
+
+#[test]
+fn special_rooms_come_in_seeded_zones_only() {
+    for seed in SEEDS {
+        for s in &zone(seed).1.systems {
+            let e = &s.extra;
+            assert!(e.gours.is_empty() && e.crystals.is_empty(), "seed {seed}");
+            assert!(e.canyons.is_empty() && e.beds.is_empty(), "seed {seed}");
+        }
+    }
+    let extra = || {
+        seeded_zones()
+            .iter()
+            .flat_map(|(_, g)| g.caves.systems.iter().map(|s| &s.extra))
+    };
+    assert!(extra().any(|e| !e.gours.is_empty()), "rimstone");
+    assert!(extra().any(|e| !e.crystals.is_empty()), "crystals");
+    assert!(extra().any(|e| !e.canyons.is_empty()), "a canyon");
+    assert!(extra().any(|e| !e.beds.is_empty()), "a stream bed");
+}
+
+/// A canyon deep in a hill read as open sky: it had the mark of the cut in
+/// front of a mouth.
+#[test]
+fn a_canyon_is_dark() {
+    for (seed, g) in seeded_zones() {
+        for t in g.caves.systems.iter().flat_map(|s| &s.extra.canyons) {
+            for (p, rise) in t.path.iter().zip(&t.rise_m) {
+                let p = [p[0], p[1] + rise * 0.5, p[2]];
+                if g.zone.heights.sample_world(p[0], p[2]) - p[1] < 20.0 {
+                    continue;
+                }
+                let sky = g.caves.sky_visibility(&g.zone.heights, p);
+                assert!(sky < 0.99, "seed {seed}: sky {sky} at {p:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_grid_gives_the_same_bits_as_all_shapes() {
-    for seed in SEEDS {
-        let (_, caves) = zone(seed);
+    for (seed, caves) in plain_and_seeded() {
         let points = probe_points(caves, 20_000);
         let mut air = 0;
         for p in &points {
@@ -362,8 +421,7 @@ fn a_chunk_fill_gives_the_same_bits_as_point_queries() {
 
 #[test]
 fn the_bound_check_never_skips_a_wall() {
-    for seed in SEEDS {
-        let (_, caves) = zone(seed);
+    for (seed, caves) in plain_and_seeded() {
         let mut counts = [0usize; 3];
         let mut walls = 0;
         let low = caves

@@ -76,6 +76,7 @@ fn scene<'a>(world: &'a CaveWorld, params: &CaveMeshParams, at: V, way: &[(V, f3
         rim: &world.rim,
         edge: &world.edge,
         params,
+        water: Some(&world.water),
     };
     let mut keys = Vec::new();
     let mut centres = vec![(at, 40.0)];

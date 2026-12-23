@@ -102,10 +102,11 @@ impl Land<'_> {
         // the ground beside it is a cliff.
         const FALL_M: f32 = 15.0;
         let falls = self.water.falls.iter().any(|f| {
-            f.course
-                .pts
-                .iter()
-                .any(|c| (c.x - x).hypot(c.z - z) < c.half + c.pool + r + FALL_M)
+            // Each fourth point (2 m) is enough.
+            let near = |c: &crate::fall_site::CoursePoint| {
+                (c.x - x).hypot(c.z - z) < c.half + c.pool + r + FALL_M
+            };
+            f.course.pts.iter().step_by(4).any(near)
         });
         if falls {
             return true;
@@ -1251,6 +1252,7 @@ fn build_system(
             drop: d.drop,
             lowest_y: lowest,
             highest_y: highest,
+            extra: Default::default(),
         },
         faults,
         d.hooks,

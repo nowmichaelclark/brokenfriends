@@ -27,6 +27,7 @@
 
 mod build;
 mod field;
+pub mod forms;
 mod landing;
 pub mod mouths;
 pub(crate) mod noise3;
@@ -34,13 +35,14 @@ pub(crate) mod noise3;
 mod tests;
 mod walk;
 
-pub use field::Block;
+pub use field::{Block, Fill};
+pub use forms::{CaveExtra, FormParams, Mat, RoomKind};
 pub use landing::{mouths_by_distance, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
 use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
-use crate::recipe::{Dials, Draw, Knob};
+use crate::recipe::{Dial, Dials, Draw, Knob};
 use crate::smoke::SmokeParams;
 
 /// The settings of the cave generator. Lengths are in metres. A slope
@@ -434,6 +436,8 @@ pub struct CaveParams {
     pub seep_width_start_m: f32,
     /// Two streams start at least this far apart.
     pub source_spacing_m: f32,
+    /// The special rooms and passages (`forms.rs`). None in the plain zone.
+    pub forms: FormParams,
 }
 
 impl Default for CaveParams {
@@ -594,6 +598,7 @@ impl Default for CaveParams {
             seep_high_weight: 0.8,
             seep_width_start_m: 0.6,
             source_spacing_m: 120.0,
+            forms: FormParams::default(),
         }
     }
 }
@@ -862,6 +867,8 @@ pub struct CaveSystem {
     /// The highest point of cave air (without the wall bumps). A mouth
     /// tunnel can come out above the ground.
     pub highest_y: f32,
+    /// The special rooms and passages (`forms.rs`).
+    pub extra: CaveExtra,
 }
 
 impl CaveSystem {
@@ -938,7 +945,8 @@ impl Caves {
         let half = zone.heights.world_size() * 0.5;
         let safe = safe_radius(half, smoke, params.edge_margin_m);
         let reach = (half - params.deep_border_m).max(safe);
-        let (systems, roof_faults, drafts) = build::build(zone, safe, reach, params);
+        let (mut systems, roof_faults, drafts) = build::build(zone, safe, reach, params);
+        forms::add_forms(&mut systems, zone.seed, params);
         let noise_seed = zone.seed ^ 0xCA7E_5EED;
         let shapes = field::make_shapes(&systems, params);
         let grid = field::Grid::new(&shapes, half, params.grid_cell_m);
@@ -955,6 +963,12 @@ impl Caves {
             grid,
             noise_seed,
         };
+        // The bumps of the walls are only known now: each crystal and each
+        // terrace must end in the rock.
+        if forms::settle(&mut caves) {
+            caves.shapes = field::make_shapes(&caves.systems, params);
+            caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
+        }
         caves.hooks = drafts
             .iter()
             .filter_map(|h| caves.check_hook(&zone.heights, h))
@@ -1175,19 +1189,44 @@ impl Caves {
                 put(m.kind as u32);
                 put(m.radius_m.to_bits());
             }
+            s.extra.numbers(|v| put(v.to_bits()));
         }
         h
     }
 }
 
-/// The seeded values of the caves (`plan/recipe.md`, S-218). None
-/// yet. The row of the system fills the table. Its main dial is `hollow`.
+/// The seeded values of the caves (`plan/recipe.md`, S-218). The
+/// special rooms (`forms.rs`) are not in this table: `seeded` sets their
+/// chances from the wildness. The main dial of the caves is `hollow`.
 pub const KNOBS: &[Knob] = &[];
 
 /// Makes the `CaveParams` of a zone from the base, the dials and the
-/// draws. For now it gives `base` back.
-pub fn seeded(base: &CaveParams, _dials: &Dials, _draw: &Draw) -> CaveParams {
-    base.clone()
+/// draws. A seeded zone has stream beds and grown pillars. Natural rooms
+/// (a lake, rimstone, crystals, a canyon) come in all zones, more in wild
+/// ones. The strange ones (a sponge, ribs) come only in wild zones.
+pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
+    let mut p = base.clone();
+    if dials.wobble <= 0.0 {
+        return p;
+    }
+    let wild = dials.wild.clamp(0.0, 1.0);
+    let wet = dials.get(Dial::Wet);
+    let hollow = dials.get(Dial::Hollow);
+    let strange = dials
+        .get(Dial::Strange)
+        .max(((wild - 0.45) / 0.55).max(0.0));
+    let part = |v: f32| v.clamp(0.0, 1.0);
+    let f = &mut p.forms;
+    f.bed_chance = part(0.38 + 0.3 * wet + 0.12 * draw.signed("caves.beds"));
+    f.canyon_chance = part(0.16 + 0.35 * wild + 0.1 * draw.signed("caves.canyons"));
+    f.pillar_chance = part(0.75 + 0.25 * wild);
+    f.lake_chance = part(0.3 + 0.3 * wild + 0.25 * wet + 0.1 * hollow);
+    f.gour_chance = part(0.3 + 0.35 * wild + 0.15 * wet);
+    f.crystal_chance = part(0.16 + 0.55 * wild + 0.1 * draw.signed("caves.crystals"));
+    f.sponge_chance = part(0.9 * strange);
+    f.rib_chance = part(0.6 * strange);
+    f.crystal_glow = part(1.2 * strange);
+    p
 }
 
 /// Repairs the rules between the values of the caves, in a fixed

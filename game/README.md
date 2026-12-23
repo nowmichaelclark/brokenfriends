@@ -14,6 +14,7 @@ Read only the files that your row touches.
 | The world | `systems/world.md` | The Rust workspace, the scorched-highlands generator, `BfTerrain`, `BfScatter`, `BfViewDistance`, `BfAtmosphere`, `BfSmokeEdge` |
 | Caves | `systems/caves.md` | The cave layer in `bf-worldgen` and `BfCaves` |
 | Cave water | `systems/cave-water.md` | Pools, streams and falls in the caves (`cave_water.rs`, `BfCaveWater`) |
+| Special cave rooms | `systems/cave-rooms.md` | Lakes, rimstone, crystals, canyons, sponges and ribs in seeded zones (`caves/forms.rs`) |
 | Rock forms | `systems/rocks.md` | Arches, mesas, hoodoos and other rock forms from distance fields, `BfRocks` |
 | Water | `systems/water.md` | `BfWater`: lakes, ponds, rivers and falls |
 | Water look | `systems/water-look.md` | The look of lakes, ponds and rivers: depth colour, shore wash, plumes, foam where falls land, one look from a lake down its river |

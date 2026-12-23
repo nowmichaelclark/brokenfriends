@@ -20,9 +20,129 @@ fn quantise(p: [f32; 3]) -> Q {
     p.map(|v| (v * 1000.0).round() as i32)
 }
 
+/// The edges of a list of triangles, each from its low to its high end.
+fn edges_of(indices: &[u32], at: impl Fn(u32) -> Q) -> Vec<(Q, Q)> {
+    let mut edges = Vec::with_capacity(indices.len());
+    for t in indices.chunks_exact(3) {
+        let q = [t[0], t[1], t[2]].map(&at);
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            edges.push((q[a].min(q[b]), q[a].max(q[b])));
+        }
+    }
+    edges
+}
+
+/// The edges that only one triangle has, sorted.
+fn open_edges(edges: impl Iterator<Item = (Q, Q)>) -> Vec<(Q, Q)> {
+    let mut all: Vec<(Q, Q)> = edges.collect();
+    all.sort_unstable();
+    all.chunk_by(|a, b| a == b)
+        .filter(|g| g.len() == 1)
+        .map(|g| g[0])
+        .collect()
+}
+
+fn middle(e: (Q, Q)) -> [f32; 3] {
+    [0, 1, 2].map(|k| (e.0[k] + e.1[k]) as f32 * 0.0005)
+}
+
+/// The sheet of rimstone and the feet of crystals end inside the rock. An
+/// end in the air shows as a hole beside them.
+fn form_edges(world: &CaveWorld, data: &[ChunkData]) -> (&'static str, Finding) {
+    let mut acc = Acc::new("cave_form_edge");
+    for e in open_edges(data.iter().flat_map(|d| d.form_edges.iter().copied())) {
+        let p = middle(e);
+        acc.see(-world.caves.wall_value(p), || Place {
+            x: p[0],
+            z: p[2],
+            note: format!("rimstone or crystal ends in the air at y {:.1}", p[1]),
+        });
+    }
+    acc.finish()
+}
+
+/// The surfaces of the cave water: they end in the rock (or fade out), and
+/// where one shows, the bear can swim or wade. The line where the water
+/// starts to show is on the rock.
+fn water(world: &CaveWorld) -> [(&'static str, Finding); 3] {
+    let mut edge = Acc::new("cave_water_edge");
+    let mut ghost = Acc::new("cave_water_ghost");
+    let mut line = Acc::new("cave_shore_line");
+    let surfaces = world.water.surfaces(&world.caves, &world.ground);
+    for (body, s) in world.water.bodies.iter().zip(&surfaces) {
+        let place = |p: [f32; 3], what: &str| Place {
+            x: p[0],
+            z: p[2],
+            note: format!("{what} of {} at y {:.1}", body.note, p[1]),
+        };
+        let at = |i: u32| &s.vertices[i as usize];
+        let all = edges_of(&s.indices, |i| quantise(at(i).pos));
+        let shore: HashMap<Q, f32> = s
+            .vertices
+            .iter()
+            .map(|v| (quantise(v.pos), v.shore_m))
+            .collect();
+        for e in open_edges(all.into_iter()) {
+            let p = middle(e);
+            let shows = shore[&e.0].min(shore[&e.1]);
+            // A step to each side: one is the water, one is past its end.
+            let l = ((e.1[0] - e.0[0]) as f32).hypot((e.1[2] - e.0[2]) as f32);
+            let n = [(e.1[2] - e.0[2]) as f32 / l, (e.0[0] - e.1[0]) as f32 / l];
+            let bare = [0.8f32, -0.8].iter().any(|k| {
+                let q = [p[0] + n[0] * k, p[1], p[2] + n[1] * k];
+                world.caves.cave_value(q) < -0.1
+                    && world.water.at(q[0], q[1] - 0.05, q[2], 0.3).is_none()
+            });
+            edge.see(if bare { shows } else { 0.0 }, || {
+                place(p, "the open end of the water")
+            });
+        }
+        // On rimstone the crest of a dam is the shore, not the rock.
+        let on_rock = body.gour.is_none();
+        for t in s.indices.chunks_exact(3).filter(|_| on_rock) {
+            let v = [at(t[0]), at(t[1]), at(t[2])];
+            if v.iter().any(|v| v.in_air && v.shore_m <= 0.0) {
+                continue;
+            }
+            let ends: Vec<[f32; 3]> = (0..3)
+                .map(|k| (v[k], v[(k + 1) % 3]))
+                .filter(|(a, b)| (a.shore_m > 0.0) != (b.shore_m > 0.0))
+                .map(|(a, b)| {
+                    let t = a.shore_m / (a.shore_m - b.shore_m);
+                    [0, 1, 2].map(|k| a.pos[k] + (b.pos[k] - a.pos[k]) * t)
+                })
+                .collect();
+            if let [a, b] = ends[..] {
+                let p = [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5);
+                // At a mouth the water ends where the ground is lower.
+                if p[1] < world.ground.sample_world(p[0], p[2]) - 0.3 {
+                    line.see(world.caves.cave_value(p).abs(), || {
+                        place(p, "the shore line")
+                    });
+                }
+            }
+        }
+        for v in s.vertices.iter().filter(|v| v.in_air && v.shore_m > 0.0) {
+            let here = world
+                .water
+                .at(v.pos[0], v.pos[1] - 0.05, v.pos[2], 0.3)
+                .is_some();
+            // Under a low roof there is no place for the bear.
+            let up = [v.pos[0], v.pos[1] + 0.8, v.pos[2]];
+            let low = here || world.caves.cave_value(up) >= 0.0;
+            ghost.see(if low { 0.0 } else { v.shore_m }, || {
+                place(v.pos, "water that is not there for the bear, part")
+            });
+        }
+    }
+    [edge.finish(), ghost.finish(), line.finish()]
+}
+
 /// What one chunk gives to the audit.
 struct ChunkData {
     edges: Vec<(Q, Q)>,
+    /// The edges of the exact faces of crystals and rimstone.
+    form_edges: Vec<(Q, Q)>,
     /// The vertices near the rim (x, z).
     rim_vertices: Vec<[f32; 2]>,
     /// The ground vertices of the rim ring: (x, z, height of the vertex
@@ -47,6 +167,10 @@ pub(super) fn run(
             step.finish(),
             Acc::new("mouth_outline_jag").finish(),
             Acc::new("mouth_ring_gap").finish(),
+            Acc::new("cave_form_edge").finish(),
+            Acc::new("cave_water_edge").finish(),
+            Acc::new("cave_water_ghost").finish(),
+            Acc::new("cave_shore_line").finish(),
         ];
     }
     let ground = g.zone.heights.clone();
@@ -60,6 +184,7 @@ pub(super) fn run(
         rim: &world.rim,
         edge: &world.edge,
         params: &params,
+        water: Some(&world.water),
     };
     let mut keys: Vec<ChunkKey> = world
         .wall_chunks
@@ -74,17 +199,9 @@ pub(super) fn run(
         .par_iter()
         .map(|&key| {
             let m = build_chunk(&input, key);
-            let mut edges = Vec::with_capacity(m.indices.len());
-            for t in m.indices.chunks_exact(3) {
-                let q = [t[0], t[1], t[2]].map(|i| quantise(m.positions[i as usize]));
-                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-                    edges.push(if q[a] <= q[b] {
-                        (q[a], q[b])
-                    } else {
-                        (q[b], q[a])
-                    });
-                }
-            }
+            let (walls, forms) = m.indices.split_at(m.wall_indices);
+            let edges = edges_of(walls, |i| quantise(m.positions[i as usize]));
+            let form_edges = edges_of(forms, |i| quantise(m.positions[i as usize]));
             let rim_vertices = m
                 .positions
                 .iter()
@@ -104,6 +221,7 @@ pub(super) fn run(
                 .collect();
             ChunkData {
                 edges,
+                form_edges,
                 rim_vertices,
                 ring_steps,
             }
@@ -228,5 +346,7 @@ pub(super) fn run(
     }
     let mut found = vec![open.finish(), double.finish(), gap.finish(), step.finish()];
     found.extend(super::mouths::run(&world));
+    found.push(form_edges(&world, &data));
+    found.extend(water(&world));
     found
 }

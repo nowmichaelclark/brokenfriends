@@ -1403,6 +1403,7 @@ pub(crate) fn build_sites(
     shave(water, heights);
     slope_shores(water, heights);
     trim_edges(water);
+    soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
         let o = water.owner[i] as usize;
@@ -2137,6 +2138,10 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
     /// hill in the next metres.
     const KEEP_M: f32 = 9.0;
     const OVER_M: f32 = 22.0;
+    /// The same two for ground that is higher than the hill was.
+    const BANK: (f32, f32) = (2.5, 11.0);
+    /// A bank is low up to this height, in metres.
+    const LOW_M: f32 = 12.0;
     /// A cut is deep from here on. A shallow dry bed stays, but not the rim
     /// of a deep one: this far from it.
     const DEEP_M: f32 = 5.0;
@@ -2149,18 +2154,20 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
     };
     let before = heights.data.clone();
     // The ground under a fall stays too, also where no river is.
-    let fall = under_falls(water);
+    let fall = under_falls(water, 0.0);
     let river = |i: usize| fall[i] || (water.owner[i] != 0 && !lake(i));
-    let far = far_from(river, n, sp, KEEP_M + OVER_M + 3.0);
-    let rim = {
-        let h = &heights.data;
-        far_from(
-            |i| (hills[i] - h[i]).abs() > DEEP_M,
-            n,
-            sp,
-            2.0 * RIM_M + 3.0,
-        )
-    };
+    let h = &heights.data;
+    let (far, rim) = rayon::join(
+        || far_from(river, n, sp, KEEP_M + OVER_M + 3.0),
+        || {
+            far_from(
+                |i| (hills[i] - h[i]).abs() > DEEP_M,
+                n,
+                sp,
+                2.0 * RIM_M + 3.0,
+            )
+        },
+    );
     heights
         .data
         .par_iter_mut()
@@ -2168,10 +2175,21 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
         .zip(hills.par_iter().zip(far.par_iter().zip(&rim)))
         .for_each(|((h, bed), (&hill, (&d, &rim)))| {
             let cut = hill - *h;
-            if d <= KEEP_M || cut.abs() < 1e-3 || rim > 2.0 * RIM_M {
+            // Ground that the river put on lower land is a bank, not a wall.
+            // A high bank needs a long slope.
+            let low = if cut < 0.0 {
+                1.0 - smooth((-cut - LOW_M) / LOW_M)
+            } else {
+                0.0
+            };
+            let (keep, over) = (
+                KEEP_M + (BANK.0 - KEEP_M) * low,
+                OVER_M + (BANK.1 - OVER_M) * low,
+            );
+            if d <= keep || cut.abs() < 1e-3 || rim > 2.0 * RIM_M {
                 return;
             }
-            let k = smooth((d - KEEP_M) / OVER_M) * (1.0 - smooth(rim / RIM_M - 1.0));
+            let k = smooth((d - keep) / over) * (1.0 - smooth(rim / RIM_M - 1.0));
             *h += cut * k;
             *bed = (f32::from(*bed) * (1.0 - k)) as u8;
         });
@@ -2198,11 +2216,11 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
     }
     let owner = &water.owner;
     water.river_edge.retain(|e| owner[e.sample as usize] == 0);
-    fill_dry_pits(water, heights, riverbed, hills);
 }
 
-/// `true` for each sample under a fall: its old line and its course.
-fn under_falls(water: &Water) -> Vec<bool> {
+/// `true` for each sample under a fall (its old line and its course), or
+/// `more` metres beside it.
+fn under_falls(water: &Water, more: f32) -> Vec<bool> {
     let (n, sp) = (water.size, water.spacing);
     let mut fall = vec![false; n * n];
     let mut mark = |x: f32, z: f32, reach: f32| {
@@ -2216,10 +2234,10 @@ fn under_falls(water: &Water) -> Vec<bool> {
     };
     for f in &water.falls {
         for (p, w) in f.path.iter().zip(&f.widths) {
-            mark(p[0], p[2], w * 0.5 + 1.0);
+            mark(p[0], p[2], w * 0.5 + 1.0 + more);
         }
         for c in &f.course.pts {
-            mark(c.x, c.z, c.half + c.pool);
+            mark(c.x, c.z, c.half + c.pool + more);
         }
     }
     fall
@@ -2231,7 +2249,7 @@ const ARM_M: f32 = 1.5;
 /// Gives a shallow floor to the arm of a lake that lies in the cut of a
 /// river: the river dug it as deep as if no lake was there.
 fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: &[f32]) {
-    let fall = under_falls(water);
+    let fall = under_falls(water, 0.0);
     for (i, h) in heights.data.iter_mut().enumerate() {
         let o = water.owner[i] as usize;
         if o != 0 && !fall[i] && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
@@ -2240,19 +2258,32 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
     }
 }
 
-/// Raises the dry ground of a cut that has no way out any more to the level
-/// where it runs over, but not over the hill that was there.
-fn fill_dry_pits(water: &Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
-    let wet: Vec<bool> = water.owner.iter().map(|&o| o != 0).collect();
-    let over = crate::drainage::fill_basins(&heights.data, water.size, 0.001, Some(&wet));
-    for (i, (&over, &hill)) in over.iter().zip(hills).enumerate() {
-        let h = heights.data[i];
-        let y = over.min(hill);
-        if !wet[i] && y > h + 0.05 {
-            heights.data[i] = y;
-            if hill <= over {
-                riverbed[i] = 0;
-            }
+/// Gives the paint of the riverbed a soft edge at the falls. On a steep bank
+/// along a slanting river, a hard edge follows the samples: it is a row of
+/// equal pale bumps.
+fn soft_paint(water: &Water, riverbed: &mut [u8]) {
+    const NEAR_M: f32 = 14.0;
+    let n = water.size;
+    let near = under_falls(water, NEAR_M);
+    for _ in 0..4 {
+        let from = &*riverbed;
+        let new: Vec<(usize, u8)> = (n + 1..n * n - n - 1)
+            .into_par_iter()
+            .filter(|&i| near[i] && water.owner[i] == 0)
+            .filter_map(|i| {
+                let at = |k: usize| u32::from(from[k]);
+                let sum = 4 * at(i)
+                    + 2 * (at(i - 1) + at(i + 1) + at(i - n) + at(i + n))
+                    + at(i - n - 1)
+                    + at(i - n + 1)
+                    + at(i + n - 1)
+                    + at(i + n + 1);
+                let v = (sum / 16) as u8;
+                (v != from[i]).then_some((i, v))
+            })
+            .collect();
+        for (i, v) in new {
+            riverbed[i] = v;
         }
     }
 }

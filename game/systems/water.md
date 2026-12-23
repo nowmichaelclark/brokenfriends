@@ -176,13 +176,16 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       and flies in an arc, until it meets a ledge or the pool. A seep
       stays on round rock. The sides go on into the bank. The shader reads
       the speed, the age, the foam and the depth of the water from the
-      vertices (4 noise reads for each pixel).
+      vertices (4 noise reads for each pixel). One clock for the sheet
+      (`clock`) keeps the streaks straight.
     - **The effects** are cards that face the camera: mist and splash where
       water lands after a drop of 0.8 m or more (`mist_max`, `splash_max`).
       They shrink away beyond `splash_far_m` and `mist_far_m`.
     - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
       air, foam on dry ground, gaps, no source, no end, tears, rock
-      through the water, holes. `ground_sheer` counts slabs of ground.
+      through the water, holes. `ground_sheer` counts slabs of ground
+      and `ground_spike` thin walls. No cave mouth opens within 15 m of
+      the side of a fall.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.
     - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,

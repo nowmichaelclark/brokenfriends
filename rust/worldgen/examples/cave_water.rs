@@ -1,10 +1,13 @@
 //! Prints the water of the caves of some seeds: the mood, the pools,
 //! the streams and the falls, and the time to make them.
 //!
+//! `--list` prints each body. `--seeded` uses the seeded zones.
+//!
 //! `cargo run --release -p bf-worldgen --example cave_water -- 1 3 7 12 42 99`
 
 use bf_worldgen::cave_water::{CaveWater, CaveWaterParams};
-use bf_worldgen::fingerprint::game_zone;
+use bf_worldgen::fingerprint::{game_zone, game_zone_of};
+use bf_worldgen::recipe::{Base, ZoneRecipe};
 use std::time::Instant;
 
 fn main() {
@@ -14,11 +17,19 @@ fn main() {
         .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect());
     for arg in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
         let seed: u32 = arg.parse().expect("a seed");
-        let g = game_zone(seed);
+        let g = if std::env::args().any(|a| a == "--seeded") {
+            game_zone_of(&ZoneRecipe::seeded(seed, 0, 0, &Base::default()))
+        } else {
+            game_zone(seed)
+        };
         let t = Instant::now();
         let w = CaveWater::generate(&g.caves, &g.zone.heights, &CaveWaterParams::default());
         let ms = t.elapsed().as_secs_f32() * 1000.0;
-        let tris: usize = w.meshes().iter().map(|m| m.indices.len() / 3).sum();
+        let tris: usize = w
+            .meshes(&g.caves, &g.zone.heights)
+            .iter()
+            .map(|m| m.indices.len() / 3)
+            .sum();
         println!(
             "seed {seed}: {} ({ms:.0} ms, {tris} triangles)",
             w.summary()

@@ -324,6 +324,31 @@ pub fn kinds() -> Vec<KindSpec> {
         false,
         None,
     ));
+    // Each kind of rock form: the whole form, its foot, and from far.
+    for k in bf_worldgen::rocks::Kind::ALL {
+        let (name, slug) = (k.name(), k.slug());
+        out.push(spec(
+            &format!("rock_{slug}"),
+            &format!("Rock form: {name}"),
+            "The rock grows out of the ground with no ring, no gap and no colour step. No square voxel steps. No part of it floats.",
+            true,
+            None,
+        ));
+        out.push(spec(
+            &format!("rock_{slug}_foot"),
+            &format!("Rock form, the foot: {name}"),
+            "The bear (0.40 m) stands at the foot. The rock and the ground meet in the same colour, and no scatter rock is cut by the form.",
+            false,
+            None,
+        ));
+        out.push(spec(
+            &format!("rock_{slug}_far"),
+            &format!("Rock form from 200 m: {name}"),
+            "The far mesh has the same outline as the near one. No hole, no lump, no part missing.",
+            true,
+            None,
+        ));
+    }
     out.push(spec(
         "wide",
         "Wide view",
@@ -381,6 +406,7 @@ pub struct LookWorld<'a> {
     pub zone: &'a Zone,
     pub caves: Option<&'a Caves>,
     pub obstacles: &'a [Obstacle],
+    pub rocks: Option<&'a bf_worldgen::rocks::Rocks>,
     /// The start point of the bear (x, y, z), feet on the ground.
     pub start: [f32; 3],
 }
@@ -454,6 +480,7 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 }
                 id => match id.strip_prefix("obstacle_") {
                     Some(name) => obstacle_view(world, name),
+                    None if id.starts_with("rock_") => rock_form_view(world, id),
                     None => super::look_mouths::view(world, id)
                         .unwrap_or_else(|| Err("unknown kind".to_string())),
                 },
@@ -1558,6 +1585,44 @@ fn ledge_view(world: &LookWorld) -> Result<Raw, String> {
     Err("no eye with air below the ledge".to_string())
 }
 
+/// A view of the biggest rock form of a kind on the surface
+/// (`bf_worldgen::rocks::views`).
+fn rock_form_view(world: &LookWorld, id: &str) -> Result<Raw, String> {
+    use bf_worldgen::rocks::views::{best_of, Which};
+    let rocks = world.rocks.ok_or("the zone has no rock forms")?;
+    let name = id.strip_prefix("rock_").unwrap_or(id);
+    let (slug, which) = if let Some(s) = name.strip_suffix("_foot") {
+        (s, Which::Foot)
+    } else if let Some(s) = name.strip_suffix("_far") {
+        (s, Which::Far)
+    } else {
+        (name, Which::Whole)
+    };
+    let kind = bf_worldgen::rocks::Kind::ALL
+        .into_iter()
+        .find(|k| k.slug() == slug)
+        .ok_or("unknown rock kind")?;
+    let (i, v) = best_of(rocks, world.zone, kind, which)
+        .ok_or_else(|| format!("the zone has no {}", kind.name()))?;
+    let f = &rocks.forms[i];
+    Ok(Raw {
+        place: format!(
+            "{} {} at ({:.0}, {:.0}, {:.0}), {:.0} m wide, {:.0} m tall",
+            kind.name(),
+            f.number,
+            f.origin[0],
+            f.origin[1],
+            f.origin[2],
+            f.parts_radius() * 2.0,
+            f.top_m
+        ),
+        eye: v.eye,
+        target: v.target,
+        bear: v.bear,
+        hidden: v.hidden,
+    })
+}
+
 /// A rock form to look at: score, target, size, side to look from, place.
 type RockPick = (f32, [f32; 3], f32, [f32; 2], String);
 
@@ -2409,6 +2474,7 @@ mod tests {
         zone: Zone,
         caves: Caves,
         obstacles: Vec<Obstacle>,
+        rocks: bf_worldgen::rocks::Rocks,
         edge: SmokeEdge,
     }
 
@@ -2426,10 +2492,14 @@ mod tests {
         let obstacles = place_obstacles(&mut zone, &params);
         let half = zone.heights.world_size() * 0.5;
         let edge = SmokeEdge::new(seed as i64, half, smoke);
+        let recipe =
+            bf_worldgen::recipe::ZoneRecipe::plain(seed, &bf_worldgen::recipe::Base::default());
+        let rocks = bf_worldgen::rocks::place(&zone, Some(&caves), &obstacles, &recipe);
         Built {
             zone,
             caves,
             obstacles,
+            rocks,
             edge,
         }
     }
@@ -2441,6 +2511,7 @@ mod tests {
             zone: &b.zone,
             caves: Some(&b.caves),
             obstacles: &b.obstacles,
+            rocks: Some(&b.rocks),
             start,
         };
         select_views(&world, seed, &|a| b.edge.sample(a, 0.0).front_m)
@@ -2459,10 +2530,25 @@ mod tests {
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
         // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
         // 1 wide view, the lip and the foot of a fall, 4 far mouths and 3 sinkhole
-        // views (look_mouths.rs).
+        // views (look_mouths.rs), 3 views of each kind of rock form.
         assert_eq!(
             k.len(),
-            9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 2 + 3 + 4 + 3
+            9 + 4
+                + 1
+                + 5
+                + 3
+                + 1
+                + 4
+                + 11
+                + 1
+                + 1
+                + 2
+                + 1
+                + 2
+                + 3
+                + 4
+                + 3
+                + 3 * bf_worldgen::rocks::Kind::ALL.len()
         );
     }
 
@@ -2546,10 +2632,14 @@ mod tests {
         let dn = ((n.eye[0] - n.target[0]).powi(2) + (n.eye[2] - n.target[2]).powi(2)).sqrt();
         let df = ((f.eye[0] - f.target[0]).powi(2) + (f.eye[2] - f.target[2]).powi(2)).sqrt();
         assert!((dn - 2.2).abs() < 0.01 && (df - 30.0).abs() < 0.01);
-        // Other kinds do not show the bear (the swimming bear does).
+        // Other kinds do not show the bear. The swimming bear does, and the
+        // foot of a rock form shows it for scale.
+        let rock_foot = |k: &str| k.starts_with("rock_") && k.ends_with("_foot");
         assert!(p
             .iter()
-            .filter(|x| !x.kind.starts_with("bear_") && x.kind != "swim_lake")
+            .filter(|x| !x.kind.starts_with("bear_")
+                && x.kind != "swim_lake"
+                && !rock_foot(&x.kind))
             .all(|x| x.view.as_ref().is_none_or(|v| v.bear.is_none())));
     }
 

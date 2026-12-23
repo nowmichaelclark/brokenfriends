@@ -105,14 +105,14 @@ impl MouthCaps {
 
     /// Puts each cap in its place for the camera. `reach_m` is how far the
     /// walls near the camera surely have a mesh. `make` gives the mesh of
-    /// a disc.
+    /// a disc that is so many metres in.
     pub fn update(
         &mut self,
         camera: &Gd<Camera3D>,
         caves: &Caves,
         camera_in_cave: bool,
         reach_m: f32,
-        make: impl Fn(Vec<Vector3>, Vec<i32>) -> Gd<ArrayMesh>,
+        make: impl Fn(Vec<Vector3>, Vec<i32>, f32) -> Gd<ArrayMesh>,
     ) {
         let eye = camera.get_global_position();
         for cap in &mut self.caps {
@@ -161,7 +161,7 @@ impl MouthCaps {
                 }
                 q
             });
-            cap.node.set_mesh(&make(points, tris));
+            cap.node.set_mesh(&make(points, tris, s));
             let basis = Basis::from_cols(x, y, z);
             let origin = Vector3::new(at[0], at[1], at[2]);
             cap.node

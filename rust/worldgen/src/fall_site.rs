@@ -1406,10 +1406,12 @@ pub(crate) fn build_sites(
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
         let o = water.owner[i] as usize;
-        if o != 0 && water.bodies[o - 1].kind != WaterKind::River {
-            if water.bodies[o - 1].level - heights.data[i] > ARM_M + 0.05 {
-                *bed = 0;
-            }
+        if o == 0 {
+            continue;
+        }
+        let b = &water.bodies[o - 1];
+        if b.kind != WaterKind::River && b.level - heights.data[i] > ARM_M + 0.05 {
+            *bed = 0;
         }
     }
     recount(water, heights);
@@ -2063,10 +2065,25 @@ fn drop_scraps(water: &mut Water, wet: &mut BTreeMap<u32, (u32, f32)>, taken: &[
 
 /// The eight samples around a sample.
 fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
-    let k = size as i64;
-    [1, -1, k, -k, k + 1, k - 1, 1 - k, -k - 1]
-        .into_iter()
-        .filter_map(move |d| u32::try_from(i as i64 + d).ok())
+    let (x, z, n) = (
+        (i as usize % size) as i64,
+        (i as usize / size) as i64,
+        size as i64,
+    );
+    [
+        (1, 0),
+        (-1, 0),
+        (0, 1),
+        (0, -1),
+        (1, 1),
+        (-1, 1),
+        (1, -1),
+        (-1, -1),
+    ]
+    .into_iter()
+    .map(move |(a, b)| (x + a, z + b))
+    .filter(move |&(x, z)| (0..n).contains(&x) && (0..n).contains(&z))
+    .map(move |(x, z)| (z * n + x) as u32)
 }
 
 /// The distance of each sample to the nearest one of a set, in metres, up to
@@ -2118,8 +2135,8 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
 fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
     /// The walls beside the water stay for this far, and go over into the
     /// hill in the next metres.
-    const KEEP_M: f32 = 5.0;
-    const OVER_M: f32 = 14.0;
+    const KEEP_M: f32 = 9.0;
+    const OVER_M: f32 = 22.0;
     /// A cut is deep from here on. A shallow dry bed stays, but not the rim
     /// of a deep one: this far from it.
     const DEEP_M: f32 = 5.0;
@@ -2131,7 +2148,9 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
         o != 0 && water.bodies[o - 1].kind != WaterKind::River
     };
     let before = heights.data.clone();
-    let river = |i: usize| water.owner[i] != 0 && !lake(i);
+    // The ground under a fall stays too, also where no river is.
+    let fall = under_falls(water);
+    let river = |i: usize| fall[i] || (water.owner[i] != 0 && !lake(i));
     let far = far_from(river, n, sp, KEEP_M + OVER_M + 3.0);
     let rim = {
         let h = &heights.data;
@@ -2182,15 +2201,40 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
     fill_dry_pits(water, heights, riverbed, hills);
 }
 
+/// `true` for each sample under a fall: its old line and its course.
+fn under_falls(water: &Water) -> Vec<bool> {
+    let (n, sp) = (water.size, water.spacing);
+    let mut fall = vec![false; n * n];
+    let mut mark = |x: f32, z: f32, reach: f32| {
+        let mid = n as f32 * 0.5;
+        let (gx, gz, r) = (x / sp + mid, z / sp + mid, reach / sp);
+        for b in (gz - r).max(0.0) as usize..=((gz + r) as usize).min(n - 1) {
+            for a in (gx - r).max(0.0) as usize..=((gx + r) as usize).min(n - 1) {
+                fall[b * n + a] |= (a as f32 - gx).hypot(b as f32 - gz) <= r;
+            }
+        }
+    };
+    for f in &water.falls {
+        for (p, w) in f.path.iter().zip(&f.widths) {
+            mark(p[0], p[2], w * 0.5 + 1.0);
+        }
+        for c in &f.course.pts {
+            mark(c.x, c.z, c.half + c.pool);
+        }
+    }
+    fall
+}
+
 /// The deepest that a river digs under the level of its lake, in metres.
 const ARM_M: f32 = 1.5;
 
 /// Gives a shallow floor to the arm of a lake that lies in the cut of a
 /// river: the river dug it as deep as if no lake was there.
 fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: &[f32]) {
+    let fall = under_falls(water);
     for (i, h) in heights.data.iter_mut().enumerate() {
         let o = water.owner[i] as usize;
-        if o != 0 && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
+        if o != 0 && !fall[i] && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
             *h = h.max(hills[i].min(water.bodies[o - 1].level - ARM_M));
         }
     }

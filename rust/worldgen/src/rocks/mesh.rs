@@ -4,22 +4,32 @@
 //! the lowest ground to over its top. Surface Nets meshes the field of
 //! the form (`Form::field`). The field is air on all sides of the box
 //! and under the skirt, so the mesh is closed: it has no open edges.
+//! Basalt columns are prisms and come from `columns.rs`.
+//!
+//! **No voxel steps.** After Surface Nets, each vertex moves along the
+//! slope of the field onto the true surface (two Newton steps, at most
+//! 0.6 of a voxel), and its normal is the slope there. So the near and
+//! the far mesh lie on the same surface.
+//!
+//! **No seam.** Each vertex has a cover colour, the colour of the ground
+//! map at its place, and a part of rock (alpha). At the ground line the
+//! part of rock is 0 and the normal is the normal of the ground.
 //!
 //! A form gets two meshes: the near mesh (voxel `Form::voxel_m`) for the
-//! picture and the collision, and the far mesh (a voxel `FAR_VOXEL`
-//! times bigger) for far views.
+//! picture and the collision, and the far mesh (`Form::far_voxel_m`).
 //!
 //! Each part of a mesh (a group of joined triangles) must reach under
 //! the ground. A part that does not (a loose bit of noise in the air) is
 //! removed, so no rock floats.
 
-use super::sdf::{dot, Look};
-use super::{Form, Palette, SKIRT_M};
+use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
+use super::{Form, Palette, Under, SKIRT_M};
+use crate::caves::noise3::noise3;
 use crate::heightmap::HeightMap;
 use fast_surface_nets::ndshape::RuntimeShape;
 use fast_surface_nets::{surface_nets, SurfaceNetsBuffer};
 
-/// The far mesh has voxels this many times bigger.
+/// The far mesh has voxels this many times bigger (less for thin forms).
 pub const FAR_VOXEL: f32 = 3.0;
 /// The most samples in one grid. A bigger form gets bigger voxels.
 const MAX_SAMPLES: usize = 3_000_000;
@@ -27,20 +37,84 @@ const MAX_SAMPLES: usize = 3_000_000;
 /// under the ground.
 pub const GROUNDED_M: f32 = 0.3;
 
+/// The ground under the forms: the heights and the colour map.
+#[derive(Clone, Copy)]
+pub struct Ground<'a> {
+    pub heights: &'a HeightMap,
+    /// The colours of `Zone::ground_colours_in`, or empty (then the cover
+    /// is the dust of the palette).
+    pub colours: &'a [[u8; 3]],
+}
+
+impl Ground<'_> {
+    #[inline]
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.heights.sample_world(x, z)
+    }
+
+    /// The normal of the ground as the terrain shader makes it.
+    pub fn normal(&self, x: f32, z: f32) -> V3 {
+        let e = self.heights.spacing;
+        let h = self.height(x, z);
+        normalize([h - self.height(x + e, z), e, h - self.height(x, z + e)])
+    }
+
+    /// The height and the steepness of the ground at a place.
+    pub fn under(&self, x: f32, z: f32) -> Under {
+        let e = 1.0;
+        let gx = (self.height(x + e, z) - self.height(x - e, z)) * 0.5;
+        let gz = (self.height(x, z + e) - self.height(x, z - e)) * 0.5;
+        Under {
+            y: self.height(x, z),
+            up: 1.0 / (1.0 + gx * gx + gz * gz).sqrt(),
+        }
+    }
+
+    /// The colour of the ground map (sRGB, 0 to 1) between its samples.
+    pub fn colour(&self, x: f32, z: f32) -> Option<[f32; 3]> {
+        let h = self.heights;
+        if self.colours.len() != h.size * h.size {
+            return None;
+        }
+        let half = h.size as f32 * 0.5;
+        let max = (h.size - 1) as f32;
+        let fx = (x / h.spacing + half).clamp(0.0, max);
+        let fz = (z / h.spacing + half).clamp(0.0, max);
+        let (ix, iz) = (fx as usize, fz as usize);
+        let (jx, jz) = ((ix + 1).min(h.size - 1), (iz + 1).min(h.size - 1));
+        let (tx, tz) = (fx - ix as f32, fz - iz as f32);
+        let at = |x: usize, z: usize| self.colours[z * h.size + x];
+        let (a, b, c, d) = (at(ix, iz), at(jx, iz), at(ix, jz), at(jx, jz));
+        let mut out = [0.0; 3];
+        for k in 0..3 {
+            let top = f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * tx;
+            let low = f32::from(c[k]) + (f32::from(d[k]) - f32::from(c[k])) * tx;
+            out[k] = (top + (low - top) * tz) / 255.0;
+        }
+        Some(out)
+    }
+}
+
 /// A mesh of one form, in world space.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RockMesh {
-    pub positions: Vec<[f32; 3]>,
+    pub positions: Vec<V3>,
     /// The normals, length 1, pointing into the air.
-    pub normals: Vec<[f32; 3]>,
-    /// The vertex colours (sRGB, alpha 1).
+    pub normals: Vec<V3>,
+    /// The cover colour (sRGB: the ground or the dust) and the part of
+    /// rock (0: all cover, 1: all rock).
     pub colours: Vec<[f32; 4]>,
+    /// The place in the table of the layers (1 is one period), and the
+    /// shade of the rock (0.5 is middle).
+    pub uvs: Vec<[f32; 2]>,
     /// Three indices for each triangle, clockwise seen from the air
     /// (the front face in Godot).
     pub indices: Vec<u32>,
     /// The parts that were removed because they did not reach the
-    /// ground.
+    /// ground, and the size of the biggest one in metres (the
+    /// side of a cube with the volume of its box).
     pub loose_parts: u32,
+    pub loose_biggest_m: f32,
     /// The samples on the side of the box that were rock (should be 0).
     pub box_touches: u32,
     /// The voxel that made the mesh.
@@ -53,7 +127,7 @@ impl RockMesh {
     }
 
     /// The triangles as a flat list of corners, for a collision shape.
-    pub fn faces(&self) -> Vec<[f32; 3]> {
+    pub fn faces(&self) -> Vec<V3> {
         self.indices
             .iter()
             .map(|&i| self.positions[i as usize])
@@ -61,7 +135,7 @@ impl RockMesh {
     }
 
     /// The box of the mesh: (low corner, high corner).
-    pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
+    pub fn bounds(&self) -> (V3, V3) {
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
         for p in &self.positions {
@@ -73,11 +147,37 @@ impl RockMesh {
         (lo, hi)
     }
 
+    /// The colour of the rock at a vertex, for a map or a preview: the
+    /// same mix as `rock.gdshader`, without the light.
+    pub fn flat_colour(&self, i: usize, look: &Look, palette: &Palette) -> [f32; 3] {
+        let [r, g, b, a] = self.colours[i];
+        let rock = palette.layer(&look.strata, self.uvs[i][0]);
+        let shade = self.uvs[i][1] * 2.0;
+        [
+            r + (rock[0] * shade - r) * a,
+            g + (rock[1] * shade - g) * a,
+            b + (rock[2] * shade - b) * a,
+        ]
+    }
+
+    /// The first vertex at each place: vertices with the same position
+    /// (the sharp edges of a prism) count as one.
+    fn welded(&self) -> Vec<u32> {
+        let mut first = std::collections::HashMap::new();
+        self.positions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| *first.entry(p.map(f32::to_bits)).or_insert(i as u32))
+            .collect()
+    }
+
     /// The edges that belong to one triangle only (a hole in the mesh).
     pub fn open_edges(&self) -> usize {
+        let w = self.welded();
         let mut edges: std::collections::HashMap<(u32, u32), i32> =
             std::collections::HashMap::new();
         for t in self.indices.chunks_exact(3) {
+            let t = [w[t[0] as usize], w[t[1] as usize], w[t[2] as usize]];
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let key = (a.min(b), a.max(b));
                 *edges.entry(key).or_insert(0) += 1;
@@ -90,7 +190,7 @@ impl RockMesh {
     /// vertex indices.
     pub fn parts(&self) -> Vec<Vec<u32>> {
         let n = self.positions.len();
-        let mut parent: Vec<u32> = (0..n as u32).collect();
+        let mut parent: Vec<u32> = self.welded();
         fn find(p: &mut [u32], mut i: u32) -> u32 {
             while p[i as usize] != i {
                 p[i as usize] = p[p[i as usize] as usize];
@@ -121,12 +221,232 @@ impl RockMesh {
     }
 }
 
+/// Makes the vertex colours of a form.
+pub struct Paint<'a> {
+    form: &'a Form,
+    look: &'a Look,
+    palette: &'a Palette,
+    ground: &'a Ground<'a>,
+    voxel_m: f32,
+}
+
+impl<'a> Paint<'a> {
+    pub fn new(
+        form: &'a Form,
+        look: &'a Look,
+        palette: &'a Palette,
+        ground: &'a Ground<'a>,
+        voxel_m: f32,
+    ) -> Self {
+        Self {
+            form,
+            look,
+            palette,
+            ground,
+            voxel_m,
+        }
+    }
+
+    /// The cover colour at a place: the ground low down, the dust of the
+    /// flat ground higher up.
+    fn cover(&self, p: V3, above: f32) -> [f32; 3] {
+        let dust = self.palette.dust;
+        match self.ground.colour(p[0], p[2]) {
+            Some(g) => {
+                let t = smoothstep(0.6, 3.0, above);
+                [
+                    g[0] + (dust[0] - g[0]) * t,
+                    g[1] + (dust[1] - g[1]) * t,
+                    g[2] + (dust[2] - g[2]) * t,
+                ]
+            }
+            None => dust,
+        }
+    }
+
+    /// The colour, the UV and the normal of a vertex of a voxel mesh,
+    /// `above` metres out of the ground.
+    fn vertex(&self, p: V3, n: V3, above: f32) -> ([f32; 4], [f32; 2], V3) {
+        let (look, form) = (self.look, self.form);
+        let v = self.voxel_m;
+        // How far the vertex is from the form itself: more than zero on
+        // the fillet, where the ground goes up to the rock.
+        let off = form.shape(look, p, v).max(0.0);
+        let patch = noise3(p[0] / 2.3, p[1] / 2.3, p[2] / 2.3, form.seed ^ 0xD0);
+        let k = 0.3;
+        let fillet = 1.0 - smoothstep(0.02 * k, (0.40 + 0.15 * patch) * k, off);
+        let line = smoothstep(0.02, 0.5 + 0.3 * patch + 0.25 * v, above);
+        // Dust on the flat tops, with an uneven edge.
+        let dust = smoothstep(0.72, 0.93, n[1] + 0.12 * patch) * 0.85;
+        let rock = fillet * line * (1.0 - dust);
+        // The shade: dark streaks down the walls, dark joints, less sky in
+        // the hollows.
+        let wall = 1.0 - (n[1].abs() / 0.6).clamp(0.0, 1.0);
+        let streak = noise3(p[0] / 1.7, p[1] / 14.0, p[2] / 1.7, look.seed ^ 0x5A);
+        let mut shade = 1.0 - wall * (streak * 0.5 + 0.35).clamp(0.0, 1.0) * 0.3;
+        shade *= 1.0 + 0.08 * noise3(p[0] / 4.0, p[1] / 4.0, p[2] / 4.0, form.seed ^ 0x7);
+        if look.joint_m > 0.0 && form.fabric.joints > 0.0 {
+            shade *= 1.0 - 0.4 * form.fabric.joints * look.joints(p, v) / look.joint_m;
+        }
+        let mut open = 0.0;
+        for d in [0.8f32, 2.5] {
+            let d = d.max(v);
+            let q = add(p, scale(n, d));
+            let u = Under {
+                y: self.ground.height(q[0], q[2]),
+                up: 1.0,
+            };
+            open += 0.5 * (form.field(look, q, u, v) / d).clamp(0.0, 1.0);
+        }
+        shade *= 0.55 + 0.45 * open;
+        let c = self.cover(p, above);
+        // At the ground line the light is the light of the ground.
+        let t = 1.0 - (fillet * line).clamp(0.0, 1.0);
+        let gn = self.ground.normal(p[0], p[2]);
+        // Only where the rock lies nearly as the ground: on a steep face a
+        // flat normal gives sun light where the shadow map has shadow.
+        let lies = smoothstep(0.75, 0.95, dot(n, gn));
+        let near = t * lies * (1.0 - smoothstep(0.1, 1.2, above));
+        let nn = normalize(add(scale(n, 1.0 - near), scale(gn, near)));
+        // The hollows of the cover are darker too, but not at the line.
+        let cs = 1.0 - (1.0 - (0.55 + 0.45 * open)) * smoothstep(0.1, 1.0, above) * 0.7;
+        (
+            [c[0] * cs, c[1] * cs, c[2] * cs, rock.clamp(0.0, 1.0)],
+            [
+                if form.fabric.strata > 0.0 {
+                    look.strata.coord(p) / look.strata.period_m
+                } else {
+                    // Rock with no layers (granite) has one tone with
+                    // wide soft patches.
+                    let wide = noise3(p[0] / 9.0, p[1] / 9.0, p[2] / 9.0, form.seed ^ 0x61);
+                    (form.seed % 97) as f32 / 97.0 + 0.012 * wide
+                },
+                (shade * 0.5).clamp(0.0, 1.0),
+            ],
+            nn,
+        )
+    }
+
+    /// The colour and the UV of a corner of a basalt column. `tone` (0 to
+    /// 1) is the place of the column in the table of the layers.
+    pub fn column(&self, p: V3, n: V3, tone: f32, light: f32) -> ([f32; 4], [f32; 2]) {
+        let above = p[1] - self.ground.height(p[0], p[2]);
+        let patch = noise3(p[0] / 3.0, p[1] / 3.0, p[2] / 3.0, self.form.seed ^ 0xD0);
+        // Sand lies on the lowest part only: a low column that fades into
+        // the ground looks as if it floats.
+        let line = smoothstep(-0.05, 0.22, above);
+        let dust = smoothstep(0.8, 0.97, n[1]) * (0.35 + 0.45 * patch).clamp(0.0, 0.8);
+        let deep = 0.72 + 0.28 * smoothstep(0.0, 3.0, above);
+        let c = self.cover(p, above);
+        (
+            [c[0], c[1], c[2], line * (1.0 - dust)],
+            [
+                tone,
+                (0.5 * deep * light * (0.92 + 0.12 * patch)).clamp(0.0, 1.0),
+            ],
+        )
+    }
+}
+
+/// Makes the near mesh of a form (its picture up close, its collision).
+pub fn near_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
+    match &form.columns {
+        Some(c) => c.mesh(form, look, palette, ground, false),
+        None => mesh_form(form, look, palette, ground, form.voxel_m),
+    }
+}
+
+/// Makes the far mesh of a form.
+pub fn far_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
+    match &form.columns {
+        Some(c) => c.mesh(form, look, palette, ground, true),
+        None => mesh_form(form, look, palette, ground, form.far_voxel_m()),
+    }
+}
+
+/// The grid of a form: the first sample, the counts and the voxel.
+struct Grid {
+    at: V3,
+    n: [usize; 3],
+    v: f32,
+    under: Vec<Under>,
+}
+
+fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32, skirt_m: f32) -> Grid {
+    let (lo, hi) = form.bounds(look);
+    let mut v = voxel_m;
+    loop {
+        let nx = ((hi[0] - lo[0]) / v).ceil() as usize + 3;
+        let nz = ((hi[2] - lo[2]) / v).ceil() as usize + 3;
+        let (x0, z0) = (lo[0] - v, lo[2] - v);
+        // The ground under each column of the grid.
+        let mut under = Vec::with_capacity(nx * nz);
+        let (mut gmin, mut gmax) = (f32::INFINITY, f32::NEG_INFINITY);
+        for iz in 0..nz {
+            for ix in 0..nx {
+                let u = ground.under(x0 + ix as f32 * v, z0 + iz as f32 * v);
+                gmin = gmin.min(u.y);
+                gmax = gmax.max(u.y);
+                under.push(u);
+            }
+        }
+        let y0 = gmin - skirt_m - 2.0 * v;
+        // The rock stops at the top of the form, and the fillet at the
+        // ground under it.
+        let ytop = hi[1].max((gmax + 1.0).min(hi[1] + form.fillet_m)) + 2.0 * v;
+        let ny = ((ytop - y0) / v).ceil() as usize + 1;
+        if nx * ny * nz <= MAX_SAMPLES {
+            return Grid {
+                at: [x0, y0, z0],
+                n: [nx, ny, nz],
+                v,
+                under,
+            };
+        }
+        v *= 1.15;
+    }
+}
+
+/// The number of near triangles that a form makes, measured on a coarse
+/// grid (two triangles for each edge of the grid that goes through the
+/// surface; the count grows with the square of the voxel).
+pub fn count_triangles(form: &Form, look: &Look, ground: &Ground) -> f32 {
+    if let Some(c) = &form.columns {
+        return c.triangles();
+    }
+    let k = 2.5;
+    let g = grid(form, look, ground, form.voxel_m * k, SKIRT_M);
+    let [nx, ny, nz] = g.n;
+    let mut row = vec![false; nx * ny];
+    let mut edges = 0u32;
+    for iz in 0..nz {
+        let mut here = vec![false; nx * ny];
+        for iy in 0..ny {
+            for ix in 0..nx {
+                let w = [
+                    g.at[0] + ix as f32 * g.v,
+                    g.at[1] + iy as f32 * g.v,
+                    g.at[2] + iz as f32 * g.v,
+                ];
+                let i = iy * nx + ix;
+                here[i] = form.field(look, w, g.under[iz * nx + ix], form.voxel_m) < 0.0;
+                edges += u32::from(ix > 0 && here[i] != here[i - 1]);
+                edges += u32::from(iy > 0 && here[i] != here[i - nx]);
+                edges += u32::from(iz > 0 && here[i] != row[i]);
+            }
+        }
+        row = here;
+    }
+    let scale = g.v / form.voxel_m;
+    edges as f32 * 2.0 * scale * scale
+}
+
 /// Makes the mesh of a form with a voxel of `voxel_m`.
 pub fn mesh_form(
     form: &Form,
     look: &Look,
     palette: &Palette,
-    ground: &HeightMap,
+    ground: &Ground,
     voxel_m: f32,
 ) -> RockMesh {
     mesh_field(
@@ -136,59 +456,35 @@ pub fn mesh_form(
         ground,
         voxel_m,
         SKIRT_M,
-        |w, g| form.field(look, w, g),
-        |p| ground.sample_world(p[0], p[2]) - p[1],
+        |w, under, _| form.field(look, w, under, form.voxel_m),
+        |p| ground.height(p[0], p[2]) - p[1],
     )
 }
 
-/// The same for any field of a form: `field` gives the value at a point
-/// over the ground height there, `depth` how deep a point is in the ground
-/// (for the test that a part is not loose), and the mesh goes `skirt_m`
-/// under the lowest ground.
+/// The same for any field of a form. `field_at` gives the value at a point
+/// over the ground there, for a voxel. `depth` tells how deep a point is in
+/// the ground (for the test that a part is not loose). The mesh goes
+/// `skirt_m` under the lowest ground.
 #[allow(clippy::too_many_arguments)]
 pub fn mesh_field(
     form: &Form,
     look: &Look,
     palette: &Palette,
-    ground: &HeightMap,
+    ground: &Ground,
     voxel_m: f32,
     skirt_m: f32,
-    field_at: impl Fn([f32; 3], f32) -> f32,
-    depth: impl Fn([f32; 3]) -> f32,
+    field_at: impl Fn(V3, Under, f32) -> f32,
+    depth: impl Fn(V3) -> f32,
 ) -> RockMesh {
-    let (lo, hi) = form.bounds(look);
-    let mut v = voxel_m;
-    let (nx, nz, x0, z0) = loop {
-        let nx = ((hi[0] - lo[0]) / v).ceil() as usize + 3;
-        let nz = ((hi[2] - lo[2]) / v).ceil() as usize + 3;
-        // The height is not known yet; guess it from the box.
-        let ny = ((hi[1] - lo[1]) / v).ceil() as usize + 3;
-        if nx * ny * nz <= MAX_SAMPLES {
-            break (nx, nz, lo[0] - v, lo[2] - v);
-        }
-        v *= 1.25;
-    };
-    // The ground under each column of the grid.
-    let mut col = vec![0.0f32; nx * nz];
-    let (mut gmin, mut gmax) = (f32::INFINITY, f32::NEG_INFINITY);
-    for iz in 0..nz {
-        for ix in 0..nx {
-            let g = ground.sample_world(x0 + ix as f32 * v, z0 + iz as f32 * v);
-            col[iz * nx + ix] = g;
-            gmin = gmin.min(g);
-            gmax = gmax.max(g);
-        }
-    }
-    let y0 = gmin - skirt_m - 2.0 * v;
-    let ytop = hi[1].max(gmax + 1.0) + 2.0 * v;
-    let ny = ((ytop - y0) / v).ceil() as usize + 1;
+    let g = grid(form, look, ground, voxel_m, skirt_m);
+    let ([x0, y0, z0], [nx, ny, nz], v) = (g.at, g.n, g.v);
     let mut field = vec![0.0f32; nx * ny * nz];
     let mut box_touches = 0;
     for iz in 0..nz {
         for iy in 0..ny {
             for ix in 0..nx {
                 let w = [x0 + ix as f32 * v, y0 + iy as f32 * v, z0 + iz as f32 * v];
-                let mut f = field_at(w, col[iz * nx + ix]);
+                let mut f = field_at(w, g.under[iz * nx + ix], v);
                 let side =
                     ix == 0 || iy == 0 || iz == 0 || ix + 1 == nx || iy + 1 == ny || iz + 1 == nz;
                 if side && f < 0.0 {
@@ -219,11 +515,7 @@ pub fn mesh_field(
             .iter()
             .map(|p| [x0 + p[0] * v, y0 + p[1] * v, z0 + p[2] * v])
             .collect(),
-        normals: buffer
-            .normals
-            .iter()
-            .map(|n| super::sdf::normalize(*n))
-            .collect(),
+        normals: buffer.normals.iter().map(|n| normalize(*n)).collect(),
         ..RockMesh::default()
     };
     // Surface Nets gives counter-clockwise triangles; Godot wants
@@ -234,7 +526,7 @@ pub fn mesh_field(
     // Keep only the parts that reach under the ground.
     let parts = raw.parts();
     let mut keep = vec![false; raw.positions.len()];
-    let mut loose = 0;
+    let (mut loose, mut loose_biggest_m) = (0, 0.0f32);
     for part in &parts {
         let grounded = part
             .iter()
@@ -245,11 +537,22 @@ pub fn mesh_field(
             }
         } else {
             loose += 1;
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for &i in part {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(raw.positions[i as usize][k]);
+                    hi[k] = hi[k].max(raw.positions[i as usize][k]);
+                }
+            }
+            let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+            loose_biggest_m = loose_biggest_m.max((size[0] * size[1] * size[2]).cbrt());
         }
     }
     let mut remap = vec![u32::MAX; raw.positions.len()];
     let mut out = RockMesh {
         loose_parts: loose,
+        loose_biggest_m,
         box_touches,
         voxel_m: v,
         ..RockMesh::default()
@@ -270,62 +573,83 @@ pub fn mesh_field(
             ]);
         }
     }
-    out.colours = out
-        .positions
-        .iter()
-        .zip(&out.normals)
-        .map(|(p, n)| colour(form, look, palette, ground, *p, *n))
-        .collect();
+    // First all places, then the normals: near the ground, a normal goes
+    // half of the way to the mean of its real faces. If not, the sun light
+    // and the shadow map disagree at the foot (stripes, dark shards).
+    let deep: Vec<bool> = out.positions.iter().map(|p| depth(*p) > 0.6).collect();
+    for i in (0..deep.len()).filter(|i| !deep[*i]) {
+        let f = |p: V3| field_at(p, ground.under(p[0], p[2]), v);
+        let (p, n) = settle(f, out.positions[i], out.normals[i], v);
+        out.positions[i] = p;
+        out.normals[i] = n;
+    }
+    let mut faces = vec![[0.0f32; 3]; deep.len()];
+    for t in out.indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| out.positions[t[k] as usize]);
+        let n = cross(super::sdf::sub(c, a), super::sdf::sub(b, a));
+        for &i in t {
+            faces[i as usize] = add(faces[i as usize], n);
+        }
+    }
+    let paint = Paint::new(form, look, palette, ground, v);
+    for i in 0..deep.len() {
+        let (c, uv, n) = if deep[i] {
+            // Nobody sees it.
+            ([0.5, 0.5, 0.5, 0.0], [0.0, 0.5], out.normals[i])
+        } else {
+            let p = out.positions[i];
+            let above = -depth(p);
+            let (c, uv, n) = paint.vertex(p, out.normals[i], above);
+            let near = 0.6 * (1.0 - smoothstep(0.8, 2.0, above));
+            let l = dot(faces[i], faces[i]).sqrt();
+            if l > 1e-9 {
+                let face = scale(faces[i], near / l);
+                (c, uv, normalize(add(scale(n, 1.0 - near), face)))
+            } else {
+                (c, uv, n)
+            }
+        };
+        out.normals[i] = n;
+        out.colours.push(c);
+        out.uvs.push(uv);
+    }
     out
 }
 
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
-
-/// The colour of a vertex: the layer colour, darker in the joints, dust
-/// on the tops, a little darker where it meets the ground.
-fn colour(
-    form: &Form,
-    look: &Look,
-    palette: &Palette,
-    ground: &HeightMap,
-    p: [f32; 3],
-    n: [f32; 3],
-) -> [f32; 4] {
-    let soft = if look.strata_m > 0.0 {
-        look.strata(p) / look.strata_m
-    } else {
-        // No layers: slow bands of colour.
-        let b = crate::caves::noise3::noise3(p[0] / 25.0, p[1] / 6.0, p[2] / 25.0, look.seed);
-        0.5 + 0.5 * b
+/// Moves a vertex onto the true surface. Gives its place and its normal.
+fn settle(f: impl Fn(V3) -> f32, start: V3, n0: V3, v: f32) -> (V3, V3) {
+    let slope = |p: V3, e: f32| -> V3 {
+        // Four samples on the corners of a tetrahedron.
+        const K: [V3; 4] = [
+            [1.0, -1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+            [-1.0, 1.0, -1.0],
+            [1.0, 1.0, 1.0],
+        ];
+        let mut g = [0.0; 3];
+        for k in K {
+            g = add(g, scale(k, f(add(p, scale(k, e)))));
+        }
+        scale(g, 1.0 / (4.0 * e))
     };
-    let mut c = mix(palette.hard, palette.soft, soft.clamp(0.0, 1.0));
-    let tone = crate::caves::noise3::noise3(p[0] / 3.0, p[1] / 3.0, p[2] / 3.0, form.seed ^ 0x7);
-    let shade = 1.0 + 0.09 * tone;
-    if look.joint_m > 0.0 {
-        let j = look.joints(p) / look.joint_m;
-        c = c.map(|v| v * (1.0 - 0.35 * j));
+    let mut p = start;
+    let mut n = n0;
+    for _ in 0..2 {
+        let g = slope(p, 0.3 * v);
+        let g2 = dot(g, g);
+        if g2 < 0.04 {
+            break;
+        }
+        n = normalize(g);
+        let step = (f(p) / g2.sqrt()).clamp(-0.35 * v, 0.35 * v);
+        p = add(p, scale(n, -step));
     }
-    let up = dot(n, [0.0, 1.0, 0.0]);
-    // Dark streaks down the walls (desert varnish).
-    let wall = 1.0 - (up.abs() / 0.6).clamp(0.0, 1.0);
-    let streak =
-        crate::caves::noise3::noise3(p[0] / 1.7, p[1] / 14.0, p[2] / 1.7, look.seed ^ 0x5A);
-    let varnish = 1.0 - wall * (streak * 0.5 + 0.5).clamp(0.0, 1.0) * 0.35;
-    c = c.map(|v| v * varnish);
-    let dust = ((up - 0.55) / 0.35).clamp(0.0, 1.0) * 0.65;
-    c = mix(c, palette.dust, dust);
-    let above = p[1] - ground.sample_world(p[0], p[2]);
-    let foot = 0.82 + 0.18 * (above / 1.2).clamp(0.0, 1.0);
-    [
-        (c[0] * shade * foot).clamp(0.0, 1.0),
-        (c[1] * shade * foot).clamp(0.0, 1.0),
-        (c[2] * shade * foot).clamp(0.0, 1.0),
-        1.0,
-    ]
+    // A vertex must not go far from its cell: the triangles would fold.
+    let d = super::sdf::sub(p, start);
+    let l = dot(d, d).sqrt();
+    if l > 0.6 * v {
+        p = add(start, scale(d, 0.6 * v / l));
+    }
+    // The normal of Surface Nets keeps a wrong slope at a crease small.
+    (p, normalize(add(scale(n, 0.75), scale(n0, 0.25))))
 }

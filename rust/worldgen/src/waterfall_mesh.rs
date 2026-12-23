@@ -856,7 +856,7 @@ fn clock(s: &Sheet) -> Vec<f32> {
     // The seconds for a metre of height, and the metres that gave them.
     let mut down = vec![(0.0f32, 0.0f32); bins];
     let mut flat = vec![0.0f32; rows];
-    for r in 1..rows {
+    for (r, flat) in flat.iter_mut().enumerate().skip(1) {
         for j in 0..cols {
             let (i, up) = (r * cols + j, (r - 1) * cols + j);
             let (p, q) = (s.positions[i], s.positions[up]);
@@ -864,7 +864,7 @@ fn clock(s: &Sheet) -> Vec<f32> {
             let run = (p[0] - q[0]).hypot(p[2] - q[2]);
             let fall = (q[1] - p[1]).max(0.0);
             let d = run.hypot(fall).max(1e-4);
-            flat[r] += d / v * (run / d) * (run / d) / cols as f32;
+            *flat += d / v * (run / d) * (run / d) / cols as f32;
             let (a, b) = (
                 ((top - q[1]) / BIN_M) as usize,
                 ((top - p[1]) / BIN_M) as usize,

@@ -29,9 +29,9 @@
 //! field of the ground and the caves together (`Caves::air_value`), so a
 //! form grows out of the soil and out of the rock wall of the entrance.
 
-use super::mesh::{mesh_field, RockMesh};
+use super::mesh::{mesh_field, Ground, RockMesh};
 use super::sdf::{self, length, normalize, smax, sub, Look, Part, V3};
-use super::{chipped, Form, Kind, Palette, Rng, RockStyle, FILLET_SINK_M, SKIRT_M};
+use super::{chipped, Fabric, Form, Kind, Palette, Rng, RockStyle, FILLET_SINK_M, SKIRT_M};
 use crate::caves::mouths::{along, way_in};
 use crate::caves::{CaveSystem, Caves, Mouth, MouthKind};
 use crate::detmath::sin_cos;
@@ -157,11 +157,11 @@ fn flower(x: f32, y: f32, l: f32, m: f32, deep: f32) -> f32 {
 }
 
 /// The look of the world, made fit for parts about `t` metres thick: a
-/// deep layer or joint would eat a thin bed away.
+/// deep layer or joint would eat a thin bed away. The layers keep their
+/// height: all rock of a world shares one table of layers.
 fn fit(look: &Look, t: f32) -> Look {
     let mut l = look.clone();
     l.strata_m = l.strata_m.min(0.22 * t);
-    l.layer_m = l.layer_m.clamp(0.45 * t, 1.1 * t);
     l.joint_m = l.joint_m.min(0.14 * t);
     l.rough = l.rough.min(0.20 * t / l.rough_m.max(0.1));
     l.flute = l.flute.min(0.16 * t / l.flute_m.max(0.1));
@@ -243,9 +243,10 @@ impl Portal {
     }
 
     /// The field of the portal: negative in its rock.
-    pub fn field(&self, caves: &Caves, ground: &HeightMap, w: V3) -> f32 {
+    /// `voxel_m`: the voxel that has to show it.
+    pub fn field(&self, caves: &Caves, ground: &HeightMap, w: V3, voxel_m: f32) -> f32 {
         let k = self.form.fillet_m;
-        let mut d = self.form.shape(&self.look, w);
+        let mut d = self.form.shape(&self.look, w, voxel_m);
         if d > k {
             return d;
         }
@@ -268,11 +269,12 @@ impl Portal {
         &self,
         palette: &Palette,
         caves: &Caves,
-        ground: &HeightMap,
+        ground: &Ground,
         voxel_m: f32,
     ) -> RockMesh {
+        let heights = ground.heights;
         let low = self.form.origin[1] - 4.0;
-        let g = ground.sample_world(self.form.origin[0], self.form.origin[2]);
+        let g = heights.sample_world(self.form.origin[0], self.form.origin[2]);
         mesh_field(
             &self.form,
             &self.look,
@@ -280,8 +282,8 @@ impl Portal {
             ground,
             voxel_m,
             SKIRT_M + (g - low).clamp(0.0, 30.0),
-            |w, _| self.field(caves, ground, w),
-            |p| -caves.air_value(ground, p),
+            |w, _, v| self.field(caves, heights, w, v),
+            |p| -caves.air_value(heights, p),
         )
     }
 }
@@ -841,6 +843,7 @@ fn make(
         number: (system * 100 + index) as u32,
         origin,
         turn,
+        parts_box: Form::make_box(&parts),
         parts,
         holes,
         blend_m: blend,
@@ -850,6 +853,11 @@ fn make(
         size_m: size,
         voxel_m: (0.3 + 0.022 * size).clamp(0.38, 0.8),
         plan_warp_m: 0.0,
+        thin_m: t,
+        fabric: Fabric::ALL,
+        feet: Vec::new(),
+        route: None,
+        columns: None,
         seed,
     };
     let (_, hi) = form.parts_aabb();

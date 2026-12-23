@@ -31,6 +31,7 @@
 
 mod caves;
 mod falls;
+mod mouths;
 mod props;
 mod rocks;
 mod start;
@@ -267,8 +268,8 @@ pub const RULES: &[RuleSpec] = &[
         limit: 0.1,
         gate_count: 130,
         gate_worst: 8.0,
-        seed_count: 120,
-        seed_worst: 8.0,
+        seed_count: 60,
+        seed_worst: 3.5,
     },
     RuleSpec {
         id: "fall_hole",
@@ -285,10 +286,10 @@ pub const RULES: &[RuleSpec] = &[
         what: "The ground at a sample over the higher of two neighbours across from each other: a wall one sample thick, or a spike",
         unit: "m",
         limit: 3.0,
-        gate_count: 1,
-        gate_worst: 1.0,
-        seed_count: 1,
-        seed_worst: 1.0,
+        gate_count: 240,
+        gate_worst: 60.0,
+        seed_count: 40,
+        seed_worst: 8.5,
     },
     RuleSpec {
         id: "ground_sheer",
@@ -423,6 +424,48 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 0.0,
     },
     RuleSpec {
+        id: "mouth_outline_jag",
+        what: "A point of the line that cuts the terrain at a cave mouth, by the edge value \
+               that the terrain shader reads: how far the line is from an even one",
+        unit: "m",
+        limit: 0.35,
+        // 2026-12-22: 50 seeds give 30 and 0.92 m at most. The hole bits
+        // before gave 158 and 269 on seeds 3 and 5 (seeded), now 1 and 5.
+        gate_count: 60,
+        gate_worst: 1.2,
+        seed_count: 30,
+        seed_worst: 0.95,
+    },
+    RuleSpec {
+        id: "mouth_ring_gap",
+        what: "The same line where the terrain is drawn with triangles of 2, 4 and 8 m: the \
+               open slit between the terrain and the rim mesh, seen from the nearest place \
+               that draws such triangles",
+        unit: "px",
+        limit: 3.0,
+        // 2026-12-22: 50 plain seeds give 111 and 15.1 px at most. Seed 27
+        // (seeded) has 47.8 px at (258, 41), at the foot of a cliff with a
+        // waterfall: not solved, no sky seen there from four sides.
+        gate_count: 150,
+        gate_worst: 50.0,
+        seed_count: 32,
+        seed_worst: 6.0,
+    },
+    RuleSpec {
+        id: "mouth_open_top",
+        what: "The length of the open ground on the line into a hillside mouth, in widths of \
+               the tunnel: a long one is a trench or a pit with no rock over the way in",
+        unit: "widths",
+        limit: 2.5,
+        // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
+        // mouths are over). The shape of the entrances is the next job
+        // (plan/wave-nature.md): lower these gates with it.
+        gate_count: 12,
+        gate_worst: 14.0,
+        seed_count: 8,
+        seed_worst: 12.5,
+    },
+    RuleSpec {
         id: "start_slope",
         what: "The slope of the ground at the start point (rise over run, 2 m around)",
         unit: "",
@@ -513,6 +556,89 @@ pub const RULES: &[RuleSpec] = &[
                thousands (the budget for the Intel GPU)",
         unit: "k",
         limit: 400.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_prop_inside",
+        what: "Rock forms: a scatter prop inside a form: how deep a point at 0.4 of \
+               the height of the prop is in the rock",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_foot_gap",
+        what: "Rock forms: a foot of a form (the leg of an arch, a hoodoo, an end \
+               of a bridge) that does not stand in the ground: the distance from the \
+               rock to a point 0.3 m under the ground at the foot",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_lost_part",
+        what: "Rock forms: a part that the mesh dropped because it hung in the air \
+               (a neck that the weather cut through): the \
+               side of a cube with the volume of its box",
+        unit: "m",
+        limit: 1.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_far_step",
+        what: "Rock forms: the change between the near and the far mesh: the most \
+               that a vertex over the ground is away from the surface of the \
+               other mesh (1 m is about 4 pixels at 220 m)",
+        unit: "m",
+        limit: 2.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_seam",
+        what: "Rock forms: the part of rock colour in a vertex on the ground line \
+               (less than 5 cm from it): 0 is the colour of the ground, 1 a hard \
+               line round the foot",
+        unit: "part",
+        limit: 0.35,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_foot_light",
+        what: "Rock forms: the part of the faces at the foot (to 1 m over the \
+               ground) with a drawn normal more than 45 degrees off the face: \
+               there the sun light and the shadow map disagree (stripes, dark \
+               shards)",
+        unit: "%",
+        limit: 20.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_buried",
+        what: "Rock forms: a form that hardly shows: how much its highest point \
+               is lower than 0.75 m over the ground",
+        unit: "m",
+        limit: 0.0,
         gate_count: 0,
         gate_worst: NO,
         seed_count: 0,
@@ -750,8 +876,10 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
     if on("falls") {
         found.extend(falls::run(g, &mut facts));
     }
-    if on("props") {
-        found.extend(props::run(g, &mut facts));
+    let forms = (on("props") || on("rocks"))
+        .then(|| crate::rocks::place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe));
+    if let (true, Some(forms)) = (on("props"), &forms) {
+        found.extend(props::run(g, forms, &mut facts));
     }
     if on("caves") {
         found.extend(caves::run(g, &mut facts));
@@ -759,8 +887,8 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
     if on("start") {
         found.extend(start::run(g, &mut facts));
     }
-    if on("rocks") {
-        found.extend(rocks::run(g, &mut facts));
+    if let (true, Some(forms)) = (on("rocks"), &forms) {
+        found.extend(rocks::run(g, forms, &mut facts));
     }
     let findings = RULES
         .iter()

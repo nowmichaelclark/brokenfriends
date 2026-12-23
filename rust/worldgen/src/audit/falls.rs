@@ -13,7 +13,6 @@ use crate::fingerprint::GameZone;
 use crate::water::{Water, WaterKind};
 use crate::waterfall_mesh::{river_draws, sheet_of, FallParams, Sheet};
 use crate::waterfalls::Waterfall;
-use crate::HeightMap;
 use std::collections::HashSet;
 
 /// The level of the water that the river mesh or a lake shows at a place.
@@ -128,7 +127,8 @@ struct Rules {
     hole: Acc,
 }
 
-fn check(r: &mut Rules, water: &Water, h: &HeightMap, f: &Waterfall, s: &Sheet) {
+fn check(r: &mut Rules, g: &GameZone, zone: &crate::highlands::Zone, f: &Waterfall, s: &Sheet) {
+    let (water, h) = (&zone.water, &zone.heights);
     let cols = s.columns;
     let rows = s.rows.len();
     let river = f.feature.of_river();
@@ -144,7 +144,12 @@ fn check(r: &mut Rules, water: &Water, h: &HeightMap, f: &Waterfall, s: &Sheet) 
             let ground = h.sample_world(x, z);
             let level = level_at(water, x, z);
             if j > cols / 4 && j < cols - 1 - cols / 4 {
-                r.buried.see(ground - y, || place(f, x, z, y));
+                // A spring starts on the floor of a cave mouth: the ground map
+                // is over it, but it is in the air of the cave.
+                let deep = ground - y;
+                let in_cave = deep > 0.2 && g.caves.air_value(h, [x, y + 0.3, z]) > 0.0;
+                r.buried
+                    .see(if in_cave { 0.0 } else { deep }, || place(f, x, z, y));
             }
             // A buried vertex does not show.
             if ground > y + 0.05 {
@@ -280,7 +285,7 @@ pub(super) fn run(
     for f in &water.falls {
         if let Some(s) = sheet_of(f, water, &zone.heights, &p) {
             drawn += 1;
-            check(&mut r, water, &zone.heights, f, &s);
+            check(&mut r, g, &zone, f, &s);
             check_holes(&mut r, water, f, &s);
         }
     }

@@ -141,31 +141,26 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     `CaveWorld`: the hole mask, a rim map, the list of wall chunks
     (about 1 600 to 2 400) and the rim chunks of the mouths. This adds
     about 0.3 to 0.6 s to a zone [unverified: a busy laptop].
-  - **Holes.** The control map of Terrain3D gets the hole bit in each
-    hole sample of a mouth and in a band of 2 samples
-    (`hole_band_cells`). Terrain3D draws no ground there and has no
-    collision there.
+  - **The cut.** `EdgeMap` (`caves/mouths.rs`) holds the distance to the
+    outline of each mouth, 1.6 m out from the air (`CUT_M`). It is in the
+    alpha of the colour map. The terrain shader cuts each pixel under one
+    half, so the outline is even on all rings. A sample on the inside also
+    gets the hole bit, so Terrain3D has no collision there.
   - **Chunks.** A chunk is 32 m with 1 m voxels (34³ samples). Rayon
     worker threads run Surface Nets on the air value. A chunk takes
     about 2 to 6 ms on one thread (up to 50 ms while another build ran).
     The chunks fit together with no gaps (a test checks this).
-  - **The rim.** The air value holds the ground too. A chunk keeps the
-    ground part of its mesh only in the holes, the band and a ring of
-    2 samples more (`rim_ring_cells`). The ring sinks 8 cm
-    (`rim_sink_m`) under the terrain edge, so no crack shows. The first
-    ring cell sinks one eighth of that (1 cm: the step at the terrain
-    edge). A ring vertex that Surface Nets put above the terrain is
-    pulled under it (audit rule `cave_rim_step`). The rim
-    chunks always have a mesh. The ground colour of the colour map and
-    the grain texture of the terrain give the rim the look of the ground.
-    Deeper, the colour goes to `rock_colour` in 4 m.
-  - **Fog colour.** The cave shader has its own fog (`fog_disabled`).
-    `BfCaves` gives the fog colours to it in linear light (the Inspector
-    holds sRGB), as the smog of the Environment does. Before S-186 the
-    sRGB values went in as linear light: the rim patch and the opening
-    looked pale grey. The cave fog has no height smog [unverified: a
-    mouth below `smog_height` (90 m) may still show a small colour
-    step].
+  - **The rim.** The air value holds the ground too. The rim mesh passes
+    under the cut, then bends down (`skirt_m`, 2 m), which hides the
+    height error of the far rings. Rules: `cave_rim_step`,
+    `mouth_outline_jag`, `mouth_ring_gap`, `mouth_open_top`. The rim chunks always have a
+    mesh. In the open light the rock has the ground colour of its world
+    (`world_colour_part`). The lip is bare rock, lit from below.
+  - **Caps.** From outside, a dark disc in the way in (`mouth_caps.rs`)
+    closes the view where the walls have no mesh yet.
+  - **Fog colour.** The cave shader has its own fog (`fog_disabled`), in
+    linear light (S-186). From outside, the smog stops at the mouth, and
+    the light falls with depth (`mouth_dark_power`): a throat is dark.
   - **Far walls** (cave rework). A chamber 120 m wide or more
     (`far_min_width_m`) has far chunks: 128 m, with 4 m voxels and no
     minerals. They show within 560 m of a camera in a cave

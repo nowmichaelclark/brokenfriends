@@ -1,0 +1,67 @@
+// The rock forms (BfRocks).
+//
+// The vertex colour is the cover: the colour of the ground map under the
+// vertex (sRGB), and in alpha the part of rock (0: all cover). UV.x is the
+// place in the layers of the zone and UV.y the shade (0.5: middle).
+//
+// Where alpha is 0, the light, the colour and the grain are the same as in
+// `terrain_light.gdshader`, so no line shows where the rock meets the
+// ground. The layers come from a small texture and not from the vertices,
+// so a thin layer stays sharp on big triangles.
+//
+// Four texture reads: the layers, the detail on two sides, the grain.
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled;
+
+// The colours of the layers, one period from left to right.
+uniform sampler2D layers : source_color, filter_linear_mipmap, repeat_enable;
+// The detail of the rock: 0.5 is middle.
+uniform sampler2D detail : filter_linear_mipmap, repeat_enable;
+// The grain texture of the ground (the same as on the terrain).
+uniform sampler2D grain : source_color, filter_linear_mipmap, repeat_enable;
+// The grain repeats each 1 / grain_scale metres (the terrain uses 0.25).
+uniform float grain_scale = 0.25;
+uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
+// The detail repeats each 1 / detail_scale metres.
+uniform float detail_scale = 0.17;
+uniform float detail_strength : hint_range(0.0, 1.5) = 0.8;
+// How much the detail breaks the edge between the rock and the cover.
+uniform float edge_break : hint_range(0.0, 4.0) = 2.6;
+
+uniform float face_shadow_lift_m = 1.0;
+
+varying vec3 world_pos;
+varying vec3 world_nrm;
+varying vec3 cover;
+
+vec3 to_linear(vec3 c) {
+	return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
+}
+
+void vertex() {
+	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	cover = to_linear(COLOR.rgb);
+}
+
+void fragment() {
+	vec3 w = world_nrm * world_nrm;
+	float side = clamp(w.x + w.z, 0.0, 1.0);
+	float along = w.x / max(w.x + w.z, 1e-4);
+	vec3 p = world_pos * detail_scale;
+	float d = mix(texture(detail, p.xy).r, texture(detail, p.zy).r, along);
+	float g = texture(grain, world_pos.xz * grain_scale).r;
+	float a = COLOR.a;
+	a = clamp(a + (d - 0.5) * edge_break * 4.0 * a * (1.0 - a), 0.0, 1.0);
+	vec3 rock = texture(layers, vec2(UV.x, 0.5)).rgb * (UV.y * 2.0);
+	rock *= 1.0 + (d - 0.5) * 2.0 * detail_strength * mix(0.45, 1.0, side);
+	ALBEDO = mix(cover * mix(1.0, g, grain_strength), rock, a);
+
+	// The shadow test moves out from a triangle that is not parallel to its
+	// smooth normal, as in terrain_light.gdshader: if not, a steep triangle
+	// lies in its own shadow and has stripes.
+	vec3 n = normalize(NORMAL);
+	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+	face = dot(face, n) < 0.0 ? -face : face;
+	LIGHT_VERTEX = VERTEX + face * (face_shadow_lift_m * max(length(cross(face, n)) - 0.2, 0.0));
+}

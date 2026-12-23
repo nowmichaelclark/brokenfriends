@@ -34,14 +34,6 @@ Where: Mikey's TUF laptop. Model: Mikey.
 
 Where: Project chat. Model: Opus 5.5, medium.
 
-## S-134
-
-**Build: fix what the first nightly autoplay finds** (`diagnostics.md`, "Autoplay"). Read `autoplay-nightly.md` on the `game-latest` release and the "Autoplay" notes of the game builds. Fix the bugs that it shows (falls through the ground, errors, many stuck or climb loop events at one place). If a task of the tour is often "missed" on a seed, make the bot better (`playtest/autoplay.rs`). Also look at the small put-back (0.26 m) on seed 7 at the stepping stones near (-256, 201): the collision and the heightmap do not agree there.
-
-**State (2026-12-22).** The nightly wander is clean: 8 seeds, no fall through the ground, one stuck place (seed 7 at (-280, 54, -261), on a climb). The nightly audit fails on seeds 20, 34, 39 (`water_hangs`) and 44 (`water_edge_over`, `water_over_bank`). That audit is from before the nature wave (PR 74, merged 2026-12-23), which changed the water. Read the next nightly audit first. Also run the corners of the recipe audit again (`recipe.md`, S-227): `ridge_sharpness` 0.9 on seed 3 had a lake mesh that hangs.
-
-Where: Claude Code. Model: Sonnet 5.5, medium.
-
 ## S-141
 
 **Build: tune the scatter from the playtest** (wiki: `Broken Friends/Ground scatter`). Read Mikey's notes, the overlay line `scatter:` in the marks, and the frame time with the scatter on and off (dev menu). Change the defaults on `BfScatter` (density, size scale, ranges, collision) and `ScatterParams::default()` with them. If the draw calls or the chunk build time are too high on the Intel GPU, use the ideas in `inbox.md`. Also find the hitches of the Benchmark on seed 1 (one 400 ms frame on build ae685ec), the slow first 10 to 20 s of the first run (GPU 18 to 22 ms, not 12 ms), and the shader compiles in the first minute of play (`play-notes.md`, 2026-11-15).
@@ -64,7 +56,7 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 **Play: the first look at water and caves.** Download the newest zip. Start it with `--gpu-index 0`. Run the Water view, the Cave tour and the Benchmark, then play for 10 minutes. Send the zip and one line each on: the water colours, the swim, the first cave, the questions in `demo-2.md`. Also compare the new water (own light, opaque deep quads, no shadows on the water, S-180) with the old look: colour, ripples, sun glint, the bed through clear water (this was S-184). Also these taste questions (from S-163): can a fast river carry the bear over a fall? Is the paddle (0.8 m/s) too slow? Dry head and wet body, or a full soak? And which look tour pictures look right (they become the reference set, `looks.md`). Do S-137 in the same sitting.
 
-New since the nature wave (PR 74), one line each: are the cave mouths dark enough? Are the falls too white or too big? Are the colour bands on the rocks too strong? Should the crystals stay white? Is the glowing green lake too strong? Should the alien rocks stay only in wild worlds? Known faults, no need to mark them: S-253, S-261, S-262.
+New since the nature wave (PR 74), one line each: are the cave mouths dark enough? Are the falls too white or too big? Are the colour bands on the rocks too strong? Should the crystals stay white? Is the glowing green lake too strong? Should the alien rocks stay only in wild worlds? Known faults, no need to mark them: S-262.
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
@@ -161,7 +153,7 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 ## S-212
 
-**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (S-134 has it). The contact sheets and the tour report of 2026-11-29 are on Mikey's computer in `~/dev/bf-look/2026-11-29/`; he has seen the steep shore and deep chamber sheets.
+**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (at the stepping stones: the collision and the heightmap do not agree there; look again after the nature wave). The contact sheets and the tour report of 2026-11-29 are on Mikey's computer in `~/dev/bf-look/2026-11-29/`; he has seen the steep shore and deep chamber sheets.
 
 Mikey's first list (2026-11-15, his words in short; he says there are more):
 
@@ -174,7 +166,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 **State (2026-12-22, from the pull requests, no new pictures).** Bug 1: PRs 39, 47, 63 and 73 made the beds, the shores and the river mouths again, and the nature wave (PR 74) builds the shore as a contour. Bug 2: the light pass of 2026-12-20 gave the deep caves their own dim light (`dark_level` 0.06). PR 74 is merged (2026-12-23): make the pictures again and close what is gone.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
-
 
 ## S-220
 
@@ -238,28 +229,17 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Mikey's laptop.
 
-## S-253
-
-**Fix: a thin dark line on the ground around a cave mouth** (S-186 found it as a sawtooth on seeds 1 and 42; the mouth rework of PR #74 changed the edge). Now it is a dotted line: `--recipe seeded`, seed 26, look tour kinds `cave_mouth` and `cave_mouth_above`. It goes when the sun is hidden, so it is a sun shadow. The dots lie on the cut line, on the cave side. Likely cause [unverified]: the rim mesh is about 2 cm under the terrain, so in a low sun the cut edge throws a thin shadow on it. Try a small `LIGHT_VERTEX` lift for the ground part in `cave.gdshader`. Done when the line is gone on plain seeds 1, 42 and seeded seed 26 and two new seeds, and `--bf-test=mouth-check` passes.
-
-Where: Claude Code. Model: Sonnet 5.5, medium.
-
-## S-261
-
-**Fix: some cave mouths are long open trenches** (nature wave, PR #74). The tunnel runs just under the surface, so the way in has no rock over it. The worst place is plain seed 42 at (128, -296): 107 m. On 18 plain zones, 67 of 200 mouths are open for more than 2.5 tunnel widths, and the worst is 12 widths (audit rule `mouth_open_top`). Cause: `dig_entry` in `caves/build.rs` has no limit on the length of open tunnel. Plan: refuse a site that is open for more than about 2.2 widths, so that the seed takes a different site. This moves caves in plain zones too, so store the fingerprint again. The branch `claude/wave-mouths` (a0d56ba) has a probe that lists the open mouths. Done when the gates of `mouth_open_top` are lowered to the new state, the audit is clean and two new seeds look right.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
 ## S-262
 
 **Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
 
-- Falls: seed 29 (204, 276) sheer ground, worst 239 m, and a torn fall; seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
-- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seeds 2, 10, 12); `water_end_in_air` on seed 2; a river on a high bank at the zone border (seed 1).
+- Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-501, 329); a hard edge of the splash on seed 14.
+- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seed 12).
+- Water that stays (audit of 50 plain seeds, 2026-12-23): ragged edges (`water_shore_jag`, 6, 14, 17, 22, 31, 38, 44; seeded 12 at (548, 605): banks 4 m high with teeth); small steps (`water_step`, 4, 14, 20, 50); a river 8 m too high (22 (399, -274)); a side stream that ends on the face of another fall (3 (138, 539)); a fall under the bank of the pool beside it (1 (229, 201), 5 m; seeded 2 (-472, -132), 11 m: `seal` in `fall_site.rs` holds the pool and covers the fall); a thin bank between a pool and a lower fall (1 (765, -628)); seeps that float up to 1 m (`fall_float`, 11, 19, 35, 37, 46).
 - The cave layout changes with each small change of the ground, so a water fix can turn a cave rule red in another place. The 3 m of `round_shores` (`fall_site.rs`) is partly chosen for that. Make the layout steady first.
-- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on seeds 21, 30, 41, 45; no test that the bear can climb the ways up.
-- Caves: crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seed 1, mouth at (-301, -19); a mouth more than 300 m away down a straight tunnel does not show.
-- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
+- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up.
+- Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seeded seed 1, mouth at (-301, -19), and on plain seed 7, mouth at (-170, -446), 12 px; a mouth more than 300 m away down a straight tunnel does not show.
+- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 
 Where: Claude Code. Model: Opus 5.5, high.
@@ -304,12 +284,7 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 ## S-259
 
-**Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above.
+**Fix: a narrow cave tunnel holds the bear and the camera** (found by the bot, S-171). On seed 1 (plain), the way from the mouth at (-448, -296) down to its chamber goes through a squeeze near (-221.5, 55, -371.5). The bot stayed there for more than 3 minutes: it climbed and fell again and lost both legs. The follow camera has no room, so it sat 0.2 m from the middle of the bear (16 clips) and a little under the floor (7 clips). Find out if the tunnel is too steep and too tight for the bear, or if only the bot is not good enough. The bot now takes the mouth with the shortest way. To see this place, put the bear at the point above. Two more places (2026-12-23): on plain seed 7, the tour goes in at (328, -160) and climbs and falls 10 times under a wall that leans over at (240, 102.4, -209.5); on seeded seed 29, the camera is 0.2 m from the bear at (272.9, -206.6, 150.7).
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-260
-
-**Fix: the bodies of the cave chunks come in another order in each run** (the last part of S-257). With `--fixed-fps`, the tour of one seed now gives the same report in each run (5 of 5 on seeds 1, 7 and 42). But the bear of seeds 1 and 42 still moves differently in the last digits from one step on. With the three seeds in one process, as in the game build, this grows: seed 42 gave 3, 4 and 5 clips and once a lost arm 0.93 m below the floor. With `--bf-caves=off`, four runs of seed 42 and two runs of the three seeds give the same trace to the last bit, so the cause is in `caves.rs`: the worker threads give the chunks in any order, and the game makes the bodies in that order. Jolt then solves the contacts in another order. With `--fixed-fps`, wait for the chunks of one request, sort them by their key, and only then make the bodies (`rocks.rs` does this in `on_zone_changed`). Read the flag with `autoplay::command_line`: `OS.get_cmdline_args` has no `--fixed-fps`. Check with `--bf-autoplay-trace`. Then lower `--bf-camera-limit` in `game-build.yml` from 10 to the count of the tour.
-
-Where: Claude Code (cloud). Model: Sonnet 5.5, low.

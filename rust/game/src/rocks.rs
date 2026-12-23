@@ -32,7 +32,7 @@ use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
     ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, INode3D, Image, ImageTexture, Material,
-    MeshInstance3D, Node3D, Os, Shader, ShaderMaterial, StaticBody3D,
+    MeshInstance3D, Node3D, Shader, ShaderMaterial, StaticBody3D,
 };
 use godot::prelude::*;
 use rayon::prelude::*;
@@ -153,11 +153,7 @@ pub struct BfRocks {
 impl INode3D for BfRocks {
     fn ready(&mut self) {
         self.base_mut().add_to_group(ROCKS_GROUP);
-        // Godot's own list has no `--fixed-fps` (S-257).
-        self.fixed_fps = crate::autoplay::command_line(&Os::singleton())
-            .as_slice()
-            .iter()
-            .any(|a| a.to_string().starts_with("--fixed-fps"));
+        self.fixed_fps = crate::autoplay::fixed_fps();
         let mut shader = Shader::new_gd();
         shader.set_code(ROCK_SHADER);
         let mut material = ShaderMaterial::new_gd();

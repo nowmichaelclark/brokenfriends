@@ -67,6 +67,18 @@ jobs:
           errors=$(grep -cE "^(ERROR|SCRIPT ERROR|USER ERROR)" wander.log || true)
           echo "errors=$errors" >> "$GITHUB_OUTPUT"
 
+      # The same build must play the same run, else a fault that the bot
+      # finds does not come back (S-260).
+      - name: The same tour two times gives the same trace
+        if: matrix.report == 'autoplay-nightly.md'
+        run: |
+          for k in 1 2; do
+            timeout 900 broken-friends-linux/BrokenFriends.x86_64 --headless --fixed-fps 60 -- \
+              --bf-autoplay=tour --bf-autoplay-seeds=7,42 --bf-autoplay-trace="$PWD/$k.trace" > "tour$k.log" 2>&1 || true
+            test -s "$k.trace" || { cat "tour$k.log"; exit 1; }
+          done
+          cmp 1.trace 2.trace
+
       - name: Put the report on the release
         if: always()
         run: |

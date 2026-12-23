@@ -143,8 +143,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     `--fixed-fps 60`: faster than real time, and the same report on each
     run (S-250: it waits for the zone and cave threads; S-257: the world
     stands still until the run starts, and the rocks and the scatter come
-    at a fixed step). With many seeds in one process, the later seeds
-    can still differ a little (the cave chunks, S-260).
+    at a fixed step; S-260: each frame waits for its cave chunks). On a
+    different computer, the run can differ a little.
     `--bf-autoplay-trace=<file>` writes the bear and the node counts of
     each step: `cmp` on two traces finds the first step that differs.
   - **Cost.** Nothing when it does not run. The search for a face or a

@@ -128,6 +128,9 @@ pub struct CaveParams {
     /// from its site, in metres. Further in (on gentle ground), the
     /// mouth has no cut and opens in the slope as before.
     pub mouth_cut_max_m: f32,
+    /// The way into a hillside mouth is open to the sky for at most so many
+    /// widths of its tunnel. A longer one is a trench (S-261).
+    pub mouth_open_widths: f32,
     /// The tunnel from the entrance to the hall is not steeper than this.
     pub walk_slope: f32,
     /// The steepest tunnel between two chambers.
@@ -478,6 +481,7 @@ impl Default for CaveParams {
             mouth_lip_min_m: 2.5,
             mouth_cut_width_part: 1.25,
             mouth_cut_max_m: 45.0,
+            mouth_open_widths: 2.0,
             walk_slope: 0.36,
             steep_slope: 0.9,
             roof_min_m: 8.0,

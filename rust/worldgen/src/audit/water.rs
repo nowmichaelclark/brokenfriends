@@ -21,6 +21,7 @@ use crate::obstacles::Kind;
 use crate::water::WaterKind;
 use crate::water_mesh::{build_meshes, cover_lines, MeshParams, TileMesh};
 use rayon::prelude::*;
+use std::collections::HashSet;
 
 /// Gives the distance in samples from each sample to the nearest sample
 /// where `src` is true (exact, Felzenszwalb). A map with no true sample
@@ -154,6 +155,9 @@ fn draw(tiles: &[TileMesh], size: usize, spacing: f32, ground: &[f32]) -> Shown 
     Shown { level }
 }
 
+/// `river_on_wall` looks at the ground this far from the river, in metres.
+const WALL_M: f32 = 12.0;
+
 pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
@@ -171,6 +175,7 @@ pub(super) fn run(
     let mut jag = Acc::new("water_shore_jag");
     let mut step = Acc::new("water_step");
     let mut query = Acc::new("water_query");
+    let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
         facts.push(("water", "none".into()));
         return vec![
@@ -185,6 +190,7 @@ pub(super) fn run(
             jag.finish(),
             step.finish(),
             query.finish(),
+            wall.finish(),
         ];
     }
     let size = heights.size;
@@ -596,6 +602,26 @@ pub(super) fn run(
             note: note(i),
         });
     }
+    // The ground runs down to a river from one side at least.
+    let in_fall: HashSet<u32> = water.falls.iter().flat_map(|f| f.cells.clone()).collect();
+    for (k, c) in water.river_cells.iter().enumerate() {
+        let Some(to) = water.river_cells.get(c.next as usize) else {
+            continue;
+        };
+        let (dx, dz) = (to.at[0] - c.at[0], to.at[1] - c.at[1]);
+        let l = dx.hypot(dz);
+        if l < 0.1 || in_fall.contains(&(k as u32)) {
+            continue;
+        }
+        let out = (c.width_m * 0.5 + WALL_M) / l;
+        let side = |s: f32| heights.sample_world(c.at[0] - dz * out * s, c.at[1] + dx * out * s);
+        let over = (c.level - side(1.0).max(side(-1.0))).max(0.0);
+        wall.see(over, || Place {
+            x: c.at[0],
+            z: c.at[1],
+            note: note(sample_at(c.at[0], c.at[1])),
+        });
+    }
     for (value, at) in jags(&shore) {
         jag.see(value, || Place {
             x: at[0],
@@ -615,6 +641,7 @@ pub(super) fn run(
         jag.finish(),
         step.finish(),
         query.finish(),
+        wall.finish(),
     ]
 }
 

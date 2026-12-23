@@ -32,6 +32,8 @@ uniform float cave_light : hint_range(0.0, 4.0) = 1.0;
 uniform float mouth_dark : hint_range(0.0, 1.0) = 0.06;
 // The sky light falls by e over this way (`CaveParams::sky_falloff_m`).
 uniform float sky_falloff_m = 24.0;
+// How much higher the ground of a mouth looks for its shadow, in metres.
+uniform float shadow_lift_m : hint_range(0.0, 1.0) = 0.15;
 uniform float mouth_dark_power : hint_range(0.0, 12.0) = 4.0;
 // How much darker the lower faces of a shape are than its tops (0: the
 // same, 1: black under an overhang). The tops of the ledges then show.
@@ -237,6 +239,12 @@ void fragment() {
 	float eye = mix(pow(sky, mouth_dark_power), 1.0, camera_in_cave);
 	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky)) * eye;
 	AO_LIGHT_AFFECT = 1.0;
+
+	// The ground of a mouth lies 2 cm under the cut edge of the terrain. In
+	// a low sun that edge drew a thin dotted shadow on it. So the ground
+	// there looks for its shadow a little higher, over the edge.
+	float over_edge = shadow_lift_m * (1.0 - smoothstep(0.05, 0.5, ground.a));
+	LIGHT_VERTEX = VERTEX + (VIEW_MATRIX * vec4(0.0, over_edge, 0.0, 0.0)).xyz;
 
 	// The glow is a small sharp core in a faint halo, in two colours.
 	// The glow of a mineral spans metres of rock (`mineral_radius_m`), so

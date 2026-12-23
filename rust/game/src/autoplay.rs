@@ -239,6 +239,14 @@ pub fn command_line(os: &Gd<Os>) -> Vec<String> {
         .collect()
 }
 
+/// The game runs with `--fixed-fps` (the bot, the checks). Then the work
+/// of the threads must not change what a frame has.
+pub fn fixed_fps() -> bool {
+    command_line(&Os::singleton())
+        .iter()
+        .any(|a| a.starts_with("--fixed-fps"))
+}
+
 /// Lets a node run while the tree is paused. Keeps its old mode one time.
 fn keep_awake(mut node: Gd<Node>, saved: &mut Vec<(Gd<Node>, ProcessMode)>) {
     if saved.iter().any(|(n, _)| *n == node) {

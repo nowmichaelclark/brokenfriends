@@ -3,6 +3,7 @@
 //! Godot loads this library through `game/bf.gdextension`. Each module
 //! registers one node class. The class names start with `Bf`.
 
+use godot::classes::Engine;
 use godot::prelude::*;
 
 mod anim;
@@ -23,6 +24,7 @@ mod dev_menu;
 mod drop_check;
 mod fly_camera;
 mod follow_camera;
+mod keep_loaded;
 mod limbs;
 mod look_tour;
 mod lost_limb;
@@ -64,4 +66,15 @@ mod wetness;
 struct BfExtension;
 
 #[gdextension]
-unsafe impl ExtensionLibrary for BfExtension {}
+unsafe impl ExtensionLibrary for BfExtension {
+    fn on_stage_init(stage: InitStage) {
+        if stage == InitStage::Scene
+            && !Engine::singleton().is_editor_hint()
+            && !keep_loaded::keep_loaded()
+        {
+            godot_warn!(
+                "The library can go while a thread uses it: the game may crash when it quits."
+            );
+        }
+    }
+}

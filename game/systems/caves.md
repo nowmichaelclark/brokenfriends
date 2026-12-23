@@ -36,7 +36,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       cut with a flat floor and steep walls goes into the hill
       (`MouthCut`); the tunnel starts at its back wall, with rock over
       it (`mouth_lip_part`). Gentle ground past `mouth_cut_max_m` keeps
-      a plain hole. A spring leaves from the foot of the face.
+      a plain hole. The way in is open to the sky for at most 2 tunnel
+      widths (`mouth_open_widths`), or the site is refused. A spring leaves from the foot of the face.
     - A **drop hole** (3 to 6 m) opens on the lowest ground over the
       cavern, or over another room 120 m wide or more. The fall to the
       floor is 60 to 240 m.

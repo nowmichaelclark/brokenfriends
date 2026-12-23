@@ -77,7 +77,9 @@ echo "Done."
 step "Headless load (300 frames)"
 log="$(mktemp)"
 set +e
-timeout 180 "${godot_bin}" --headless --path "${root}/game" --quit-after 300 >"${log}" 2>&1
+# LD_DEBUG writes what the loader does with the libraries.
+LD_DEBUG=files LD_DEBUG_OUTPUT="${log}.ld" \
+  timeout 180 "${godot_bin}" --headless --path "${root}/game" --quit-after 300 >"${log}" 2>&1
 code=$?
 set -e
 tail -n 5 "${log}"
@@ -89,7 +91,13 @@ if grep -E "^(ERROR|SCRIPT ERROR)" "${log}"; then
   echo "The game printed errors when it loaded. Full log: ${log}" >&2
   exit 1
 fi
-rm -f "${log}"
+# Godot must not take the library out of memory while threads of it still
+# run (S-134, rust/game/src/keep_loaded.rs).
+if grep -hE "libbf_game.*destroying link map" "${log}".ld*; then
+  echo "The game library left the memory before the end: a thread can crash the game when it quits." >&2
+  exit 1
+fi
+rm -f "${log}" "${log}".ld*
 
 step "Autoplay tour (seed 7, about 3.5 min of game time)"
 # The bot plays the bear through virtual gamepad input (S-133). It

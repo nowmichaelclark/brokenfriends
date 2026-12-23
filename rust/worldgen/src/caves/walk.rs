@@ -10,6 +10,10 @@
 /// The Cave tour goes at most this far along the tunnels to its chamber.
 pub const TOUR_REACH_M: f32 = 400.0;
 
+/// The Cave tour goes round a rock with at most this many halvings of the
+/// line.
+const WAY_ROUND_DEPTH: u32 = 4;
+
 use super::field::{Block, FAR_M};
 use super::{Caves, ChamberRef, EdgeKind, MouthKind, NodeKind};
 use crate::detmath::sin_cos;
@@ -224,6 +228,43 @@ impl Caves {
             .find_map(|(si, mi)| self.tour_from(ground, max_path_m, si, mi))
     }
 
+    /// The same line, with more points where rock is in the way.
+    fn free_line(&self, ground: &HeightMap, line: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let mut free: Vec<[f32; 3]> = line.first().copied().into_iter().collect();
+        for w in line.windows(2) {
+            free.extend(self.way_round(ground, w[0], w[1], WAY_ROUND_DEPTH));
+            free.push(w[1]);
+        }
+        free
+    }
+
+    /// The points between `a` and `b` that lead round the rock on the
+    /// straight line. None if the line is free, or if no way was found.
+    fn way_round(&self, ground: &HeightMap, a: [f32; 3], b: [f32; 3], depth: u32) -> Vec<[f32; 3]> {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let at = |t: f32| [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t];
+        let free = |p: [f32; 3]| self.air_value(ground, p) > 0.3;
+        let n = l.ceil().max(1.0);
+        if depth == 0 || (0..=n as usize).all(|k| free(at(k as f32 / n))) {
+            return Vec::new();
+        }
+        let flat = d[0].hypot(d[2]).max(1e-3);
+        let (sx, sz) = (-d[2] / flat, d[0] / flat);
+        let m = at(0.5);
+        let middle = (1..=16)
+            .flat_map(|k| [k as f32 * 2.5, k as f32 * -2.5])
+            .map(|s| [m[0] + sx * s, m[1], m[2] + sz * s])
+            .find(|&p| self.air_value(ground, p) > 1.5);
+        let Some(m) = middle else {
+            return Vec::new();
+        };
+        let mut way = self.way_round(ground, a, m, depth - 1);
+        way.push(m);
+        way.extend(self.way_round(ground, m, b, depth - 1));
+        way
+    }
+
     /// The Cave tour from mouth `mi` of system `si`, or `None` if its
     /// tunnels reach no chamber.
     pub fn tour_from(
@@ -332,6 +373,8 @@ impl Caves {
             .into_iter()
             .filter(|&p| self.air_value(ground, p) > 0.3)
             .collect();
+        // A rock form can stand in the way, so the camera goes round it.
+        let way = self.free_line(ground, &way);
         for &p in &way {
             tour.push(p, 1);
         }
@@ -370,6 +413,13 @@ impl Caves {
             }
             ring.push(p);
         }
+        ring.retain(|&p| self.air_value(ground, p) > 0.3);
+        if let Some(&first) = ring.first() {
+            for p in self.way_round(ground, start, first, WAY_ROUND_DEPTH) {
+                tour.push(p, 2);
+            }
+        }
+        let ring = self.free_line(ground, &ring);
         for &p in &ring {
             tour.push(p, 2);
         }

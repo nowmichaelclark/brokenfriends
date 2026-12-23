@@ -687,7 +687,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             for x in x0..=x1 {
                 let (px, pz) = (x as f32, z as f32);
                 // The nearest point of the reach line: along and across.
-                let mut best: Option<(f32, f32, f32, bool)> = None;
+                let mut best: Option<(f32, f32, f32, bool, bool)> = None;
                 for k in 1..pts.len() {
                     let (a, b) = (pts[k - 1], pts[k]);
                     let (dx, dz) = (b.0 - a.0, b.1 - a.1);
@@ -696,20 +696,23 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                     let t = t_raw.clamp(0.0, 1.0);
                     // Before the lip of the reach.
                     let outside = k == 1 && t_raw < 0.0;
+                    // Past the foot of the reach.
+                    let past = k == pts.len() - 1 && t_raw > 1.0;
                     let (qx, qz) = (a.0 + dx * t, a.1 + dz * t);
                     let d2 = (px - qx).powi(2) + (pz - qz).powi(2);
                     let cross = (dx * (pz - a.1) - dz * (px - a.0)) / len2.sqrt();
                     if best.is_none_or(|bb| d2 < bb.0) {
                         // Above the lip, the distance is negative.
                         let tt = if outside { t_raw } else { t };
-                        best = Some((d2, run[k - 1] + (run[k] - run[k - 1]) * tt, cross, outside));
+                        let along = run[k - 1] + (run[k] - run[k - 1]) * tt;
+                        best = Some((d2, along, cross, outside, past));
                     }
                 }
                 // Above the lip it eases: it flattened half a disc as wide
                 // as the fall there, an 8 m step cut under the river above
                 // the lip (2026-12-20, seed 1, where the bear went under the
                 // ground).
-                let Some((d2, along, cross, above)) = best else {
+                let Some((d2, along, cross, above, below)) = best else {
                     continue;
                 };
                 let o = cross * spacing;
@@ -730,6 +733,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                     let ease = ((half_w - o.abs()) / 6.0).clamp(0.0, 1.0)
                         * (1.0 + along.min(0.0) / params.falls.lip_ease_m).clamp(0.0, 1.0);
                     h + (profile(shifted) - h) * ease
+                } else if below {
+                    // Past the foot the river has its own bed. This pass must
+                    // not lift it: half a disc as wide as the fall, at the
+                    // height of the foot, was a wall under the river (seed
+                    // 33, (-178, 598), 20 m).
+                    heights.data[idx].min(profile(shifted))
                 } else {
                     profile(shifted)
                 };

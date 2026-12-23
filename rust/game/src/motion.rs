@@ -243,6 +243,30 @@ pub fn body_room(cast: Option<f32>, ray_hit: Option<f32>, wanted: f32, radius: f
     }
 }
 
+/// Gives the room for the camera when its sphere starts in a body (the
+/// bear stands or hangs at a wall). The thin ray of [`body_room`] goes
+/// along a wall that leans over the bear, and the camera at its end was
+/// in the rock (seed 7 of the tour, 2026-12-23). So the sphere starts
+/// again each `step` metres along the line, up to the room of the ray
+/// (`ray_room`). `cast_from(d)` casts the sphere from the distance `d`
+/// and gives the distance where it stops, or `None` if it starts in a
+/// body there. The first free start gives the room. No free start is no
+/// room.
+pub fn room_past_a_wall(
+    ray_room: f32,
+    step: f32,
+    mut cast_from: impl FnMut(f32) -> Option<f32>,
+) -> f32 {
+    let mut d = step;
+    while d < ray_room {
+        if let Some(room) = cast_from(d) {
+            return room.min(ray_room);
+        }
+        d += step;
+    }
+    0.0
+}
+
 /// Finds a turn around the bear that gives the camera room, when no
 /// pitch has room (S-247: on a climb, the wall fills the whole view
 /// behind the bear, and the camera went into the bear). `offsets` are
@@ -447,6 +471,20 @@ mod tests {
         assert!((body_room(None, Some(0.8), 1.8, 0.12) - 0.68).abs() < 1e-5);
         assert_eq!(body_room(None, None, 1.8, 0.12), 1.8);
         assert_eq!(body_room(None, Some(0.05), 1.8, 0.12), 0.0);
+    }
+
+    #[test]
+    fn a_wall_along_the_line_leaves_no_room() {
+        // The bear hangs at a wall (the sphere is free from 0.3 m), and
+        // a rock stops the sphere at 1.1 m. The ray misses the rock.
+        let cast = |d: f32| (d >= 0.3).then_some(1.1);
+        assert!((room_past_a_wall(1.8, 0.2, cast) - 1.1).abs() < 1e-5);
+        // The wall leans over the bear along the full line.
+        assert_eq!(room_past_a_wall(1.8, 0.2, |_| None), 0.0);
+        // The ray stops before the first free start.
+        assert_eq!(room_past_a_wall(0.25, 0.2, cast), 0.0);
+        // The room is never past the end of the ray.
+        assert_eq!(room_past_a_wall(0.9, 0.2, cast), 0.9);
     }
 
     #[test]

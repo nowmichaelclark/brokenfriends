@@ -619,7 +619,8 @@ pub(crate) fn build(
     let mut systems = Vec::new();
     let mut hooks = Vec::new();
     let mut faults = 0;
-    for attempt in 0..want * 6 {
+    // Many sites are refused: a mouth there would be a long trench.
+    for attempt in 0..want * 16 {
         if systems.len() >= want {
             break;
         }
@@ -735,6 +736,7 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let found = find_cut(ctx, site, r0, y_c);
     // The tunnel starts 1 m out from the face of the cut, or (with no
     // cut) one radius down the slope from the site.
+    let front = found.as_ref().map(|(cut, face)| face - cut.length_m);
     let (start, cut) = match found {
         Some((cut, face)) => (face - 1.0, Some(cut)),
         None => (-r0, None),
@@ -743,6 +745,17 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let out = [site.x + up[0] * start, y0, site.z + up[1] * start];
     let mut path = vec![out];
     let base = start.max(0.0);
+    // The way in has no rock over it from the front of the cut to the place
+    // where the hill covers the tunnel. A long one is a trench, not a cave.
+    let front = front.unwrap_or(start);
+    let open_to = (0..)
+        .map(|j| start + j as f32)
+        .take_while(|s| s - front <= p.mouth_open_widths * 2.0 * r0)
+        .find(|s| {
+            let (x, z) = (site.x + up[0] * s, site.z + up[1] * s);
+            ctx.land.at(x, z) > y_c - p.entry_descent * s.max(0.0) + r0
+        });
+    open_to?;
     let mut in_the_hill = false;
     for j in 1..=24 {
         let s = base + j as f32 * 8.0;

@@ -33,8 +33,11 @@ and `cave_water.gdshader`. `CaveWorld::water` holds it.
   half a metre over the water. Where the grid ends in open air, the
   surface fades. The bear also finds water in the cells that are only in
   part water (`strip`), so swimming agrees with the picture.
-- Audit rules: `cave_water_edge` (the surface ends in the air) and
-  `cave_water_ghost` (water shows where the bear finds none).
+  The grid has squares of 0.5 m. The water line has its own points on the
+  sides of the squares, found in the cave field, so a shore has no scallops.
+- Audit rules: `cave_water_edge` (the surface ends in the air),
+  `cave_water_ghost` (water shows where the bear finds none) and
+  `cave_shore_line` (the shore is off the rock).
 - One mesh per system, 1 draw call each, drawn within 420 m. It takes the
   light and the haze of the rock material each frame.
   `--bf-cave-water=off` hides it. Look tour kinds `cave_pool`,

@@ -62,10 +62,12 @@ fn form_edges(world: &CaveWorld, data: &[ChunkData]) -> (&'static str, Finding) 
 }
 
 /// The surfaces of the cave water: they end in the rock (or fade out), and
-/// where one shows, the bear can swim or wade.
-fn water(world: &CaveWorld) -> [(&'static str, Finding); 2] {
+/// where one shows, the bear can swim or wade. The line where the water
+/// starts to show is on the rock.
+fn water(world: &CaveWorld) -> [(&'static str, Finding); 3] {
     let mut edge = Acc::new("cave_water_edge");
     let mut ghost = Acc::new("cave_water_ghost");
+    let mut line = Acc::new("cave_shore_line");
     let surfaces = world.water.surfaces(&world.caves, &world.ground);
     for (body, s) in world.water.bodies.iter().zip(&surfaces) {
         let place = |p: [f32; 3], what: &str| Place {
@@ -95,6 +97,28 @@ fn water(world: &CaveWorld) -> [(&'static str, Finding); 2] {
                 place(p, "the open end of the water")
             });
         }
+        // On rimstone the crest of a dam is the shore, not the rock.
+        let on_rock = body.gour.is_none();
+        for t in s.indices.chunks_exact(3).filter(|_| on_rock) {
+            let v = [at(t[0]), at(t[1]), at(t[2])];
+            if v.iter().any(|v| v.in_air && v.shore_m <= 0.0) {
+                continue;
+            }
+            let ends: Vec<[f32; 3]> = (0..3)
+                .map(|k| (v[k], v[(k + 1) % 3]))
+                .filter(|(a, b)| (a.shore_m > 0.0) != (b.shore_m > 0.0))
+                .map(|(a, b)| {
+                    let t = a.shore_m / (a.shore_m - b.shore_m);
+                    [0, 1, 2].map(|k| a.pos[k] + (b.pos[k] - a.pos[k]) * t)
+                })
+                .collect();
+            if let [a, b] = ends[..] {
+                let p = [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5);
+                line.see(world.caves.cave_value(p).abs(), || {
+                    place(p, "the shore line")
+                });
+            }
+        }
         for v in s.vertices.iter().filter(|v| v.in_air && v.shore_m > 0.0) {
             let here = world
                 .water
@@ -108,7 +132,7 @@ fn water(world: &CaveWorld) -> [(&'static str, Finding); 2] {
             });
         }
     }
-    [edge.finish(), ghost.finish()]
+    [edge.finish(), ghost.finish(), line.finish()]
 }
 
 /// What one chunk gives to the audit.
@@ -143,6 +167,7 @@ pub(super) fn run(
             Acc::new("cave_form_edge").finish(),
             Acc::new("cave_water_edge").finish(),
             Acc::new("cave_water_ghost").finish(),
+            Acc::new("cave_shore_line").finish(),
         ];
     }
     let ground = g.zone.heights.clone();

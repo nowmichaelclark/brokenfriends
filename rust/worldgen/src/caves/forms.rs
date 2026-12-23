@@ -831,7 +831,8 @@ fn gours(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> bool
             rx: r * 0.72,
             hy,
         },
-        c.floor_y,
+        // Under the floor of the lowest pool, or bumps of rock come up in it.
+        c.floor_y - 0.35,
     ));
     e.rooms.push(CaveRoom {
         kind: RoomKind::Gours,

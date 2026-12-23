@@ -271,6 +271,17 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: NO,
     },
     RuleSpec {
+        id: "cave_shore_line",
+        what: "The line where cave water starts to show, against the true shore of the \
+               cave field (a shore with scallops): the field at the line",
+        unit: "m",
+        limit: 0.15,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
         id: "cave_rim_gap",
         what: "A hole sample of a cave mouth (the terrain has a hole there) with no \
                cave mesh vertex near it: the horizontal distance to the nearest vertex",

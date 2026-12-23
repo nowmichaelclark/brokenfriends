@@ -24,9 +24,9 @@ use std::collections::HashMap;
 const INTO_ROCK_M: f32 = 0.35;
 /// A grid point takes its level from the wet cells within this many cells.
 const REACH_CELLS: f32 = 2.2;
-/// A body with fewer wet cells than this, or a stream, gets a grid of
-/// half a cell.
-const FINE_CELLS: usize = 400;
+/// The grid has this many squares for each side of a water cell. With 1, a
+/// sharp bend of the shore was up to 0.4 m off the rock.
+const SUB: i32 = 2;
 /// The shore distance is not measured past this.
 const SHORE_MAX_M: f32 = 5.0;
 /// Farther than this from the rock, a still surface has one large square
@@ -76,15 +76,14 @@ pub struct Surface {
 }
 
 /// A vertex of the output: a grid point, or the place on the grid edge
-/// from this point toward +x (1) or +z (2) where the contour crosses.
+/// from this point toward +x (1) or +z (2) where the contour in the rock
+/// crosses, or toward +x (3) or +z (4) where the water line crosses.
 type Key = (i32, i32, u8);
 
 /// Makes the surface of a body. `cell` is the side of a water cell.
 pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) -> Surface {
     let cells: HashMap<(i32, i32), WaterCell> = body.cells.iter().copied().collect();
-    let wet = body.cells.iter().filter(|c| c.1.wet).count();
-    let fine = body.kind == CaveWaterKind::Stream || wet < FINE_CELLS;
-    let sub = if fine { 2 } else { 1 };
+    let sub = SUB;
     let step = cell / sub as f32;
     // The grid points near the wet cells, in a fixed order.
     let ring = (REACH_CELLS * sub as f32).ceil() as i32;
@@ -168,41 +167,125 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
         if n.iter().all(|v| v.1 >= INTO_ROCK_M) {
             continue;
         }
-        // The square, cut by the contour.
-        let mut poly: Vec<u32> = Vec::with_capacity(6);
+        // The square, cut by the contour in the rock, with a vertex where
+        // the water line crosses its sides.
+        let mut poly: Vec<u32> = Vec::with_capacity(8);
+        let mut line: Vec<usize> = Vec::with_capacity(4);
         for k in 0..4 {
             let m = (k + 1) % 4;
-            let (sa, sb) = (n[k].1 - INTO_ROCK_M, n[m].1 - INTO_ROCK_M);
-            if sa < 0.0 {
+            if n[k].1 < INTO_ROCK_M {
                 let id = *ids.entry((corner[k].0, corner[k].1, 0)).or_insert_with(|| {
                     out.vertices.push(n[k].0);
                     out.vertices.len() as u32 - 1
                 });
                 poly.push(id);
             }
-            if (sa < 0.0) != (sb < 0.0) {
-                // The two squares at an edge read it in opposite order:
-                // the key and the mix go from the lower corner.
-                let (lo, hi, a, b) = if corner[k] < corner[m] {
-                    (corner[k], corner[m], n[k], n[m])
-                } else {
-                    (corner[m], corner[k], n[m], n[k])
-                };
-                let side = if hi.0 != lo.0 { 1 } else { 2 };
-                let t = (INTO_ROCK_M - a.1) / (b.1 - a.1);
-                let id = *ids.entry((lo.0, lo.1, side)).or_insert_with(|| {
-                    out.vertices.push(SurfaceVertex::mix(&a.0, &b.0, t));
+            // The two squares at an edge read it in opposite order: the key
+            // and the mix go from the lower corner.
+            let turned = corner[k] > corner[m];
+            let (lo, hi, a, b) = if turned {
+                (corner[m], corner[k], n[m], n[k])
+            } else {
+                (corner[k], corner[m], n[k], n[m])
+            };
+            let side = if hi.0 != lo.0 { 1 } else { 2 };
+            let mut cuts = edge_cuts(a, b, body, caves, ground);
+            if turned {
+                cuts.reverse();
+            }
+            for (t, water_line) in cuts.into_iter().flatten() {
+                let key = (lo.0, lo.1, if water_line { side + 2 } else { side });
+                let id = *ids.entry(key).or_insert_with(|| {
+                    let mut v = SurfaceVertex::mix(&a.0, &b.0, t);
+                    v.shore_m = if water_line { 0.0 } else { -INTO_ROCK_M };
+                    // The fade at an open end is not a shore.
+                    v.in_air = a.0.in_air && b.0.in_air;
+                    out.vertices.push(v);
                     out.vertices.len() as u32 - 1
                 });
+                if water_line {
+                    line.push(poly.len());
+                }
                 poly.push(id);
             }
         }
-        for k in 1..poly.len().saturating_sub(1) {
-            out.indices
-                .extend_from_slice(&[poly[0], poly[k + 1], poly[k]]);
+        let mut fan = |p: &[u32]| {
+            for k in 1..p.len().saturating_sub(1) {
+                out.indices.extend_from_slice(&[p[0], p[k + 1], p[k]]);
+            }
+        };
+        if let [i, j] = line[..] {
+            // The water on one side of the line, the band in the rock on
+            // the other. All points are on the sides of the square, so both
+            // parts are convex.
+            fan(&poly[i..=j]);
+            let rest: Vec<u32> = poly[j..].iter().chain(&poly[..=i]).copied().collect();
+            fan(&rest);
+        } else {
+            fan(&poly);
         }
     }
     out
+}
+
+/// The cave value for the water of a body (negative where water can be).
+fn water_field(body: &CaveBody, caves: &Caves, ground: &HeightMap, p: [f32; 3]) -> f32 {
+    let s = if p[1] >= ground.sample_world(p[0], p[2]) {
+        1.0
+    } else {
+        caves.cave_value(p)
+    };
+    // On rimstone the water stops at the crest of its own dam: the next
+    // pool is lower, and the air over it is no water.
+    body.gour
+        .as_ref()
+        .map_or(s, |(g, i)| s.max(-g.shore(*i, p[0], p[2])))
+}
+
+/// The places (0 to 1) on a grid edge from `a` to `b` where the water line
+/// (`true`) and the contour in the rock (`false`) cross it, in order. The
+/// water line comes from the field, not from a straight mix of the two
+/// ends: on squares of 1 m the mix gave the shore scallops.
+fn edge_cuts(
+    a: &(SurfaceVertex, f32),
+    b: &(SurfaceVertex, f32),
+    body: &CaveBody,
+    caves: &Caves,
+    ground: &HeightMap,
+) -> [Option<(f32, bool)>; 2] {
+    let straight = |a: f32, b: f32, v: f32| ((v - a) / (b - a)).clamp(0.0, 1.0);
+    let cut = (a.1 < INTO_ROCK_M) != (b.1 < INTO_ROCK_M);
+    if (a.0.shore_m > 0.0) == (b.0.shore_m > 0.0) {
+        let t = cut.then(|| (straight(a.1, b.1, INTO_ROCK_M), false));
+        return [t, None];
+    }
+    if (a.1 < 0.0) == (b.1 < 0.0) {
+        // Both ends are in air: one is at an open end, where the water fades.
+        return [Some((straight(a.0.shore_m, b.0.shore_m, 0.0), true)), None];
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..5 {
+        let t = (lo + hi) * 0.5;
+        let p = [0, 1, 2].map(|k| a.0.pos[k] + (b.0.pos[k] - a.0.pos[k]) * t);
+        if (water_field(body, caves, ground, p) < 0.0) == (a.1 < 0.0) {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    let line = ((lo + hi) * 0.5).clamp(0.02, 0.98);
+    let rock = cut.then(|| {
+        if a.1 < 0.0 {
+            line + (1.0 - line) * INTO_ROCK_M / b.1
+        } else {
+            line * (1.0 - INTO_ROCK_M / a.1)
+        }
+    });
+    match rock {
+        Some(t) if a.1 < 0.0 => [Some((line, true)), Some((t, false))],
+        Some(t) => [Some((t, false)), Some((line, true))],
+        None => [Some((line, true)), None],
+    }
 }
 
 /// One grid point: the vertex there and the cave value at the height of
@@ -266,17 +349,7 @@ fn node(
         sky: sum[5] / sum[0],
         in_air: false,
     };
-    let s = if level >= ground.sample_world(x, z) {
-        1.0
-    } else {
-        caves.cave_value([x, level, z])
-    };
-    // On rimstone the water stops at the crest of its own dam: the next
-    // pool is lower, and the air over it is no water.
-    let s = body
-        .gour
-        .as_ref()
-        .map_or(s, |(g, i)| s.max(-g.shore(*i, x, z)));
+    let s = water_field(body, caves, ground, [x, level, z]);
     v.shore_m = (-s).clamp(-SHORE_MAX_M, SHORE_MAX_M);
     v.in_air = s < 0.0;
     // Air here, and the floor falls away, or no water is near: the

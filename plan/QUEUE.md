@@ -5,7 +5,7 @@ Updated: 2026-12-20 (Fix: the camera avoids obstacle bodies, S-247; the autoplay
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next session: Fix for S-249**, then Speed (S-182 first, S-252). The Builder wave of S-163 is done. While the gate is closed, the Builder can do S-171 and S-251. A Fix session for S-212, S-253 and S-134 can run at any time.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-258. A worker numbers its new rows from the range in its brief.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-259. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -56,7 +56,8 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** (findings in the row) |
 | S-249 | The riverbed is a staircase on a steep bed (seed 12 below the tall fall) | Opus 5.5, high | in review: cloud PR of 2026-12-19 (smooth bed carve, falls rework), waits on Mikey's look at the pictures |
-| S-253 | A thin dark sawtooth line along the terrain edge of a cave rim (seeds 1, 42) | Sonnet 5.5, medium | **ready** |
+| S-253 | A thin dotted dark line on the ground around a cave mouth (seeded seed 26) | Sonnet 5.5, medium | **ready** (after PR #74) |
+| S-258 | Some cave mouths are long open trenches | Opus 5.5, high | **ready** (after PR #74) |
 | S-227 | Tool: the audit checks recipes (ranges, promises, corners) | Sonnet 5.5, high | **ready** |
 | S-257 | One lost limb still lands differently from run to run | Sonnet 5.5, medium | **ready** (after the cave rework) |
 | S-134 | Fix what the nightly autoplay finds | Sonnet 5.5, medium | **ready** (the nightly report exists) |

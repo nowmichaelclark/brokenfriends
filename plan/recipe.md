@@ -384,8 +384,8 @@ levels.
 without promises (S-226) and cost numbers (S-228). The 10,000 recipes
 pass. Of the 28 corners on seed 3, one has a fault: with
 `ridge_sharpness` 0.9, a lake mesh hangs (`water_hangs`, 395 places).
-The nature wave (PR 74) changes the water and the gates, so read the
-corners again after it.
+The nature wave (PR 74, merged 2026-12-23) changed the water and the
+gates, so the corners must run again (S-134).
 
 The report `audit.md` gets a "Recipes" section: the dial tables, the
 failed promises with their seeds, and the worst cost numbers. For

@@ -1,9 +1,8 @@
 # Diagnostics: the playtest recorder (R22)
 
-Status: the recorder is built (S-123, `rust/game/src/recorder.rs`,
-`game/systems/debug-tools.md`). The dev menu with "Save playtest" and the "Tests"
-page is built too (S-113, `dev_menu.rs`, `test_runner.rs`). Autoplay
-is built (S-133, `autoplay.rs`). Replay is built (S-124, `game/systems/replay.md`). A hitch must also be 2 times
+Status: built. The recorder, the dev menu, the tests and the autoplay
+are in `game/systems/debug-tools.md`, the replay in
+`game/systems/replay.md`. A hitch must also be 2 times
 longer than the average frame of the last second (see
 wiki: `Broken Friends/Playtest recorder and autoplay`). Spec from 2026-11-14. Mikey's rule (R22): Claude must not ask Mikey
 technical questions about a play session. The game records what
@@ -116,8 +115,8 @@ writes its results into the report. Mikey only starts it and waits.
   compare.
 - **Draw distance test:** the benchmark at three draw distances (for
   example 300 m, 800 m and 3000 m).
-- More tests come later. When a session has a question, it adds a test
-  here and a row to the agenda.
+- The other tests are in `tools/README.md`. When a session has a
+  question, it adds a test there and a row to the agenda.
 
 ## Autoplay: the game plays itself
 
@@ -129,19 +128,19 @@ playtest.
 **Modes**
 - **Tour:** a fixed list of tasks for each seed. Walk to points far
   away, climb the nearest steep faces, jump at ledges, visit one
-  obstacle of each type, go into the smoke edge, and try each limb
-  set (two legs, one leg, no legs, one arm).
+  obstacle of each type, go into the smoke edge, try each limb set,
+  swim across a lake, go down to a cave chamber, and stand in a fall.
 - **Wander:** random but seeded stick and button input for some
-  minutes. It finds places where the bear gets stuck, falls through
+  minutes, one third of it in caves. It finds places where the bear gets stuck, falls through
   the ground, or shakes.
 
 **Where it runs**
-- **GitHub, after each push:** a short tour (about 3.5 minutes) on 3
+- **GitHub, after each push:** a short tour (about 5 minutes) on 3
   seeds, headless. The build fails if the game crashes, prints errors,
   or if the bear falls through the ground. "Stuck" and "climb loop"
   counts go into the build log.
-- **GitHub, each night:** a longer wander on more seeds. The result
-  goes into a short report on the release page.
+- **GitHub, each night:** a longer wander on more seeds, and the world
+  audit on 50 seeds. Both reports go on the release page.
 - **Mikey's laptop (dev menu, "Tests"):** the same tour, with the
   real GPU. This gives speed numbers during real movement: climbing,
   obstacles, the smoke edge. Mikey only starts it and waits.
@@ -152,13 +151,11 @@ taste.
 
 ## Finding bugs: three layers
 
-Status: plan from S-206 (2026-11-15). S-213 to S-216 are done.
-Mikey found three bugs that no tool found: a square water edge, a
-bright haze deep in the caves, and a camera that goes through the
-ground. The recorder and the autoplay check the bear and the speed.
-Before these rows, no tool checks the picture, the camera or the
-shape of the world. A session can read a picture, but no step told it
-to look, and no doc said what a correct picture looks like.
+Status: built (S-206, S-213 to S-216). Mikey found three bugs that no
+tool found: a square water edge, a bright haze deep in the caves, and a
+camera that goes through the ground. The recorder and the autoplay
+checked only the bear and the speed. These layers check the picture,
+the camera and the shape of the world.
 
 **Layer 1: rules that a number can check.** They need no GPU, so they
 run in `cargo test`, in each GitHub build and each night on many seeds.
@@ -171,7 +168,7 @@ run in `cargo test`, in each GitHub build and each night on many seeds.
 
 **Layer 2: pictures that a session reads.** They need the Mobile
 renderer and a real GPU, so a session runs them on the laptop.
-- **Look tour** (S-215, S-245, S-246, built: `tools/look-tour.sh`, 28 kinds on 3 seeds, about 10 minutes; one place with `--at` or `--mark`): the game flies to one view of each kind of
+- **Look tour** (S-215, S-245, S-246, built: `tools/look-tour.sh`, on 3 seeds; one place with `--at` or `--mark`): the game flies to one view of each kind of
   thing on each seed: a steep shore, a flat shore, a river mouth, a
   fall, a cave mouth, a tunnel, a deep chamber, each obstacle type,
   the smoke wall, the bear. It saves full pictures with no overlay, a
@@ -196,15 +193,12 @@ obstacle in 24 of 33 obstacle views, and no bear in `bear_far` 1 and
 **Layer 3: Mikey.** A mark, or one line of words. Mikey is the only
 judge of taste. He is also the test of layers 1 and 2: see the rule.
 
-**First numbers of the world audit** (S-214, 2026-11-29, seeds 1 to 50;
-`cargo run --release -p bf-worldgen --example audit -- --count 50`).
-Square water edge: on lakes and ponds the shader's water is at most
-1.4 m (seeds 1, 7, 42) and 51 m (seed 40, lake 8) from the data's shore;
-on rivers it is 9.9 m at worst (seed 1, river 48), where steep steps have
-no quad. Water drawn over a low bank: up to 16 m deep (seed 44), mostly
-at river steps. About 90,000 to 150,000 props and 150 to 190 obstacles
-stand under a lake. The start point has a slope over 0.35 on 5 of 50
-seeds (19, 23, 37, 45, 46). The full tables are in `audit.md`.
+**The world audit now** (nightly, 2026-12-22, seeds 1 to 50, build
+13d2d9d). The gate fails on seeds 20, 34 and 39 (`water_hangs`: water up
+to 3.2 m over a low bank) and on seed 44 (one place with 3.3 m of water
+over dry ground). No obstacle stands in water (it was 150 to 190 in a
+zone). The start is steep on 4 of 50 seeds. The full tables are in
+`audit-nightly.md` on the `game-latest` release.
 
 **Each bug teaches a tool (R29).** It is OK if Mikey finds a bug
 first. The Fix session then fixes the bug and also adds the rule, the

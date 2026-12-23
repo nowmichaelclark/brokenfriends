@@ -14,12 +14,9 @@ session sorts them.
 - A "strangeness" value for each zone (`vision.md`).
 - Our own erosion simulation for avalanches, sand and runtime erosion (`decisions.md`, proposed).
 - Look at TanTan's Rust projects (github.com/TanTanDev, Mikey's reference): `shrubbery` (deterministic procedural voxel trees with space colonization, MIT/Apache) for dead shrubs in S-108; `3d_celluar_automata` for cheap grid simulations (sand, goo, smoke edge).
-- Climbing: a jump up the wall that uses stamina, as in Breath of the Wild (S-107 has only the jump off).
-- Climbing: a "let go" button, and hands and feet that touch the wall with IK (wiki: `Broken Friends/Climbing`).
 - Climbing: the follow camera can move back and look more from the side while the bear is on a wall.
 - Climbing: places to rest on long slopes (small ledges in the generator), or stamina food, because one stamina ring is too little for a 400 m slope.
 - Grip: a wet or oily ground type, and dust that falls where the bear slides.
-- The follow camera avoids the heightmap only. When rocks or caves exist, it must use a ray cast as the climb does.
 - Bear: other friends from the same code: a `Recipe` from a seed (head size, snout, arm and leg length, hump, colours).
 - Bear: a lower-detail mesh (bigger `mesh_cell_m`) when the camera is far, if the triangles cost time on the laptops.
 - Bear: water, mud or goo in the world that sets the wet value of the parts that touch it; wet parts dry slowly.
@@ -35,7 +32,6 @@ session sorts them.
 - Animation: a forward ray for the slope ahead, so the bear leans before it reaches a hill (wiki: `Broken Friends/The bear`).
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
-- Crumbling ground that drops the bear into a cave (R23), when the caves exist (demo 2).
 - Climb: let the climb movement use the holds of the hands (for example, no move up when no hand finds a hold), so the look and the rule agree.
 - Climb: at a mantle, put the paws on the top of the ledge and pull the body up over them.
 - Limbs: a lower collision capsule for a bear that lies (no legs), so it can crawl under low things.
@@ -47,10 +43,9 @@ session sorts them.
 - Tests: a "stand still" test that measures the bear and the animation alone, to split the cost of the terrain from the cost of the bear.
 - Tests: a time limit for the test camera path on a slow computer (the cloud runs at 4 fps and a path takes 50 s of real time).
 - Obstacles: sound for each tell (rumble, hiss, wind), when the game has sound.
-- Obstacles: add "next obstacle" (F6) and "obstacles on/off" to the gamepad dev menu (S-113).
+- Obstacles: add "obstacles on/off" to the gamepad dev menu (S-113).
 - Obstacles: a crust that grows back after some minutes, or after the bear restarts.
 - Obstacles: hot rock with its own ground colour (dark, scorched), so vent fields show from far away.
-- Obstacles: the follow camera can go below a crust lid, because it reads the heightmap only.
 - Obstacles: a map image of all obstacle places in the preview tool, to check the spread.
 - Obstacles: stones as Jolt bodies that bounce, when the ragdoll (S-114) is in.
 - Draw distance: Terrain3D makes 4 rings of 12 tiles at 767 m (about 55 000 triangles for each ring). Try `mesh_size` 32 and check the look and the primitive count, if the S-125 numbers say the terrain is too slow.
@@ -60,10 +55,8 @@ session sorts them.
 - Obstacles: a sound and a rising ripple on sinking sand when the bear stands on it. The ripple texture does not move yet.
 - Obstacles: stepping stones that follow a wave (one after the other) as a harder type. The checkerboard rhythm is the easy one.
 - Obstacles: the F6 dev key needs a "last obstacle" key too, to go back.
-- Autoplay: make the smoke wall clock start at the same frame for each zone, so two autoplay runs of one seed are the same.
 - Autoplay: a "shake" detector (the bear's position or the body turns back and forth fast while it stands), as `diagnostics.md` names it for wander.
 - Autoplay: a coverage map of the places that wander visited, as a PNG in the nightly report.
-- Autoplay: in wander, more climbs: walk into the nearest steep face for some of the segments.
 - Autoplay: compare the tour numbers of each night (stuck, climb loops, tasks reached) and show a change in the release notes.
 - Tumble: a rolling stone that hits the bear hard could start a tumble at once (now only the landing can).
 - Seams: a slow stuffing leak from a torn seam, and a part that gets thinner with less stuffing (re-mesh on a worker thread).
@@ -89,7 +82,7 @@ session sorts them.
 - Caves: use the run-length columns in the wiki page `Broken Friends/Caves` if caves must change while the game runs (digging, collapse).
 - Swimming: diving under water, with the view and the light under the surface (demo 2 has floating only).
 - Caves: bake the sky visibility with a few ray casts for each chunk (S-166) if the value from the tunnel distance looks wrong, mainly under sinkholes.
-- Caves: water at the cave hooks (`Caves::hooks`: sinks, springs, ledges, wall outlets) and a pool under a drop hole.
+- Caves: a pool under a drop hole, so that the long fall does not tear the legs (`game/assumed.md`).
 - Caves: a min-height pyramid for the roof checks in `caves/build.rs` if zones get larger than 2 km.
 - Water: one mesh for each lake (as `demo-2.md` says) with a visibility range, if the tiles of 512 m draw too much water that is out of view.
 - Water: a lake mesh with large quads in deep water and small quads at the shore only, with stitched edges, if the triangles of the large lakes cost vertex time on the Intel GPU.
@@ -105,10 +98,16 @@ session sorts them.
 - Recipe: a deck (not independent rolls) that gives the hero dials to the zones of one world, so that zones next to each other are different (`recipe.md`, research).
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
-- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>) [unverified]; the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures before and after (found 2026-11-29, Radar).
+- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>, checked 2026-12-22); the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures before and after (found 2026-11-29, Radar).
 - Upgrade: `glam` 0.34.3 is out (2026-11-08); `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (found 2026-11-29 on crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
 - Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).
 - `plan/decisions.md` is at its 10 KB limit, so Mikey's 2026-12-11 choice of American English is only in `/plain-style`. A `/hygiene` session can move finished decisions out, then add it as R33.
 - Radar 2026-12-21: Godot 4.8 stable is out (2026-12-10; mip streaming for the Mobile renderer, screen-space contact shadows, https://godotengine.org/releases/4.8/). godot-rust `master` got the 4.8 API level on 2026-12-20 (PR #1743), but the newest tag is still v0.5.6 (https://github.com/godot-rust/gdext/commits/master). Terrain3D v1.1.0 (our pin) supports 4.8. Why it matters: the move to 4.8 waits only for the next gdext tag, so a Speed session can plan the 4.8 test. [unverified]
-- Bot 2026-12-16 (`tools/bot-run.sh`, wander, 16 seeds x 8 min, main f8d3c48): no physics finds left. The seed 42 put-back was a real bug on a twisted cell, fixed in #38 (2026-12-19). The seed 4 stuck was the bear holding its place against a river (2026-12-18). The seed 99 climb loop was the bear on a sand bank that does not hold (2026-12-19). S-247 fixed the camera finds (2026-12-20).
+- Zone load: the Terrain3D import runs on the main thread for 150 to 290 ms at each zone change (PR 72).
+- Decisions: `cutscene.rs` and `assumed.md` name R33 (music and scenes in the game), but `decisions.md` has no R33.
+- Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
+- Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.
+- CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
+- Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap in the music. Try `buffer_seconds` 0.6.
+- Caves (for S-134): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.

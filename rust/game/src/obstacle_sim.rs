@@ -217,6 +217,9 @@ impl Default for SimParams {
 
 /// The distance from the feet of the bear to its centre in metres.
 const BEAR_CENTRE: f32 = 0.2;
+/// A bear this far below the ground is in a cave, in metres. The
+/// pits of the obstacles are in the ground map, so a bear in a pit is not.
+const UNDER_GROUND_M: f32 = 2.0;
 /// The radius of the bear for a hit by a stone in metres.
 const BEAR_RADIUS: f32 = 0.17;
 
@@ -617,11 +620,15 @@ impl ObstacleSim {
         // obstacles and changes the other fields.
         let obstacles = std::mem::take(&mut self.obstacles);
         let asleep_m = p.puff_range_m.max(p.stone_wake_m) + 30.0;
+        // The obstacles are on the ground. A bear in a cave below them does
+        // not wake them: it cannot see them, and they cannot reach it.
+        let ground = heights.sample_world(bear.feet.x, bear.feet.z);
+        let in_cave = ground - bear.feet.y > UNDER_GROUND_M;
         for (i, o) in obstacles.iter().enumerate() {
             let pos = Vec3::from_array(o.pos);
             let near = xz(bear.feet).distance(xz(pos));
             // An obstacle far from the bear does nothing.
-            if near > asleep_m {
+            if near > asleep_m || in_cave {
                 continue;
             }
             let shows = near <= p.puff_range_m;
@@ -1087,7 +1094,6 @@ impl ObstacleSim {
                     let rel = bear.feet - pos;
                     let along = xz(rel).dot(xz(dir));
                     let across = (xz(rel) - xz(dir) * along).length();
-                    let ground = heights.sample_world(bear.feet.x, bear.feet.z);
                     let low = bear.feet.y - ground <= 0.3;
                     let inside =
                         along.abs() <= p.teeth_depth_m.max(0.05) && across <= *half_width && low;
@@ -2143,13 +2149,18 @@ mod tests {
 
     /// Moves the bear over the teeth along x at a speed.
     fn cross_teeth(speed: f32) -> StepOut {
+        cross_teeth_at(speed, 0.0)
+    }
+
+    /// The same with the feet of the bear at the height `y`.
+    fn cross_teeth_at(speed: f32, y: f32) -> StepOut {
         let map = flat();
         let p = SimParams::default();
         let mut sim = ObstacleSim::new(vec![teeth()]);
         let mut all = StepOut::default();
         let mut x = -2.0;
         while x < 2.0 {
-            let mut bear = bear_at(x, 0.0, 0.5);
+            let mut bear = bear_at(x, y, 0.5);
             bear.speed = speed;
             bear.full_speed = speed;
             let out = sim.step(DT, &bear, &map, &p);
@@ -2176,6 +2187,30 @@ mod tests {
         assert!((amount - expected).abs() < 1e-4, "{amount}");
         assert_eq!(events_of(&fast, "obstacle:tear:rock_teeth:#5"), 1);
         assert_eq!(events_of(&fast, "cross"), 0);
+    }
+
+    /// The bot found this in the caves (S-171): a fast bear in a cave lost a
+    /// leg to the teeth on the ground above it.
+    #[test]
+    fn obstacles_do_nothing_to_a_bear_in_a_cave_below_them() {
+        let deep = cross_teeth_at(7.0, -40.0);
+        assert!(deep.tears.is_empty(), "{:?}", deep.tears);
+        assert!(deep.events.is_empty(), "{:?}", deep.events);
+        // No wave of stones and no dust above the cave.
+        let mut sim = ObstacleSim::new(vec![obstacle(
+            Kind::RollingStones {
+                radius: 0.4,
+                count: 3,
+                run_m: 20.0,
+            },
+            6.0,
+        )]);
+        let out = run(&mut sim, &bear_at(1.0, -40.0, 0.0), &flat(), 20.0);
+        assert!(out.events.is_empty() && out.puffs.is_empty());
+        assert!(sim.stones.is_empty());
+        // On the ground, the same stones come.
+        let out = run(&mut sim, &bear_at(1.0, 0.0, 0.0), &flat(), 20.0);
+        assert!(events_of(&out, "obstacle:tell:rolling_stones") > 0);
     }
 
     fn rocks() -> Obstacle {
@@ -2319,7 +2354,9 @@ mod field_tests {
         let mut sim = ObstacleSim::new(vec![o.clone()]);
         let pos = Vec3::from_array(o.pos);
         let uphill = pos - dir3(o.dir) * 8.0;
-        let b = bear(uphill.x, uphill.y, uphill.z);
+        // On the ground: a bear in the hill counts as in a cave.
+        let ground = map.sample_world(uphill.x, uphill.z);
+        let b = bear(uphill.x, ground, uphill.z);
         for _ in 0..((3.0 * o.period + 6.0) / DT) as usize {
             sim.step(DT, &b, map, p);
             for s in sim.stones() {

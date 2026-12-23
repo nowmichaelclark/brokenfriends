@@ -40,7 +40,8 @@ write it in `tools/README.md`.
   button, or F9). Do not ask him technical questions (R22). The mark has the
   seed, the place and a picture.
 - **The recorder and the autoplay.** `report.md` in a zip and
-  `autoplay-nightly.md` on the `game-latest` release: below ground,
+  `autoplay-nightly.md` and `autoplay-nightly-seeded.md` on the
+  `game-latest` release: below ground,
   put-back, stuck, `cave_no_collision`, engine errors.
 - **Weak spots** in the commit messages, and the lines in `plan/inbox.md`
   that describe a fault.

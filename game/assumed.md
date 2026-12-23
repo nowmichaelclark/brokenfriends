@@ -10,7 +10,8 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Vertex spacing is 1 m.** The zone has 2048 × 2048 heights. Shapes
   smaller than 2 m do not show.
 - **Physics engine: Jolt.** It is the default for new 3D projects in
-  Godot 4.7 [unverified].
+  Godot since 4.6 [checked: Godot 4.6 release page,
+  https://godotengine.org/releases/4.6/, 2026-12-22].
 - **The window starts maximized** at a base size of 1920 × 1080.
 - **All keys are fixed in code.** They are not in the Input Map, thus
   the player cannot change them.
@@ -178,9 +179,8 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **The push of a fall is a push, not a hold** (S-165). The bear in the
   curtain gets 16 m/s² along the fall (at most 6 m/s), and it can walk
   out. It does not fall or tumble by itself.
-- **Things under water** (S-160). Obstacles and rocks can be under the
-  water now. Dead shrubs are not. S-172 moves the obstacles out of the
-  water.
+- **Things under water** (S-160). Loose rocks and pebbles can be under
+  the water. Dead shrubs and obstacles are not.
 - **Steep zones.** With peaks 300 to 600 m high in a zone of 2 km,
   the bear can walk on about 20 to 35% of the ground and must climb
   on about 35 to 50%. Lower `relief_m` or `valley_at` for more flat
@@ -340,7 +340,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   The difference was small in a screenshot on the playtest laptop.
 - **The camera probe limits (S-213).** A camera point or near-plane
   point is "below the ground" 2 cm below the floor. A view is
-  "blocked" after 0.5 s. The GitHub build allows 15 camera clips
+  "blocked" after 0.5 s. The GitHub build allows 10 camera clips
   through the ground or a shape in the tour. These are guesses from the
   first runs. Mikey does not have to tune them; S-212 lowers them.
 - **The dial numbers of the recipe** (S-218, `DIAL_TABLE` in

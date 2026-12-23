@@ -33,6 +33,7 @@ mod caves;
 mod falls;
 mod mouths;
 mod props;
+pub mod recipes;
 mod rocks;
 mod start;
 mod water;

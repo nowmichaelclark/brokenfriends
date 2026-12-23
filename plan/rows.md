@@ -56,7 +56,7 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 
 **Play: the first look at water and caves.** Download the newest zip. Start it with `--gpu-index 0`. Run the Water view, the Cave tour and the Benchmark, then play for 10 minutes. Send the zip and one line each on: the water colours, the swim, the first cave, the questions in `demo-2.md`. Also compare the new water (own light, opaque deep quads, no shadows on the water, S-180) with the old look: colour, ripples, sun glint, the bed through clear water (this was S-184). Also these taste questions (from S-163): can a fast river carry the bear over a fall? Is the paddle (0.8 m/s) too slow? Dry head and wet body, or a full soak? And which look tour pictures look right (they become the reference set, `looks.md`). Do S-137 in the same sitting.
 
-New since the nature wave (PR 74), one line each: are the cave mouths dark enough? Are the falls too white or too big? Are the colour bands on the rocks too strong? Should the crystals stay white? Is the glowing green lake too strong? Should the alien rocks stay only in wild worlds? Known faults, no need to mark them: S-253, S-261, S-262.
+New since the nature wave (PR 74), one line each: are the cave mouths dark enough? Are the falls too white or too big? Are the colour bands on the rocks too strong? Should the crystals stay white? Is the glowing green lake too strong? Should the alien rocks stay only in wild worlds? Known faults, no need to mark them: S-253, S-262.
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
@@ -235,22 +235,16 @@ Where: Mikey's laptop.
 
 Where: Claude Code. Model: Sonnet 5.5, medium.
 
-## S-261
-
-**Fix: some cave mouths are long open trenches** (nature wave, PR #74). The tunnel runs just under the surface, so the way in has no rock over it. The worst place is plain seed 42 at (128, -296): 107 m. On 18 plain zones, 67 of 200 mouths are open for more than 2.5 tunnel widths, and the worst is 12 widths (audit rule `mouth_open_top`). Cause: `dig_entry` in `caves/build.rs` has no limit on the length of open tunnel. Plan: refuse a site that is open for more than about 2.2 widths, so that the seed takes a different site. This moves caves in plain zones too, so store the fingerprint again. The branch `claude/wave-mouths` (a0d56ba) has a probe that lists the open mouths. Done when the gates of `mouth_open_top` are lowered to the new state, the audit is clean and two new seeds look right.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
 ## S-262
 
 **Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
 
 - Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
 - Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seeds 2, 10, 12); `water_end_in_air` on seed 2.
-- Water, after S-134 (audit, plain seeds): a river still on a high bank for a short way (`river_on_wall`, plain 10, 22, 32, 33, 38, seeded 2, 14, 19, 39; worst 16 m; on 22 and 33 the last metres run out over a lower lake). Water that ends in the air, at most 1.5 m (20 (-562, 792), 50 (-498, -60)). A side stream that ends on the face of another fall (3 (138, 539), 32 (-532, -418)). A spike of 92 m on seed 50 (-543, -262). Seeps that float up to 1 m (`fall_float`, 12, 18, 19, 25, 37, 38, 49).
+- Water, after S-134 (audit, plain seeds): a river still on a high bank for a short way (`river_on_wall`, plain 10, 22, 32, 33, 38, seeded 2, 14, 19, 39; worst 16 m; on 22 and 33 the last metres run out over a lower lake). Water that ends in the air, at most 1.5 m (20 (-562, 792), 50 (-498, -60)). A side stream that ends on the face of another fall (3 (138, 539), 32 (-532, -418)). Seeps that float up to 1 m (`fall_float`, 12, 18, 19, 25, 37, 38, 49).
 - The cave layout changes with each small change of the ground, so a water fix can turn a cave rule red in another place. The 3 m of `round_shores` (`fall_site.rs`) is partly chosen for that. Make the layout steady first.
 - Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on seeds 21, 30, 41, 45; no test that the bear can climb the ways up.
-- Caves: crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seed 1, mouth at (-301, -19); a mouth more than 300 m away down a straight tunnel does not show.
+- Caves: crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seeded seed 1, mouth at (-301, -19), and on plain seed 7, mouth at (-170, -446), 12 px; a mouth more than 300 m away down a straight tunnel does not show.
 - Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 

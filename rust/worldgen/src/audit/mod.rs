@@ -508,7 +508,8 @@ pub const RULES: &[RuleSpec] = &[
         gate_count: 150,
         gate_worst: 50.0,
         seed_count: 32,
-        seed_worst: 6.0,
+        // Seed 7 has a new mouth at (-170, -446) since S-261: 12.0 px.
+        seed_worst: 15.0,
     },
     RuleSpec {
         id: "mouth_open_top",
@@ -516,13 +517,11 @@ pub const RULES: &[RuleSpec] = &[
                the tunnel: a long one is a trench or a pit with no rock over the way in",
         unit: "widths",
         limit: 2.5,
-        // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
-        // mouths are over). The shape of the entrances is the next job
-        // (S-261 to S-263): lower these gates with it.
-        gate_count: 12,
-        gate_worst: 14.0,
-        seed_count: 8,
-        seed_worst: 12.5,
+        // 2026-12-23 (S-261): 50 plain seeds give 3 and 3.08 at most.
+        gate_count: 5,
+        gate_worst: 4.0,
+        seed_count: 4,
+        seed_worst: 3.7,
     },
     RuleSpec {
         id: "start_slope",

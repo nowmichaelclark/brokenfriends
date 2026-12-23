@@ -541,6 +541,9 @@ const N8: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// How far down the search for the floor of a cell goes, in metres.
+const FLOOR_SEARCH_M: f32 = 60.0;
+
 /// Two waters at one cell are in the same passage if their levels are this
 /// near, in metres.
 const SAME_PASSAGE_M: f32 = 8.0;
@@ -659,11 +662,24 @@ impl Gen<'_> {
             None
         } else {
             self.caves
-                .floor_below(self.ground, [x, from_y, z], 60.0)
+                .floor_below(self.ground, [x, from_y, z], FLOOR_SEARCH_M)
                 .filter(|f| *f < g - 1.0)
         };
         self.floors.insert(key, f);
         f
+    }
+
+    /// `true` if the cell is in the air of a cave, but `floor` found no floor
+    /// there: a shaft that is deeper than its search. Water drains into it.
+    fn no_bottom(&self, c: (i32, i32), from_y: f32) -> bool {
+        let (x, z) = self.world(c);
+        let p = [x, from_y, z];
+        from_y < self.ground.sample_world(x, z) - 0.5
+            && self.caves.cave_value(p) < 0.0
+            && self
+                .caves
+                .floor_below(self.ground, p, FLOOR_SEARCH_M)
+                .is_none()
     }
 
     fn take(&mut self, c: (i32, i32), level: f32) {
@@ -760,7 +776,11 @@ impl Gen<'_> {
                 if wet.contains_key(&n) {
                     continue;
                 }
-                if let Some(f) = self.floor(n, probe) {
+                let floor = self.floor(n, probe);
+                if floor.is_none() && self.no_bottom(n, probe) {
+                    return None;
+                }
+                if let Some(f) = floor {
                     if f < floor_min {
                         // A hole down to a lower passage: the water drains.
                         return None;

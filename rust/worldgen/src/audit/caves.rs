@@ -114,9 +114,12 @@ fn water(world: &CaveWorld) -> [(&'static str, Finding); 3] {
                 .collect();
             if let [a, b] = ends[..] {
                 let p = [0, 1, 2].map(|k| (a[k] + b[k]) * 0.5);
-                line.see(world.caves.cave_value(p).abs(), || {
-                    place(p, "the shore line")
-                });
+                // At a mouth the water ends where the ground is lower.
+                if p[1] < world.ground.sample_world(p[0], p[2]) - 0.3 {
+                    line.see(world.caves.cave_value(p).abs(), || {
+                        place(p, "the shore line")
+                    });
+                }
             }
         }
         for v in s.vertices.iter().filter(|v| v.in_air && v.shore_m > 0.0) {

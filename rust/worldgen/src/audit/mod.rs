@@ -276,10 +276,12 @@ pub const RULES: &[RuleSpec] = &[
                cave field (a shore with scallops): the field at the line",
         unit: "m",
         limit: 0.15,
-        gate_count: 0,
-        gate_worst: NO,
-        seed_count: 0,
-        seed_worst: NO,
+        // Seeded 7 has 3 sharp bends, at most 0.20 m off. The old shore
+        // had up to 20 places and 0.37 m there.
+        gate_count: 4,
+        gate_worst: 0.25,
+        seed_count: 4,
+        seed_worst: 0.25,
     },
     RuleSpec {
         id: "cave_rim_gap",

@@ -688,6 +688,7 @@ pub(crate) fn build_sites(
     let mut ground = shaped.ground;
     // The hills before the rivers.
     let hills = ground.clone();
+    let first = heights.data.clone();
     shallow_arms(water, heights, riverbed, &hills);
     // The width of the river itself. The stamps of a wide fall are wider.
     let (natural, (coarse, step)) = (shaped.natural, shaped.cells);
@@ -1394,6 +1395,7 @@ pub(crate) fn build_sites(
     }
     close_dry_cuts(water, heights, riverbed, &hills);
     water.settle(heights);
+    join_strips(water);
     thin_walls(water, heights, &hills);
     // A bank can cut a spike off, and the other way round.
     for _ in 0..2 {
@@ -1403,6 +1405,7 @@ pub(crate) fn build_sites(
     shave(water, heights);
     slope_shores(water, heights);
     trim_edges(water);
+    round_shores(water, heights, &first);
     soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
@@ -1727,6 +1730,101 @@ fn pads(site: &Site) -> Pads {
     Pads { x0, z0, w, part }
 }
 
+/// The lowest ground that holds the other rivers in a box: a bank beside the
+/// water, and a slope down from it.
+fn river_banks(
+    water: &Water,
+    wet: &WetSamples,
+    site: &Site,
+    (x0, z0, w, d): (usize, usize, usize, usize),
+) -> Vec<f32> {
+    /// The bank is this far over the water and this wide, in metres.
+    const OVER_M: f32 = 0.4;
+    const WIDE_M: f32 = 3.0;
+    /// The slope under the bank (fall over run).
+    const SLOPE: f32 = 1.6;
+    let own = site
+        .cells
+        .first()
+        .map(|&c| water.river_cells[c as usize].body);
+    /// A river that comes this near runs into the fall: its bed goes down
+    /// with the walls.
+    const MEETS_M: f32 = 9.0;
+    let other = |cell: u32| {
+        let body = water.river_cells[cell as usize].body;
+        (!site.mine.contains(&cell) && Some(body) != own).then_some(body)
+    };
+    let mut meets = HashSet::new();
+    for z in 0..d {
+        let row = (z0 + z) * site.size + x0;
+        for (&s, &(cell, _)) in wet.range(row as u32..(row + w) as u32) {
+            let Some(body) = other(cell).filter(|b| !meets.contains(b)) else {
+                continue;
+            };
+            let at = |v: usize| (v as f32 - site.half_size) * site.spacing;
+            let (x, z) = (at(s as usize % site.size), at(z0 + z));
+            let near = site.course.project(x, z).is_some_and(|(s, n)| {
+                let q = site.course.at(site.course.sigma(s, n));
+                n.abs() - q.half - q.pool < MEETS_M
+            });
+            if near {
+                meets.insert(body);
+            }
+        }
+    }
+    let mut hold = vec![f32::MIN; w * d];
+    for z in 0..d {
+        let row = (z0 + z) * site.size + x0;
+        for (&s, &(cell, level)) in wet.range(row as u32..(row + w) as u32) {
+            if other(cell).is_some_and(|b| !meets.contains(&b)) {
+                hold[z * w + s as usize - row] = level + OVER_M + WIDE_M * SLOPE;
+            }
+        }
+    }
+    // Two passes give the distance to the water in eight directions.
+    let (near, far) = (
+        SLOPE * site.spacing,
+        SLOPE * site.spacing * std::f32::consts::SQRT_2,
+    );
+    for z in 0..d {
+        for x in 0..w {
+            let i = z * w + x;
+            let mut v = hold[i];
+            if x > 0 {
+                v = v.max(hold[i - 1] - near);
+            }
+            if z > 0 {
+                v = v.max(hold[i - w] - near);
+                if x > 0 {
+                    v = v.max(hold[i - w - 1] - far);
+                }
+                if x + 1 < w {
+                    v = v.max(hold[i - w + 1] - far);
+                }
+            }
+            hold[i] = v;
+        }
+    }
+    for i in (0..w * d).rev() {
+        let (x, z) = (i % w, i / w);
+        let mut v = hold[i];
+        if x + 1 < w {
+            v = v.max(hold[i + 1] - near);
+        }
+        if z + 1 < d {
+            v = v.max(hold[i + w] - near);
+            if x > 0 {
+                v = v.max(hold[i + w - 1] - far);
+            }
+            if x + 1 < w {
+                v = v.max(hold[i + w + 1] - far);
+            }
+        }
+        hold[i] = v;
+    }
+    hold
+}
+
 /// Shapes the ground of a site and sets its wet samples.
 fn shape(
     heights: &mut HeightMap,
@@ -1788,6 +1886,7 @@ fn shape(
             }
         }
     }
+    let hold = river_banks(water, wet, site, (x0, z0, w, z1 - z0 + 1));
     let pad_at = |x: usize, z: usize| pads.at(x, z) * (1.0 - other[(z - z0) * w + x - x0]);
     // The dry banks that the site shapes.
     let mut rims: Vec<u32> = Vec::new();
@@ -1959,6 +2058,11 @@ fn shape(
                     new = new.max(old.min(l + 0.2));
                 }
             }
+            // The cut does not take the bank of another river away.
+            let bank = hold[(iz - z0) * w + ix - x0].min(old);
+            if new < bank {
+                new += (bank - new) * smooth((out - 3.0) / 5.0);
+            }
             heights.data[i] = new;
             if !still && !side && out > 0.8 && (new - old).abs() > 0.05 {
                 rims.push(i as u32);
@@ -2109,6 +2213,18 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
             d[i] = d[i].min(near);
         }
     }
+    // The border has no neighbours on one side: it follows the next sample.
+    for k in 0..n {
+        let q = k.clamp(1, n - 2);
+        for (i, inner) in [
+            (k, n + q),
+            ((n - 1) * n + k, (n - 2) * n + q),
+            (k * n, q * n + 1),
+            (k * n + n - 1, q * n + n - 2),
+        ] {
+            d[i] = d[i].min(d[inner] + one);
+        }
+    }
     const R: usize = 3;
     for _ in 0..2 {
         for step in [1, n] {
@@ -2254,6 +2370,171 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
         let o = water.owner[i] as usize;
         if o != 0 && !fall[i] && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
             *h = h.max(hills[i].min(water.bodies[o - 1].level - ARM_M));
+        }
+    }
+}
+
+/// Gives the strips of a river that lie in a lake to the lake.
+///
+/// The end of an old bed can stay as a few wet samples between those of the
+/// lake, at its level. The river mesh drew them as planks on the lake.
+fn join_strips(water: &mut Water) {
+    /// The levels are the same up to this difference, in metres.
+    const SAME_M: f32 = 0.06;
+    let n = water.size;
+    let mut at: HashMap<u32, usize> = water
+        .river_samples
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| !water.river_sample_fall[k])
+        .map(|(k, &s)| (s, k))
+        .collect();
+    let mut gone = HashSet::new();
+    let mut open = water.river_samples.clone();
+    while let Some(s) = open.pop() {
+        let Some(&k) = at.get(&s) else { continue };
+        let level = water.river_sample_level[k];
+        let (mut river, mut still, mut lake) = (0, 0, 0);
+        for j in near8(s, n) {
+            let o = water.owner.get(j as usize).copied().unwrap_or(0);
+            if o == 0 {
+                continue;
+            }
+            let b = &water.bodies[o as usize - 1];
+            if b.kind == WaterKind::River {
+                river += 1;
+            } else if (b.level - level).abs() < SAME_M {
+                still += 1;
+                lake = o;
+            }
+        }
+        // The front of a real mouth has more of the river round it.
+        if still >= 3 && still > river {
+            water.owner[s as usize] = lake;
+            at.remove(&s);
+            gone.insert(k);
+            open.extend(near8(s, n));
+        }
+    }
+    drop_river_samples(water, &gone);
+    // The shores of the strips are shores of the lake now.
+    let owner = &water.owner;
+    water
+        .river_edge
+        .retain(|e| near8(e.sample, n).any(|j| owner.get(j as usize) == Some(&(e.body + 1))));
+}
+
+/// Takes samples out of the lists of the rivers.
+fn drop_river_samples(water: &mut Water, gone: &HashSet<usize>) {
+    fn keep<T>(v: &mut Vec<T>, gone: &HashSet<usize>) {
+        let mut k = 0;
+        v.retain(|_| {
+            k += 1;
+            !gone.contains(&(k - 1))
+        });
+    }
+    keep(&mut water.river_samples, gone);
+    keep(&mut water.river_sample_cell, gone);
+    keep(&mut water.river_sample_level, gone);
+    keep(&mut water.river_sample_flow, gone);
+    keep(&mut water.river_sample_foam, gone);
+    keep(&mut water.river_sample_fall, gone);
+}
+
+/// Gives a smooth outline to the shores on ground that the sites changed.
+///
+/// The shore is where the ground crosses the water between two samples. A
+/// bank that was raised sample by sample moves this place to and fro. Here
+/// the height of the ground at the shore follows how much of the area round
+/// it is wet, so the outline is a curve.
+fn round_shores(water: &mut Water, heights: &mut HeightMap, first: &[f32]) {
+    /// The height of the shore for a change from all dry to all wet.
+    const RISE_M: f32 = 2.0;
+    /// The ground stays this far from the level.
+    const CLEAR_M: f32 = 0.03;
+    /// Water that is steeper than this in a row of three samples is left
+    /// alone, and a shore that the water goes down over.
+    const SLOPE_M: f32 = 1.0;
+    const STEEP_M: f32 = 0.6;
+    /// A deeper place beside the water is a cliff, not a bank.
+    const CLIFF_M: f32 = 4.0;
+    /// The foot of a high bank goes down by this at most: more of it leaves
+    /// a wall of one sample behind the shore.
+    const LOWER_M: f32 = 1.5;
+    /// The joint of a river and a sheet stays as it is, this far round.
+    const JOINT_M: f32 = 3.0;
+    let n = water.size;
+    let level = water.level_field();
+    let owner = &water.owner;
+    let mut sheet = vec![false; n * n];
+    for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
+        sheet[s as usize] = f;
+    }
+    let to_sheet = far_from(|i| sheet[i], n, water.spacing, JOINT_M + 2.0);
+    let shores: HashMap<u32, f32> = water
+        .river_edge
+        .iter()
+        .map(|e| (e.sample, e.level))
+        .collect();
+    let h = &heights.data;
+    let new: Vec<(usize, f32, f32)> = (0..n * n)
+        .into_par_iter()
+        .filter_map(|i| {
+            let (x, z) = (i % n, i / n);
+            if x < 2 || z < 2 || x + 2 >= n || z + 2 >= n || to_sheet[i] <= JOINT_M {
+                return None;
+            }
+            let here = owner[i] != 0;
+            let (mut other, mut changed) = (false, (h[i] - first[i]).abs() > 0.02);
+            let (mut sum, mut wet, mut low, mut high) = (0.0f32, 0.0f32, f32::MAX, f32::MIN);
+            for j in near8(i as u32, n).map(|j| j as usize) {
+                other |= (owner[j] != 0) != here;
+                changed |= (h[j] - first[j]).abs() > 0.02;
+                if owner[j] != 0 {
+                    sum += level[j];
+                    wet += 1.0;
+                    low = low.min(level[j]);
+                    high = high.max(level[j]);
+                }
+            }
+            if !other || !changed || wet == 0.0 || high - low > SLOPE_M {
+                return None;
+            }
+            let l = if here { level[i] } else { sum / wet };
+            // The water goes over an edge here, or the ground does, or the
+            // bank of a higher water starts here.
+            let shore = |j: u32| shores.get(&j).copied();
+            let over = shore(i as u32).is_some_and(|e| e < l - STEEP_M);
+            let under = near8(i as u32, n).any(|j| shore(j).is_some_and(|e| e > l + SLOPE_M));
+            if under || (!here && (h[i] < l - CLIFF_M || over)) {
+                return None;
+            }
+            let mut part = 0.0f32;
+            for dz in 0..5usize {
+                for dx in 0..5usize {
+                    if owner[(z + dz - 2) * n + x + dx - 2] != 0 {
+                        part += (3.0 - (dx as f32 - 2.0).abs()) * (3.0 - (dz as f32 - 2.0).abs());
+                    }
+                }
+            }
+            let y = l + (0.5 - part / 81.0) * RISE_M;
+            Some(if here {
+                (i, h[i].max(y).min(l - CLEAR_M), l)
+            } else {
+                (i, y.max(l + CLEAR_M).max(h[i] - LOWER_M), l)
+            })
+        })
+        .collect();
+    let mut shore: BTreeMap<u32, f32> = BTreeMap::new();
+    for (i, y, l) in new {
+        heights.data[i] = y;
+        if owner[i] == 0 {
+            shore.insert(i as u32, l);
+        }
+    }
+    for e in &mut water.river_edge {
+        if let Some(l) = shore.get(&e.sample) {
+            e.level = l.min(heights.data[e.sample as usize] - 0.02);
         }
     }
 }
@@ -2657,20 +2938,7 @@ fn seal(water: &mut Water, heights: &mut HeightMap) {
         water.owner[s as usize] = 0;
     }
     water.river_edge.sort_by_key(|e| e.sample);
-    let gone: std::collections::HashSet<usize> = dam.iter().map(|d| d.0).collect();
-    fn keep<T>(v: &mut Vec<T>, gone: &std::collections::HashSet<usize>) {
-        let mut k = 0;
-        v.retain(|_| {
-            k += 1;
-            !gone.contains(&(k - 1))
-        });
-    }
-    keep(&mut water.river_samples, &gone);
-    keep(&mut water.river_sample_cell, &gone);
-    keep(&mut water.river_sample_level, &gone);
-    keep(&mut water.river_sample_flow, &gone);
-    keep(&mut water.river_sample_foam, &gone);
-    keep(&mut water.river_sample_fall, &gone);
+    drop_river_samples(water, &dam.iter().map(|d| d.0).collect());
 }
 
 /// Takes the saw teeth off the dry banks: a crest that crosses the grid of

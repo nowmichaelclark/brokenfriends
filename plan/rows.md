@@ -248,6 +248,24 @@ Where: Claude Code. Model: Sonnet 5.5, medium.
 
 Where: Claude Code. Model: Opus 5.5, high.
 
+## S-262
+
+**Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
+
+- Falls: seed 29 (204, 276) sheer ground, worst 239 m, and a torn fall; seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
+- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on seeds 21, 30, 41, 45; no test that the bear can climb the ways up.
+- Caves: crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seed 1, mouth at (-301, -19); a mouth more than 300 m away down a straight tunnel does not show.
+- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
+- Swim check: places on a steep shore where the bear does not get out in 150 s. Run `--bf-test=swim-check`, plain and seeded.
+
+Where: Claude Code. Model: Opus 5.5, high.
+
+## S-263
+
+**Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
+
+Where: Claude Code. Model: Opus 5.5, high.
+
 ## S-251
 
 **Build: a better landing for the mouth teleport** (found by S-187). `Caves::nearest_landing` has no line-of-sight check. On seed 1 the bear lands behind a ridge, 30 m from a sinkhole, and the mouth barely shows. On seed 42 a river is between the bear and the mouth. Prefer a spot from which the mouth is in view, on the same side of the water, and nearer. Also, "Caves: off" hides only the cave meshes: the terrain holes at the mouths stay. Close the holes too, or say in the menu line that they stay. The dev menu panel is now 840 px high (S-219); it is cut on a window lower than about 900 px. Done when `--bf-test=mouth-check` checks the line of sight and passes on seeds 1, 7 and 42, with a picture of each landing.

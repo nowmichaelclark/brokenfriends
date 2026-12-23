@@ -23,11 +23,16 @@
 //! the name of a node of the scene (`Water`, `Scatter`, `SmokeEdge`,
 //! `Obstacles`, `Terrain3D`, `Caves` ...). The air words stop the refresh
 //! of `BfAtmosphere`. The test quits at the end, so nothing is put back.
+//!
+//! `--bf-look-leak` draws the views with a flat magenta sky and no fog, and
+//! counts the pixels that show it through rock (`crate::playtest::leak`).
+//! The leaks are yellow in the picture.
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::bear::BEAR_GROUP;
 use crate::caves::{BfCaves, CAVES_GROUP};
 use crate::overlay::OVERLAY_GROUP;
+use crate::playtest::leak;
 use crate::playtest::look::{
     burst_change, caption, check, free_look_view, free_spec, kinds, make_json, make_markdown,
     mark_view, mean_luma, parse_look_at, parse_look_bear, select_views, FreeView, KindSpec,
@@ -82,6 +87,10 @@ struct Active {
     filter: Vec<String>,
     /// The one view of a free run (S-245).
     free: Option<FreeView>,
+    /// Count the sky that shows through rock (`--bf-look-leak`).
+    leak: bool,
+    /// The leaking pixels of the view that runs now.
+    leak_px: Option<usize>,
 }
 
 /// The Look tour test.
@@ -147,6 +156,20 @@ impl INode for BfLookTour {
     fn exit_tree(&mut self) {
         self.finish(true);
     }
+}
+
+/// Tells if the tour makes the view of a kind. A word of the filter that
+/// ends with `*` takes all kinds that start with it (`rock_*`). With no
+/// filter, the foot and far views of the rock forms are left out, so the
+/// full tour stays short.
+fn wanted(filter: &[String], kind: &str) -> bool {
+    if filter.is_empty() {
+        return !(kind.starts_with("rock_") && (kind.ends_with("_foot") || kind.ends_with("_far")));
+    }
+    filter.iter().any(|w| match w.strip_suffix('*') {
+        Some(start) => kind.starts_with(start),
+        None => w == kind,
+    })
 }
 
 /// Shows or hides a canvas node. Gives the visibility before.
@@ -219,7 +242,7 @@ impl BfLookTour {
         };
         // The atmosphere gives its values to the environment, the sun and
         // the dust again each 0.5 s: stop it, or it undoes the change.
-        let air = ["fog", "sky", "ambient", "grade", "sun", "dust"];
+        let air = ["fog", "sky", "leak", "ambient", "grade", "sun", "dust"];
         if words.iter().any(|w| air.contains(&w.as_str())) {
             if let Some(mut atmosphere) = self.node(ATMOSPHERE_GROUP) {
                 atmosphere.set_process(false);
@@ -228,7 +251,7 @@ impl BfLookTour {
         let mut done = Vec::new();
         for w in words {
             let ok = match w.as_str() {
-                "fog" | "sky" | "ambient" | "grade" => {
+                "fog" | "sky" | "leak" | "ambient" | "grade" => {
                     let mut any = false;
                     for n in all("WorldEnvironment") {
                         let Some(mut env) = n.cast::<WorldEnvironment>().get_environment() else {
@@ -245,9 +268,13 @@ impl BfLookTour {
                                 }
                             }
                             "grade" => env.set_adjustment_enabled(false),
-                            "sky" => {
+                            "sky" | "leak" => {
                                 env.set_background(BgMode::COLOR);
-                                env.set_bg_color(Color::BLACK);
+                                env.set_bg_color(if w == "sky" {
+                                    Color::BLACK
+                                } else {
+                                    Color::from_rgb(1.0, 0.0, 1.0)
+                                });
                             }
                             _ => env.set_ambient_light_energy(0.0),
                         }
@@ -374,6 +401,19 @@ impl BfLookTour {
                     .collect()
             })
             .unwrap_or_default();
+        let leak = Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+            .iter()
+            .any(|a| *a == "--bf-look-leak");
+        let mut hide = hide;
+        if leak {
+            hide.extend(
+                ["fog", "leak", "grade", "dust", "SmokeEdge"]
+                    .iter()
+                    .map(|w| w.to_string()),
+            );
+        }
         if !hide.is_empty() {
             let done = self.hide_parts(&hide);
             godot_print!("BfLookTour: parts off: {done:?}");
@@ -417,6 +457,8 @@ impl BfLookTour {
             bear_was_visible,
             filter,
             free,
+            leak,
+            leak_px: None,
         });
     }
 
@@ -431,6 +473,10 @@ impl BfLookTour {
             .node(CAVES_GROUP)
             .and_then(|c| c.try_cast::<BfCaves>().ok())
             .map_or(0, |c| c.bind().stats().queue);
+        let rocks_built = self
+            .node(crate::rocks::ROCKS_GROUP)
+            .and_then(|n| n.try_cast::<crate::rocks::BfRocks>().ok())
+            .is_none_or(|n| n.bind().is_ready());
         let settle = self.settle_seconds.max(0.0);
         let max_extra = self.max_extra_seconds.max(0.0);
 
@@ -463,7 +509,7 @@ impl BfLookTour {
                 Phase::Settle { left, waited } => {
                     *left -= delta;
                     *waited += delta;
-                    let streaming = generating || cave_queue > 0;
+                    let streaming = generating || cave_queue > 0 || !rocks_built;
                     if *left <= 0.0 && (!streaming || *waited > settle + max_extra) {
                         a.phase = Phase::Shoot;
                     }
@@ -515,6 +561,7 @@ impl BfLookTour {
             zone,
             caves: cave_world.as_ref().map(|w| &w.caves),
             obstacles: t.obstacles(),
+            rocks: t.rocks().map(|r| r.as_ref()),
             start,
         };
         let seed = zone.seed as i64;
@@ -539,7 +586,7 @@ impl BfLookTour {
         }
         a.queue = picks
             .iter()
-            .filter(|p| a.free.is_some() || a.filter.is_empty() || a.filter.contains(&p.kind))
+            .filter(|p| a.free.is_some() || wanted(&a.filter, &p.kind))
             .filter_map(|p| p.view.clone())
             .rev()
             .collect();
@@ -603,6 +650,31 @@ impl BfLookTour {
         Some((image, data))
     }
 
+    /// Finds the pixels of a picture that show the magenta sky through rock.
+    fn find_leaks(&self, image: &Gd<Image>, rgb: &[u8]) -> leak::Leaks {
+        let terrain = self
+            .node(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<BfTerrain>().ok());
+        let (Some(terrain), Some(a)) = (terrain, &self.active) else {
+            return leak::Leaks::default();
+        };
+        let at = a.camera.get_global_transform();
+        let v = |v: Vector3| [v.x, v.y, v.z];
+        let eye = leak::Eye {
+            pos: v(at.origin),
+            right: v(at.basis.col_a()),
+            up: v(at.basis.col_b()),
+            forward: v(-at.basis.col_c()),
+            tan_half: (a.camera.get_fov().to_radians() * 0.5).tan(),
+        };
+        let size = (image.get_width() as usize, image.get_height() as usize);
+        let t = terrain.bind();
+        let caves = t.cave_world().map(|w| &w.caves);
+        t.zone().map_or_else(leak::Leaks::default, |z| {
+            leak::find(rgb, size, &eye, &z.heights, caves, 2)
+        })
+    }
+
     /// Saves one frame of the burst. Gives true when the burst is done.
     fn shoot(&mut self) -> bool {
         let Some((image, data)) = self.grab() else {
@@ -614,6 +686,18 @@ impl BfLookTour {
             .node(BEAR_GROUP)
             .and_then(|b| b.try_cast::<Node3D>().ok())
             .map(|b| b.get_global_position());
+        let first = self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.leak && a.frames.is_empty());
+        let leaks = first.then(|| self.find_leaks(&image, &data));
+        let mut image = image;
+        if let Some(l) = &leaks {
+            let yellow = Color::from_rgb(1.0, 1.0, 0.0);
+            for &(x, y) in &l.at {
+                image.set_pixel(x as i32, y as i32, yellow);
+            }
+        }
         let burst_width = self.burst_width.max(64);
         let Some(a) = &mut self.active else {
             return false;
@@ -621,6 +705,9 @@ impl BfLookTour {
         let Some(view) = a.current.clone() else {
             return false;
         };
+        if let Some(l) = &leaks {
+            a.leak_px = Some(l.pixels);
+        }
         let n = a.frames.len();
         let dir = a.out.join(format!("{}", view.seed));
         let _ = std::fs::create_dir_all(&dir);
@@ -664,6 +751,7 @@ impl BfLookTour {
             size: a.size,
             file: format!("{}/{}.png", view.seed, view.kind),
             bear_error_m,
+            leak_px: a.leak_px.take(),
         };
         let spec = a.spec_list.iter().find(|s| s.id == view.kind).cloned();
         if let Some(spec) = &spec {

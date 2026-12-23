@@ -26,8 +26,11 @@ use crate::bear::{BEAR_GROUP, GRIP_META, SOFT_META};
 use crate::cave_mesh::{
     build_chunk, chunk_distance, CaveMeshParams, CaveWorld, ChunkInput, ChunkKey, ChunkMesh,
 };
+use crate::mouth_caps::MouthCaps;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use bf_worldgen::cave_mesh::{build_far_chunk, far_chunk_centre, far_chunks, FAR_CHUNK_M};
+use bf_worldgen::cave_mesh::{
+    build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
+};
 use bf_worldgen::caves::{Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;
@@ -36,7 +39,7 @@ use godot::classes::rendering_server::GlobalShaderParameterType;
 use godot::classes::{
     ArrayMesh, Camera3D, CollisionShape3D, ConcavePolygonShape3D, CylinderMesh, DirectionalLight3D,
     INode3D, Material, MeshInstance3D, Node3D, OmniLight3D, Os, RenderingServer, Shader,
-    ShaderMaterial, StaticBody3D, Time,
+    ShaderMaterial, SphereMesh, StaticBody3D, Time,
 };
 use godot::prelude::*;
 use std::collections::HashMap;
@@ -52,6 +55,26 @@ pub const CAVES_GROUP: &str = "bf_caves";
 const CAVE_SHADER: &str = include_str!("cave.gdshader");
 /// The soft shafts of light under the holes (the second cave pass).
 const BEAM_SHADER: &str = include_str!("cave_beam.gdshader");
+/// The dark shell behind the walls (`BfCaves::backstop_sky`). It draws at
+/// the far plane: depth 0 in the Mobile renderer since Godot 4.3
+/// (godotengine.org/article/introducing-reverse-z).
+const BACKSTOP_SHADER: &str = "shader_type spatial;
+render_mode unshaded, cull_disabled, fog_disabled, shadows_disabled;
+uniform vec3 colour = vec3(0.0);
+uniform bool at_far_plane = false;
+void vertex() {
+	POSITION = PROJECTION_MATRIX * MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	if (at_far_plane) {
+		POSITION.z = 1e-7 * POSITION.w;
+	}
+}
+void fragment() {
+	ALBEDO = colour;
+}
+";
+/// The radius of the shell mesh. The node scales it to the end of the haze:
+/// all walls there have its colour. With no haze, its depth is the far plane.
+const BACKSTOP_M: f32 = 20.0;
 
 /// The name of the global shader uniform with the sky visibility at the
 /// bear (0 to 1). The fur shader reads it (`global uniform float`).
@@ -314,11 +337,24 @@ pub struct BfCaves {
     #[init(val = 1.0)]
     grain_strength: f32,
 
-    /// The vertices of the ring under the terrain edge go down this far,
-    /// in metres. This hides the cracks at the mouths.
+    /// The cave mesh lies this far under the ground at the line where the
+    /// terrain is cut, in metres.
     #[export]
     #[init(val = CaveMeshParams::default().rim_sink_m)]
     rim_sink_m: f32,
+
+    /// Past that line the mesh goes on under the terrain and bends down
+    /// this far, in metres. It hides the gaps at a mouth far away, where
+    /// the terrain is made of coarse rings.
+    #[export]
+    #[init(val = CaveMeshParams::default().skirt_m)]
+    skirt_m: f32,
+
+    /// How much the rock in the open light at a mouth takes the ground
+    /// colour of its world (0 to 1).
+    #[export]
+    #[init(val = CaveMeshParams::default().world_colour_part)]
+    world_colour_part: f32,
 
     /// A vertex less than this below the ground, with a normal that
     /// points up, is a part of the ground surface, in metres.
@@ -330,12 +366,6 @@ pub struct BfCaves {
     #[export]
     #[init(val = Color::from_rgb(0.44, 0.32, 0.25))]
     rock_colour: Color,
-
-    /// The colour changes from the ground colour to the rock colour in
-    /// this depth below the ground, in metres.
-    #[export]
-    #[init(val = CaveMeshParams::default().colour_depth_m)]
-    colour_depth_m: f32,
 
     /// The `cave_no_collision` event: the bear is this near to a cave
     /// chunk that has no collision, in metres.
@@ -602,9 +632,11 @@ pub struct BfCaves {
     #[init(val = true)]
     far_view: bool,
 
-    /// The chambers with far walls are at least this wide, in metres.
+    /// The chambers with far walls are at least this wide, in metres. 0:
+    /// every cave wall has far walls. A room of 112 m with a lobe has
+    /// views longer than `mesh_radius_m`, and a gap there showed the sky.
     #[export]
-    #[init(val = 120.0)]
+    #[init(val = 0.0)]
     far_min_width_m: f32,
 
     /// The far walls show within this distance of a camera in a cave,
@@ -619,6 +651,20 @@ pub struct BfCaves {
     #[export]
     #[init(val = 3.0)]
     far_push_m: f32,
+
+    /// In a cave with less sky visibility than this, a dark shell at the
+    /// end of the haze hides all things outside the hill, while no mouth
+    /// is in the picture.
+    #[export]
+    #[init(val = 0.9)]
+    backstop_sky: f32,
+
+    /// The dark shell behind the walls (`backstop_sky`).
+    backstop: Option<Gd<MeshInstance3D>>,
+
+    /// For each mouth: the place of the eye at the last ray test, and if
+    /// the opening was in sight (`mouth_in_frame`).
+    mouth_seen: Vec<Option<(Vector3, bool)>>,
 
     /// The width of the chamber of the camera now, in metres (smooth; 0
     /// out of a cave). The haze distances follow it.
@@ -660,6 +706,8 @@ pub struct BfCaves {
     far_material: Option<Gd<ShaderMaterial>>,
     /// The shafts of light of the zone.
     beams: Vec<Gd<MeshInstance3D>>,
+    /// The dark ends of the ways in, for an eye outside.
+    caps: MouthCaps,
     /// The warm-up meshes and the frames that they still show.
     warmup: Vec<Gd<MeshInstance3D>>,
     warmup_light: Option<Gd<OmniLight3D>>,
@@ -768,6 +816,7 @@ impl BfCaves {
         self.free_nodes();
         self.chunks.clear();
         self.far.clear();
+        self.mouth_seen.clear();
         self.generation += 1;
         self.stats = CaveStats::default();
         self.inside_shown = true;
@@ -786,11 +835,15 @@ impl BfCaves {
             self.chunks.entry(key).or_default();
         }
         self.make_beams(&world);
+        let material = self.material();
+        let mut parent = self.to_gd().upcast::<Node3D>();
+        self.caps = MouthCaps::new(&world.caves, &mut parent, &material);
         self.start_warmup();
         for &key in &world.rim_chunks {
             self.chunks.entry(key).or_default().rim = true;
         }
         self.far.clear();
+        self.mouth_seen.clear();
         for key in far_chunks(&world.caves, self.far_min_width_m) {
             self.far.insert(key, Chunk::default());
         }
@@ -1141,8 +1194,9 @@ impl BfCaves {
         CaveMeshParams {
             ground_eps_m: self.ground_eps_m.max(0.05),
             rim_sink_m: self.rim_sink_m.max(0.0),
+            skirt_m: self.skirt_m.max(0.0),
+            world_colour_part: self.world_colour_part,
             rock_colour: [lin(c.r), lin(c.g), lin(c.b)],
-            colour_depth_m: self.colour_depth_m.max(0.1),
             mineral_cell_m: self.mineral_cell_m.max(0.5),
             mineral_chance: self.mineral_chance.clamp(0.0, 1.0),
             mineral_radius_m: self.mineral_radius_m.max(0.1),
@@ -1431,7 +1485,9 @@ impl BfCaves {
                 ground: &world.ground,
                 colours: &world.colours,
                 rim: &world.rim,
+                edge: &world.edge,
                 params: &params,
+                water: Some(&world.water),
             };
             let mesh = build_far_chunk(&input, key, push);
             let build_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -1465,7 +1521,9 @@ impl BfCaves {
                 ground: &world.ground,
                 colours: &world.colours,
                 rim: &world.rim,
+                edge: &world.edge,
                 params: &params,
+                water: Some(&world.water),
             };
             let mesh = build_chunk(&input, key);
             let build_ms = start.elapsed().as_secs_f32() * 1000.0;
@@ -1670,7 +1728,7 @@ impl BfCaves {
         arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
         arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
         let mut mesh = ArrayMesh::new_gd();
-        mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+        add_cave_surface(&mut mesh, &mut arrays, &data.grounds, &data.baked);
         mesh.surface_set_material(0, material);
         let mut node = MeshInstance3D::new_alloc();
         node.set_name(name);
@@ -1832,6 +1890,7 @@ impl BfCaves {
     }
 
     fn free_nodes(&mut self) {
+        self.caps.free();
         for mut b in self.beams.drain(..) {
             b.queue_free();
         }
@@ -1853,6 +1912,7 @@ impl BfCaves {
     /// Gives the light back to the open-air state: the sky uniform is 1,
     /// the terrain shows and the sun makes shadows.
     fn reset_light(&mut self) {
+        self.show_backstop(false, Vector3::ZERO);
         self.sky_at_bear = 1.0;
         RenderingServer::singleton()
             .global_shader_parameter_set(&StringName::from(CAVE_SKY_GLOBAL), &1.0f32.to_variant());
@@ -1877,6 +1937,12 @@ impl BfCaves {
             }
         }
         let tree = self.base().get_tree();
+        // The smoke wall goes far under the ground, also through a room.
+        if let Some(node) = tree.get_first_node_in_group(crate::smoke_edge::SMOKE_GROUP) {
+            if let Ok(mut smoke) = node.try_cast::<Node3D>() {
+                smoke.set_visible(!on);
+            }
+        }
         if let Some(node) = tree.get_first_node_in_group(ATMOSPHERE_GROUP) {
             if let Ok(mut atmosphere) = node.try_cast::<BfAtmosphere>() {
                 atmosphere.bind_mut().set_shadows_cut(on);
@@ -1903,6 +1969,16 @@ impl BfCaves {
         RenderingServer::singleton().global_shader_parameter_set(
             &StringName::from(CAVE_SKY_GLOBAL),
             &self.sky_at_bear.to_variant(),
+        );
+        let reach = self.mesh_radius_m.max(MIN_MESH_RADIUS_M) - 12.0;
+        let rock = self.params.rock_colour;
+        let falloff = world.caves.params.sky_falloff_m.max(0.1);
+        self.caps.update(
+            camera,
+            &world.caves,
+            world.caves.in_cave(&world.ground, [cam.x, cam.y, cam.z]),
+            reach,
+            |points, tris, in_m| cap_mesh(rock, points, tris, (-in_m / falloff).exp()),
         );
         // A big chamber has its haze end farther away, so its far walls show.
         let c = [cam.x, cam.y, cam.z];
@@ -1945,11 +2021,20 @@ impl BfCaves {
             }
         }
         // The cut. Stop at once if a mouth is in view; start only in the dark.
-        let dark = self.deep_cut
-            && world.caves.in_cave(&world.ground, c)
-            && world.caves.sky_visibility(&world.ground, c)
-                < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
-        let want = dark && !self.mouth_in_view(&world, camera, c);
+        let sky_here = if inside > 0.5 {
+            world.caves.sky_visibility(&world.ground, c)
+        } else {
+            1.0
+        };
+        let no_mouth =
+            sky_here < self.cut_sky.max(0.06) * 2.0 && !self.mouth_in_view(&world, camera, c);
+        // The end of a long view can be past the far walls, and things
+        // outside the hill showed there as a white disc.
+        let shell =
+            sky_here < self.backstop_sky && !self.mouth_in_frame(&world, camera, c, sky_here);
+        self.show_backstop(shell, cam);
+        let dark = self.deep_cut && sky_here < self.cut_sky * if self.cut_on { 2.0 } else { 1.0 };
+        let want = dark && no_mouth;
         let (on, wait) = cut_step(
             self.cut_on,
             want,
@@ -1963,6 +2048,59 @@ impl BfCaves {
             self.set_cut(want);
             self.events
                 .push(if want { "cave_cut_on" } else { "cave_cut_off" }.to_string());
+        }
+    }
+
+    /// Shows or hides the dark shell behind the cave walls. It has the
+    /// colour of the cave haze and stays around the camera. The walls
+    /// hide it, so it costs only the pixels with no wall.
+    fn show_backstop(&mut self, on: bool, cam: Vector3) {
+        if !on {
+            if let Some(b) = &mut self.backstop {
+                b.set_visible(false);
+            }
+            return;
+        }
+        if self.backstop.is_none() {
+            let mut shader = Shader::new_gd();
+            shader.set_code(BACKSTOP_SHADER);
+            let mut material = ShaderMaterial::new_gd();
+            material.set_shader(&shader);
+            let fog = self.material().get_shader_parameter("cave_fog_colour");
+            material.set_shader_parameter("colour", &fog);
+            let mut mesh = SphereMesh::new_gd();
+            mesh.set_radius(BACKSTOP_M);
+            mesh.set_height(BACKSTOP_M * 2.0);
+            mesh.set_radial_segments(16);
+            mesh.set_rings(8);
+            mesh.surface_set_material(0, &material);
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name("CaveBackstop");
+            node.set_mesh(&mesh);
+            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            self.base_mut().add_child(&node);
+            self.backstop = Some(node);
+        }
+        let haze = self.cave_haze;
+        // The far walls stop past the end of the haze. Things outside the
+        // hill (the sunlit ground, smoke) showed through that gap.
+        // The flat sides of the sphere are up to 5% nearer than its points.
+        let r = if haze {
+            self.haze_now().1 * 1.06
+        } else {
+            BACKSTOP_M
+        };
+        if let Some(b) = &mut self.backstop {
+            b.set_scale(Vector3::ONE * (r / BACKSTOP_M).max(0.1));
+            b.set_global_position(cam);
+            b.set_visible(true);
+            if let Some(mut m) = b
+                .get_mesh()
+                .and_then(|m| m.surface_get_material(0))
+                .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
+            {
+                m.set_shader_parameter("at_far_plane", &(!haze).to_variant());
+            }
         }
     }
 
@@ -1986,6 +2124,80 @@ impl BfCaves {
                 .caves
                 .ray_hit(&world.ground, c, dir, (len - 1.0).max(0.0))
                 .is_none()
+        })
+    }
+
+    /// Tells if a part of a mouth can be in the picture. Near the daylight,
+    /// a near mouth counts if any part of it is in the frame, also behind
+    /// rock. Any other counts if a ray gets to one of nine points of its
+    /// opening: round a bend, only its edge can show.
+    /// What the rays find depends only on the eye, so a result stays until
+    /// the eye has moved. One mouth for each frame gets a new test.
+    fn mouth_in_frame(
+        &mut self,
+        world: &CaveWorld,
+        camera: &Gd<Camera3D>,
+        c: [f32; 3],
+        sky: f32,
+    ) -> bool {
+        const NEAR_M: f32 = 60.0;
+        const FAR_M: f32 = 300.0;
+        const DEEP_SKY: f32 = 0.12;
+        const MOVED_M: f32 = 0.5;
+        let mut fresh = 0;
+        let eye = Vector3::new(c[0], c[1], c[2]);
+        world.caves.mouths().enumerate().any(|(i, m)| {
+            let mid = Vector3::new(m.pos[0], m.pos[1] + m.radius_m * 0.5, m.pos[2]);
+            let to = mid - eye;
+            let len = to.length();
+            let r = m.radius_m * 1.6 + 2.0;
+            if len > FAR_M {
+                return false;
+            }
+            if len < r + 5.0 {
+                return true;
+            }
+            let side = to.cross(Vector3::UP);
+            let side = if side.length() < 0.01 * len {
+                Vector3::RIGHT
+            } else {
+                side.normalized()
+            };
+            let up = side.cross(to).normalized();
+            let ring = (0..8).map(|i| {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                side * a.cos() + up * a.sin()
+            });
+            let ways: Vec<Vector3> = std::iter::once(Vector3::ZERO).chain(ring).collect();
+            if !ways
+                .iter()
+                .any(|w| camera.is_position_in_frustum(mid + *w * r))
+            {
+                return false;
+            }
+            if len < NEAR_M && sky >= DEEP_SKY {
+                return true;
+            }
+            if self.mouth_seen.len() <= i {
+                self.mouth_seen.resize(i + 1, None);
+            }
+            if let Some((at, seen)) = self.mouth_seen[i] {
+                if at.distance_to(eye) < MOVED_M || fresh > 0 {
+                    return seen;
+                }
+            }
+            fresh += 1;
+            let seen = ways.iter().any(|w| {
+                let d = mid + *w * (m.radius_m * 0.75) - eye;
+                let l = d.length();
+                let d = d / l;
+                world
+                    .caves
+                    .ray_hit(&world.ground, c, [d.x, d.y, d.z], (l - m.radius_m).max(1.0))
+                    .is_none()
+            });
+            self.mouth_seen[i] = Some((eye, seen));
+            seen
         })
     }
 
@@ -2030,8 +2242,34 @@ impl BfCaves {
 /// The frames that the warm-up meshes show.
 const WARMUP_FRAMES: u32 = 3;
 
+/// Adds a surface with the ground colour and the depth of each vertex in
+/// CUSTOM0 (four bytes: the root of the colour, the depth), and the light
+/// of glowing water and crystals in CUSTOM1.
+fn add_cave_surface(
+    mesh: &mut Gd<ArrayMesh>,
+    arrays: &mut VarArray,
+    grounds: &[[f32; 4]],
+    baked: &[[f32; 4]],
+) {
+    let mut bytes = PackedByteArray::new();
+    bytes.resize(grounds.len() * 4);
+    for (dst, g) in bytes.as_mut_slice().chunks_exact_mut(4).zip(grounds) {
+        let root = |v: f32| (v.max(0.0).sqrt() * 255.0).round().min(255.0) as u8;
+        let depth = (g[3] / ALL_ROCK_M * 255.0).round().clamp(0.0, 255.0) as u8;
+        dst.copy_from_slice(&[root(g[0]), root(g[1]), root(g[2]), depth]);
+    }
+    arrays.set(ArrayType::CUSTOM0.ord() as usize, &bytes.to_variant());
+    let light: PackedByteArray = baked
+        .iter()
+        .flat_map(|c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+        .collect();
+    arrays.set(ArrayType::CUSTOM1.ord() as usize, &light.to_variant());
+    // The format of both is 0 (RGBA8, 0 to 1), so no flags are needed.
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, arrays);
+}
+
 /// One triangle 3 mm wide with the arrays of a cave chunk (positions,
-/// normals, colours, UVs, indices), so the same pipelines compile.
+/// normals, colours, UVs, CUSTOM0, CUSTOM1, indices), so the same pipelines compile.
 fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
     let s = 0.003;
     let positions = PackedVector3Array::from(&[
@@ -2051,8 +2289,40 @@ fn warmup_triangle(material: &Gd<Material>) -> Gd<ArrayMesh> {
     arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let mut mesh = ArrayMesh::new_gd();
-    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    add_cave_surface(
+        &mut mesh,
+        &mut arrays,
+        &[[0.2, 0.2, 0.2, ALL_ROCK_M]; 3],
+        &[[0.0; 4]; 3],
+    );
     mesh.surface_set_material(0, material);
+    mesh
+}
+
+/// The disc of the mouth caps, with the arrays of a cave chunk: dark rock
+/// with the `sky` of its place (for the smog in front of it).
+fn cap_mesh(rock: [f32; 3], points: Vec<Vector3>, tris: Vec<i32>, sky: f32) -> Gd<ArrayMesh> {
+    let n = points.len();
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    let positions: PackedVector3Array = points.into_iter().collect();
+    let normals: PackedVector3Array = (0..n).map(|_| Vector3::BACK).collect();
+    let dark = Color::from_rgba(rock[0] * 0.2, rock[1] * 0.2, rock[2] * 0.2, sky);
+    let colours: PackedColorArray = (0..n).map(|_| dark).collect();
+    let uvs: PackedVector2Array = (0..n).map(|_| Vector2::ZERO).collect();
+    let indices: PackedInt32Array = tris.into_iter().collect();
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    add_cave_surface(
+        &mut mesh,
+        &mut arrays,
+        &vec![[0.1, 0.1, 0.1, ALL_ROCK_M]; n],
+        &vec![[0.0; 4]; n],
+    );
     mesh
 }
 

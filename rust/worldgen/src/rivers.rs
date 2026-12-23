@@ -8,13 +8,10 @@
 //! - A river system is a tree of wet riverbed cells. It ends at its
 //!   mouth: a lake, the border of the zone, or the end of the wet bed.
 //! - The surface of a cell is its bed height plus a seeded part (0.4 to
-//!   0.8) of its bed depth. Near a mouth, the surface goes down to the
-//!   water below it. The surface is never higher than the bank beside it.
-//!   It never rises downstream.
-//! - Each wet sample has its own level (S-248): it goes down the river
-//!   line between the levels of the cells, and it is never more than the
-//!   flat-bed depth over the ground of the river line. A sample is wet only
-//!   within half the bed width (plus one sample) of the river line.
+//!   0.8) of its bed depth. It never rises downstream. It starts at the
+//!   level of the lake that feeds it and comes down to the lake at its mouth.
+//! - `channel.rs` makes a smooth line and a smooth shore of the cells, and
+//!   shapes the ground to them: the banks hold the water by construction.
 //! - A drop of more than 0.5 m from one cell to the next is a rapid. A
 //!   drop of more than 2.5 m, or steeper than 45 degrees, is a waterfall
 //!   (S-165 draws the falls).
@@ -22,10 +19,12 @@
 //!
 //! The same seed always gives the same rivers.
 
+use crate::channel::{ChannelParams, Channels, Node, Pool};
 use crate::heightmap::HeightMap;
 use crate::water::{
     look_from_weights, look_values, rand, Water, WaterBody, WaterKind, WaterParams,
 };
+use rayon::prelude::*;
 
 /// The weights of the looks of a river, in the order of
 /// `crate::water::LOOKS`: clear, silty, milky, rust, algae, mud, tar,
@@ -40,6 +39,9 @@ pub struct RiverCell {
     pub body: u32,
     /// The sample at the centre of the cell (x, z).
     pub sample: (u32, u32),
+    /// The world position (x, z) of the river line at the cell. The cells
+    /// are on a grid with 8 directions; the line is smooth.
+    pub at: [f32; 2],
     /// The height of the water surface in metres.
     pub level: f32,
     /// The height of the riverbed in metres.
@@ -51,7 +53,8 @@ pub struct RiverCell {
     /// The index of the next cell downstream in `Water::river_cells`, or
     /// `u32::MAX` at the mouth.
     pub next: u32,
-    /// The width of the riverbed at the cell, in metres.
+    /// The width of the water at the cell (of the curtain in a fall), in
+    /// metres.
     pub width_m: f32,
 }
 
@@ -68,6 +71,17 @@ pub struct RiverStep {
     pub drop_m: f32,
     /// `true` for a waterfall, `false` for a rapid.
     pub fall: bool,
+}
+
+/// A dry sample beside a river: the level that the water would have there.
+/// The shore is between it and the wet sample next to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiverEdge {
+    /// The sample (`z * size + x`).
+    pub sample: u32,
+    /// The index of the river body in `Water::bodies`.
+    pub body: u16,
+    pub level: f32,
 }
 
 /// The data of the drainage step that the rivers need. All lists are on
@@ -126,7 +140,7 @@ const DIRS: [(f32, f32); 16] = [
 /// ponds are made (`crate::water::make_water`), on the final heights.
 pub fn add_rivers(
     water: &mut Water,
-    heights: &HeightMap,
+    heights: &mut HeightMap,
     inp: &RiverInput,
     seed: u32,
     p: &WaterParams,
@@ -197,52 +211,61 @@ pub fn add_rivers(
         })
         .collect();
 
-    // The least depth of each cell: more on a steep bed.
-    let least: Vec<f32> = (0..n)
-        .map(|i| {
-            let r = receiver(i);
-            let drop = if r != i {
-                (inp.bed[i] - inp.bed[r]).max(0.0)
-            } else {
-                0.0
-            };
-            p.river_min_depth_m + p.steep_depth_part * drop
-        })
-        .collect();
-
-    // The levels. Near the mouth, the river gets less deep, so its surface
-    // comes down to the water that it flows into.
-    let mut level = vec![f32::NAN; n];
-    // The depth of each cell on a flat bed: with no extra depth for a
-    // steep bed (`least`). The surface at each sample uses it (S-248).
-    let mut calm = vec![0.0f32; n];
-    let mut to_mouth = vec![f32::INFINITY; n];
-    for &i in inp.order.iter().rev() {
-        let i = i as usize;
-        if !wet[i] {
-            continue;
-        }
+    // The coarse cells that drain into each wet cell from outside the wet
+    // bed: a river starts at a full lake where one of them leads up to it.
+    let mut donor = vec![u32::MAX; n];
+    for i in (0..n).filter(|&i| !wet[i]) {
         let r = receiver(i);
-        let d = dist(i, r);
-        to_mouth[i] = if r != i && wet[r] {
-            to_mouth[r] + d
-        } else if r != i && still(r) != 0 {
-            d
-        } else {
-            f32::INFINITY
-        };
-        let full = part[sys[i] as usize] * inp.natural_width[i] * inp.depth_ratio;
-        let flat = full
-            .min(p.river_min_depth_m + p.mouth_slope * to_mouth[i])
-            .max(p.river_min_depth_m);
-        calm[i] = flat;
-        level[i] = inp.bed[i] + flat.max(least[i]);
+        if r != i {
+            let d = donor[r];
+            if d == u32::MAX || inp.area_cells[i] > inp.area_cells[d as usize] {
+                donor[r] = i as u32;
+            }
+        }
+    }
+    let mut fed = vec![false; n];
+    // The upstream cell with the most water: the main arm at a fork.
+    let mut main_up = vec![u32::MAX; n];
+    for i in (0..n).filter(|&i| wet[i]) {
+        let r = receiver(i);
+        if r != i && wet[r] {
+            fed[r] = true;
+            let m = main_up[r];
+            if m == u32::MAX || inp.area_cells[i] > inp.area_cells[m as usize] {
+                main_up[r] = i as u32;
+            }
+        }
+    }
+    let ch = &p.channel;
+
+    // The bed of a wide fall can cover the narrow bed just below it: the
+    // ground there is higher than the bed of its cells. The river runs over
+    // that ground, not under it.
+    let mut bed: Vec<f32> = inp.bed.to_vec();
+    for &i in inp.order {
+        let i = i as usize;
+        let r = receiver(i);
+        if wet[i] && r != i && wet[r] {
+            let (x, z) = sample_of(r);
+            let ground = heights.data[z * size + x];
+            if ground > bed[r] + UNDER_GROUND_M {
+                bed[r] = bed[r].max(ground.min(bed[i]));
+            }
+        }
     }
 
-    // The water is never higher than the bank beside it: the lowest ground
-    // just outside the riverbeds, to the left and the right of the flow.
-    // The bank does not push the water below the bed: then the cascade of
-    // the next pass would dry the river downstream.
+    // The levels: the bed plus the seeded part of its depth, but not over
+    // the lowest ground just beside the bed, to the left and the right.
+    let depth: Vec<f32> = (0..n)
+        .map(|i| {
+            if !wet[i] {
+                return 0.0;
+            }
+            (part[sys[i] as usize] * inp.natural_width[i] * inp.depth_ratio)
+                .clamp(ch.depth_min_m, ch.depth_max_m)
+        })
+        .collect();
+    let mut level: Vec<f32> = (0..n).map(|i| bed[i] + depth[i]).collect();
     for i in (0..n).filter(|&i| wet[i]) {
         let r = receiver(i);
         if r == i {
@@ -278,76 +301,314 @@ pub fn add_rivers(
         if bank.is_finite() {
             level[i] = level[i]
                 .min(bank - p.bank_margin_m)
-                .max(inp.bed[i] + least[i]);
+                .max(bed[i] + 0.3 * depth[i]);
         }
     }
 
-    // A river that leaves a full lake starts at the lake level.
-    for j in 0..n {
-        let r = receiver(j);
-        if r != j && wet[r] && !wet[j] && still(j) != 0 {
-            let lake = water.bodies[still(j) as usize - 1].level;
-            level[r] = level[r].min(lake);
+    // A river that leaves a full lake starts at the lake level: the cells
+    // from its first cell up to the lake (a few at most).
+    let mut inlet: Vec<(usize, Vec<usize>, f32)> = Vec::new();
+    for i in (0..n).filter(|&i| wet[i] && !fed[i]) {
+        let mut path = Vec::new();
+        let mut c = donor[i];
+        while c != u32::MAX && path.len() < INLET_CELLS {
+            path.push(c as usize);
+            let id = still(c as usize);
+            if id != 0 {
+                let lake = water.bodies[id as usize - 1].level;
+                // Only a lake that stands at the river, not one far below
+                // or above it.
+                if lake <= level[i] + INLET_DROP_M {
+                    // Down from the lake with a slope, not in a step.
+                    let (mut at, mut run) = (i, 0.0f32);
+                    loop {
+                        let l = lake - ch.mouth_slope * 0.6 * run;
+                        if level[at] >= l && at != i {
+                            break;
+                        }
+                        level[at] = if at == i { lake } else { l };
+                        let r = receiver(at);
+                        if r == at || !wet[r] {
+                            break;
+                        }
+                        run += dist(at, r);
+                        at = r;
+                    }
+                    inlet.push((i, path, lake));
+                }
+                break;
+            }
+            c = donor[c as usize];
         }
     }
 
-    // The surface never rises downstream. Go from the highest cell to the
-    // lowest cell: each cell has all its upstream levels first.
-    for &i in inp.order {
+    // The surface never rises downstream.
+    let run_down = |level: &mut Vec<f32>| {
+        for &i in inp.order {
+            let i = i as usize;
+            let r = receiver(i);
+            if wet[i] && r != i && wet[r] {
+                level[r] = level[r].min(level[i]);
+            }
+        }
+    };
+    run_down(&mut level);
+    // The noise of the bed makes small steps in the surface. Smooth it
+    // along the river, but not over a steep link: that is a fall.
+    let steep = |a: f32, b: f32, d: f32| (a - b) / d >= p.fall_join_slope;
+    for _ in 0..LEVEL_PASSES {
+        let old = level.clone();
+        for i in (0..n).filter(|&i| wet[i]) {
+            let r = receiver(i);
+            let u = main_up[i];
+            if r == i || !wet[r] || u == u32::MAX {
+                continue;
+            }
+            let u = u as usize;
+            if steep(old[i], old[r], dist(i, r)) || steep(old[u], old[i], dist(u, i)) {
+                continue;
+            }
+            level[i] = 0.5 * old[i] + 0.25 * (old[r] + old[u]);
+        }
+    }
+    run_down(&mut level);
+
+    // The end of each river: the water that it runs into.
+    let mut outlet: Vec<Option<(usize, f32)>> = vec![None; mouths.len()];
+    let mut to_border = vec![false; mouths.len()];
+    for (k, &m) in mouths.iter().enumerate() {
+        let mut c = m;
+        for _ in 0..INLET_CELLS {
+            let r = receiver(c);
+            if r == c {
+                let (x, z) = sample_of(c);
+                let edge = inp.step * 2;
+                to_border[k] = x < edge || z < edge || x + edge >= size || z + edge >= size;
+                break;
+            }
+            c = r;
+            let id = still(c);
+            if id != 0 {
+                outlet[k] = Some((c, water.bodies[id as usize - 1].level));
+                break;
+            }
+        }
+    }
+    // The surface comes down to that water, and it comes level to the lip of
+    // a fall. Both give a cap that rises up the river. Go from the lowest
+    // cell to the highest: the receiver of a cell has its cap first.
+    // (level at the start of the cap, distance from there, slope)
+    let mut cap = vec![(f32::INFINITY, 0.0f32, false); n];
+    let cap_at = |(base, d, lip): (f32, f32, bool)| {
+        if lip {
+            base + 0.03 * d + 0.5 * (d - ch.lip_flat_m).max(0.0)
+        } else {
+            base + ch.mouth_slope * d
+        }
+    };
+    for &i in inp.order.iter().rev() {
         let i = i as usize;
-        let r = receiver(i);
-        if wet[i] && r != i && wet[r] {
-            level[r] = level[r].min(level[i]);
-        }
-    }
-
-    // The flow: the direction to the receiver, and a speed from the slope
-    // of the surface. Each cell averages its velocity with the cells
-    // before and after it, so the flow turns smoothly.
-    let mut velocity = vec![[0.0f32; 2]; n];
-    for i in (0..n).filter(|&i| wet[i]) {
-        let r = receiver(i);
-        if r == i {
+        if !wet[i] {
             continue;
         }
-        let d = dist(i, r);
-        let dx = (r % cs) as f32 - (i % cs) as f32;
-        let dz = (r / cs) as f32 - (i / cs) as f32;
-        let len = (dx * dx + dz * dz).sqrt().max(1e-6);
-        let slope = if wet[r] {
-            ((level[i] - level[r]) / d).max(0.0)
-        } else {
-            ((inp.bed[i] - inp.bed[r]) / d).max(0.0)
-        };
-        let speed =
-            (p.flow_min_mps + p.flow_slope_k * slope.sqrt()).clamp(p.flow_min_mps, p.flow_max_mps);
-        velocity[i] = [dx / len * speed, dz / len * speed];
-    }
-    let mut smooth = velocity.clone();
-    let mut weight = vec![1.0f32; n];
-    for i in (0..n).filter(|&i| wet[i]) {
         let r = receiver(i);
-        if r != i && wet[r] {
-            for k in 0..2 {
-                smooth[i][k] += velocity[r][k];
-                smooth[r][k] += velocity[i][k];
+        let d = dist(i, r);
+        let below = if r != i && wet[r] {
+            let mut c = cap[r];
+            c.1 += d;
+            c
+        } else {
+            match outlet[sys[i] as usize] {
+                Some((c, lake)) => {
+                    let ((ax, az), (bx, bz)) = (sample_of(i), sample_of(c));
+                    let run = (ax as f32 - bx as f32).hypot(az as f32 - bz as f32) * spacing;
+                    level[i] = level[i].max(lake);
+                    (lake, run, false)
+                }
+                None => (f32::INFINITY, 0.0, false),
             }
-            weight[i] += 1.0;
-            weight[r] += 1.0;
+        };
+        let limit = cap_at(below);
+        // A cliff over the cap is a fall: it keeps its height.
+        if r != i && wet[r] && steep(level[i], level[r], d) {
+            cap[i] = (level[i], 0.0, true);
+            continue;
+        }
+        if level[i] - limit > p.fall_drop_m {
+            cap[i] = (level[i], 0.0, true);
+        } else {
+            level[i] = level[i].min(limit);
+            // The lower of the two caps goes on up the river.
+            cap[i] = below;
         }
     }
+    run_down(&mut level);
+    // The water at the foot of a fall is a level pool: the curtain comes
+    // down to it.
     for i in (0..n).filter(|&i| wet[i]) {
-        smooth[i] = [smooth[i][0] / weight[i], smooth[i][1] / weight[i]];
+        let r = receiver(i);
+        if r == i || !wet[r] || !steep(level[i], level[r], dist(i, r)) {
+            continue;
+        }
+        let mut pool = vec![r];
+        let mut run = 0.0;
+        while run < FOOT_LEVEL_M {
+            let a = pool[pool.len() - 1];
+            let b = receiver(a);
+            if b == a || !wet[b] || steep(level[a], level[b], dist(a, b)) {
+                break;
+            }
+            run += dist(a, b);
+            pool.push(b);
+        }
+        let low = level[pool[pool.len() - 1]];
+        if level[r] - low < 1.5 {
+            for c in pool {
+                level[c] = low;
+            }
+        }
+    }
+    run_down(&mut level);
+
+    // The nodes of the river lines: one for each wet cell, then the ends in
+    // the lakes. The first `cells` nodes are in the order of the cells.
+    let mut node_of = vec![u32::MAX; n];
+    let mut cell_of: Vec<usize> = Vec::new();
+    for i in (0..n).filter(|&i| wet[i]) {
+        node_of[i] = cell_of.len() as u32;
+        cell_of.push(i);
+    }
+    let place = |c: usize| {
+        let (x, z) = sample_of(c);
+        [x as f32, z as f32]
+    };
+    let mut nodes: Vec<Node> = cell_of
+        .iter()
+        .map(|&i| {
+            let r = receiver(i);
+            Node {
+                at: place(i),
+                level: level[i],
+                // Beside a wide fall, the bed is much wider than the river:
+                // the pools of the fall are the water there.
+                half_m: (inp.width[i].min(inp.natural_width[i] * ch.wide_part)
+                    * 0.5
+                    * ch.width_part)
+                    .max(ch.half_min_m),
+                wobble: 1.0,
+                depth_m: depth[i],
+                next: if r != i { node_of[r] } else { u32::MAX },
+                system: sys[i],
+                fall: false,
+                curtain_m: 0.0,
+                lip: u32::MAX,
+                foot: u32::MAX,
+                flow: [0.0; 2],
+                foam: 0.0,
+            }
+        })
+        .collect();
+    // The ends in the lakes have fixed places.
+    let mut fixed = vec![false; nodes.len()];
+    for (k, &m) in mouths.iter().enumerate() {
+        if let Some((c, lake)) = outlet[k] {
+            let mut end = nodes[node_of[m] as usize];
+            nodes[node_of[m] as usize].next = nodes.len() as u32;
+            end.at = place(c);
+            end.level = lake;
+            end.next = u32::MAX;
+            end.wobble = 0.0;
+            nodes.push(end);
+            fixed.push(true);
+        }
+    }
+    for (i, path, lake) in &inlet {
+        let mut next = node_of[*i];
+        for &c in path {
+            let mut nd = nodes[node_of[*i] as usize];
+            nd.at = place(c);
+            nd.level = nd.level.max(*lake);
+            nd.next = next;
+            nd.wobble = 0.0;
+            next = nodes.len() as u32;
+            nodes.push(nd);
+            fixed.push(true);
+        }
+    }
+    // Smooth the lines: the cells go in 8 directions, a river does not.
+    let mut before = vec![u32::MAX; nodes.len()];
+    for (i, nd) in nodes.iter().enumerate() {
+        let Some(slot) = before.get_mut(nd.next as usize) else {
+            continue;
+        };
+        let more = |a: usize, b: usize| {
+            let area = |k: usize| cell_of.get(k).map_or(f32::MAX, |&c| inp.area_cells[c]);
+            area(a) > area(b)
+        };
+        if *slot == u32::MAX || more(i, *slot as usize) {
+            *slot = i as u32;
+        }
+    }
+    let start: Vec<[f32; 2]> = nodes.iter().map(|nd| nd.at).collect();
+    for _ in 0..ch.smooth_passes {
+        let old: Vec<([f32; 2], f32)> = nodes.iter().map(|nd| (nd.at, nd.half_m)).collect();
+        for i in 0..nodes.len() {
+            let (u, d) = (before[i] as usize, nodes[i].next as usize);
+            if fixed[i] || u >= old.len() || d >= old.len() {
+                continue;
+            }
+            for k in 0..2 {
+                nodes[i].at[k] = 0.5 * old[i].0[k] + 0.25 * (old[u].0[k] + old[d].0[k]);
+            }
+            nodes[i].half_m = 0.5 * old[i].1 + 0.25 * (old[u].1 + old[d].1);
+            // Not far from the cut bed.
+            let (mx, mz) = (nodes[i].at[0] - start[i][0], nodes[i].at[1] - start[i][1]);
+            let far = (mx * mx + mz * mz).sqrt() * spacing;
+            let most = ch.smooth_move_part * 2.0 * old[i].1;
+            if far > most {
+                nodes[i].at = [start[i][0] + mx * most / far, start[i][1] + mz * most / far];
+            }
+        }
+    }
+
+    // The flow: along the line, with a speed from the slope of the surface.
+    // Each node averages its velocity with the nodes before and after it.
+    let velocity: Vec<[f32; 2]> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (a, b) = match nodes.get(a.next as usize) {
+                Some(b) => (a, b),
+                None => match nodes.get(before[i] as usize) {
+                    Some(u) => (u, a),
+                    None => return [0.0; 2],
+                },
+            };
+            let (dx, dz) = (b.at[0] - a.at[0], b.at[1] - a.at[1]);
+            let len = (dx * dx + dz * dz).sqrt().max(1e-3);
+            let slope = ((a.level - b.level) / (len * spacing)).max(0.0);
+            let speed = (p.flow_min_mps + p.flow_slope_k * slope.sqrt())
+                .clamp(p.flow_min_mps, p.flow_max_mps);
+            [dx / len * speed, dz / len * speed]
+        })
+        .collect();
+    for i in 0..nodes.len() {
+        let (mut v, mut w) = (velocity[i], 1.0);
+        for k in [before[i] as usize, nodes[i].next as usize] {
+            if let Some(o) = velocity.get(k) {
+                v = [v[0] + o[0], v[1] + o[1]];
+                w += 1.0;
+            }
+        }
+        nodes[i].flow = [v[0] / w, v[1] / w];
+        let speed = (nodes[i].flow[0].powi(2) + nodes[i].flow[1].powi(2)).sqrt();
+        nodes[i].foam = ((speed - 2.5) * 0.2).clamp(0.0, 0.3);
     }
 
     // Rapids and falls. Both cells of a large drop get foam: a rapid of
-    // 0.5 m gets 0.2, one of 2.5 m gets 0.7, a fall gets 1. Fast water
-    // gets a little foam.
-    let mut foam = vec![0.0f32; n];
+    // 0.5 m gets 0.2, one of 2.5 m gets 0.7, a fall gets 1.
     let mut steps: Vec<(usize, usize, f32, bool)> = Vec::new();
     for i in (0..n).filter(|&i| wet[i]) {
-        let speed = (smooth[i][0] * smooth[i][0] + smooth[i][1] * smooth[i][1]).sqrt();
-        foam[i] = foam[i].max(((speed - 2.5) * 0.2).clamp(0.0, 0.3));
         let r = receiver(i);
         if r == i || !wet[r] {
             continue;
@@ -360,131 +621,24 @@ pub fn add_rivers(
             } else {
                 (0.2 + (drop - p.rapid_drop_m) * 0.25).clamp(0.2, 0.7)
             };
-            foam[i] = foam[i].max(f);
-            foam[r] = foam[r].max(f);
+            for k in [node_of[i], node_of[r]] {
+                nodes[k as usize].foam = nodes[k as usize].foam.max(f);
+            }
             steps.push((i, r, drop, fall));
         }
     }
 
-    // The upstream cells of each wet cell, as linked lists (`first_up`,
-    // then `next_up`).
-    let mut first_up = vec![u32::MAX; n];
-    let mut next_up = vec![u32::MAX; n];
-    for i in (0..n).filter(|&i| wet[i]) {
-        let r = receiver(i);
-        if r != i && wet[r] {
-            next_up[i] = first_up[r];
-            first_up[r] = i as u32;
-        }
-    }
-    // The level of the water at one sample of a cell (S-248). One flat
-    // level for each cell of 2 m made steps, and on a steep bed the water
-    // stood 1 to 2 m over the low end of the cell. The sample takes the
-    // nearest segment of the river line that touches its cell (to the
-    // receiver, or from an upstream cell). Along that segment, the level
-    // and the depth go linearly from one cell to the next. The surface is
-    // the lower of that level and the ground of the river line plus the
-    // depth. So it is flat across the river and follows the true bed down
-    // a steep reach. The depth here is the depth on a flat bed (`calm`):
-    // the extra depth of a steep cell (`least`) made a deep, dark slab
-    // over the steps above a fall.
-    let centre = |c: usize| {
-        let (x, z) = sample_of(c);
-        (x as f32, z as f32)
-    };
-    let half = size as f32 * 0.5;
-    // `None`: the sample is outside the bed (more than half the bed width
-    // plus one sample from the river line). The stamp of a bed reaches
-    // further, and on a steep bed the pool of a step stood over the lower
-    // bank beside it (S-248, seed 12 near (-220, 287)).
-    let surface = |s: usize, c: usize| -> Option<f32> {
-        let (px, pz) = ((s % size) as f32, (s / size) as f32);
-        // (squared distance, t, a, b, point on the line)
-        let mut best: Option<(f32, f32, usize, usize, f32, f32)> = None;
-        let mut segment = |a: usize, b: usize| {
-            let ((ax, az), (bx, bz)) = (centre(a), centre(b));
-            let (dx, dz) = (bx - ax, bz - az);
-            let len2 = dx * dx + dz * dz;
-            let t = if len2 > 0.0 {
-                (((px - ax) * dx + (pz - az) * dz) / len2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let (qx, qz) = (ax + dx * t, az + dz * t);
-            let d2 = (px - qx).powi(2) + (pz - qz).powi(2);
-            if best.is_none_or(|b| d2 < b.0) {
-                best = Some((d2, t, a, b, qx, qz));
-            }
-        };
-        let r = receiver(c);
-        if r != c && wet[r] {
-            segment(c, r);
-        }
-        let mut u = first_up[c];
-        while u != u32::MAX {
-            segment(u as usize, c);
-            u = next_up[u as usize];
-        }
-        let Some((d2, t, a, b, qx, qz)) = best else {
-            return Some(level[c]);
-        };
-        let width = inp.width[a] + (inp.width[b] - inp.width[a]) * t;
-        // A thin creek (a fall narrowed below the least river width) has
-        // a thinner wet margin, so it stays thin.
-        let reach = width * 0.5 / spacing + (width / 3.0).min(1.0);
-        if d2 > reach * reach {
-            return None;
-        }
-        let line = level[a] + (level[b] - level[a]) * t;
-        let (da, db) = (
-            (level[a] - inp.bed[a]).min(calm[a]),
-            (level[b] - inp.bed[b]).min(calm[b]),
-        );
-        let depth = da + (db - da) * t;
-        let ground = heights.sample_world((qx - half) * spacing, (qz - half) * spacing);
-        Some(line.min(ground + depth))
-    };
-
-    // The wet samples: the samples of a wet riverbed below their level.
-    let systems = mouths.len();
-    let mut count = vec![0u32; systems];
-    let mut cells_of = vec![0u32; systems];
-    let mut deepest = vec![(0.0f32, 0usize); systems];
-    for i in (0..n).filter(|&i| wet[i]) {
-        cells_of[sys[i] as usize] += 1;
-    }
-    let mut samples: Vec<(u32, u32, f32)> = Vec::new();
-    for (s, &c) in inp.stamp_cell.iter().enumerate() {
-        if c == u32::MAX {
-            continue;
-        }
-        let c = c as usize;
-        if !wet[c] || water.owner[s] != 0 {
-            continue;
-        }
-        let Some(here) = surface(s, c) else {
-            continue;
-        };
-        let depth = here - heights.data[s];
-        if depth <= 0.0 {
-            continue;
-        }
-        let k = sys[c] as usize;
-        count[k] += 1;
-        if depth > deepest[k].0 {
-            deepest[k] = (depth, s);
-        }
-        samples.push((s as u32, c as u32, here));
-    }
-
     // Keep the systems that are large enough. They get their numbers in
     // the order of their mouths.
+    let systems = mouths.len();
+    let mut cells_of = vec![0u32; systems];
+    let mut area_of = vec![0.0f32; systems];
+    for i in (0..n).filter(|&i| wet[i]) {
+        cells_of[sys[i] as usize] += 1;
+        area_of[sys[i] as usize] += inp.width[i] * cell_m;
+    }
     let mut kept: Vec<usize> = (0..systems)
-        .filter(|&k| {
-            cells_of[k] >= p.river_min_cells
-                && count[k] as f32 * spacing * spacing >= p.min_area_m2
-                && deepest[k].0 >= p.min_depth_m
-        })
+        .filter(|&k| cells_of[k] >= p.river_min_cells && area_of[k] >= p.min_area_m2)
         .collect();
     kept.sort_by_key(|&k| sample_index(mouths[k]));
     let room = (u16::MAX as usize - 1).saturating_sub(water.bodies.len());
@@ -496,18 +650,21 @@ pub fn add_rivers(
     }
 
     // The river cells, in the order of their cell indexes.
+    let half = size as f32 * 0.5;
     let mut compact = vec![u32::MAX; n];
     let mut cells: Vec<RiverCell> = Vec::new();
     for i in (0..n).filter(|&i| wet[i] && body_of[sys[i] as usize] != u32::MAX) {
         compact[i] = cells.len() as u32;
         let (x, z) = sample_of(i);
+        let nd = &nodes[node_of[i] as usize];
         cells.push(RiverCell {
             body: body_of[sys[i] as usize],
             sample: (x as u32, z as u32),
+            at: [(nd.at[0] - half) * spacing, (nd.at[1] - half) * spacing],
             level: level[i],
-            bed: inp.bed[i],
-            flow: smooth[i],
-            foam: foam[i],
+            bed: bed[i].min(level[i] - 0.5 * depth[i]),
+            flow: nd.flow,
+            foam: nd.foam,
             next: u32::MAX,
             width_m: inp.width[i],
         });
@@ -519,7 +676,7 @@ pub fn add_rivers(
         }
     }
 
-    // The bodies.
+    // The bodies. Their boxes and depths come with the samples.
     for (b, &k) in kept.iter().enumerate() {
         let number = (first + b) as u32;
         let mouth = mouths[k];
@@ -527,7 +684,6 @@ pub fn add_rivers(
         let look = look_from_weights(&RIVER_LOOK_WEIGHTS, key, seed);
         let v = look_values(look, key, seed);
         let (mx, mz) = sample_of(mouth);
-        let (ds, dz) = (deepest[k].1 % size, deepest[k].1 / size);
         let mine = cells.iter().filter(|c| c.body == number);
         let (mut top, mut speed, mut m) = (f32::MIN, 0.0f32, 0u32);
         for c in mine {
@@ -541,12 +697,12 @@ pub fn add_rivers(
             level: level[mouth],
             spill: top,
             spill_sample: (mx as u32, mz as u32),
-            deepest_sample: (ds as u32, dz as u32),
+            deepest_sample: (mx as u32, mz as u32),
             min: (u32::MAX, u32::MAX),
             max: (0, 0),
-            wet_samples: count[k],
-            area_m2: count[k] as f32 * spacing * spacing,
-            max_depth_m: deepest[k].0,
+            wet_samples: 0,
+            area_m2: 0.0,
+            max_depth_m: 0.0,
             fill_part: part[k],
             look,
             deep_colour: v.deep_colour,
@@ -557,24 +713,6 @@ pub fn add_rivers(
             flow_mps: speed / m.max(1) as f32,
         });
     }
-
-    // The samples: the owner, the box of each body and the cell lists.
-    samples.retain(|&(_, c, _)| compact[c as usize] != u32::MAX);
-    samples.sort_unstable_by_key(|&(s, _, _)| s);
-    for &(s, c, _) in &samples {
-        let body = cells[compact[c as usize] as usize].body as usize;
-        water.owner[s as usize] = body as u16 + 1;
-        let b = &mut water.bodies[body];
-        let (x, z) = (s % size as u32, s / size as u32);
-        b.min = (b.min.0.min(x), b.min.1.min(z));
-        b.max = (b.max.0.max(x), b.max.1.max(z));
-    }
-    water.river_samples = samples.iter().map(|&(s, _, _)| s).collect();
-    water.river_sample_cell = samples
-        .iter()
-        .map(|&(_, c, _)| compact[c as usize])
-        .collect();
-    water.river_sample_level = samples.iter().map(|&(_, _, l)| l).collect();
     water.river_steps = steps
         .into_iter()
         .filter(|&(i, r, _, _)| compact[i] != u32::MAX && compact[r] != u32::MAX)
@@ -586,8 +724,582 @@ pub fn add_rivers(
             fall,
         })
         .collect();
+    // A river can end on a cliff over a lake. It gets one more cell on the
+    // lake and a fall down to it: without them it stopped in the air (seed
+    // 29, 270 m over the lake, 2026-12-22).
+    for i in (0..n).filter(|&i| compact[i] != u32::MAX) {
+        let from = compact[i] as usize;
+        let k = nodes[node_of[i] as usize].next as usize;
+        if cells[from].next != u32::MAX || k >= nodes.len() {
+            continue;
+        }
+        let [x, z] = nodes[k]
+            .at
+            .map(|v| (v.round().max(0.0) as usize).min(size - 1));
+        let id = water.owner[z * size + x];
+        if id == 0 || id as usize > first {
+            continue;
+        }
+        let still = water.bodies[id as usize - 1].level;
+        let drop = cells[from].level - still;
+        if drop <= p.fall_drop_m {
+            continue;
+        }
+        let to = cells.len() as u32;
+        let nd = &nodes[k];
+        let cell = RiverCell {
+            sample: (x as u32, z as u32),
+            at: [(nd.at[0] - half) * spacing, (nd.at[1] - half) * spacing],
+            level: still,
+            bed: heights.data[z * size + x].min(still),
+            foam: 1.0,
+            next: u32::MAX,
+            ..cells[from]
+        };
+        cells.push(cell);
+        cells[from].next = to;
+        cells[from].foam = 1.0;
+        nodes[k].level = still;
+        water.river_steps.push(RiverStep {
+            body: cells[from].body,
+            from: from as u32,
+            to,
+            drop_m: drop,
+            fall: true,
+        });
+    }
     water.river_cells = cells;
     water.falls = crate::waterfalls::make_falls(water, &water.river_cells, &water.river_steps, p);
+
+    // The links that a curtain draws, and the width at them: the lip and
+    // the foot of a fall are as wide as its curtain, with no wobble.
+    for f in water.falls.iter().filter(|f| f.feature.of_river()) {
+        for i in 0..nodes.len() {
+            let Some(b) = nodes.get(nodes[i].next as usize).copied() else {
+                continue;
+            };
+            let a = nodes[i];
+            if body_of[a.system as usize] != f.body {
+                continue;
+            }
+            let mid = [
+                ((a.at[0] + b.at[0]) * 0.5 - half) * spacing,
+                ((a.at[1] + b.at[1]) * 0.5 - half) * spacing,
+            ];
+            if on_path(&f.path, mid) {
+                nodes[i].fall = true;
+                for k in [i, a.next as usize] {
+                    // A node on a lake takes the width of the one before it.
+                    let Some(&c) = cell_of.get(k).or_else(|| cell_of.get(i)) else {
+                        continue;
+                    };
+                    nodes[k].curtain_m = inp.width[c] * 0.5;
+                    nodes[k].half_m = nodes[k].half_m.min(inp.width[c] * 0.5);
+                    nodes[k].wobble = 0.0;
+                    fixed[k] = true;
+                }
+            }
+        }
+    }
+    // Not wider than its valley.
+    let keep: Vec<f32> = (0..nodes.len())
+        .map(|i| match cell_of.get(i) {
+            Some(&c) if !fixed[i] => {
+                (inp.natural_width[c].min(inp.width[c]) * 0.5).max(ch.half_min_m)
+            }
+            _ => f32::INFINITY,
+        })
+        .collect();
+    let mut channels = Channels {
+        nodes,
+        pools: Vec::new(),
+        spacing,
+        seed,
+    };
+    channels.trim(heights, &keep);
+    let mut nodes = channels.nodes;
+    // From the lip and the foot, the width eases to the width of the river.
+    for _ in 0..WIDTH_PASSES {
+        let old: Vec<(f32, f32)> = nodes.iter().map(|nd| (nd.half_m, nd.wobble)).collect();
+        for i in 0..nodes.len() {
+            let (u, d) = (before[i] as usize, nodes[i].next as usize);
+            if fixed[i] || u >= old.len() || d >= old.len() {
+                continue;
+            }
+            nodes[i].half_m = 0.5 * old[i].0 + 0.25 * (old[u].0 + old[d].0);
+            nodes[i].wobble = 0.5 * old[i].1 + 0.25 * (old[u].1 + old[d].1);
+        }
+    }
+    let mut pools = funnel(&mut nodes, &before, spacing, ch);
+    for q in &mut pools {
+        // The river ends on the line where the curtain starts, not on one
+        // of its own: at a fall 60 m wide, a small angle between the two
+        // lines is a gap of metres at the sides.
+        let near = |e: &([f32; 3], [f32; 2], f32)| {
+            let (x, z) = (e.0[0] / spacing + half, e.0[2] / spacing + half);
+            (x - q.at[0]).hypot(z - q.at[1]) * spacing
+        };
+        let end = water
+            .falls
+            .iter()
+            .filter(|f| f.feature.of_river() && f.body == body_of[q.system as usize])
+            .map(|f| f.ends()[usize::from(q.foot)])
+            .filter(|e| e.1[0] * q.away[0] + e.1[1] * q.away[1] > 0.2)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .filter(|e| near(e) < 8.0);
+        if let Some((at, away, _)) = end {
+            let out = CURTAIN_LINE_M - ch.meet_m;
+            q.at = [
+                (at[0] + away[0] * out) / spacing + half,
+                (at[2] + away[1] * out) / spacing + half,
+            ];
+            q.away = away;
+        }
+    }
+    // A river with no lake above it starts at a point (a spring), and one
+    // that ends on dry ground gets thin and goes into the sand.
+    let link_m = |a: &Node, b: &Node| (a.at[0] - b.at[0]).hypot(a.at[1] - b.at[1]) * spacing;
+    for i in 0..cell_of.len() {
+        if before[i] != u32::MAX {
+            continue;
+        }
+        // The distance to the first fall limits the length.
+        let (mut line, mut at, mut run) = (vec![(i, 0.0f32)], i, 0.0f32);
+        while run < ch.spring_length_m && !nodes[at].fall {
+            let next = nodes[at].next as usize;
+            // Not past a fork: the other arm is already full.
+            if next >= nodes.len() || before[next] as usize != at {
+                break;
+            }
+            run += link_m(&nodes[at], &nodes[next]);
+            at = next;
+            line.push((at, run));
+        }
+        if run < 3.0 {
+            continue;
+        }
+        for (k, d) in line {
+            nodes[k].half_m *= ease(d / run);
+        }
+    }
+    for (k, &m) in mouths.iter().enumerate() {
+        if outlet[k].is_some() || to_border[k] {
+            continue;
+        }
+        let (mut at, mut run) = (node_of[m] as usize, 0.0f32);
+        let mut line = vec![(at, 0.0f32)];
+        while run < ch.fade_length_m && before[at] != u32::MAX && !nodes[before[at] as usize].fall {
+            let up = before[at] as usize;
+            run += link_m(&nodes[at], &nodes[up]);
+            at = up;
+            line.push((at, run));
+        }
+        if run < 3.0 {
+            continue;
+        }
+        for (k, d) in line {
+            nodes[k].half_m *= ease(d / run);
+        }
+    }
+    // The systems that are too small have no water.
+    for nd in nodes.iter_mut() {
+        if body_of[nd.system as usize] == u32::MAX {
+            nd.half_m = -1.0;
+        }
+    }
+
+    let channels = Channels {
+        nodes,
+        pools,
+        spacing,
+        seed,
+    };
+    // The nearest cell of each node: the nodes in a lake have none.
+    let mut near_cell = vec![u32::MAX; channels.nodes.len()];
+    for (k, slot) in near_cell.iter_mut().enumerate() {
+        for down in [true, false] {
+            let mut at = k;
+            for _ in 0..=INLET_CELLS {
+                if let Some(&c) = cell_of.get(at) {
+                    *slot = compact[c];
+                    break;
+                }
+                at = if down {
+                    channels.nodes[at].next
+                } else {
+                    before[at]
+                } as usize;
+                if at >= channels.nodes.len() {
+                    break;
+                }
+            }
+            if *slot != u32::MAX {
+                break;
+            }
+        }
+    }
+    // The width of the water. The cells of a fall keep that of the curtain.
+    for (nd, &c) in channels.nodes.iter().zip(&cell_of) {
+        if let Some(cell) = water.river_cells.get_mut(compact[c] as usize) {
+            if nd.curtain_m == 0.0 {
+                cell.width_m = 2.0 * nd.half_m.max(0.0);
+            }
+        }
+    }
+    let system_body = |s: u32| body_of[s as usize];
+    let samples = channels.conform(ch, heights, &water.owner, &|id| {
+        water.bodies[id as usize - 1].level
+    });
+
+    // The samples: the owner, the box and the deepest place of each body.
+    water.river_samples.reserve(samples.len());
+    for s in samples {
+        let body = system_body(s.system) as usize;
+        let cell = near_cell[s.node as usize];
+        if body >= water.bodies.len() {
+            continue;
+        }
+        if !s.wet {
+            water.river_edge.push(RiverEdge {
+                sample: s.sample,
+                body: body as u16,
+                level: s.level,
+            });
+            continue;
+        }
+        let i = s.sample as usize;
+        water.owner[i] = body as u16 + 1;
+        let b = &mut water.bodies[body];
+        let (x, z) = (s.sample % size as u32, s.sample / size as u32);
+        b.min = (b.min.0.min(x), b.min.1.min(z));
+        b.max = (b.max.0.max(x), b.max.1.max(z));
+        b.wet_samples += 1;
+        let d = s.level - heights.data[i];
+        if d > b.max_depth_m {
+            b.max_depth_m = d;
+            b.deepest_sample = (x, z);
+        }
+        water.river_samples.push(s.sample);
+        water.river_sample_cell.push(cell);
+        water.river_sample_level.push(s.level);
+        water.river_sample_flow.push(s.flow);
+        water.river_sample_foam.push(s.foam);
+        water.river_sample_fall.push(s.fall);
+        if s.meet {
+            water.river_meet.push(s.sample);
+        }
+    }
+    for b in water.bodies[first..].iter_mut() {
+        b.area_m2 = b.wet_samples as f32 * spacing * spacing;
+        if b.wet_samples == 0 {
+            b.min = b.spill_sample;
+            b.max = b.spill_sample;
+        }
+    }
+    relax_shores(water, heights);
+    water.settle(heights);
+}
+
+/// Makes the shores of the lakes and ponds smooth.
+///
+/// The wet samples make a mask of zeros and ones. The mask is blurred, and
+/// the shore is the line where it is one half: a smooth curve, with no pits
+/// and no islands of a metre or two. Then the ground next to that line is
+/// kept between two slopes that meet on it, as beside a river
+/// (`Finder::ground_range`): a cliff gets a narrow bench at its foot, and a
+/// thin or flat rim gets a small bank. (On a flat rim, the shore followed the
+/// steps of the grid.)
+fn relax_shores(water: &Water, heights: &mut HeightMap) {
+    let size = heights.size;
+    let sp = heights.spacing;
+    let owner = &water.owner;
+    let still = |i: usize| -> Option<f32> {
+        let id = owner[i];
+        let b = water.bodies.get((id as usize).checked_sub(1)?)?;
+        (b.kind != WaterKind::River).then_some(b.level)
+    };
+    // The samples near a shore, and the level there. NaN: not near one, or
+    // near two waters.
+    let reach = SHORE_SAMPLES;
+    let mut near = vec![f32::NAN; size * size];
+    let mut skip = vec![false; size * size];
+    for z in 1..size - 1 {
+        for x in 1..size - 1 {
+            let i = z * size + x;
+            if owner[i] == 0 {
+                continue;
+            }
+            let around = |r: usize| {
+                (z.saturating_sub(r)..=(z + r).min(size - 1)).flat_map(move |zz| {
+                    (x.saturating_sub(r)..=(x + r).min(size - 1)).map(move |xx| zz * size + xx)
+                })
+            };
+            let Some(l) = still(i) else {
+                continue;
+            };
+            if [i - 1, i + 1, i - size, i + size]
+                .iter()
+                .all(|&j| owner[j] != 0)
+            {
+                continue;
+            }
+            for j in around(reach) {
+                if near[j].is_nan() {
+                    near[j] = l;
+                } else if (near[j] - l).abs() > 0.02 {
+                    skip[j] = true;
+                }
+            }
+        }
+    }
+    // The channel of a river has its own shape. At its mouth, where it stands
+    // at the level of the lake, the two have one shore.
+    for (&s, &l) in water.river_samples.iter().zip(&water.river_sample_level) {
+        let i = s as usize;
+        if (near[i] - l).abs() < MOUTH_LEVEL_M {
+            continue;
+        }
+        let (x, z) = (i % size, i / size);
+        for zz in z.saturating_sub(2)..=(z + 2).min(size - 1) {
+            for xx in x.saturating_sub(2)..=(x + 2).min(size - 1) {
+                skip[zz * size + xx] = true;
+            }
+        }
+    }
+    let todo: Vec<usize> = (0..size * size)
+        .filter(|&i| !near[i].is_nan() && !skip[i])
+        .collect();
+    // One blur with a wide kernel: the two passes of [1 4 6 4 1] in each
+    // direction.
+    const K: [f32; 9] = [1.0, 8.0, 28.0, 56.0, 70.0, 56.0, 28.0, 8.0, 1.0];
+    let half = K.len() as isize / 2;
+    let new: Vec<f32> = todo
+        .par_iter()
+        .map(|&i| {
+            let (x, z) = ((i % size) as isize, (i / size) as isize);
+            let (mut sum, mut w) = (0.0f32, 0.0f32);
+            for (kz, dz) in K.iter().zip(-half..) {
+                for (kx, dx) in K.iter().zip(-half..) {
+                    let (xx, zz) = (x + dx, z + dz);
+                    if xx < 0 || zz < 0 || xx >= size as isize || zz >= size as isize {
+                        continue;
+                    }
+                    let k = kx * kz;
+                    w += k;
+                    if owner[zz as usize * size + xx as usize] != 0 {
+                        sum += k;
+                    }
+                }
+            }
+            let m = (sum / w).clamp(1e-4, 1.0 - 1e-4);
+            // The distance to the shore: a blurred straight edge is the
+            // normal distribution, and this is near to its inverse. The
+            // kernel has a width (sigma) of the square root of 2.
+            let e = -std::f32::consts::SQRT_2 * (m / (1.0 - m)).ln() / 1.7 * sp;
+            let (g, l) = (heights.data[i], near[i]);
+            let a = e.abs();
+            // Up from the shore: not under `lo`, not over `hi`.
+            let (lo, hi) = if e > 0.0 {
+                (
+                    (SHORE_SLOPE * a).min(0.4) - 1.4 * (a - 1.6).max(0.0),
+                    0.5 * a + 0.35 * a * a * a,
+                )
+            } else {
+                (
+                    -(0.6 * a + 0.45 * a * a * a),
+                    -0.5 * (1.0 - (-SHORE_SLOPE * a / 0.5).exp()),
+                )
+            };
+            // The limits fade out at the end of the reach.
+            let t = ((a - 2.2) / 1.0).clamp(0.0, 1.0);
+            let kept = (g - l).clamp(lo, hi) + l;
+            kept + (g - kept) * t * t * (3.0 - 2.0 * t)
+        })
+        .collect();
+    for (&i, h) in todo.iter().zip(new) {
+        heights.data[i] = h;
+    }
+}
+
+/// The water of a river is part of a lake if its level is this near to the
+/// level of the lake, in metres.
+const MOUTH_LEVEL_M: f32 = 0.15;
+/// `relax_shores` changes ground this near to a shore, in samples.
+const SHORE_SAMPLES: usize = 4;
+/// The ground rises at least this much for each metre at the shore of a lake
+/// (a flat shore has no clear line).
+const SHORE_SLOPE: f32 = 0.4;
+
+/// The cells between a river and the lake that feeds it, or that it runs
+/// into, at most.
+const INLET_CELLS: usize = 8;
+/// The ground is this much over the bed of its cell where another bed covers
+/// it, in metres.
+const UNDER_GROUND_M: f32 = 2.0;
+/// The water is level this far from the foot of a fall, in metres.
+const FOOT_LEVEL_M: f32 = 8.0;
+/// A lake feeds a river that starts this far under it at most, in metres.
+const INLET_DROP_M: f32 = 3.0;
+/// The passes that smooth the surface along a river.
+const LEVEL_PASSES: usize = 6;
+/// The passes that ease the width of a river beside a fall.
+const WIDTH_PASSES: usize = 12;
+
+/// Rises from 0 to 1 with no kink at 1. It starts steep: the end of a
+/// river is round, not a needle.
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    (1.0 - (1.0 - t) * (1.0 - t)).sqrt()
+}
+
+/// Makes a river narrow toward the lip of each fall and wide again from its
+/// foot, and gives the pools along the lips and the feet. Each node near a
+/// fall learns the two pools that bound its water.
+fn funnel(nodes: &mut [Node], before: &[u32], spacing: f32, ch: &ChannelParams) -> Vec<Pool> {
+    let n = nodes.len();
+    let slope = ch.funnel_slope;
+    let mut pools: Vec<Pool> = Vec::new();
+    // The lip and the foot of each link of a fall: (node, foot, pool).
+    let mut ends: Vec<(usize, bool, u32)> = Vec::new();
+    // The nodes from the curtain away: (node, distance).
+    let walk = |nodes: &[Node], from: usize, down: bool| -> Vec<(usize, f32)> {
+        let (mut at, mut d) = (from, 0.0f32);
+        let mut out = vec![(from, 0.0)];
+        while d < FALL_REACH_M {
+            let next = if down { nodes[at].next } else { before[at] } as usize;
+            // The river ends, or the next fall starts.
+            if next >= n || (down && nodes[at].fall) || (!down && nodes[next].fall) {
+                break;
+            }
+            d += (nodes[at].at[0] - nodes[next].at[0]).hypot(nodes[at].at[1] - nodes[next].at[1])
+                * spacing;
+            at = next;
+            out.push((at, d));
+        }
+        out
+    };
+    let is_foot: Vec<bool> = {
+        let mut v = vec![false; n];
+        for nd in nodes.iter().filter(|nd| nd.fall) {
+            if let Some(f) = v.get_mut(nd.next as usize) {
+                *f = true;
+            }
+        }
+        v
+    };
+    for i in 0..n {
+        // A lip: a fall starts here. A foot: a fall ends here.
+        for down in [false, true] {
+            if (down && (!is_foot[i] || nodes[i].fall)) || (!down && (is_foot[i] || !nodes[i].fall))
+            {
+                continue;
+            }
+            let other = if down { before[i] } else { nodes[i].next } as usize;
+            let Some(o) = nodes.get(other) else { continue };
+            let (dx, dz) = (nodes[i].at[0] - o.at[0], nodes[i].at[1] - o.at[1]);
+            let len = dx.hypot(dz).max(1e-3);
+            let away = [dx / len, dz / len];
+            let id = pools.len() as u32;
+            let mut at = i;
+            loop {
+                if nodes[at].fall && (!down || at != i) {
+                    ends.push((at, down, id));
+                }
+                let next = if down { before[at] } else { nodes[at].next } as usize;
+                if next >= n
+                    || !(if down {
+                        nodes[next].fall
+                    } else {
+                        nodes[at].fall
+                    })
+                {
+                    break;
+                }
+                at = next;
+            }
+            let line = walk(nodes, i, down);
+            let half = nodes[i].curtain_m.max(0.5);
+            // At a foot this is only the round start of the river: the
+            // plunge pool is part of the fall (`fall_site.rs`).
+            let want = (ch.pool_width_part * 2.0 * half).clamp(3.0, FALL_REACH_M);
+            // Not where the river is already far lower or higher, and not
+            // past the end of the river.
+            let len_m = line
+                .iter()
+                .take_while(|&&(k, _)| (nodes[k].level - nodes[i].level).abs() < POOL_LEVEL_M)
+                .last()
+                .map_or(0.0, |l| l.1)
+                .clamp(2.0, want);
+            let levels = (0..=(len_m + ch.bank_reach_m) as usize)
+                .map(|m| {
+                    let m = m as f32;
+                    let k = line.partition_point(|l| l.1 <= m).max(1) - 1;
+                    let (a, da) = line[k];
+                    let (b, db) = line[(k + 1).min(line.len() - 1)];
+                    let t = if db > da { (m - da) / (db - da) } else { 0.0 };
+                    nodes[a].level + (nodes[b].level - nodes[a].level) * t.clamp(0.0, 1.0)
+                })
+                .collect();
+            for &(k, d) in &line {
+                let most = half + slope * (d - FALL_EVEN_M).max(0.0);
+                nodes[k].half_m = nodes[k].half_m.min(most);
+                if d < 2.0 * nodes[k].half_m + 4.0 {
+                    if down {
+                        nodes[k].foot = id;
+                    } else {
+                        nodes[k].lip = id;
+                    }
+                }
+            }
+            pools.push(Pool {
+                at: nodes[i].at,
+                away,
+                half_m: half,
+                len_m,
+                depth_m: nodes[i].depth_m,
+                levels,
+                flow: nodes[i].flow,
+                foam: nodes[i].foam,
+                system: nodes[i].system,
+                node: i as u32,
+                foot: down,
+            });
+        }
+    }
+    for (k, foot, id) in ends {
+        if foot {
+            nodes[k].foot = id;
+        } else {
+            nodes[k].lip = id;
+        }
+    }
+    pools
+}
+
+/// A fall shapes its river up to this far away, in metres.
+const FALL_REACH_M: f32 = 60.0;
+/// The level changes by less than this along a pool, in metres.
+const POOL_LEVEL_M: f32 = 0.6;
+/// Beside a fall, a river is as wide as the curtain for this long, in
+/// metres.
+const FALL_EVEN_M: f32 = 2.0;
+
+/// `true` if a point is on a path (the horizontal distance), between its
+/// two ends.
+fn on_path(path: &[[f32; 3]], p: [f32; 2]) -> bool {
+    path.windows(2).any(|w| {
+        let (dx, dz) = (w[1][0] - w[0][0], w[1][2] - w[0][2]);
+        let len2 = dx * dx + dz * dz;
+        if len2 < 1e-6 {
+            return false;
+        }
+        let t = ((p[0] - w[0][0]) * dx + (p[1] - w[0][2]) * dz) / len2;
+        if !(-0.05..=1.05).contains(&t) {
+            return false;
+        }
+        let (qx, qz) = (w[0][0] + dx * t - p[0], w[0][2] + dz * t - p[1]);
+        qx * qx + qz * qz < 1.5 * 1.5
+    })
 }
 
 /// The Water view test prefers a rapid with a drop up to this, in metres.
@@ -609,8 +1321,7 @@ pub struct RiverView {
 impl Water {
     /// Gives the world position of a river cell, at its level.
     pub fn river_cell_world(&self, cell: &RiverCell) -> [f32; 3] {
-        let (x, z) = self.world(cell.sample.0, cell.sample.1);
-        [x, cell.level, z]
+        [cell.at[0], cell.level, cell.at[1]]
     }
 
     /// Gives a view of a river for the Water view test: the camera is
@@ -765,6 +1476,13 @@ impl Water {
     }
 }
 
+/// A curtain starts this far before its lip and ends this far past its foot,
+/// in metres (`MeshParams::curtain_upstream_m` has the same default).
+pub(crate) const CURTAIN_LINE_M: f32 = 1.4;
+
+/// The river ends on the line of a curtain up to this far beside it.
+pub(crate) const END_SIDE_M: f32 = 1.0;
+
 #[cfg(test)]
 mod tests {
     use crate::highlands::{generate, HighlandsParams};
@@ -803,7 +1521,10 @@ mod tests {
         {
             let cell = &w.river_cells[c as usize];
             assert!(zone.heights.data[s as usize] < l);
-            assert!(l <= top);
+            assert!(
+                l <= top + 1e-3,
+                "level {l} over the top cell {top}, sample {s}"
+            );
             assert_eq!(w.owner[s as usize] as u32, cell.body + 1);
         }
         for s in &w.river_steps {
@@ -827,7 +1548,11 @@ mod tests {
         let here = w.at(&zone.heights, wx, wz).unwrap();
         assert_eq!(here.body.kind, WaterKind::River);
         assert_eq!(here.level, level);
-        assert_eq!(here.flow, cell.flow);
+        // The flow is that of the sample: slower beside the bank than in the
+        // middle, and the same way as the cell.
+        let flow = w.river_sample_flow[w.river_samples.len() / 2];
+        assert_eq!(here.flow, flow);
+        assert!(flow[0] * cell.flow[0] + flow[1] * cell.flow[1] > 0.0);
         let v = w.river_view(4000.0, 3.0).unwrap();
         assert!(v.eye[1] > v.target[1]);
     }

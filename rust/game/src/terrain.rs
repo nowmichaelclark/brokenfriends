@@ -11,10 +11,13 @@ use bf_worldgen::caves::Caves;
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
 use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
+use bf_worldgen::rocks::Rocks;
 use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::Zone;
 use godot::classes::image::Format;
-use godot::classes::{ClassDb, Image, ImageTexture, InputEvent, InputEventKey, Node3D, Shader};
+use godot::classes::{
+    Camera3D, ClassDb, Image, ImageTexture, InputEvent, InputEventKey, Node3D, Shader,
+};
 use godot::global::Key;
 use godot::prelude::*;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -41,6 +44,9 @@ const REGION_MAP_SIZE: i32 = 32;
 
 /// The hole bit of the Terrain3D control map (bit 3).
 const HOLE_BIT: u32 = 1 << 2;
+
+/// No obstacle stands this near to the hole of a mouth, in samples.
+const MOUTH_PAD_CELLS: usize = 4;
 
 /// The side of the grain texture of the ground, in pixels.
 const GRAIN_SIZE: i32 = 64;
@@ -99,6 +105,8 @@ struct Generated {
     seconds: f32,
     /// The recipe that made the zone (S-219).
     recipe: Arc<ZoneRecipe>,
+    /// The rock forms of the zone.
+    rocks: Arc<Rocks>,
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -142,6 +150,9 @@ fn make_world(
     // of the zone water, so the water and the falls draw them.
     if let Some(caves) = &caves {
         bf_worldgen::joins::join_cave_water(&mut zone, caves, &recipe.caves);
+        // The streams cut the ground: no obstacle stands where they let the
+        // water in.
+        zone.water.settle(&zone.heights);
     }
     let mut obstacle_params = recipe.obstacles.clone();
     if let Some(caves) = &caves {
@@ -155,6 +166,8 @@ fn make_world(
     // The obstacles come after the terrain. The ash crusts dig their
     // pits into the heights.
     let obstacles = place_obstacles(&mut zone, &obstacle_params);
+    // The streams and the pits changed the ground: the water follows it.
+    zone.water.settle(&zone.heights);
     World {
         zone,
         obstacles,
@@ -324,18 +337,6 @@ pub struct BfTerrain {
     #[init(val = true)]
     recipe_seeded: bool,
 
-    /// The band of hole cells around each cave mouth, in samples. The
-    /// cave mesh follows the ground in the band.
-    #[export]
-    #[init(val = 2)]
-    hole_band_cells: i32,
-
-    /// The ring of cave mesh under the terrain edge at a mouth, in
-    /// samples. It hides the cracks.
-    #[export]
-    #[init(val = 2)]
-    rim_ring_cells: i32,
-
     /// How far Terrain3D draws, in metres (set by `BfViewDistance`).
     /// Terrain3D draws rings of mesh around the camera. This value
     /// sets the number of rings. Zero means the default of the addon.
@@ -359,6 +360,13 @@ pub struct BfTerrain {
     /// The recipe of the zone on the screen (S-219). The scatter and the
     /// smoke edge read their values from it.
     recipe: Option<Arc<ZoneRecipe>>,
+
+    /// The rock forms of the zone on the screen (`BfRocks` meshes them, the
+    /// scatter keeps out of them).
+    rocks: Option<Arc<Rocks>>,
+    /// The colours of the ground map (`BfRocks` colours the feet of the
+    /// forms with them).
+    ground_colours: Arc<Vec<[u8; 3]>>,
 
     /// The time to make the current zone on the worker thread, in seconds.
     generation_seconds: f32,
@@ -411,6 +419,7 @@ impl INode3D for BfTerrain {
     }
 
     fn process(&mut self, _delta: f64) {
+        self.follow_camera();
         let Some(receiver) = &self.pending else {
             return;
         };
@@ -461,8 +470,6 @@ impl BfTerrain {
         let size = self.sample_count();
         let spacing = self.vertex_spacing.max(0.25);
         let caves_on = self.caves_enabled;
-        let band = self.hole_band_cells.clamp(0, 8) as usize;
-        let ring = self.rim_ring_cells.clamp(1, 8) as u8;
         let recipe = Arc::new(self.make_recipe(seed));
         let (sender, receiver) = channel();
         self.join_worker();
@@ -473,12 +480,18 @@ impl BfTerrain {
                 obstacles,
                 caves,
                 mut cave_seconds,
-            } = make_world(&recipe, size, spacing, caves_on, band + ring as usize);
+            } = make_world(&recipe, size, spacing, caves_on, MOUTH_PAD_CELLS);
             let colours = zone.ground_colours_in(&recipe.looks.ground);
+            let rocks = Arc::new(bf_worldgen::rocks::place(
+                &zone,
+                caves.as_ref(),
+                &obstacles,
+                &recipe,
+            ));
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
-                Arc::new(CaveWorld::new(c, ground, colours.clone(), band, ring))
+                Arc::new(CaveWorld::new(c, ground, colours.clone()))
             });
             cave_seconds += cave_start.elapsed().as_secs_f32();
             let seconds = start.elapsed().as_secs_f32();
@@ -491,6 +504,7 @@ impl BfTerrain {
                 cave_seconds,
                 seconds,
                 recipe,
+                rocks,
             });
         });
         self.pending = Some(receiver);
@@ -814,6 +828,16 @@ impl BfTerrain {
         self.recipe.as_ref()
     }
 
+    /// Gives the rock forms of the zone on the screen, if there is one.
+    pub fn rocks(&self) -> Option<&Arc<Rocks>> {
+        self.rocks.as_ref()
+    }
+
+    /// Gives the colours of the ground map of the zone on the screen.
+    pub fn ground_colours(&self) -> &Arc<Vec<[u8; 3]>> {
+        &self.ground_colours
+    }
+
     /// Gives the base of the recipe: the middle values from the exports
     /// of the nodes (S-219). The smoke edge keeps its own exports, and
     /// they go in here, so the caves and the wall read the same front.
@@ -871,12 +895,12 @@ impl BfTerrain {
     }
 
     /// Gives the lake or pond at a place, with the depth of the water
-    /// (S-160). `None` if the place is dry. In a river the level is the
-    /// smooth mix of the samples around the place (`Water::at_smooth`), so
-    /// the swim does not start and end at each sample.
+    /// (S-160). `None` if the place is dry. It reads the triangles that
+    /// the water mesh draws (`Water::at`), so the swim agrees with the
+    /// picture and does not start and end at each sample.
     pub fn water_at(&self, x: f32, z: f32) -> Option<WaterAt> {
         let zone = self.zone.as_ref()?;
-        let here = zone.water.at_smooth(&zone.heights, x, z)?;
+        let here = zone.water.at(&zone.heights, x, z)?;
         let b = here.body;
         Some(WaterAt {
             number: b.number,
@@ -1014,6 +1038,41 @@ impl BfTerrain {
         Some(node)
     }
 
+    /// Keeps the detailed mesh rings around the camera that draws now, and
+    /// the collision around the bear. Terrain3D takes the first camera it
+    /// finds and keeps it. So the fly camera, a cutscene and the look tour
+    /// saw the coarse rings of the bear's camera from close by: 8 m
+    /// pyramids, and holes of sky around the cave mouths.
+    fn follow_camera(&self) {
+        let Some(mut node) = self.terrain.clone().filter(|t| t.is_instance_valid()) else {
+            return;
+        };
+        if let Some(camera) = self
+            .base()
+            .get_viewport()
+            .and_then(|view| view.get_camera_3d())
+        {
+            let now = node.call("get_camera", &[]).try_to::<Gd<Camera3D>>().ok();
+            if now.as_ref() != Some(&camera) {
+                node.call("set_camera", &[camera.to_variant()]);
+            }
+        }
+        if let Some(bear) = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(crate::bear::BEAR_GROUP)
+            .and_then(|bear| bear.try_cast::<Node3D>().ok())
+        {
+            let now = node
+                .call("get_collision_target", &[])
+                .try_to::<Gd<Node3D>>()
+                .ok();
+            if now.as_ref() != Some(&bear) {
+                node.call("set_collision_target", &[bear.to_variant()]);
+            }
+        }
+    }
+
     /// Gives the draw distance to Terrain3D as a number of mesh rings.
     fn apply_draw_distance(&self, mut node: Gd<Node3D>) {
         if self.draw_distance_m <= 0.0 {
@@ -1071,7 +1130,11 @@ impl BfTerrain {
             cave_seconds,
             seconds,
             recipe,
+            rocks,
         } = generated;
+        self.rocks = Some(rocks);
+        let colours = Arc::new(colours);
+        self.ground_colours = colours.clone();
         self.obstacles = obstacles;
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
@@ -1117,12 +1180,19 @@ impl BfTerrain {
         }
         let heights = Image::create_from_data(size, size, false, Format::RF, &bytes);
 
-        // The colour image: red, green, blue. Alpha changes the roughness
-        // (128 is no change).
+        // The colour image: red, green, blue. Alpha is the edge value of the
+        // cave mouths (`bf_worldgen::caves::mouths`): the light shader cuts
+        // the ground where it is under one half.
+        let edge = self.cave_world.as_ref().map(|w| &w.edge.bytes);
         let mut bytes = PackedByteArray::new();
         bytes.resize(colours.len() * 4);
-        for (dst, c) in bytes.as_mut_slice().chunks_exact_mut(4).zip(&colours) {
-            dst.copy_from_slice(&[c[0], c[1], c[2], 128]);
+        for (i, (dst, c)) in bytes
+            .as_mut_slice()
+            .chunks_exact_mut(4)
+            .zip(colours.iter())
+            .enumerate()
+        {
+            dst.copy_from_slice(&[c[0], c[1], c[2], edge.map_or(255, |e| e[i])]);
         }
         let colour_map = Image::create_from_data(size, size, false, Format::RGBA8, &bytes);
         let (Some(heights), Some(colour_map)) = (heights, colour_map) else {
@@ -1131,8 +1201,8 @@ impl BfTerrain {
         };
 
         // The control image: the bits of a 32-bit integer in each float.
-        // Only the hole bit is set, in the holes of the cave mouths and
-        // their band (S-164).
+        // Only the hole bit is set, for the samples that the edge value cuts:
+        // the collision then has no cell that the picture cuts (S-164).
         let control = self.cave_world.as_ref().and_then(|world| {
             let mut bytes = PackedByteArray::new();
             bytes.resize(world.mask.len() * 4);

@@ -1,4 +1,4 @@
-use super::mesh::mesh_form;
+use super::mesh::{far_mesh, near_mesh, Ground};
 use super::*;
 use crate::highlands::{generate, HighlandsParams};
 use crate::recipe::{Base, ZoneRecipe};
@@ -40,22 +40,51 @@ fn the_same_seed_gives_the_same_forms() {
 
 #[test]
 fn every_kind_makes_a_closed_mesh_on_the_ground() {
-    // A wild style with all kinds, on a small zone.
-    let zone = small_zone(12);
-    let mut style = RockStyle::for_recipe(&seeded(12));
-    style.weights = [1.0; 11];
-    style.target = 60;
-    style.temper = Temper::Wild;
-    let rocks = place_with(&zone, None, &[], style);
-    let mut seen = HashSet::new();
+    // One kind at a time: with all kinds in one zone, the triangle budget
+    // drops most of the small ones. A kind with no place in the first zone
+    // (a mesa needs wide flat ground) tries the next zones.
+    let zones: Vec<Zone> = [12, 3, 7, 5].map(small_zone).into();
+    let missing: Vec<&str> = std::thread::scope(|scope| {
+        let work: Vec<_> = (0..4)
+            .map(|n| {
+                let zones = &zones;
+                scope.spawn(move || {
+                    let mut missing = Vec::new();
+                    for kind in Kind::ALL.into_iter().skip(n).step_by(4) {
+                        let mut seen = HashSet::new();
+                        for zone in zones {
+                            let mut style = RockStyle::for_recipe(&seeded(12));
+                            style.weights = [0.0; KINDS];
+                            style.weights[kind.index()] = 1.0;
+                            style.target = 5;
+                            style.temper = Temper::Wild;
+                            check_meshes(zone, &place_with(zone, None, &[], style), &mut seen);
+                            if seen.contains(&kind) {
+                                break;
+                            }
+                        }
+                        if !seen.contains(&kind) {
+                            missing.push(kind.name());
+                        }
+                    }
+                    missing
+                })
+            })
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(missing.is_empty(), "no place in any zone: {missing:?}");
+}
+
+fn check_meshes(zone: &Zone, rocks: &Rocks, seen: &mut HashSet<Kind>) {
     for f in &rocks.forms {
-        let m = mesh_form(
-            f,
-            &rocks.style.look,
-            &rocks.style.palette,
-            &zone.heights,
-            f.voxel_m,
-        );
+        let ground = Ground {
+            heights: &zone.heights,
+            colours: &[],
+        };
+        let m = near_mesh(f, &rocks.style.look, &rocks.style.palette, &ground);
+        let far = far_mesh(f, &rocks.style.look, &rocks.style.palette, &ground);
+        assert_eq!(far.open_edges(), 0, "the far {} has holes", f.kind.name());
         assert!(
             m.triangles() > 0,
             "{} {} has no mesh (size {:.1} m, voxel {:.2} m, {} parts, {} loose parts removed, origin {:?})",
@@ -93,7 +122,6 @@ fn every_kind_makes_a_closed_mesh_on_the_ground() {
         }
         seen.insert(f.kind);
     }
-    assert!(seen.len() >= 6, "only {seen:?}");
 }
 
 #[test]
@@ -136,5 +164,8 @@ fn the_rocks_follow_the_wildness_and_the_ground() {
     let plain = ZoneRecipe::plain(5, &Base::default());
     let s = RockStyle::for_recipe(&plain);
     assert_eq!(s.temper, Temper::Mundane);
-    assert!(s.weights.iter().all(|w| *w > 0.0));
+    assert!(
+        s.weights[..FIRST_KINDS].iter().all(|w| *w > 0.0)
+            && s.weights[FIRST_KINDS..].iter().all(|w| *w == 0.0)
+    );
 }

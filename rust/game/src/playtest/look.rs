@@ -7,7 +7,7 @@
 //! between frames) and the text of the report. Everything here is pure
 //! and seeded: the same zone always gives the same views.
 
-use bf_worldgen::caves::{Caves, MouthKind, NodeKind, TOUR_REACH_M};
+use bf_worldgen::caves::{Caves, MouthKind, NodeKind, RoomKind, TOUR_REACH_M};
 use bf_worldgen::obstacles::{Kind, KIND_NAMES};
 use bf_worldgen::water::WaterKind;
 use bf_worldgen::{Obstacle, Zone};
@@ -48,7 +48,7 @@ pub struct KindSpec {
     pub max_brightness: Option<f32>,
 }
 
-fn spec(id: &str, title: &str, must: &str, still: bool, max: Option<f32>) -> KindSpec {
+pub(super) fn spec(id: &str, title: &str, must: &str, still: bool, max: Option<f32>) -> KindSpec {
     KindSpec {
         id: id.to_string(),
         title: title.to_string(),
@@ -114,6 +114,20 @@ pub fn kinds() -> Vec<KindSpec> {
             "tall_fall_wide",
             "Tall fall, wide",
             "The tall fall from far, with its lip, its pool and the ground around it. The curtain meets the rock and the pool, with no gap.",
+            false,
+            None,
+        ),
+        spec(
+            "fall_lip",
+            "Fall, from its lip",
+            "The river goes over the lip as one body of water: no edge, step or gap between the river and the fall.",
+            false,
+            None,
+        ),
+        spec(
+            "fall_foot",
+            "Fall, at its foot",
+            "The water lands in a pool or on rock, with foam that thins out. No foam on dry ground or in the air, no cut edge.",
             false,
             None,
         ),
@@ -271,7 +285,50 @@ pub fn kinds() -> Vec<KindSpec> {
             false,
             None,
         ),
+        spec(
+            "cave_lake",
+            "Lake with an island",
+            "A lake in a cave room: a dark middle, a shore that follows the rock, an island with a landmark and a ridge of rock under the water that leads to it.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_gours",
+            "Rimstone terraces",
+            "Terraces of pale rimstone that climb a wall: each dam holds a pool, and the water stops at the crest of its own dam.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_crystals",
+            "Crystal room",
+            "Giant six-sided crystals from the floor and the walls: flat faces, all with their feet in the rock, and a free way between them.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_sponge",
+            "Sponge room",
+            "A room full of a branching rock network: every part joins the rest, and the way through is open.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_canyon",
+            "Canyon in a tunnel",
+            "A keyhole passage: a round tunnel with a deep slot in its floor. The bear walks in the slot.",
+            false,
+            None,
+        ),
+        spec(
+            "cave_ribs",
+            "Rib passage",
+            "A tunnel with pale ribs of rock around it, all with their feet in the walls.",
+            false,
+            None,
+        ),
     ];
+    out.extend(super::look_mouths::kinds());
     for name in KIND_NAMES {
         out.push(spec(
             &format!("obstacle_{name}"),
@@ -309,6 +366,31 @@ pub fn kinds() -> Vec<KindSpec> {
         false,
         None,
     ));
+    // Each kind of rock form: the whole form, its foot, and from far.
+    for k in bf_worldgen::rocks::Kind::ALL {
+        let (name, slug) = (k.name(), k.slug());
+        out.push(spec(
+            &format!("rock_{slug}"),
+            &format!("Rock form: {name}"),
+            "The rock grows out of the ground with no ring, no gap and no colour step. No square voxel steps. No part of it floats.",
+            true,
+            None,
+        ));
+        out.push(spec(
+            &format!("rock_{slug}_foot"),
+            &format!("Rock form, the foot: {name}"),
+            "The bear (0.40 m) stands at the foot. The rock and the ground meet in the same colour, and no scatter rock is cut by the form.",
+            false,
+            None,
+        ));
+        out.push(spec(
+            &format!("rock_{slug}_far"),
+            &format!("Rock form from 200 m: {name}"),
+            "The far mesh has the same outline as the near one. No hole, no lump, no part missing.",
+            true,
+            None,
+        ));
+    }
     out.push(spec(
         "wide",
         "Wide view",
@@ -316,6 +398,23 @@ pub fn kinds() -> Vec<KindSpec> {
         false,
         None,
     ));
+    // `BF_LOOK_FALLS=8` adds views of the first 8 falls of the zone, for
+    // work on the falls: `falls_0_front`, `falls_0_side` and so on.
+    let falls: usize = std::env::var("BF_LOOK_FALLS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    for k in 0..falls {
+        for view in ["front", "side", "lip", "foot", "far"] {
+            out.push(spec(
+                &format!("falls_{k}_{view}"),
+                &format!("Fall {k}, {view}"),
+                "One body of water from the river to the pool.",
+                false,
+                None,
+            ));
+        }
+    }
     out
 }
 
@@ -349,11 +448,12 @@ pub struct LookWorld<'a> {
     pub zone: &'a Zone,
     pub caves: Option<&'a Caves>,
     pub obstacles: &'a [Obstacle],
+    pub rocks: Option<&'a bf_worldgen::rocks::Rocks>,
     /// The start point of the bear (x, y, z), feet on the ground.
     pub start: [f32; 3],
 }
 
-fn ground(zone: &Zone, x: f32, z: f32) -> f32 {
+pub(super) fn ground(zone: &Zone, x: f32, z: f32) -> f32 {
     zone.heights.sample_world(x, z)
 }
 
@@ -387,6 +487,8 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "river_mouth" => river_mouth_view(world),
                 "rapids" => rapids_view(world),
                 "tall_fall" => fall_view(world, 15.0),
+                "fall_lip" => fall_side_view(world, 0, "lip"),
+                "fall_foot" => fall_side_view(world, 0, "foot"),
                 "cave_mouth" => cave_mouth_view(world),
                 "cave_mouths" => cave_mouths_view(world),
                 "cave_face_1" => cave_face_view(world, 0),
@@ -408,14 +510,27 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "cave_stream" => cave_water_view(world, CaveWaterView::Stream),
                 "cave_fall" => cave_water_view(world, CaveWaterView::Fall),
                 "cave_glow" => cave_water_view(world, CaveWaterView::Glow),
+                "cave_lake" => room_view(world, RoomKind::Lake),
+                "cave_gours" => room_view(world, RoomKind::Gours),
+                "cave_crystals" => room_view(world, RoomKind::Crystals),
+                "cave_sponge" => room_view(world, RoomKind::Sponge),
+                "cave_canyon" => room_view(world, RoomKind::Canyon),
+                "cave_ribs" => room_view(world, RoomKind::Ribs),
                 "smoke_wall" => smoke_view(world, front_at),
                 "swim_lake" => swim_lake_view(world, seed),
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
                 "bear_far" => bear_view(world, seed, 30.0, 3.0),
                 "wide" => wide_view(world),
+                id if id.starts_with("falls_") => {
+                    let mut w = id.split('_').skip(1);
+                    let k = w.next().and_then(|k| k.parse().ok()).unwrap_or(0);
+                    fall_side_view(world, k, w.next().unwrap_or("front"))
+                }
                 id => match id.strip_prefix("obstacle_") {
                     Some(name) => obstacle_view(world, name),
-                    None => Err("unknown kind".to_string()),
+                    None if id.starts_with("rock_") => rock_form_view(world, id),
+                    None => super::look_mouths::view(world, id)
+                        .unwrap_or_else(|| Err("unknown kind".to_string())),
                 },
             };
             match result {
@@ -443,12 +558,12 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
 }
 
 /// A view before it gets its kind and seed.
-struct Raw {
-    place: String,
-    eye: [f32; 3],
-    target: [f32; 3],
-    bear: Option<[f32; 3]>,
-    hidden: bool,
+pub(super) struct Raw {
+    pub place: String,
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+    pub bear: Option<[f32; 3]>,
+    pub hidden: bool,
 }
 
 fn raw(place: String, eye: [f32; 3], target: [f32; 3]) -> Result<Raw, String> {
@@ -497,6 +612,81 @@ fn cave_eye(
     None
 }
 
+/// A view of the largest special room or passage of a kind: from its way
+/// in, or from the side with the clearest view.
+fn room_view(world: &LookWorld, kind: RoomKind) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let mut rooms: Vec<_> = caves
+        .systems
+        .iter()
+        .flat_map(|s| s.extra.rooms.iter().map(move |r| (s.index, r)))
+        .filter(|(_, r)| r.kind == kind)
+        .collect();
+    rooms.sort_by(|a, b| b.1.radius_m.total_cmp(&a.1.radius_m));
+    let g = &world.zone.heights;
+    for (si, r) in &rooms {
+        let mut tries = Vec::new();
+        let up = match kind {
+            RoomKind::Canyon => 2.2,
+            RoomKind::Lake => 5.0,
+            _ => 3.0,
+        };
+        if kind != RoomKind::Lake {
+            for w in &r.way {
+                tries.push(([w[0], w[1] + up, w[2]], r.look));
+            }
+        }
+        for part in [0.9f32, 1.1, 0.7, 0.5, 0.35] {
+            for d in DIRS8 {
+                let (x, z) = (
+                    r.look[0] + d[0] * r.radius_m * part,
+                    r.look[2] + d[1] * r.radius_m * part,
+                );
+                let high = [x, r.look[1] + 4.0, z];
+                if let Some(f) = caves.floor_below(g, high, 60.0) {
+                    // The eye stays over the water of a lake.
+                    let low = if kind == RoomKind::Lake {
+                        r.look[1] + 1.5
+                    } else {
+                        f32::NEG_INFINITY
+                    };
+                    tries.push(([x, (f + up).max(low), z], r.look));
+                }
+            }
+        }
+        // The landmark itself can be rock: a point in front of it is seen.
+        let near: Vec<_> = tries
+            .iter()
+            .filter(|(e, _)| (e[0] - r.look[0]).hypot(e[2] - r.look[2]) > 7.0)
+            .map(|&(e, t)| {
+                let v = [e[0] - t[0], e[1] - t[1], e[2] - t[2]];
+                let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.1);
+                let k = (d - 5.0).min(d * 0.45) / d;
+                (e, [t[0] + v[0] * k, t[1] + v[1] * k, t[2] + v[2] * k])
+            })
+            .collect();
+        if let Some((eye, _)) = cave_eye(world, caves, &near) {
+            return raw(
+                format!(
+                    "{} of cave system {si}, radius {:.0} m, {} in the zone",
+                    kind.name(),
+                    r.radius_m,
+                    rooms.len()
+                ),
+                eye,
+                r.look,
+            );
+        }
+    }
+    Err(format!(
+        "no {} with a clear view ({} in the zone)",
+        kind.name(),
+        rooms.len()
+    ))
+}
+
 /// A view of the water in the caves: the largest pool, the longest
 /// stream, the tallest fall or the largest glowing body.
 fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, String> {
@@ -522,10 +712,24 @@ fn cave_water_view(world: &LookWorld, which: CaveWaterView) -> Result<Raw, Strin
             let mut tries = Vec::new();
             if b.kind == CaveWaterKind::Stream && b.line.len() > 12 {
                 // Down the stream, looking up it.
-                let k = b.line.len() * 2 / 3;
-                for back in [10usize, 7, 5, 3] {
+                for (part, back) in [
+                    (0.66f32, 10usize),
+                    (0.4, 10),
+                    (0.85, 10),
+                    (0.66, 6),
+                    (0.4, 6),
+                    (0.85, 6),
+                    (0.2, 5),
+                    (0.5, 3),
+                ] {
+                    let k = (b.line.len() as f32 * part) as usize;
                     let e = b.line[(k + back).min(b.line.len() - 1)];
                     let t = b.line[k.saturating_sub(12)];
+                    // A landing can cut the water: both ends must be wet.
+                    let wet = |q: [f32; 3]| water.at(q[0], q[1] - 0.05, q[2], 0.6).is_some();
+                    if !wet(e) || !wet(t) {
+                        continue;
+                    }
                     for up in [1.6f32, 1.2, 2.2] {
                         tries.push(([e[0], e[1] + up, e[2]], [t[0], t[1], t[2]]));
                     }
@@ -872,10 +1076,144 @@ fn fall_view(world: &LookWorld, distance_m: f32) -> Result<Raw, String> {
     }
 }
 
+/// The falls of a zone in the order of `falls_<k>` views: the largest
+/// river falls first, and each third one is a stream.
+fn falls_by_size(zone: &Zone) -> Vec<&bf_worldgen::waterfalls::Waterfall> {
+    let size = |f: &bf_worldgen::waterfalls::Waterfall| f.height_m * f.width_m.sqrt();
+    let (mut rivers, mut streams): (Vec<_>, Vec<_>) =
+        zone.water.falls.iter().partition(|f| f.feature.of_river());
+    rivers.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    streams.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    let (mut r, mut s) = (rivers.into_iter(), streams.into_iter());
+    let mut out = Vec::new();
+    loop {
+        let next = if out.len() % 3 == 2 {
+            s.next().or_else(|| r.next())
+        } else {
+            r.next().or_else(|| s.next())
+        };
+        match next {
+            Some(f) => out.push(f),
+            None => return out,
+        }
+    }
+}
+
+/// A view of fall `k` (`falls_by_size`): from the front, the side, over
+/// its lip, at its foot (the eye of the bear), or from far.
+fn fall_side_view(world: &LookWorld, k: usize, view: &str) -> Result<Raw, String> {
+    let zone = world.zone;
+    let list = falls_by_size(zone);
+    let Some(f) = list.get(k) else {
+        return Err(format!("the zone has {} falls", list.len()));
+    };
+    let c = &f.course;
+    let h = &zone.heights;
+    let (lip, foot) = (c.at(0.0), c.at(c.s_of(c.foot)));
+    let w = f.width_m;
+    // The highest single drop of a tiered fall is the subject.
+    let (mut s0, mut best) = (0.0f32, 0.0f32);
+    let end = c.s_of(c.foot);
+    let mut s = 0.0;
+    while s <= end {
+        let d = c.at(s).water - c.at(s + 6.0).water;
+        if d > best + 0.5 {
+            (s0, best) = (s, d);
+        }
+        s += 0.5;
+    }
+    let base = c.at(s0 + 6.0);
+    let clear = |eye: [f32; 3], to: [f32; 3]| {
+        (1..40).all(|i| {
+            let t = i as f32 / 40.0;
+            let p: Vec<f32> = (0..3).map(|a| eye[a] + (to[a] - eye[a]) * t).collect();
+            h.sample_world(p[0], p[2]) < p[1] + 0.2
+        })
+    };
+    let name = format!(
+        "fall #{} ({}, {}, {:.0} m high, {:.0} m wide) at ({:.0}, {:.0}), {view}",
+        f.number,
+        f.feature.name(),
+        f.form.name(),
+        f.height_m,
+        w,
+        lip.x,
+        lip.z
+    );
+    if view == "lip" {
+        let at = c.at(-6.0);
+        let n = at.half * 0.5;
+        let eye = [
+            at.x - at.dir[1] * n,
+            at.water
+                .max(ground(zone, at.x - at.dir[1] * n, at.z + at.dir[0] * n))
+                + 2.0,
+            at.z + at.dir[0] * n,
+        ];
+        let to = c.at(2.5);
+        return raw(name, eye, [to.x, lip.water - 1.2, to.z]);
+    }
+    let (mid, size, eyes): ([f32; 3], f32, &[f32]) = match view {
+        "foot" => (
+            [base.x, base.water + best * 0.3, base.z],
+            (3.5 + best * 0.35).min(14.0),
+            &[0.55, 1.5, 4.0],
+        ),
+        "side" => (
+            [base.x, base.water + best * 0.5, base.z],
+            (6.0 + best * 0.9 + w * 0.25).min(70.0),
+            &[1.6, 5.0, 12.0, 25.0],
+        ),
+        "far" => (
+            [
+                (lip.x + foot.x) * 0.5,
+                (lip.water + foot.water) * 0.5,
+                (lip.z + foot.z) * 0.5,
+            ],
+            200.0,
+            &[10.0, 30.0, 60.0, 100.0],
+        ),
+        _ => (
+            [base.x, base.water + best * 0.45, base.z],
+            (8.0 + best * 1.2 + w * 0.75).min(120.0),
+            &[1.6, 5.0, 12.0, 25.0, 45.0],
+        ),
+    };
+    let turns: &[f32] = if view == "side" {
+        &[70.0, -70.0, 90.0, -90.0, 50.0, -50.0]
+    } else {
+        &[10.0, -10.0, 30.0, -30.0, 50.0, -50.0]
+    };
+    for &up in eyes {
+        for &turn in turns {
+            let (sn, cs) = turn.to_radians().sin_cos();
+            let d = [
+                base.dir[0] * cs - base.dir[1] * sn,
+                base.dir[0] * sn + base.dir[1] * cs,
+            ];
+            let (x, z) = (mid[0] + d[0] * size, mid[2] + d[1] * size);
+            let level = zone
+                .water
+                .nearest_sample(x, z)
+                .and_then(|(a, b)| zone.water.level_at_sample(a, b))
+                .unwrap_or(f32::MIN);
+            let floor = ground(zone, x, z).max(level);
+            let eye = [x, floor + up, z];
+            // Not looking down on it from a hill, and with a free view.
+            let top = [c.at(s0).x, c.at(s0).water + 0.5, c.at(s0).z];
+            let steep = (eye[1] - mid[1]) / size;
+            if (view == "far" || steep < 0.9) && clear(eye, mid) && clear(eye, top) {
+                return raw(name, eye, mid);
+            }
+        }
+    }
+    Err(format!("no free view: {name}"))
+}
+
 // ----- Caves ------------------------------------------------------------
 
 /// The widest hillside mouth, as the Cave tour finds it.
-fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
+pub(super) fn widest_mouth(caves: &Caves) -> Option<(usize, &bf_worldgen::caves::Mouth)> {
     let mut best: Option<(usize, &bf_worldgen::caves::Mouth)> = None;
     for (si, sys) in caves.systems.iter().enumerate() {
         for m in &sys.mouths {
@@ -1384,6 +1722,44 @@ fn ledge_view(world: &LookWorld) -> Result<Raw, String> {
     Err("no eye with air below the ledge".to_string())
 }
 
+/// A view of the biggest rock form of a kind on the surface
+/// (`bf_worldgen::rocks::views`).
+fn rock_form_view(world: &LookWorld, id: &str) -> Result<Raw, String> {
+    use bf_worldgen::rocks::views::{best_of, Which};
+    let rocks = world.rocks.ok_or("the zone has no rock forms")?;
+    let name = id.strip_prefix("rock_").unwrap_or(id);
+    let (slug, which) = if let Some(s) = name.strip_suffix("_foot") {
+        (s, Which::Foot)
+    } else if let Some(s) = name.strip_suffix("_far") {
+        (s, Which::Far)
+    } else {
+        (name, Which::Whole)
+    };
+    let kind = bf_worldgen::rocks::Kind::ALL
+        .into_iter()
+        .find(|k| k.slug() == slug)
+        .ok_or("unknown rock kind")?;
+    let (i, v) = best_of(rocks, world.zone, kind, which)
+        .ok_or_else(|| format!("the zone has no {}", kind.name()))?;
+    let f = &rocks.forms[i];
+    Ok(Raw {
+        place: format!(
+            "{} {} at ({:.0}, {:.0}, {:.0}), {:.0} m wide, {:.0} m tall",
+            kind.name(),
+            f.number,
+            f.origin[0],
+            f.origin[1],
+            f.origin[2],
+            f.parts_radius() * 2.0,
+            f.top_m
+        ),
+        eye: v.eye,
+        target: v.target,
+        bear: v.bear,
+        hidden: v.hidden,
+    })
+}
+
 /// A rock form to look at: score, target, size, side to look from, place.
 type RockPick = (f32, [f32; 3], f32, [f32; 2], String);
 
@@ -1647,7 +2023,7 @@ pub fn sees(zone: &Zone, eye: [f32; 3], p: [f32; 3]) -> bool {
 /// distance `dist` (first along `dir`, then 45 degrees more each time)
 /// and tries each height of `lifts` above the ground. Gives the eye and
 /// false, or the first eye and true (hidden) if no eye sees them.
-fn eye_that_sees(
+pub(super) fn eye_that_sees(
     zone: &Zone,
     centre: [f32; 2],
     dir: [f32; 2],
@@ -2082,7 +2458,13 @@ pub struct ViewResult {
     pub file: String,
     /// The bear was this far from its place at the shot, in metres (0 if no bear).
     pub bear_error_m: f32,
+    /// The pixels that show sky through rock (`--bf-look-leak`), if the
+    /// test ran.
+    pub leak_px: Option<usize>,
 }
+
+/// The most leaking pixels of a good picture.
+const LEAK_LIMIT_PX: usize = 40;
 
 /// Checks the numbers of a view against its kind. Gives a list of
 /// problems (empty if all is well).
@@ -2106,6 +2488,9 @@ pub fn check(spec: &KindSpec, r: &ViewResult) -> Vec<String> {
         out.push(
             "HIDDEN: the ground hides the subject from every eye that the tour tried".to_string(),
         );
+    }
+    if let Some(px) = r.leak_px.filter(|&px| px > LEAK_LIMIT_PX) {
+        out.push(format!("LEAK: {px} px show sky through rock"));
     }
     if r.bear_error_m > 1.0 {
         out.push(format!(
@@ -2197,6 +2582,7 @@ pub fn make_json(picks: &[(i64, Vec<Pick>)], results: &[ViewResult], specs: &[Ki
                 "width": r.size.0,
                 "height": r.size.1,
                 "file": r.file,
+                "leak_px": r.leak_px,
                 "checks": spec.map(|s| check(s, r)).unwrap_or_default(),
             })
         })
@@ -2225,6 +2611,7 @@ mod tests {
         zone: Zone,
         caves: Caves,
         obstacles: Vec<Obstacle>,
+        rocks: bf_worldgen::rocks::Rocks,
         edge: SmokeEdge,
     }
 
@@ -2242,10 +2629,14 @@ mod tests {
         let obstacles = place_obstacles(&mut zone, &params);
         let half = zone.heights.world_size() * 0.5;
         let edge = SmokeEdge::new(seed as i64, half, smoke);
+        let recipe =
+            bf_worldgen::recipe::ZoneRecipe::plain(seed, &bf_worldgen::recipe::Base::default());
+        let rocks = bf_worldgen::rocks::place(&zone, Some(&caves), &obstacles, &recipe);
         Built {
             zone,
             caves,
             obstacles,
+            rocks,
             edge,
         }
     }
@@ -2257,6 +2648,7 @@ mod tests {
             zone: &b.zone,
             caves: Some(&b.caves),
             obstacles: &b.obstacles,
+            rocks: Some(&b.rocks),
             start,
         };
         select_views(&world, seed, &|a| b.edge.sample(a, 0.0).front_m)
@@ -2273,9 +2665,29 @@ mod tests {
         }
         // 9 water and cave kinds and their 4 second views (S-245), the cave rim (S-186), 5
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
-        // view, 4 cave water kinds, 11 obstacles, the wall, 1 swimming bear, 2 bears,
-        // 1 wide view.
-        assert_eq!(k.len(), 9 + 4 + 1 + 5 + 3 + 1 + 4 + 11 + 1 + 1 + 2 + 1 + 3);
+        // view, 4 cave water kinds, 6 special cave rooms, 11 obstacles, the wall, 1 swimming
+        // bear, 2 bears, 1 wide view, the lip and the foot of a fall, 4 far mouths and 3
+        // sinkhole views (look_mouths.rs), 3 views of each kind of rock form.
+        assert_eq!(
+            k.len(),
+            9 + 4
+                + 1
+                + 5
+                + 3
+                + 1
+                + 4
+                + 6
+                + 11
+                + 1
+                + 1
+                + 2
+                + 1
+                + 2
+                + 3
+                + 4
+                + 3
+                + 3 * bf_worldgen::rocks::Kind::ALL.len()
+        );
     }
 
     #[test]
@@ -2315,6 +2727,12 @@ mod tests {
                             | "cave_stream"
                             | "cave_fall"
                             | "cave_glow"
+                            | "cave_lake"
+                            | "cave_gours"
+                            | "cave_crystals"
+                            | "cave_sponge"
+                            | "cave_canyon"
+                            | "cave_ribs"
                     );
                     if outside {
                         let g = ground(&b.zone, v.eye[0], v.eye[2]);
@@ -2358,10 +2776,14 @@ mod tests {
         let dn = ((n.eye[0] - n.target[0]).powi(2) + (n.eye[2] - n.target[2]).powi(2)).sqrt();
         let df = ((f.eye[0] - f.target[0]).powi(2) + (f.eye[2] - f.target[2]).powi(2)).sqrt();
         assert!((dn - 2.2).abs() < 0.01 && (df - 30.0).abs() < 0.01);
-        // Other kinds do not show the bear (the swimming bear does).
+        // Other kinds do not show the bear. The swimming bear does, and the
+        // foot of a rock form shows it for scale.
+        let rock_foot = |k: &str| k.starts_with("rock_") && k.ends_with("_foot");
         assert!(p
             .iter()
-            .filter(|x| !x.kind.starts_with("bear_") && x.kind != "swim_lake")
+            .filter(|x| !x.kind.starts_with("bear_")
+                && x.kind != "swim_lake"
+                && !rock_foot(&x.kind))
             .all(|x| x.view.as_ref().is_none_or(|v| v.bear.is_none())));
     }
 
@@ -2445,6 +2867,7 @@ mod tests {
             size: (1920, 1080),
             file: "a.png".into(),
             bear_error_m: 0.0,
+            leak_px: None,
         };
         assert!(check(deep, &r).is_empty());
         r.brightness = 140.0;

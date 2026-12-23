@@ -98,6 +98,19 @@ impl Land<'_> {
     /// `r` around (x, z), or near it. A mouth there would put a water
     /// surface over a hole.
     fn wet(&self, x: f32, z: f32, r: f32) -> bool {
+        // The face of a fall has no wet samples, but its sheet is there, and
+        // the ground beside it is a cliff.
+        const FALL_M: f32 = 15.0;
+        let falls = self.water.falls.iter().any(|f| {
+            // Each fourth point (2 m) is enough.
+            let near = |c: &crate::fall_site::CoursePoint| {
+                (c.x - x).hypot(c.z - z) < c.half + c.pool + r + FALL_M
+            };
+            f.course.pts.iter().step_by(4).any(near)
+        });
+        if falls {
+            return true;
+        }
         let reach = r + 6.0;
         let step = 3.0_f32;
         let n = (reach / step).ceil() as i32;
@@ -730,6 +743,7 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let out = [site.x + up[0] * start, y0, site.z + up[1] * start];
     let mut path = vec![out];
     let base = start.max(0.0);
+    let mut in_the_hill = false;
     for j in 1..=24 {
         let s = base + j as f32 * 8.0;
         let q = [
@@ -752,6 +766,13 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
                 cut,
             });
         }
+        // Once the hill covers the tunnel, it must stay covered. Without
+        // this test a tunnel under a ridge came out in the gorge behind it
+        // and went into the next wall, with no mouth on either side.
+        if in_the_hill && roof <= 0.0 {
+            return None;
+        }
+        in_the_hill |= roof > 0.0;
     }
     None
 }
@@ -1231,6 +1252,7 @@ fn build_system(
             drop: d.drop,
             lowest_y: lowest,
             highest_y: highest,
+            extra: Default::default(),
         },
         faults,
         d.hooks,

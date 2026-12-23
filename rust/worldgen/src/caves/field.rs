@@ -8,10 +8,12 @@
 //! point query, a chunk fill and a brute-force loop over all shapes give
 //! the same bits, and two chunks agree at their shared samples.
 
+use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::noise3::{fbm3, noise3};
 use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
+use std::sync::Arc;
 
 /// The cave value is never larger than this, in metres. Values far
 /// inside the rock do not matter for meshes or queries.
@@ -20,7 +22,7 @@ pub(crate) const FAR_M: f32 = 6.0;
 /// wall bumps make the field change faster than 1 m for each metre.
 const RAY_LIPSCHITZ: f32 = 4.0;
 /// The bumps of a chamber floor, as a part of the bumps of its walls.
-const FLOOR_BUMPS: f32 = 0.3;
+pub(crate) const FLOOR_BUMPS: f32 = 0.3;
 /// The rough bumps of a floor, as a part of the rough bumps of its walls.
 const FLOOR_ROUGH: f32 = 0.3;
 /// The bumps of the cut in front of a hillside mouth, as a part of the
@@ -32,6 +34,11 @@ const HOLE_PROBE_M: f32 = 0.25;
 /// far from all walls does not matter for meshes or queries, and the
 /// limit lets a rock form stop at its reach with no step in the field.
 pub(crate) const DEEP_M: f32 = 12.0;
+
+/// The lip of a mouth is worn round over this distance, in metres: the
+/// smooth join of the open air and the cave air. A sharp lip made teeth in
+/// the 1 m mesh. It takes away at most a quarter of this.
+pub(crate) const LIP_ROUND_M: f32 = 1.8;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Form {
@@ -75,6 +82,10 @@ pub(crate) enum Form {
         w: f32,
         t: f32,
     },
+    /// The network of a gyroid that fills a room (`forms.rs`).
+    Sponge(Arc<Sponge>),
+    /// Rimstone terraces against a wall (`forms.rs`).
+    Gours(Arc<Gours>),
 }
 
 /// The distance to a slab (see [`Form::Slab`]). Each end reaches half a
@@ -128,6 +139,8 @@ pub(crate) enum Owner {
     /// A rock form in the cave air (a column, an arch ...). It takes
     /// air away.
     Rock,
+    /// A bed cut into the finished floor, also through a rock form.
+    Carve,
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +169,8 @@ pub(crate) struct Shape {
     /// The distance to the nearest mouth at both ends (sky visibility).
     pub path_a: f32,
     pub path_b: f32,
+    /// What its surface is made of.
+    pub mat: Mat,
 }
 
 #[inline]
@@ -312,6 +327,8 @@ impl Shape {
                 w,
                 t,
             } => (slab_dist(p, a, e, s, u, [len, w, t]), f32::NEG_INFINITY),
+            Form::Sponge(ref g) => (g.dist(p), f32::NEG_INFINITY),
+            Form::Gours(ref g) => (g.dist(p), f32::NEG_INFINITY),
         }
     }
 
@@ -332,7 +349,11 @@ impl Shape {
                 let plane = floor_y - c[1];
                 (lo.max(plane - r), hi.max(plane + r))
             }
-            Form::Tube { .. } | Form::Cyl { .. } | Form::Slab { .. } => {
+            Form::Tube { .. }
+            | Form::Cyl { .. }
+            | Form::Slab { .. }
+            | Form::Sponge(_)
+            | Form::Gours(_) => {
                 let b = self.base(c);
                 (b - self.lip * r, b + self.lip * r)
             }
@@ -353,7 +374,11 @@ impl Shape {
     /// is nearest to `p`.
     fn path_at(&self, p: [f32; 3]) -> f32 {
         match self.form {
-            Form::Chamber { .. } | Form::Cyl { .. } | Form::Slab { .. } => self.path_a,
+            Form::Chamber { .. }
+            | Form::Cyl { .. }
+            | Form::Slab { .. }
+            | Form::Sponge(_)
+            | Form::Gours(_) => self.path_a,
             Form::Tube {
                 a, ab, inv_len2, ..
             } => {
@@ -407,6 +432,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 owner: Owner::Node(ni as u32),
                 path_a: n.mouth_path_m,
                 path_b: n.mouth_path_m,
+                mat: Mat::Wall,
             });
         }
         for e in &sys.edges {
@@ -470,6 +496,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     owner: Owner::Edge,
                     path_a: path(along),
                     path_b: path(along + seg),
+                    mat: Mat::Wall,
                 });
                 along += seg;
             }
@@ -525,6 +552,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 owner: Owner::Edge,
                 path_a: 0.0,
                 path_b: 0.0,
+                mat: Mat::Wall,
             });
         }
         // The hollows: air cylinders that join the chamber air.
@@ -553,6 +581,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 owner: Owner::Edge,
                 path_a: path,
                 path_b: path,
+                mat: Mat::Wall,
             });
         }
         for rock in &sys.rocks {
@@ -585,6 +614,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     owner: Owner::Rock,
                     path_a: f32::INFINITY,
                     path_b: f32::INFINITY,
+                    mat: Mat::Wall,
                 }
             };
             if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
@@ -719,6 +749,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 }
             }
         }
+        forms::shapes(sys, params, &mut shapes);
     }
     shapes
 }
@@ -800,6 +831,19 @@ impl Grid {
     }
 }
 
+/// Which shapes a fill of the field reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    /// All shapes, as a point query.
+    All,
+    /// The mesh of a near chunk: no crystals and no rimstone (it adds
+    /// their exact faces).
+    Mesh,
+    /// The coarse far walls: no rock forms, no rough bumps and no layers.
+    /// At 4 m a rough fin would make a floating fleck.
+    Far,
+}
+
 /// How a block of the zone meets the caves (the bound check).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
@@ -853,27 +897,16 @@ impl Caves {
     /// The cave value from a sorted list of shapes that holds all shapes
     /// that can count at `p`.
     fn cave_from(&self, p: [f32; 3], ids: &[u32]) -> f32 {
-        self.cave_from_with(p, ids, true)
-    }
-
-    /// The same as `cave_from_with`, for the coarse far walls: no rock
-    /// forms, no rough bumps and no layers. At 4 m a rough fin would make
-    /// a floating fleck.
-    fn cave_from_far(&self, p: [f32; 3], ids: &[u32]) -> f32 {
-        self.cave_from_mode(p, ids, false, false)
-    }
-
-    /// The cave value, with or without the rock forms.
-    #[inline]
-    fn cave_from_with(&self, p: [f32; 3], ids: &[u32], rocks: bool) -> f32 {
-        self.cave_from_mode(p, ids, rocks, true)
+        self.cave_from_mode(p, ids, Fill::All)
     }
 
     #[inline]
-    fn cave_from_mode(&self, p: [f32; 3], ids: &[u32], rocks: bool, detail: bool) -> f32 {
+    fn cave_from_mode(&self, p: [f32; 3], ids: &[u32], fill: Fill) -> f32 {
         let k = self.params.smooth_m;
         let mut acc: Option<f32> = None;
         let mut rock: Option<f32> = None;
+        let mut sharp: Option<f32> = None;
+        let mut carve: Option<f32> = None;
         let mut noise: Option<Bumps> = None;
         for &i in ids {
             let s = &self.shapes[i as usize];
@@ -886,34 +919,83 @@ impl Caves {
             }
             let n = *noise.get_or_insert_with(|| {
                 let b = self.bumps(p);
-                if detail {
-                    b
-                } else {
+                if fill == Fill::Far {
                     b.smooth()
+                } else {
+                    b
                 }
             });
             if s.is_rock() {
-                if !rocks {
+                // The sponge is the walls of its room, also from far away.
+                let exact = matches!(s.mat, Mat::Crystal | Mat::Travertine);
+                let skip = match fill {
+                    Fill::All => false,
+                    Fill::Mesh => exact,
+                    Fill::Far => !matches!(s.form, Form::Sponge(_)),
+                };
+                if skip {
                     continue;
                 }
                 // The rock forms join each other with a hard maximum.
                 let d = s.rock_value(p, n);
+                if exact {
+                    // Its mesh is its own, so it does not change the wall.
+                    sharp = Some(sharp.map_or(d, |r| r.max(d)));
+                    continue;
+                }
                 rock = Some(rock.map_or(d, |r| r.max(d)));
                 continue;
             }
             let d = s.value(p, n);
+            if matches!(s.owner, Owner::Carve) {
+                if fill != Fill::Far {
+                    carve = Some(carve.map_or(d, |c| c.min(d)));
+                }
+                continue;
+            }
             acc = Some(match acc {
                 None => d,
                 Some(a) => smin(a, d, k),
             });
         }
         let air = acc.map_or(FAR_M, |a| a.clamp(-DEEP_M, FAR_M));
-        match rock {
+        let value = match rock {
             // A rock form grows out of the floor and the roof with a
             // smooth join, as a stalagmite does.
             Some(r) => smax(air, r, self.params.rock_smooth_m).min(FAR_M),
             None => air,
+        };
+        let value = match carve {
+            Some(c) => smin(value, c, CARVE_SMOOTH_M),
+            None => value,
+        };
+        sharp.map_or(value, |s| value.max(s.min(FAR_M)))
+    }
+
+    /// The cave value without the crystals and the rimstone.
+    pub fn wall_value(&self, p: [f32; 3]) -> f32 {
+        self.cave_from_mode(p, self.grid.at(p[0], p[2]), Fill::Mesh)
+    }
+
+    /// The material of the surface at a point: the special form whose
+    /// surface is there, or the rock of the walls.
+    pub fn material(&self, p: [f32; 3]) -> Mat {
+        let mut best = (1.0f32, Mat::Wall);
+        for &i in self.grid.at(p[0], p[2]) {
+            let s = &self.shapes[i as usize];
+            // Crystals and rimstone have their own mesh.
+            let exact = matches!(s.mat, Mat::Crystal | Mat::Travertine);
+            if s.mat == Mat::Wall || exact || s.outside_box(p) {
+                continue;
+            }
+            // The bumps move the surface off the base distance, and the
+            // voxels too, a little.
+            let d = s.base(p).abs() / (0.4 + s.bumps_m());
+            if d < best.0 {
+                best = (d, s.mat);
+            }
         }
+        best.1
     }
 
     /// Gives the cave value at a point: negative in cave air, positive in
@@ -934,7 +1016,7 @@ impl Caves {
     /// air), negative in rock. This is the field that a cave chunk meshes.
     pub fn air_value(&self, ground: &HeightMap, p: [f32; 3]) -> f32 {
         let above = p[1] - ground.sample_world(p[0], p[2]);
-        above.max(-self.cave_value(p))
+        smax(above, -self.cave_value(p), LIP_ROUND_M)
     }
 
     /// Gives true if the point is in cave air under the ground. A point
@@ -948,7 +1030,7 @@ impl Caves {
     /// `ix + dims[0] * (iy + dims[1] * iz)` (x changes fastest). The
     /// values are the same bits as [`Caves::cave_value`].
     pub fn fill_cave(&self, origin: [f32; 3], step: f32, dims: [usize; 3], out: &mut Vec<f32>) {
-        self.fill_cave_with(origin, step, dims, true, out);
+        self.fill_cave_with(origin, step, dims, Fill::All, out);
     }
 
     /// The same as [`Caves::fill_cave`], with the rock forms or without.
@@ -957,14 +1039,30 @@ impl Caves {
         origin: [f32; 3],
         step: f32,
         dims: [usize; 3],
-        rocks: bool,
+        fill: Fill,
         out: &mut Vec<f32>,
     ) {
         let far = [
             origin[0] + (dims[0].max(1) - 1) as f32 * step,
             origin[2] + (dims[2].max(1) - 1) as f32 * step,
         ];
-        let ids = self.grid.in_rect(origin[0], origin[2], far[0], far[1]);
+        // Only the shapes whose box meets the block (the grid knows no
+        // height). The others give nothing at any sample.
+        let top = origin[1] + (dims[1].max(1) - 1) as f32 * step;
+        let ids: Vec<u32> = self
+            .grid
+            .in_rect(origin[0], origin[2], far[0], far[1])
+            .into_iter()
+            .filter(|&i| {
+                let s = &self.shapes[i as usize];
+                s.lo[1] <= top
+                    && s.hi[1] >= origin[1]
+                    && s.lo[0] <= far[0]
+                    && s.hi[0] >= origin[0]
+                    && s.lo[2] <= far[1]
+                    && s.hi[2] >= origin[2]
+            })
+            .collect();
         out.clear();
         out.reserve(dims[0] * dims[1] * dims[2]);
         for iz in 0..dims[2] {
@@ -973,11 +1071,7 @@ impl Caves {
                 let y = origin[1] + iy as f32 * step;
                 for ix in 0..dims[0] {
                     let x = origin[0] + ix as f32 * step;
-                    out.push(if rocks {
-                        self.cave_from_with([x, y, z], &ids, true)
-                    } else {
-                        self.cave_from_far([x, y, z], &ids)
-                    });
+                    out.push(self.cave_from_mode([x, y, z], &ids, fill));
                 }
             }
         }
@@ -993,7 +1087,7 @@ impl Caves {
         dims: [usize; 3],
         out: &mut Vec<f32>,
     ) {
-        self.fill_air_with(ground, origin, step, dims, true, out);
+        self.fill_air_with(ground, origin, step, dims, Fill::Mesh, out);
     }
 
     /// The same as [`Caves::fill_air`], with the rock forms or without.
@@ -1005,10 +1099,10 @@ impl Caves {
         origin: [f32; 3],
         step: f32,
         dims: [usize; 3],
-        rocks: bool,
+        fill: Fill,
         out: &mut Vec<f32>,
     ) {
-        self.fill_cave_with(origin, step, dims, rocks, out);
+        self.fill_cave_with(origin, step, dims, fill, out);
         let mut heights = Vec::with_capacity(dims[0] * dims[2]);
         for iz in 0..dims[2] {
             for ix in 0..dims[0] {
@@ -1022,7 +1116,7 @@ impl Caves {
                 let y = origin[1] + iy as f32 * step;
                 for ix in 0..dims[0] {
                     let i = ix + dims[0] * (iy + dims[1] * iz);
-                    out[i] = (y - heights[iz * dims[0] + ix]).max(-out[i]);
+                    out[i] = smax(y - heights[iz * dims[0] + ix], -out[i], LIP_ROUND_M);
                 }
             }
         }
@@ -1070,6 +1164,7 @@ impl Caves {
         // The highest value that a rock form near the block gives.
         let mut rock_max = f32::NEG_INFINITY;
         let mut inside_rock = false;
+        let mut carved = false;
         for i in ids {
             let s = &self.shapes[i as usize];
             let apart = (0..3).any(|a| min[a] > s.hi[a] || min[a] + size < s.lo[a]);
@@ -1084,20 +1179,27 @@ impl Caves {
                 // A rock form only adds rock: it cannot make a block of
                 // rock into air, but it can put a wall into a block of air.
                 // A block deep in a rock form (a mesa) is all rock.
-                if hi + s.bumps_m() < 0.0 {
+                // The faces of a crystal are a wall too, so it does not count.
+                let exact = matches!(s.mat, Mat::Crystal | Mat::Travertine);
+                if hi + s.bumps_m() < 0.0 && !exact {
                     inside_rock = true;
                 }
                 rock_max = rock_max.max(-lo + s.bumps_m());
                 continue;
             }
-            air_max = air_max.min(hi + s.bumps_m());
             lower = lower.min(lo - s.bumps_m());
+            if matches!(s.owner, Owner::Carve) {
+                // A bed can open a block that is deep in a rock form.
+                carved |= lo - s.bumps_m() < CARVE_SMOOTH_M;
+                continue;
+            }
+            air_max = air_max.min(hi + s.bumps_m());
         }
         // The smooth maximum of the air and the rock forms is never more
         // than a quarter of its size above the larger of the two.
         let join = self.params.rock_smooth_m * 0.25;
         let all_air = air_max < 0.0;
-        if inside_rock {
+        if inside_rock && !carved {
             Block::NoCave
         } else if air_max.max(rock_max) + join < 0.0 {
             Block::CaveAir
@@ -1210,12 +1312,12 @@ impl Caves {
         let mut path = f32::INFINITY;
         for &i in ids {
             let s = &self.shapes[i as usize];
-            if s.is_rock() || s.outside_box(p) {
+            if s.is_rock() || matches!(s.owner, Owner::Carve) || s.outside_box(p) {
                 continue;
             }
             // The cut in front of a hillside mouth (the one slab of air)
             // is open to the sky.
-            if matches!(s.form, Form::Slab { .. }) && s.base(p) < 0.0 {
+            if matches!(s.form, Form::Slab { .. }) && s.path_a == 0.0 && s.base(p) < 0.0 {
                 return 1.0;
             }
             let b = s.base(p);

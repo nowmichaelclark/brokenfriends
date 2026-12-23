@@ -608,7 +608,12 @@ impl BfScatter {
             let Some(zone) = t.zone() else {
                 return;
             };
-            chunk_instances(zone, &params, &self.exclusions, class, cx, cz)
+            let mut props = chunk_instances(zone, &params, &self.exclusions, class, cx, cz);
+            // No prop inside a rock form or on its foot.
+            if let Some(rocks) = t.rocks() {
+                rocks.clear_props(&mut props);
+            }
+            props
         };
         let chunk_m = params.chunk_m(class);
         let centre = Vec3::new(

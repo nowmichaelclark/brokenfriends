@@ -18,19 +18,21 @@
 //!   near mesh, and the grip of rock. The follow camera sees it too.
 
 use crate::bear::{BEAR_GROUP, GRIP_META, SOFT_META};
-use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use crate::terrain::{grain_texture, BfTerrain, TERRAIN_GROUP};
 use crate::view_distance::{
     ranged_end, VIEW_DISTANCE_GROUP, VIEW_MARGIN_META, VIEW_MAX_META, VIEW_RANGED_GROUP,
 };
 use bf_worldgen::heightmap::HeightMap;
-use bf_worldgen::rocks::mesh::{mesh_form, RockMesh, FAR_VOXEL};
-use bf_worldgen::rocks::{place, Rocks};
-use godot::classes::base_material_3d::Flags;
+use bf_worldgen::rocks::mesh::{far_mesh, near_mesh, Ground, RockMesh};
+use bf_worldgen::rocks::portal::{self, Portal};
+use bf_worldgen::rocks::strata::TABLE_N;
+use bf_worldgen::rocks::{Form, RockStyle, Rocks};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, INode3D, Material, MeshInstance3D, Node3D,
-    Os, StandardMaterial3D, StaticBody3D,
+    ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, INode3D, Image, ImageTexture, Material,
+    MeshInstance3D, Node3D, Os, Shader, ShaderMaterial, StaticBody3D,
 };
 use godot::prelude::*;
 use rayon::prelude::*;
@@ -40,6 +42,11 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const ROCK_SHADER: &str = include_str!("rock.gdshader");
+
+/// The side of the detail texture, in pixels.
+const DETAIL_SIZE: i32 = 256;
+
 /// The group that holds the `BfRocks` node.
 pub const ROCKS_GROUP: &str = "bf_rocks";
 
@@ -48,6 +55,10 @@ const ROCK_GRIP: f32 = 0.9;
 
 /// The time between two looks for collision bodies, in seconds.
 const BODY_SECONDS: f64 = 0.25;
+
+/// The far mesh of the rock at a cave mouth has voxels this many times
+/// bigger. Smaller than `FAR_VOXEL`: the brow must not lose its opening.
+const PORTAL_FAR_VOXEL: f32 = 2.0;
 
 /// The meshes of one form.
 struct Built {
@@ -93,13 +104,32 @@ pub struct BfRocks {
     #[init(val = true)]
     shadows: bool,
 
+    /// Rock around each cave mouth (`bf_worldgen::rocks::portal`): brows,
+    /// arches, blocks. Off: this part is not finished.
+    #[export]
+    #[init(val = false)]
+    mouth_rocks: bool,
+
     /// The number of forms that get their nodes in one frame.
     #[export]
     #[init(val = 3)]
     forms_per_frame: i32,
 
+    /// How strong the fine grain of the rock is (0: none).
+    #[export]
+    #[init(val = 0.8)]
+    detail_strength: f32,
+
+    /// How uneven the edge between the rock and the sand is (0: smooth).
+    #[export]
+    #[init(val = 2.6)]
+    edge_break: f32,
+
     terrain: Option<Gd<BfTerrain>>,
     rocks: Option<Rocks>,
+    /// The rock around the cave mouths. Its forms have the numbers after
+    /// the forms of `rocks`.
+    portals: Vec<Portal>,
     placed: HashMap<usize, Placed>,
     receiver: Option<Receiver<Built>>,
     /// The mesh jobs that run on the worker threads now, and the flag that
@@ -110,7 +140,7 @@ pub struct BfRocks {
     stop: Arc<AtomicBool>,
     /// The meshes that came from the threads and wait for their nodes.
     waiting: Vec<Built>,
-    material: Option<Gd<StandardMaterial3D>>,
+    material: Option<Gd<ShaderMaterial>>,
     since_bodies: f64,
     /// The zone number, so a late mesh of an old zone is dropped.
     generation: u32,
@@ -128,11 +158,15 @@ impl INode3D for BfRocks {
             .as_slice()
             .iter()
             .any(|a| a.to_string().starts_with("--fixed-fps"));
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_roughness(1.0);
-        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        // The colours are sRGB, like the colours of the ground.
-        material.set_flag(Flags::SRGB_VERTEX_COLOR, true);
+        let mut shader = Shader::new_gd();
+        shader.set_code(ROCK_SHADER);
+        let mut material = ShaderMaterial::new_gd();
+        material.set_shader(&shader);
+        for (name, texture) in [("grain", grain_texture()), ("detail", detail_texture())] {
+            if let Some(t) = texture {
+                material.set_shader_parameter(name, &t.to_variant());
+            }
+        }
         self.material = Some(material);
         let tree = self.base().get_tree();
         if let Some(node) = tree.get_first_node_in_group(TERRAIN_GROUP) {
@@ -216,45 +250,67 @@ impl BfRocks {
         let Some(terrain) = self.terrain.clone() else {
             return;
         };
-        let (rocks, ground) = {
+        let (rocks, portals, ground, colours, caves) = {
             let t = terrain.bind();
             let Some(zone) = t.zone() else {
                 return;
             };
-            let caves = t.cave_world().map(|w| &w.caves);
-            // The recipe of the zone; the plain recipe if there is none.
-            let plain;
-            let recipe = match t.recipe() {
-                Some(r) => r.as_ref(),
-                None => {
-                    plain = bf_worldgen::recipe::ZoneRecipe::plain(
-                        zone.seed,
-                        &bf_worldgen::recipe::Base::default(),
-                    );
-                    &plain
+            let Some(rocks) = t.rocks() else {
+                return;
+            };
+            let world = t.cave_world();
+            let caves = world.as_ref().map(|w| &w.caves);
+            let portals = match (caves, t.recipe()) {
+                (Some(c), Some(recipe)) if self.mouth_rocks => {
+                    portal::place(zone, c, t.obstacles(), recipe)
                 }
+                _ => Vec::new(),
             };
             (
-                place(zone, caves, t.obstacles(), recipe),
+                rocks.as_ref().clone(),
+                portals,
                 Arc::new(zone.heights.clone()),
+                t.ground_colours().clone(),
+                world.cloned(),
             )
         };
         let forms = Arc::new(rocks.forms.clone());
+        let count = rocks.forms.len() + portals.len();
+        self.portals.clone_from(&portals);
         let look = Arc::new(rocks.style.look.clone());
         let palette = rocks.style.palette;
+        if let Some(material) = &mut self.material {
+            if let Some(t) = layer_texture(&rocks.style) {
+                material.set_shader_parameter("layers", &t.to_variant());
+            }
+            material.set_shader_parameter("detail_strength", &self.detail_strength.to_variant());
+            material.set_shader_parameter("edge_break", &self.edge_break.to_variant());
+        }
         self.rocks = Some(rocks);
         self.generation = self.generation.wrapping_add(1);
-        let build = move |i: usize, forms: &[bf_worldgen::rocks::Form], ground: &HeightMap| {
+        let build = move |i: usize, forms: &[Form], heights: &HeightMap| {
+            let ground = Ground {
+                heights,
+                colours: &colours,
+            };
+            if let (Some(p), Some(w)) = (portals.get(i.wrapping_sub(forms.len())), &caves) {
+                let v = p.form.voxel_m;
+                return Built {
+                    index: i,
+                    near: p.mesh(&palette, &w.caves, &ground, v),
+                    far: p.mesh(&palette, &w.caves, &ground, v * PORTAL_FAR_VOXEL),
+                };
+            }
             let f = &forms[i];
             Built {
                 index: i,
-                near: mesh_form(f, &look, &palette, ground, f.voxel_m),
-                far: mesh_form(f, &look, &palette, ground, f.voxel_m * FAR_VOXEL),
+                near: near_mesh(f, &look, &palette, &ground),
+                far: far_mesh(f, &look, &palette, &ground),
             }
         };
         if self.fixed_fps {
             // All at once: the same frame on each computer.
-            let built: Vec<Built> = (0..forms.len())
+            let built: Vec<Built> = (0..count)
                 .into_par_iter()
                 .map(|i| build(i, &forms, &ground))
                 .collect();
@@ -272,7 +328,7 @@ impl BfRocks {
             let _guard = guard;
             // The nearest forms to the start first would be better; the
             // order of the zone is good enough, as all take a few seconds.
-            (0..forms.len()).into_par_iter().for_each_with(tx, |tx, i| {
+            (0..count).into_par_iter().for_each_with(tx, |tx, i| {
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
@@ -307,8 +363,9 @@ impl BfRocks {
         };
         let bodies = self.placed.values().filter(|p| p.body.is_some()).count();
         GString::from(&format!(
-            "{} forms ({} built), {} near tris, {} bodies; {}",
+            "{} forms, {} cave mouths ({} built), {} near tris, {} bodies; {}",
             rocks.forms.len(),
+            self.portals.len(),
             self.placed.len(),
             self.triangles,
             bodies,
@@ -342,7 +399,13 @@ impl BfRocks {
     pub fn all_built(&self) -> bool {
         self.rocks
             .as_ref()
-            .is_some_and(|r| self.placed.len() == r.forms.len())
+            .is_some_and(|r| self.placed.len() == r.forms.len() + self.portals.len())
+    }
+
+    /// Tells if nothing is left to build: all forms have their nodes, or
+    /// the rocks are off (the look tour waits for it).
+    pub fn is_ready(&self) -> bool {
+        !self.enabled || self.rocks.is_none() || self.all_built()
     }
 
     /// The style of the zone in one line.
@@ -354,13 +417,19 @@ impl BfRocks {
 
     /// The field of a form at a world point: negative in rock (the rock
     /// check).
-    pub fn field_at(&self, form: usize, p: [f32; 3], ground: f32) -> f32 {
-        let Some(r) = &self.rocks else {
+    pub fn field_at(&self, form: usize, p: [f32; 3]) -> f32 {
+        let (Some(r), Some(t)) = (&self.rocks, &self.terrain) else {
             return f32::MAX;
         };
-        r.forms
-            .get(form)
-            .map_or(f32::MAX, |f| f.field(&r.style.look, p, ground))
+        let t = t.bind();
+        let (Some(f), Some(zone)) = (r.forms.get(form), t.zone()) else {
+            return f32::MAX;
+        };
+        let ground = Ground {
+            heights: &zone.heights,
+            colours: &[],
+        };
+        f.field(&r.style.look, p, ground.under(p[0], p[2]), f.voxel_m)
     }
 
     /// The voxel of the near mesh of a form, in metres. The mesh can be
@@ -429,6 +498,7 @@ impl BfRocks {
             }
         }
         self.rocks = None;
+        self.portals.clear();
         self.receiver = None;
         self.waiting.clear();
         self.triangles = 0;
@@ -449,18 +519,28 @@ impl BfRocks {
         let Some(rocks) = &self.rocks else {
             return;
         };
-        let Some(form) = rocks.forms.get(b.index) else {
-            return;
+        let (form, kind) = match rocks.forms.get(b.index) {
+            Some(f) => (f, f.kind.name()),
+            None => match self.portals.get(b.index - rocks.forms.len()) {
+                Some(p) => (&p.form, p.kind.name()),
+                None => return,
+            },
         };
         let (centre, reach) = ([form.origin[0], form.origin[2]], form.reach_m);
-        let name = format!(
-            "Rock_{}_{}",
-            form.kind.name().replace(' ', "_"),
-            form.number
-        );
+        let name = format!("Rock_{}_{}", kind.replace(' ', "_"), form.number);
         let near_m = self.near_range_m.max(10.0);
         let view = self.view_distance();
         let margin = reach;
+        // One box for both meshes: Godot measures the range from the middle
+        // of the box. With two boxes, a form could show both meshes or none
+        // near the change.
+        let (nb, fb) = (b.near.bounds(), b.far.bounds());
+        let lo = [0, 1, 2].map(|k| nb.0[k].min(fb.0[k]));
+        let hi = [0, 1, 2].map(|k| nb.1[k].max(fb.1[k]));
+        let bounds = Aabb::new(
+            Vector3::new(lo[0], lo[1], lo[2]),
+            Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]),
+        );
         let near = self.mesh_node(&b.near, &format!("{name}_near"), near_m, margin, 0.0, view);
         let far = self.mesh_node(
             &b.far,
@@ -470,6 +550,9 @@ impl BfRocks {
             near_m + margin,
             view,
         );
+        for n in [&near, &far].into_iter().flatten() {
+            n.clone().set_custom_aabb(bounds);
+        }
         self.triangles += b.near.triangles();
         self.placed.insert(
             b.index,
@@ -578,7 +661,65 @@ impl BfRocks {
     }
 }
 
-fn make_mesh(data: &RockMesh, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh> {
+/// The colours of the layers of the zone, one period from left to right.
+fn layer_texture(style: &RockStyle) -> Option<Gd<ImageTexture>> {
+    let mut bytes = PackedByteArray::new();
+    bytes.resize(TABLE_N * 4);
+    for (i, px) in bytes.as_mut_slice().chunks_exact_mut(4).enumerate() {
+        let c = style.palette.layer_at(&style.look.strata, i);
+        for k in 0..3 {
+            px[k] = (c[k] * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+        px[3] = 255;
+    }
+    let mut image = Image::create_from_data(TABLE_N as i32, 1, false, Format::RGBA8, &bytes)?;
+    image.generate_mipmaps();
+    ImageTexture::create_from_image(&image)
+}
+
+/// The detail texture of the rock: layers of value noise that repeat, with
+/// thin dark cracks. 128 is the middle.
+fn detail_texture() -> Option<Gd<ImageTexture>> {
+    let n = DETAIL_SIZE;
+    let mut raw = vec![0.0f32; (n * n) as usize];
+    // Value noise on a grid of `c` cells that repeats.
+    let noise = |x: i32, y: i32, cx: i32, cy: i32, seed: u32| {
+        let (fx, fy) = (
+            x as f32 * cx as f32 / n as f32,
+            y as f32 * cy as f32 / n as f32,
+        );
+        let (ix, iy) = (fx as i32, fy as i32);
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let (tx, ty) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+        let h = |a: i32, b: i32| bf_worldgen::noise::hash01(a % cx, b % cy, seed) * 2.0 - 1.0;
+        let top = h(ix, iy) + (h(ix + 1, iy) - h(ix, iy)) * tx;
+        let low = h(ix, iy + 1) + (h(ix + 1, iy + 1) - h(ix, iy + 1)) * tx;
+        top + (low - top) * ty
+    };
+    for y in 0..n {
+        for x in 0..n {
+            // A little flatter than wide: the grain follows the layers.
+            let v = 0.34 * noise(x, y, 5, 9, 1)
+                + 0.30 * noise(x, y, 13, 23, 2)
+                + 0.26 * noise(x, y, 37, 53, 3)
+                + 0.22 * noise(x, y, 101, 128, 4);
+            let c = (noise(x, y, 7, 6, 5) + 0.4 * noise(x, y, 19, 17, 6)).abs();
+            let crack = (1.0 - c / 0.05).max(0.0) * 0.45;
+            raw[(y * n + x) as usize] = v - crack;
+        }
+    }
+    let mean = raw.iter().sum::<f32>() / raw.len() as f32;
+    let mut bytes = PackedByteArray::new();
+    bytes.resize(raw.len());
+    for (px, v) in bytes.as_mut_slice().iter_mut().zip(&raw) {
+        *px = (127.5 + (v - mean) * 100.0).clamp(0.0, 255.0) as u8;
+    }
+    let mut image = Image::create_from_data(n, n, false, Format::L8, &bytes)?;
+    image.generate_mipmaps();
+    ImageTexture::create_from_image(&image)
+}
+
+fn make_mesh(data: &RockMesh, material: &Gd<ShaderMaterial>) -> Gd<ArrayMesh> {
     let positions: PackedVector3Array = data
         .positions
         .iter()
@@ -594,12 +735,14 @@ fn make_mesh(data: &RockMesh, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh
         .iter()
         .map(|c| Color::from_rgba(c[0], c[1], c[2], c[3]))
         .collect();
+    let uvs: PackedVector2Array = data.uvs.iter().map(|u| Vector2::new(u[0], u[1])).collect();
     let indices: PackedInt32Array = data.indices.iter().map(|&i| i as i32).collect();
     let mut arrays = VarArray::new();
     arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
     arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
     arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
     arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let mut mesh = ArrayMesh::new_gd();
     mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);

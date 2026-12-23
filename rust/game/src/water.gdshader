@@ -162,6 +162,25 @@ void vertex() {
 		* sin(q.y * 0.027 - TIME * 0.04 + 2.0 * sin(q.x * 0.019));
 }
 
+// One stretched ripple layer of a river: the ripple height (z) and the
+// slope in world axes (xy). `turn` is the direction, in steps of 22.5
+// degrees. It is a fixed step, not the flow itself: the pattern turns
+// about the middle of the zone, so far out a small change of the flow
+// would pull it into zigzag lines (2026-12-23).
+vec3 stream_layer(vec2 p, vec2 px, vec2 py, float turn, float moved, vec2 drift) {
+	float a = turn * PI / 8.0;
+	vec2 along = vec2(cos(a), sin(a));
+	vec2 across = vec2(-along.y, along.x);
+	float thin = 1.0 / max(flow_stretch, 1.0);
+	vec2 size = vec2(thin, 1.0) / ripple_scale_m;
+	vec2 uv = (vec2(dot(p, along), dot(p, across)) - vec2(moved, 0.0)) * size + drift;
+	vec3 r = textureGrad(ripples, uv, vec2(dot(px, along), dot(px, across)) * size,
+			vec2(dot(py, along), dot(py, across)) * size).xyz;
+	vec2 g = r.xy * 2.0 - 1.0;
+	// The x of the texture runs along the flow: turn the normal back.
+	return vec3(along * g.x * thin + across * g.y, r.z);
+}
+
 // Gives the normal of the ripples. `pattern` gets the ripple height
 // (the blue channel, 0 to 1) for the foam and the shore noise.
 vec3 ripple_normal(vec2 p, float churn, out float pattern) {
@@ -170,13 +189,6 @@ vec3 ripple_normal(vec2 p, float churn, out float pattern) {
 	float t = TIME * ripple_speed;
 	float speed = length(flow);
 	float river = clamp(speed / flow_full_mps, 0.0, 1.0);
-	// The axes of the flow. The first layer is stretched along it, so a
-	// river shows streaks; still water is not stretched.
-	vec2 along = speed > 0.01 ? flow / speed : vec2(1.0, 0.0);
-	vec2 across = vec2(-along.y, along.x);
-	float stretch = mix(1.0, 1.0 / max(flow_stretch, 1.0), river);
-	vec2 pa = vec2(dot(p, along) * stretch, dot(p, across));
-	vec2 uv = pa / ripple_scale_m;
 	float phase = TIME / flow_cycle_s;
 	float t0 = fract(phase);
 	float t1 = fract(phase + 0.5);
@@ -186,17 +198,32 @@ vec3 ripple_normal(vec2 p, float churn, out float pattern) {
 	if (ripple_layers < 2) {
 		w0 = 1.0;
 	}
-	vec2 move0 = vec2(speed * stretch, 0.0) * (t0 * flow_cycle_s) / ripple_scale_m;
 	vec2 move1 = flow * (t1 * flow_cycle_s) / ripple_scale_m;
 	float calm = mix(1.0 - slick_strength + 2.0 * slick_strength * slick, 1.0, river);
 	// Far ripples are weaker: at a flat view they turn into dark smudges.
 	float far = smoothstep(15.0, 120.0, cam_dist);
 	float strength = ripple_strength * (1.0 + speed * flow_ripple_gain) * calm * (1.0 + churn * 1.2) * mix(1.0, 0.45, far);
 	if (ripple_layers > 0) {
-		vec3 a = texture(ripples, uv + vec2(t, t * 0.6) - move0).xyz;
-		// The x of the texture runs along the flow: turn the normal back.
-		vec2 g = (a.xy * 2.0 - 1.0) * strength * w0;
-		n.xz += along * g.x * stretch + across * g.y;
+		// Still water has one plain layer. A river has the layers of the two
+		// nearest directions, stretched along the flow, so it shows streaks.
+		// Each one changes its direction only while its weight is 0.
+		vec2 drift = vec2(t, t * 0.6);
+		vec2 px = dFdx(p);
+		vec2 py = dFdy(p);
+		vec3 a = vec3(0.0);
+		if (river < 1.0) {
+			vec3 still = textureGrad(ripples, p / ripple_scale_m + drift, px / ripple_scale_m, py / ripple_scale_m).xyz;
+			a += vec3(still.xy * 2.0 - 1.0, still.z) * (1.0 - river);
+		}
+		if (river > 0.0) {
+			float turn = atan(flow.y, flow.x) * 8.0 / PI;
+			float even = 2.0 * round(turn * 0.5);
+			float odd = 2.0 * floor(turn * 0.5) + 1.0;
+			float w = abs(turn - even);
+			float moved = speed * t0 * flow_cycle_s;
+			a += river * mix(stream_layer(p, px, py, even, moved, drift), stream_layer(p, px, py, odd, moved, drift), w);
+		}
+		n.xz += a.xy * strength * w0;
 		pattern = a.z;
 	}
 	if (ripple_layers > 1) {

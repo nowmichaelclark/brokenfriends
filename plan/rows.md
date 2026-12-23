@@ -38,7 +38,7 @@ Where: Project chat. Model: Opus 5.5, medium.
 
 **Build: fix what the first nightly autoplay finds** (`diagnostics.md`, "Autoplay"). Read `autoplay-nightly.md` on the `game-latest` release and the "Autoplay" notes of the game builds. Fix the bugs that it shows (falls through the ground, errors, many stuck or climb loop events at one place). If a task of the tour is often "missed" on a seed, make the bot better (`playtest/autoplay.rs`). Also look at the small put-back (0.26 m) on seed 7 at the stepping stones near (-256, 201): the collision and the heightmap do not agree there.
 
-**State (2026-12-22).** The nightly wander is clean: 8 seeds, no fall through the ground, one stuck place (seed 7 at (-280, 54, -261), on a climb). The nightly audit fails on seeds 20, 34, 39 (`water_hangs`) and 44 (`water_edge_over`, `water_over_bank`). The nature wave (PR 74) changes the water, so read the audit again after that merge.
+**State (2026-12-22).** The nightly wander is clean: 8 seeds, no fall through the ground, one stuck place (seed 7 at (-280, 54, -261), on a climb). The nightly audit fails on seeds 20, 34, 39 (`water_hangs`) and 44 (`water_edge_over`, `water_over_bank`). That audit is from before the nature wave (PR 74, merged 2026-12-23), which changed the water. Read the next nightly audit first. Also run the corners of the recipe audit again (`recipe.md`, S-227): `ridge_sharpness` 0.9 on seed 3 had a lake mesh that hangs.
 
 Where: Claude Code. Model: Sonnet 5.5, medium.
 
@@ -63,6 +63,8 @@ Where: Session chat (cloud worker). Model: Sonnet 5.5, medium.
 ## S-167
 
 **Play: the first look at water and caves.** Download the newest zip. Start it with `--gpu-index 0`. Run the Water view, the Cave tour and the Benchmark, then play for 10 minutes. Send the zip and one line each on: the water colours, the swim, the first cave, the questions in `demo-2.md`. Also compare the new water (own light, opaque deep quads, no shadows on the water, S-180) with the old look: colour, ripples, sun glint, the bed through clear water (this was S-184). Also these taste questions (from S-163): can a fast river carry the bear over a fall? Is the paddle (0.8 m/s) too slow? Dry head and wet body, or a full soak? And which look tour pictures look right (they become the reference set, `looks.md`). Do S-137 in the same sitting.
+
+New since the nature wave (PR 74), one line each: are the cave mouths dark enough? Are the falls too white or too big? Are the colour bands on the rocks too strong? Should the crystals stay white? Is the glowing green lake too strong? Should the alien rocks stay only in wild worlds? Known faults, no need to mark them: S-253, S-261, S-262.
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
@@ -128,7 +130,7 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 **Build: look at the falls and tune them.** Look at the tall and the wide fall of seeds 1, 7 and 42 in the Mobile renderer (after S-249). S-248 made each steep river step a cascade: its upper part shows the dark deep colour of a silty river between the foam (mark 4 of seed 12); look at the foam of a cascade (`cascade_slope`) too. Mikey wants white cascades (R30); other cascade colours can come later. Also: the jagged edge where the sheet meets the ground, the colour of the curtain, the splash cards, the mist. Fix what shows (`ground_offset_m`, the mask fade in `waterfall_mesh.rs`, `streak_*`, `foam_*`).
 
-**State (2026-12-22).** PRs 39, 58 and 71 made the falls again, and the nature wave (PR 74) changes them once more. Look at them after that merge. Still off after PR 58: the round pool under a wide fall that runs into a lake, and fall 23 of seed 99, which rises like a ramp.
+**State (2026-12-22).** PRs 39, 58 and 71 made the falls again, and the nature wave (PR 74, merged 2026-12-23) changed them once more. S-262 has the known faults. Off after PR 58, not looked at since: the round pool under a wide fall that runs into a lake, and fall 23 of seed 99, which rises like a ramp.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -169,7 +171,7 @@ Mikey's first list (2026-11-15, his words in short; he says there are more):
 
 Ask Mikey for the other bugs after these three, or read his marks in the next playtest.
 
-**State (2026-12-22, from the pull requests, no new pictures).** Bug 1: PRs 39, 47, 63 and 73 made the beds, the shores and the river mouths again, and the nature wave (PR 74) builds the shore as a contour. Bug 2: the light pass of 2026-12-20 gave the deep caves their own dim light (`dark_level` 0.06). After PR 74 merges, make the pictures again and close what is gone.
+**State (2026-12-22, from the pull requests, no new pictures).** Bug 1: PRs 39, 47, 63 and 73 made the beds, the shores and the river mouths again, and the nature wave (PR 74) builds the shore as a contour. Bug 2: the light pass of 2026-12-20 gave the deep caves their own dim light (`dark_level` 0.06). PR 74 is merged (2026-12-23): make the pictures again and close what is gone.
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
@@ -186,7 +188,7 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Build: the terrain recipe** (`recipe.md`, "What each system row does"). System: `worldgen/highlands.rs`. Dial: `rugged`; `strange` for the ground colours. Knobs, as a start: `relief_m`, `ridge_wavelength_m`, `ridge_sharpness`, `valley_at`, `warp_amount_m`, `massif_amount`, `erosion.strength`, `floor_height_m`. Move the 6 ground colours (`highlands.rs:661`) into `LookParams` as one palette; add two more palettes with weights and a bias for `strange`. Keep the spacing, the size, `max_bend_m` and the drainage step fixed. Check with the start point and the cave tests that a zone at each end still has a start point and a hillside for a mouth.
 
-**State (2026-12-22).** Part built (PR 64, `variety.md`): relief, ridges, erosion and 10 ground palettes. Left: the layout knobs (valleys, warp, massif). They move each lake and river, so they come after the nature wave (PR 74).
+**State (2026-12-22).** Part built (PR 64, `variety.md`): relief, ridges, erosion and 10 ground palettes. Left: the layout knobs (valleys, warp, massif). They move each lake and river, so do them together with the landscapes of S-263 or before them, not at the same time.
 
 Where: Claude Code (local or cloud). Model: Sonnet 5.5, high.
 
@@ -206,7 +208,7 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Build: the scatter recipe and seeded prop shapes** (`recipe.md`, "What each system row does", risk 6). System: `worldgen/scatter.rs`, `props.rs`, `game/scatter.rs`. Dial: `cover`; `strange` for the shapes. Knobs: the `chance` and `size_max_m` of each class. `rock_mesh`, `pebble_mesh` and `shrub_mesh` take shape values from the recipe (bump, squash, cut, crown size), so each zone has its own rocks and shrubs. The number of variants and the triangles of each mesh stay the same, so the cost does not change. `BfScatter` makes its meshes again when the zone changes.
 
-**State (2026-12-22).** Part built (PR 64, `variety.md`): the chance of rocks and shrubs and the size of the largest rock. Left: the seeded prop shapes. The nature wave (PR 74) changes `game/scatter.rs`.
+**State (2026-12-22).** Part built (PR 64, `variety.md`): the chance of rocks and shrubs and the size of the largest rock. Left: the seeded prop shapes. The nature wave (PR 74, merged) changed `game/scatter.rs`: read it again.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
@@ -272,7 +274,7 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 **Build: a better landing for the mouth teleport** (found by S-187). `Caves::nearest_landing` has no line-of-sight check. On seed 1 the bear lands behind a ridge, 30 m from a sinkhole, and the mouth barely shows. On seed 42 a river is between the bear and the mouth. Prefer a spot from which the mouth is in view, on the same side of the water, and nearer. Also, "Caves: off" hides only the cave meshes: the terrain holes at the mouths stay. Close the holes too, or say in the menu line that they stay. The dev menu panel is now 840 px high (S-219); it is cut on a window lower than about 900 px. Done when `--bf-test=mouth-check` checks the line of sight and passes on seeds 1, 7 and 42, with a picture of each landing.
 
-**State (2026-12-22).** The nature wave (PR 74) changes the mouths and the hole mask. Do this row after that merge.
+**State (2026-12-23).** The nature wave (PR 74, merged) changed the mouths and the hole mask: read the mouth code again before you start.
 
 Where: Claude Code (local). Model: Sonnet 5.5, low.
 

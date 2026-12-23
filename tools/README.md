@@ -43,7 +43,7 @@ something without Mikey (R29).
 | Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. Can select a small fall. |
 | Cave tour | Measure and see the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Swim check | Drop the bear in a lake, a thick body and a river: float, wet fur, exit, drying, current | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. No fall within 16 m of a river place. Exit 1 on a fault. |
-| Mouth, drop, cave cam | Mouth line; shaft drops; chamber camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera` | 1;3;1 min |
+| Mouth, drop, camera | Mouth; shaft drops; close camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera`, `=hill-camera` | 1;3;1;1 min |
 | Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `--example preview -- --fingerprint --seed N`, store `EXPECTED`, say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |

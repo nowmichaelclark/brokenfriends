@@ -22,7 +22,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|---|
 | S-172 | Obstacles with water and caves | S-173 | Sonnet 5.5, high | **ready** |
 | S-201 | Look at the falls and tune them | S-173 | Sonnet 5.5, medium | **ready** |
-| S-170 | Ragdoll, lost limbs and swim gaits in water | S-173 | Sonnet 5.5, high | **ready** |
+| S-170 | Ragdoll, lost limbs and swim gaits in water | S-173 | Sonnet 5.5, high | waiting on Mikey (later, on his computer) |
 | S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |

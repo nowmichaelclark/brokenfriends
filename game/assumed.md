@@ -17,11 +17,10 @@ Each line is a choice that a session made because the plans did not answer it. M
   the player cannot change them.
 - **Jog.** The bear walks at 1.4 m/s. It jogs at 3.2 m/s while Shift
   is down. The jump is 0.55 m high.
-- **Camera.** Third person, 1.8 m behind the bear. The camera avoids
-  the terrain and the bodies of the world: rocks, crusts, sand and
-  stepping stones (S-247). With no room, it goes up to 85 degrees,
-  then turns around the bear to the open side (on a climb). Mikey:
-  does that turn feel right?
+- **Camera.** Third person, 1.8 m behind the bear. With no room, it
+  comes close over the head of the bear and the bear fades, but the
+  look stays (Mikey, 2026-12-23). First guesses: it looks up to 70
+  degrees, and the fade starts 0.38 m from the bear.
 - **Start point.** The flattest place within 200 m of the centre. This
   can be a hilltop.
 - **The walk is a small run** (S-120). The legs are 14 cm long, and

@@ -289,6 +289,125 @@ pub fn swing_yaw(offsets: &[f32], min_distance: f32, room_at: impl Fn(f32) -> f3
     best.map(|(o, _)| o)
 }
 
+/// Gives the pitch of the arm of the camera for a look at `pitch`
+/// (radians, negative looks up). Down to `-soft` the two are the same.
+/// Below that, the arm goes down less and less and stays above `-limit`,
+/// so the camera stays behind the bear near the ground and tilts up. (An
+/// arm that follows a steep look up puts the camera under the bear.)
+pub fn arm_pitch(pitch: f32, soft: f32, limit: f32) -> f32 {
+    let rest = (limit - soft).max(1e-3);
+    let past = -pitch - soft;
+    if past <= 0.0 {
+        return pitch;
+    }
+    -(soft + rest * (1.0 - (-past / rest).exp()))
+}
+
+/// The way that the camera takes to the bear when the ground, a wall or a
+/// rock leaves no room behind it (Mikey, 2026-12-23: with a steep hill
+/// behind the bear, the camera could not come close and look up).
+///
+/// Far from the bear, the camera is on the line from the look point along
+/// `dir`. Nearer than `blend` metres, the way bends up to `close`, a point
+/// over the head of the bear. So a camera with no room looks over the
+/// bear and not into it, and it keeps the look of the player.
+#[derive(Clone, Copy, Debug)]
+pub struct Boom {
+    /// The look point.
+    pub look: [f32; 3],
+    /// The end of the way (distance 0), over the head of the bear.
+    pub close: [f32; 3],
+    /// The unit direction from the look point to the camera.
+    pub dir: [f32; 3],
+    /// The distance where the way leaves the line, in metres.
+    pub blend: f32,
+}
+
+impl Boom {
+    /// The camera at a distance `d` along the way, in metres.
+    pub fn at(&self, d: f32) -> [f32; 3] {
+        let k = 1.0 - smooth(d / self.blend.max(1e-3));
+        std::array::from_fn(|i| self.look[i] + (self.close[i] - self.look[i]) * k + self.dir[i] * d)
+    }
+
+    /// The room along the way over the ground, up to `wanted` metres.
+    /// `height` gives the surface and the top, as for [`clear_distance`].
+    /// The camera keeps `clearance` above the top, and `near_clearance`
+    /// at the end of the way.
+    pub fn ground_room(
+        &self,
+        wanted: f32,
+        clearance: f32,
+        near_clearance: f32,
+        height: impl Fn(f32, f32) -> (f32, f32),
+    ) -> f32 {
+        const STEP: f32 = 0.06;
+        // (the line can pass, the camera can stay)
+        let test = |d: f32| {
+            let p = self.at(d);
+            let (surface, top) = height(p[0], p[2]);
+            let k = (d / self.blend.max(1e-3)).min(1.0);
+            let need = near_clearance + (clearance - near_clearance) * k;
+            (p[1] >= surface, p[1] >= top + need)
+        };
+        let mut good = 0.0;
+        let mut bad = None;
+        let steps = (wanted / STEP).ceil().max(1.0) as usize;
+        for i in 1..=steps {
+            let d = wanted * i as f32 / steps as f32;
+            let (pass, stay) = test(d);
+            if !pass {
+                bad = bad.or(Some(d));
+                break;
+            }
+            if stay {
+                good = d;
+                bad = None;
+            } else {
+                bad = bad.or(Some(d));
+            }
+        }
+        // The exact place between the last good step and the next one: the
+        // camera moves smoothly when the look or the ground changes.
+        let Some(mut bad) = bad else {
+            return good;
+        };
+        for _ in 0..7 {
+            let mid = (good + bad) * 0.5;
+            if test(mid).1 {
+                good = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        good
+    }
+}
+
+/// The part of the bear that shows (0 to 1) with the camera at a distance
+/// from it: all of it from `full` metres, nothing from `gone` metres.
+pub fn fade_at(distance: f32, gone: f32, full: f32) -> f32 {
+    smooth((distance - gone) / (full - gone).max(1e-3))
+}
+
+/// A smooth step from 0 to 1.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The distance from a point to the axis of the bear that stands at `feet`:
+/// the line from its belly to the middle of its head.
+pub fn bear_distance(point: [f32; 3], feet: [f32; 3]) -> f32 {
+    let y = (point[1] - feet[1]).clamp(0.1, 0.32);
+    let d = [
+        point[0] - feet[0],
+        point[1] - feet[1] - y,
+        point[2] - feet[2],
+    ];
+    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +631,74 @@ mod tests {
         let at = |p: f32| if p >= 1.2 || p <= 0.3 { 1.8 } else { 0.5 };
         let (p, _) = room_pitch(0.96, 1.48, -0.6, 6, 0.7, at);
         assert!(p >= 1.2, "pitch {p}");
+    }
+
+    /// The camera behind a bear at the origin, with ground that rises
+    /// behind it (+x) at `slope` degrees. `up` is the look up in degrees.
+    /// Gives the camera and its distance along the way.
+    fn camera_on_a_hill(slope: f32, up: f32) -> ([f32; 3], f32) {
+        let k = slope.to_radians().tan();
+        let arm = arm_pitch(-up.to_radians(), 10f32.to_radians(), 25f32.to_radians());
+        let boom = Boom {
+            look: [0.0, 0.38, 0.0],
+            close: [0.0, 0.58, 0.0],
+            dir: [arm.cos(), arm.sin(), 0.0],
+            blend: 0.9,
+        };
+        // The mesh top 0.07 m to each side.
+        let d = boom.ground_room(1.8, 0.15, 0.08, |x, _| (x * k, (x + 0.07) * k));
+        (boom.at(d), d)
+    }
+
+    #[test]
+    fn the_camera_comes_close_on_a_hill_and_the_look_stays() {
+        // Mikey, 2026-12-23. The old camera went up over the bear and
+        // looked down 45 degrees for each of these looks.
+        for slope in [30.0, 40.0, 50.0, 60.0] {
+            for up in [0.0, 20.0, 40.0, 60.0, 70.0] {
+                let (p, d) = camera_on_a_hill(slope, up);
+                let ground = (p[0] + 0.07) * f32::to_radians(slope).tan();
+                assert!(p[1] >= ground + 0.079, "slope {slope}, up {up}: {p:?}");
+                // Behind the bear, and not in it.
+                assert!(d > 0.15 && p[0] > 0.14, "slope {slope}, up {up}: {p:?}");
+                assert!(bear_distance(p, [0.0; 3]) > 0.2, "slope {slope}, up {up}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_does_not_jump_when_the_look_goes_up() {
+        for slope in [0.0, 20.0, 35.0, 50.0] {
+            let mut last = camera_on_a_hill(slope, -30.0).0;
+            for i in -299..=700 {
+                let p = camera_on_a_hill(slope, i as f32 * 0.1).0;
+                let step = (p[0] - last[0]).hypot(p[1] - last[1]);
+                // The largest steps are where the line goes along the slope:
+                // a small turn there moves the free place far.
+                assert!(step < 0.06, "slope {slope}, up {}: {step}", i as f32 * 0.1);
+                last = p;
+            }
+        }
+    }
+
+    #[test]
+    fn the_arm_of_the_camera_stays_behind_the_bear() {
+        let at = |deg: f32| {
+            arm_pitch(deg.to_radians(), 10f32.to_radians(), 25f32.to_radians()).to_degrees()
+        };
+        assert!((at(40.0) - 40.0).abs() < 1e-3);
+        assert!((at(-10.0) + 10.0).abs() < 1e-3);
+        assert!(at(-20.0) > -20.0 && at(-20.0) < -15.0);
+        assert!(at(-70.0) > -25.0 && at(-70.0) < -24.0);
+    }
+
+    #[test]
+    fn the_bear_fades_only_when_the_camera_is_close() {
+        assert_eq!(fade_at(1.8, 0.2, 0.4), 1.0);
+        assert_eq!(fade_at(0.1, 0.2, 0.4), 0.0);
+        assert!((fade_at(0.3, 0.2, 0.4) - 0.5).abs() < 1e-5);
+        // Over the head: 0.26 m from the middle of the head.
+        assert!((bear_distance([0.0, 0.58, 0.0], [0.0; 3]) - 0.26).abs() < 1e-5);
     }
 
     #[test]

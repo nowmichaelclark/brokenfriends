@@ -1,9 +1,10 @@
 //! The third-person camera.
 
-use crate::bear::BEAR_GROUP;
+use crate::bear::{BfBear, BEAR_GROUP};
 use crate::lost_limb::BEAR_PARTS_LAYER;
 use crate::motion::{
-    body_room, clear_distance, follow_lift, out_of_ground, room_past_a_wall, room_pitch, swing_yaw,
+    arm_pitch, bear_distance, body_room, clear_distance, fade_at, follow_lift, out_of_ground,
+    room_past_a_wall, room_pitch, swing_yaw, Boom,
 };
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::input::MouseMode;
@@ -14,6 +15,7 @@ use godot::classes::{
 };
 use godot::global::{JoyAxis, Key, MouseButton};
 use godot::prelude::*;
+use std::cell::Cell;
 
 /// The group that holds the follow camera. The bear finds it there.
 pub const FOLLOW_CAMERA_GROUP: &str = "bf_follow_camera";
@@ -21,6 +23,13 @@ pub const FOLLOW_CAMERA_GROUP: &str = "bf_follow_camera";
 /// A camera that turns around the bear. The mouse or the right stick
 /// turns it. It does not go into the terrain. Push Esc to release the
 /// mouse. Click the window to hold the mouse again.
+///
+/// **The look belongs to the player** (Mikey, 2026-12-23). If a hill, a
+/// wall or a rock leaves no room behind the bear, the camera comes nearer
+/// and rises over the head of the bear, and the bear fades. The camera
+/// does not turn the look away. Only if there is no free place at all (the
+/// bear in a tight place between bodies), it goes up or turns around the
+/// bear.
 #[derive(GodotClass)]
 #[class(base = Camera3D, init)]
 pub struct BfFollowCamera {
@@ -48,7 +57,7 @@ pub struct BfFollowCamera {
 
     /// The least height of the camera above a lake or a pond, in metres.
     #[export]
-    #[init(val = 0.2)]
+    #[init(val = 0.12)]
     water_clearance_m: f32,
 
     /// Near a cave, the camera stays this far from the rock along its
@@ -67,9 +76,9 @@ pub struct BfFollowCamera {
     #[init(val = 150.0)]
     stick_speed_degrees: f32,
 
-    /// The lowest angle of the camera in degrees (looks up at the bear).
+    /// The lowest angle of the look in degrees (negative looks up).
     #[export]
-    #[init(val = -35.0)]
+    #[init(val = -70.0)]
     min_pitch_degrees: f32,
 
     /// The highest angle of the camera in degrees (looks down at the bear).
@@ -77,15 +86,64 @@ pub struct BfFollowCamera {
     #[init(val = 75.0)]
     max_pitch_degrees: f32,
 
+    /// Down to this angle, the camera goes down as the player looks up, in
+    /// degrees. Below it, the camera goes down less and less, and tilts up.
+    #[export]
+    #[init(val = 10.0)]
+    arm_soft_degrees: f32,
+
+    /// The camera never goes lower around the bear than this angle, in
+    /// degrees, however far up the player looks.
+    #[export]
+    #[init(val = 25.0)]
+    arm_limit_degrees: f32,
+
+    /// Nearer to the bear than this, the camera rises over its head, in
+    /// metres.
+    #[export]
+    #[init(val = 0.9)]
+    close_distance_m: f32,
+
+    /// How far over the look point the camera is when it has no room at
+    /// all behind the bear, in metres.
+    #[export]
+    #[init(val = 0.2)]
+    close_rise_m: f32,
+
+    /// The least height of the camera above the ground when it is close to
+    /// the bear, in metres. It must hold the near plane.
+    #[export]
+    #[init(val = 0.08)]
+    close_clearance_m: f32,
+
+    /// The bear starts to fade when the camera is this near to it, in
+    /// metres from the middle of its head or its body.
+    #[export]
+    #[init(val = 0.38)]
+    fade_start_m: f32,
+
+    /// The bear does not show at all from this distance, in metres.
+    #[export]
+    #[init(val = 0.2)]
+    fade_end_m: f32,
+
+    /// How fast the camera comes nearer when only the open ground is in the
+    /// way, in parts of the way per second. It uses the clearance above the
+    /// ground for this, and never goes below `close_clearance_m`. For a
+    /// body or in a cave, it comes nearer without delay.
+    #[export]
+    #[init(val = 14.0)]
+    ease_in_rate: f32,
+
     /// How fast the camera goes back to its full distance, in metres
-    /// per second. It comes nearer without delay.
+    /// per second.
     #[export]
     #[init(val = 4.0)]
     zoom_out_speed: f32,
 
-    /// If the ground leaves less room than this between the camera and
-    /// the point that it looks at, the camera goes up over the bear, in
-    /// metres (Mikey's mark 5, 2026-11-29: the camera went into the bear).
+    /// If the camera has no free place at all, not even over the head of
+    /// the bear, it looks for a turn with at least this much room, in
+    /// metres.
     #[export]
     #[init(val = 0.7)]
     min_distance_m: f32,
@@ -117,14 +175,6 @@ pub struct BfFollowCamera {
     #[init(val = 0.05)]
     body_clearance_m: f32,
 
-    /// A body of the world never pushes the camera nearer to the look
-    /// point than this, in metres (S-247). If no turn and no pitch has
-    /// room (the bear in a tight place between stepping stones), the
-    /// camera goes into the body and not into the bear.
-    #[export]
-    #[init(val = 0.5)]
-    body_min_distance_m: f32,
-
     /// How fast the camera turns back behind the player's angle after a
     /// wall turned it away, in degrees per second (S-247). It turns away
     /// without delay.
@@ -148,6 +198,9 @@ pub struct BfFollowCamera {
     #[init(val = 0.35)]
     pitch: f32,
     current_distance: f32,
+    /// How far the end of the way is over the look point now, in metres: a
+    /// roof makes it lower at once, and it goes back slowly.
+    rise: f32,
     base: Base<Camera3D>,
 }
 
@@ -160,6 +213,7 @@ impl ICamera3D for BfFollowCamera {
         // The camera sets its own position in the world.
         self.base_mut().set_as_top_level(true);
         self.current_distance = self.distance;
+        self.rise = self.close_rise_m;
         // The camera queries do not see the parts of the bear or areas.
         let sphere = SphereShape3D::new_gd();
         let mut cast = PhysicsShapeQueryParameters3D::new_gd();
@@ -240,6 +294,16 @@ impl ICamera3D for BfFollowCamera {
             in_cave = t.in_cave(target.x, target.y, target.z);
             t.near_cave(target.x, target.y, target.z)
         });
+        // A lake or a pond is a floor for the camera (S-160): the water
+        // has no under side. In a cave, a lake far above is not in the way.
+        let water_at = |x: f32, z: f32| {
+            terrain
+                .as_ref()
+                .filter(|_| !in_cave)
+                .map(|t| t.water_level_at(x, z))
+                .filter(|l| l.is_finite())
+                .unwrap_or(f32::NEG_INFINITY)
+        };
         // On a very steep wall, the look point can be in the ground.
         let mut target = target;
         if let Some(t) = terrain.as_ref().filter(|_| !near_cave) {
@@ -255,124 +319,346 @@ impl ICamera3D for BfFollowCamera {
         // slope of a mouth left the camera 0.03 m from the ground.
         let covered = terrain_node.as_ref().filter(|_| !near_cave);
         let bodies = self.body_query(&bear, covered);
-        let ground_room = |dir: Vector3| -> f32 {
-            let Some(terrain) = &terrain else {
-                return self.distance;
-            };
-            if near_cave {
-                let hit = terrain.cave_ray(target, dir, self.distance);
-                if hit < self.distance {
-                    (hit - self.cave_clearance_m).max(0.05)
-                } else {
-                    self.distance
+        let near_radius = bodies.as_ref().map_or(0.06, |b| b.slim) + 0.01;
+        // How far over the water the "top" is for the ground test, so that
+        // the clearance above the ground gives the one above the water.
+        let over_water = (self.water_clearance_m - self.ground_clearance)
+            .max(near_radius - self.close_clearance_m);
+        // A bear that floats is lower than the camera can go. A level look
+        // must still have its full distance.
+        let water_floor = water_at(target.x, target.z) + over_water + self.ground_clearance;
+        target.y = target.y.max(water_floor + 0.02);
+
+        // In some cracks, the cave field is off from the cave mesh, and the
+        // head of the bear is in the rock of the field. The mesh is what the
+        // player sees, so there only the sphere counts.
+        let field = near_cave
+            && !terrain.as_ref().is_some_and(|t| {
+                t.floor_at(target.x, target.y, target.z) > target.y
+                    && bodies
+                        .as_ref()
+                        .is_some_and(|b| b.sweep(target, Vector3::UP, 0.0).is_some())
+            });
+
+        // The end of the way over the head of the bear. A roof makes it lower.
+        let mut rise = self.close_rise_m;
+        if let Some(t) = terrain.as_ref().filter(|_| field) {
+            let hit = t.cave_ray(target, Vector3::UP, rise + near_radius);
+            rise = rise.min(hit - near_radius);
+        }
+        if let Some(b) = &bodies {
+            rise = b.sweep(target, Vector3::UP, rise.max(0.0)).unwrap_or(rise);
+        }
+        self.rise = rise
+            .max(0.0)
+            .min(self.rise + self.zoom_out_speed * 0.25 * delta);
+        let mut close = target + Vector3::UP * self.rise;
+        if let Some(t) = terrain.as_ref().filter(|_| !near_cave) {
+            let [x, y, z] = out_of_ground(
+                [close.x, close.y, close.z],
+                near_radius + self.close_clearance_m,
+                |x, z| t.height_at(x, z),
+            );
+            close = Vector3::new(x, y, z);
+        }
+        let blend = self.close_distance_m.clamp(0.1, self.distance.max(0.1));
+        let (soft, limit) = (
+            self.arm_soft_degrees.to_radians(),
+            self.arm_limit_degrees.to_radians(),
+        );
+        let boom = |yaw: f32, pitch: f32| {
+            let dir = direction(yaw, arm_pitch(pitch, soft, limit));
+            Boom {
+                look: to_array(target),
+                close: to_array(close),
+                dir: to_array(dir),
+                blend,
+            }
+        };
+
+        // The free part of the way of the camera (from, to), or `None` if no
+        // place on the way is free. A camera that is close now is on the bend over
+        // the head, so the straight line alone is not enough. If only the
+        // line is free (a low roof behind the bear), the bend goes lower.
+        let on_bend = self.current_distance < blend;
+        let too_high = Cell::new(false);
+        let reach = |yaw: f32, pitch: f32| -> Option<(f32, f32)> {
+            let boom = boom(yaw, pitch);
+            let dir = to_vector(boom.dir);
+            let ground = match &terrain {
+                None => self.distance,
+                Some(_) if near_cave && !field => self.distance,
+                Some(t) if near_cave => {
+                    let hit = t.cave_ray(target, dir, self.distance);
+                    let line = if hit >= self.distance {
+                        self.distance
+                    } else {
+                        hit - self.cave_clearance_m
+                    };
+                    if line >= blend && !on_bend {
+                        line
+                    } else {
+                        let bend =
+                            cave_room(&boom, self.distance, self.cave_clearance_m, |a, dir, m| {
+                                t.cave_ray(a, dir, m)
+                            });
+                        if line >= blend && bend < blend {
+                            too_high.set(true);
+                        }
+                        bend
+                    }
                 }
-            } else {
-                clear_distance(
-                    [target.x, target.y, target.z],
-                    [dir.x, dir.y, dir.z],
+                Some(t) => boom.ground_room(
+                    self.distance,
+                    self.ground_clearance,
+                    self.close_clearance_m,
+                    |x, z| {
+                        let h = t.camera_heights_at(x, z, near_radius);
+                        let water = water_at(x, z);
+                        (h.x.max(water), h.y.max(water + over_water))
+                    },
+                ),
+            };
+            let free = match &bodies {
+                Some(b) => {
+                    let line = b.line(&boom, ground).map(|d| (0.0, d));
+                    if line.is_some() && !on_bend {
+                        line
+                    } else {
+                        let bend = b.reach(&boom, ground);
+                        if line.is_some() && bend.is_none_or(|(_, d)| d < blend) {
+                            too_high.set(true);
+                            bend.or(Some((0.0, 0.0)))
+                        } else {
+                            bend
+                        }
+                    }
+                }
+                None => Some((0.0, ground)),
+            };
+            // In a crack of a cave, a part of the way can be in the rock.
+            let in_rock = |d: f32| {
+                terrain.as_ref().filter(|_| field).is_some_and(|t| {
+                    let p = boom.at(d);
+                    t.floor_at(p[0], p[1], p[2]) > p[1]
+                })
+            };
+            let (from, to) = free?;
+            if in_rock(to) {
+                return None;
+            }
+            let now = self.current_distance.clamp(from, to);
+            Some((if in_rock(now) { to } else { from }, to))
+        };
+        // Only for a bear with no free place for the camera: the room on
+        // the straight line from the look point, cheap, for many looks.
+        let line_room = |yaw: f32, pitch: f32| -> f32 {
+            let dir = direction(yaw, pitch);
+            let ground = match &terrain {
+                None => self.distance,
+                Some(_) if near_cave && !field => self.distance,
+                Some(t) if near_cave => {
+                    let hit = t.cave_ray(target, dir, self.distance);
+                    if hit < self.distance {
+                        (hit - self.cave_clearance_m).max(0.0)
+                    } else {
+                        self.distance
+                    }
+                }
+                Some(t) => clear_distance(
+                    to_array(target),
+                    to_array(dir),
                     self.distance,
                     self.ground_clearance,
                     |x, z| {
-                        let h = terrain.camera_heights_at(x, z);
-                        (h.x, h.y)
+                        let h = t.camera_heights_at(x, z, near_radius);
+                        let water = water_at(x, z);
+                        (h.x.max(water), h.y.max(water + over_water))
                     },
-                )
-            }
-        };
-        // The ground, and then the bodies of the world on the part of
-        // the line that the ground leaves (S-247).
-        let room = |yaw: f32, pitch: f32| -> f32 {
-            let dir = direction(yaw, pitch);
-            let ground = ground_room(dir);
+                ),
+            };
             match &bodies {
-                Some(b) if ground > 0.0 => {
-                    let floor = self.body_min_distance_m.clamp(0.0, ground);
-                    b.room(target, dir, ground).max(floor)
-                }
+                Some(b) if ground > 0.0 => b.room(target, dir, ground),
                 _ => ground,
             }
         };
-        // Go up over the bear if the ground leaves no room behind it.
-        let hi = self
-            .lift_max_degrees
-            .max(self.max_pitch_degrees)
-            .to_radians()
-            .min(1.55);
-        let lo = self.min_pitch_degrees.to_radians().min(self.pitch);
-        let lifted = |yaw: f32| {
-            room_pitch(
-                self.pitch,
-                hi,
-                lo,
-                self.lift_steps,
-                self.min_distance_m,
-                |p| room(yaw, p),
-            )
-        };
-        // If no pitch has room (a wall on a climb), turn around the bear
-        // to the open side (S-247). Turn back to the player's angle when
-        // there is room on the way back.
-        let back = {
-            let step = self.swing_return_degrees.to_radians() * delta;
-            if self.swing.abs() <= step {
-                0.0
-            } else {
-                self.swing - step * self.swing.signum()
-            }
-        };
-        let mut found = lifted(self.yaw + back);
-        if found.1 >= self.min_distance_m {
-            self.swing = back;
-        } else if back != self.swing && lifted(self.yaw + self.swing).1 >= self.min_distance_m {
-            found = lifted(self.yaw + self.swing);
-        } else {
-            let offsets = SWING_OFFSETS_DEGREES.map(f32::to_radians);
-            let base = self.yaw;
-            if let Some(o) = swing_yaw(&offsets, self.min_distance_m, |o| lifted(base + o).1) {
-                self.swing = o;
-                found = lifted(base + o);
-            } else {
-                self.swing = back;
-            }
-        }
-        let yaw = self.yaw + self.swing;
-        let needed = found.0 - self.pitch;
-        self.lift = follow_lift(
+
+        // The turn and the lift of a tight place go back slowly.
+        let swing_back = toward_zero(self.swing, self.swing_return_degrees.to_radians() * delta);
+        let lift_back = follow_lift(
             self.lift,
-            needed,
+            0.0,
             self.lift_return_degrees.to_radians() * delta,
         );
-        let hi_lift = hi.max(self.pitch);
-        let mut pitch = (self.pitch + self.lift).clamp(lo, hi_lift);
-        let mut wanted = room(yaw, pitch);
-        // The lift goes back slowly. If there is no room on the way (a
-        // stone, a slope), go to the pitch with room at once, or the
-        // camera goes into the bear.
-        if wanted < self.min_distance_m && wanted < found.1 {
-            self.lift = needed;
-            pitch = found.0.clamp(lo, hi_lift);
-            wanted = room(yaw, pitch);
-        }
-        let dir = direction(yaw, pitch);
-        self.current_distance = if wanted < self.current_distance {
-            wanted
+        let mut straight = false;
+        let (from, wanted) = if let Some(d) = reach(self.yaw + swing_back, self.pitch + lift_back) {
+            self.swing = swing_back;
+            self.lift = lift_back;
+            d
+        } else if let Some(d) = (self.swing != 0.0 || self.lift != 0.0)
+            .then(|| reach(self.yaw + self.swing, self.pitch + self.lift))
+            .flatten()
+        {
+            d
         } else {
-            (self.current_distance + self.zoom_out_speed * delta).min(wanted)
+            // No free place, not even over the head: go up, or down, or
+            // turn around the bear to a place with room (S-247).
+            let hi = self
+                .lift_max_degrees
+                .max(self.max_pitch_degrees)
+                .to_radians()
+                .min(1.55);
+            let lo = -limit;
+            let lifted = |yaw: f32| {
+                room_pitch(
+                    self.pitch.max(lo),
+                    hi,
+                    lo,
+                    self.lift_steps,
+                    self.min_distance_m,
+                    |p| line_room(yaw, p),
+                )
+            };
+            let mut swing = 0.0;
+            let mut found = lifted(self.yaw);
+            if found.1 < self.min_distance_m {
+                let offsets = SWING_OFFSETS_DEGREES.map(f32::to_radians);
+                let base = self.yaw;
+                if let Some(o) = swing_yaw(&offsets, self.min_distance_m, |o| lifted(base + o).1) {
+                    swing = o;
+                    found = lifted(base + o);
+                }
+            }
+            self.swing = swing;
+            self.lift = found.0 - self.pitch;
+            straight = true;
+            // The line can start in a body: go to its free part at once.
+            (found.1, found.1)
         };
-
-        let mut position = target + dir * self.current_distance.max(0.05);
-        // Stay above a lake or a pond (S-160): the water has no under side.
-        // In a cave, a lake far above is not in the way.
-        if let Some(t) = terrain.as_ref().filter(|_| !in_cave) {
-            let level = t.water_level_at(position.x, position.z);
-            if level.is_finite() {
-                position.y = position.y.max(level + self.water_clearance_m);
+        if too_high.get() {
+            self.rise *= 0.5;
+        }
+        let yaw = self.yaw + self.swing;
+        let pitch = self.pitch + self.lift;
+        let mut boom = boom(yaw, pitch);
+        if straight {
+            // The place came from the straight line.
+            boom.close = boom.look;
+            boom.dir = to_array(direction(yaw, pitch));
+        }
+        self.current_distance = if wanted >= self.current_distance {
+            (self.current_distance + self.zoom_out_speed * delta).min(wanted)
+        } else {
+            let k = 1.0 - (-self.ease_in_rate * delta).exp();
+            let eased = self.current_distance + (wanted - self.current_distance) * k;
+            // Free of the ground and of all bodies on the way there.
+            let free = terrain.as_ref().is_some_and(|t| {
+                let low = self.close_clearance_m;
+                !near_cave
+                    && !straight
+                    && boom.ground_room(eased, low, low, |x, z| {
+                        let h = t.camera_heights_at(x, z, near_radius);
+                        let water = water_at(x, z);
+                        (h.x.max(water), h.y.max(water + over_water))
+                    }) >= eased - 1e-3
+                    && bodies.as_ref().is_none_or(|b| {
+                        b.reach(&boom, eased)
+                            .is_some_and(|(_, d)| d >= eased - 1e-3)
+                    })
+            });
+            if free {
+                eased
+            } else {
+                wanted
             }
         }
+        .max(from);
+        let mut position = to_vector(boom.at(self.current_distance));
+        // On its way out, the camera can pass a place that is too near to the
+        // ground (a bump). It goes over it, and the look stays.
+        if let Some(t) = terrain.as_ref().filter(|_| !near_cave) {
+            let top = t.camera_heights_at(position.x, position.z, near_radius).y;
+            position.y = position.y.max(top + self.close_clearance_m);
+        }
+        // Never in the water, also where the way did not see it (a mouth).
+        position.y = position
+            .y
+            .max(water_at(position.x, position.z) + near_radius);
         drop(terrain);
         self.base_mut().set_global_position(position);
-        self.base_mut().look_at(target);
+        // The look is the look of the player, wherever the camera is.
+        let ahead = position - direction(yaw, pitch);
+        self.base_mut().look_at(ahead);
+
+        // A bear that is too close to the camera fades. All of it shows for
+        // the fly camera, a cutscene and the look tour.
+        if let Ok(mut bear) = bear.try_cast::<BfBear>() {
+            let shown = if self.base().is_current() {
+                let feet = bear.get_global_position();
+                let far = bear_distance(to_array(position), to_array(feet));
+                fade_at(far, self.fade_end_m, self.fade_start_m)
+            } else {
+                1.0
+            };
+            bear.bind_mut().set_shown(shown);
+        }
     }
+}
+
+fn to_array(v: Vector3) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+fn to_vector(v: [f32; 3]) -> Vector3 {
+    Vector3::new(v[0], v[1], v[2])
+}
+
+/// Moves an angle toward zero, at most `step`.
+fn toward_zero(angle: f32, step: f32) -> f32 {
+    if angle.abs() <= step {
+        0.0
+    } else {
+        angle - step * angle.signum()
+    }
+}
+
+/// The distances along the way of the camera where a part of its test
+/// starts and ends, as parts of `Boom::blend`. The way bends there.
+const WAY_PARTS: [f32; 7] = [0.0, 0.17, 0.33, 0.5, 0.67, 0.83, 1.0];
+
+/// The parts of the way up to `end` metres: (start, end) of each.
+fn way_parts(boom: &Boom, end: f32) -> impl Iterator<Item = (f32, f32)> + '_ {
+    let blend = boom.blend;
+    WAY_PARTS
+        .windows(2)
+        .map(move |w| (w[0] * blend, w[1] * blend))
+        .chain(std::iter::once((blend, f32::INFINITY)))
+        .map(move |(a, b)| (a, b.min(end)))
+        .filter(|(a, b)| b > a)
+}
+
+/// The room along the way in a cave, from rays through the cave field.
+/// `ray(from, dir, max)` gives the distance to the rock.
+fn cave_room(
+    boom: &Boom,
+    wanted: f32,
+    clearance: f32,
+    ray: impl Fn(Vector3, Vector3, f32) -> f32,
+) -> f32 {
+    for (a, b) in way_parts(boom, wanted) {
+        let (from, to) = (to_vector(boom.at(a)), to_vector(boom.at(b)));
+        let length = (to - from).length();
+        // Close to the bear, the camera can come closer to the rock.
+        let margin = clearance * (0.5 + 0.5 * (b / boom.blend).min(1.0));
+        if length < 1e-4 {
+            continue;
+        }
+        let hit = ray(from, (to - from) / length, length + margin);
+        if hit < length + margin {
+            return (a + (hit - margin) / length * (b - a)).clamp(0.0, b);
+        }
+    }
+    wanted
 }
 
 /// The turns around the bear that the camera tries when a wall leaves no
@@ -392,10 +678,91 @@ struct BodyQuery {
     space: Gd<PhysicsDirectSpaceState3D>,
     cast: Gd<PhysicsShapeQueryParameters3D>,
     ray: Gd<PhysicsRayQueryParameters3D>,
+    sphere: Gd<SphereShape3D>,
+    /// The radius that holds the near plane, with `body_clearance_m`.
     radius: f32,
+    /// The radius that only just holds the near plane.
+    slim: f32,
 }
 
 impl BodyQuery {
+    /// The room on the straight line from the look point, if it goes past
+    /// the bend of the way. Most frames need only this test.
+    fn line(&self, boom: &Boom, wanted: f32) -> Option<f32> {
+        if wanted < boom.blend {
+            return None;
+        }
+        self.sphere_room(to_vector(boom.look), to_vector(boom.dir), wanted)
+            .filter(|d| *d >= boom.blend)
+    }
+
+    /// The free part of the way of the camera (from, to), up to `wanted`
+    /// metres, or `None` if no place on the way is free. A camera with no
+    /// room for its clearance goes close to a body, but never into it.
+    fn reach(&self, boom: &Boom, wanted: f32) -> Option<(f32, f32)> {
+        let look = to_vector(boom.look);
+        // The first free place on the way can be a little away from the
+        // bear (the bear hangs on a wall).
+        let mut room: Option<(f32, f32)> = None;
+        for (a, b) in way_parts(boom, wanted.max(1e-3)) {
+            let (from, to) = (to_vector(boom.at(a)), to_vector(boom.at(b)));
+            let length = (to - from).length().max(1e-5);
+            let step = (to - from) / length;
+            if room.is_none() && a > 0.0 && self.ray_blocked(look, from) {
+                // A wall is between the bear and all that follows.
+                return None;
+            }
+            match self.sweep(from, step, length) {
+                Some(d) => {
+                    let start = room.map_or(a, |(start, _)| start);
+                    room = Some((start, a + d / length * (b - a)));
+                    if d < length - 1e-4 {
+                        break;
+                    }
+                }
+                None if room.is_some() => break,
+                None => {}
+            }
+        }
+        // A sweep does not see the back of a cave mesh. Go back a little if
+        // the end touches one.
+        let (start, mut end) = room?;
+        for _ in 0..5 {
+            if end <= start
+                || self
+                    .sweep(to_vector(boom.at(end)), Vector3::UP, 0.0)
+                    .is_some()
+            {
+                break;
+            }
+            end = (end - 0.04).max(start);
+        }
+        Some((start, end))
+    }
+
+    /// Moves the sphere of the camera from `from` along `dir`. If the
+    /// sphere with its clearance touches a body at the start, the slim
+    /// sphere moves. `None` if that one touches a body too.
+    fn sweep(&self, from: Vector3, dir: Vector3, length: f32) -> Option<f32> {
+        self.sphere_room(from, dir, length).or_else(|| {
+            let mut sphere = self.sphere.clone();
+            sphere.set_radius(self.slim);
+            let room = self.sphere_room(from, dir, length);
+            sphere.set_radius(self.radius);
+            room
+        })
+    }
+
+    /// Tells if a body is on the line between two points.
+    fn ray_blocked(&self, from: Vector3, to: Vector3) -> bool {
+        let mut ray = self.ray.clone();
+        let mut space = self.space.clone();
+        ray.set_from(from);
+        ray.set_to(to);
+        ray.set_exclude(&self.cast.get_exclude());
+        !space.intersect_ray(&ray).is_empty()
+    }
+
     /// The room along `dir` from `target`, up to `wanted` metres. Cost:
     /// one overlap test and one sphere cast; one ray and a few more tests
     /// only if the sphere starts in a body.
@@ -461,8 +828,8 @@ impl BfFollowCamera {
         let half_h = near * (self.base().get_fov().to_radians() * 0.5).tan();
         let size = self.base().get_viewport()?.get_visible_rect().size;
         let aspect = if size.y > 0.0 { size.x / size.y } else { 1.78 };
-        let radius = (near * near + half_h * half_h * (1.0 + aspect * aspect)).sqrt()
-            + self.body_clearance_m;
+        let slim = (near * near + half_h * half_h * (1.0 + aspect * aspect)).sqrt() + 0.02;
+        let radius = slim + self.body_clearance_m;
         let mut sphere = self.sphere.clone()?;
         sphere.set_radius(radius);
         let mut exclude = Array::<Rid>::new();
@@ -478,7 +845,9 @@ impl BfFollowCamera {
             space,
             cast,
             ray: self.ray.clone()?,
+            sphere,
             radius,
+            slim,
         })
     }
 

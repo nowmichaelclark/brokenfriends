@@ -19,7 +19,7 @@ use super::{Acc, Finding, Place, PARAMS};
 use crate::fingerprint::GameZone;
 use crate::obstacles::Kind;
 use crate::water::WaterKind;
-use crate::water_mesh::{build_meshes, cover_lines, MeshParams, TileMesh};
+use crate::water_mesh::{build_meshes, cover_lines, srgb, MeshParams, TileMesh};
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -158,6 +158,48 @@ fn draw(tiles: &[TileMesh], size: usize, spacing: f32, ground: &[f32]) -> Shown 
 /// `river_on_wall` looks at the ground this far from the river, in metres.
 const WALL_M: f32 = 12.0;
 
+/// Gives each wall in the floor of a lake that goes straight along the grid:
+/// its length and its middle. A wall is one step alone: a steep slope has more
+/// of them side by side. Rock never does that; a pass that changes the ground
+/// in a box does (seeded seed 14 at (-248, 530): 65 m long, 20 m high).
+fn floor_walls(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const STEP_M: f32 = 3.0;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let step = |i: usize, j: usize| (h.data[i] - h.data[j]).abs();
+    let wall = |i: usize, d: usize| {
+        let (o, j) = (water.owner[i], i + d);
+        o != 0
+            && o == water.owner[j]
+            && water.bodies[o as usize - 1].kind != WaterKind::River
+            && i >= d
+            && j + d < n * n
+            && step(i, j) - step(i - d, i).max(step(j, j + d)) >= STEP_M
+    };
+    for (across, along) in [(1, n), (n, 1)] {
+        for line in 0..n - 1 {
+            let mut run = 0;
+            for k in 0..n {
+                let i = line * across + k * along;
+                if wall(i, across) {
+                    run += 1;
+                    continue;
+                }
+                if run > 0 {
+                    let mid = (line * across + (k - 1 - run / 2) * along) as f32;
+                    let (x, z) = (mid % n as f32, (mid / n as f32).floor());
+                    see(
+                        run as f32 * h.spacing,
+                        (x - half) * h.spacing,
+                        (z - half) * h.spacing,
+                    );
+                }
+                run = 0;
+            }
+        }
+    }
+}
+
 pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
@@ -174,6 +216,8 @@ pub(super) fn run(
     let mut steps = Acc::new("water_end_steps");
     let mut jag = Acc::new("water_shore_jag");
     let mut step = Acc::new("water_step");
+    let mut blend = Acc::new("water_colour_edge");
+    let mut floor = Acc::new("lake_floor_wall");
     let mut query = Acc::new("water_query");
     let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
@@ -189,6 +233,8 @@ pub(super) fn run(
             steps.finish(),
             jag.finish(),
             step.finish(),
+            blend.finish(),
+            floor.finish(),
             query.finish(),
             wall.finish(),
         ];
@@ -200,6 +246,33 @@ pub(super) fn run(
     let world_z = |i: usize| ((i / size) as f32 - half) * spacing;
     let tiles = build_meshes(water, heights, &MeshParams::default());
     let triangles: usize = tiles.iter().map(TileMesh::triangles).sum();
+    for t in &tiles {
+        for tri in t
+            .indices
+            .chunks_exact(3)
+            .chain(t.deep_indices.chunks_exact(3))
+        {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (tri[a] as usize, tri[b] as usize);
+                let (p, q) = (t.positions[a], t.positions[b]);
+                let run = (p[0] - q[0]).hypot(p[2] - q[2]).max(1.0);
+                let (c, d) = (t.colours[a], t.colours[b]);
+                let part = |k: usize| (srgb(c[k]) - srgb(d[k])).abs() / run;
+                blend.see(part(0).max(part(1)).max(part(2)), || Place {
+                    x: p[0],
+                    z: p[2],
+                    note: format!("two waters at y {:.1}", p[1]),
+                });
+            }
+        }
+    }
+    floor_walls(g, |run, x, z| {
+        floor.see(run, || Place {
+            x,
+            z,
+            note: "straight along the grid".into(),
+        });
+    });
     let rivers = water
         .bodies
         .iter()
@@ -640,6 +713,8 @@ pub(super) fn run(
         steps.finish(),
         jag.finish(),
         step.finish(),
+        blend.finish(),
+        floor.finish(),
         query.finish(),
         wall.finish(),
     ]

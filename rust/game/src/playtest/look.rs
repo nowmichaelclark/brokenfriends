@@ -887,6 +887,10 @@ fn shores(zone: &Zone) -> Vec<Shore> {
                 }
                 let dir = unit2(acc, [1.0, 0.0]);
                 let (wx, wz) = w.world(x as u32, z as u32);
+                // A large lake goes on past the smoke wall.
+                if wx * wx + wz * wz > NEAR_CENTRE_M * NEAR_CENTRE_M {
+                    continue;
+                }
                 let h0 = ground(zone, wx, wz);
                 let h1 = ground(zone, wx - dir[0] * 3.0, wz - dir[1] * 3.0);
                 out.push(Shore {
@@ -1082,8 +1086,14 @@ fn falls_by_size(zone: &Zone) -> Vec<&bf_worldgen::waterfalls::Waterfall> {
     let size = |f: &bf_worldgen::waterfalls::Waterfall| f.height_m * f.width_m.sqrt();
     let (mut rivers, mut streams): (Vec<_>, Vec<_>) =
         zone.water.falls.iter().partition(|f| f.feature.of_river());
-    rivers.sort_by(|a, b| size(b).total_cmp(&size(a)));
-    streams.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    // Those past the smoke wall come last: nobody sees them in a play.
+    let far = |f: &bf_worldgen::waterfalls::Waterfall| {
+        let lip = f.course.at(0.0);
+        lip.x.hypot(lip.z) > NEAR_CENTRE_M
+    };
+    for list in [&mut rivers, &mut streams] {
+        list.sort_by(|a, b| far(a).cmp(&far(b)).then(size(b).total_cmp(&size(a))));
+    }
     let (mut r, mut s) = (rivers.into_iter(), streams.into_iter());
     let mut out = Vec::new();
     loop {

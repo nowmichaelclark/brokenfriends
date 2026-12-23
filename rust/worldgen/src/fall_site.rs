@@ -2446,12 +2446,51 @@ const ARM_M: f32 = 1.5;
 /// Gives a shallow floor to the arm of a lake that lies in the cut of a
 /// river: the river dug it as deep as if no lake was there.
 fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: &[f32]) {
+    /// The floor goes down into the arm with this slope. A wall there shows
+    /// as a square step in the colour of the water (plain seed 7 at
+    /// (-292, 49), S-212).
+    const SLOPE: f32 = 0.4;
+    const DUG_M: f32 = 1.0;
+    let n = water.size;
     let fall = under_falls(water, 0.0);
-    for (i, h) in heights.data.iter_mut().enumerate() {
+    let lake = |i: usize| {
         let o = water.owner[i] as usize;
-        if o != 0 && !fall[i] && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
-            *h = h.max(hills[i].min(water.bodies[o - 1].level - ARM_M));
+        (o != 0 && !fall[i] && water.bodies[o - 1].kind != WaterKind::River).then(|| o - 1)
+    };
+    let h = &mut heights.data;
+    let mut arm: Vec<usize> = Vec::new();
+    for i in 0..h.len() {
+        // Also where the river dug past its bed: the floor was a straight
+        // wall along the edge of the bed (plain seed 8 at (591, 66)).
+        let dug = riverbed[i] > 0 || hills[i] - h[i] > DUG_M;
+        if let Some(b) = lake(i).filter(|_| dug) {
+            h[i] = h[i].max(hills[i].min(water.bodies[b].level - ARM_M));
+            arm.push(i);
         }
+    }
+    let mut raise = |i: usize, sides: [isize; 4]| {
+        let (x, z) = (i % n, i / n);
+        if x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+            return;
+        }
+        for d in sides {
+            let j = (i as isize + d) as usize;
+            if water.owner[j] == water.owner[i] && !fall[j] {
+                let run = if d.unsigned_abs() == 1 || d.unsigned_abs() == n {
+                    water.spacing
+                } else {
+                    water.spacing * std::f32::consts::SQRT_2
+                };
+                h[i] = h[i].max(h[j] - SLOPE * run);
+            }
+        }
+    };
+    let w = n as isize;
+    for &i in &arm {
+        raise(i, [-1, -w - 1, -w, -w + 1]);
+    }
+    for &i in arm.iter().rev() {
+        raise(i, [1, w + 1, w, w - 1]);
     }
 }
 
@@ -2761,8 +2800,9 @@ fn slope_shores(water: &Water, heights: &mut HeightMap) {
                 continue;
             }
             // Not where a river is: its own shores are smooth.
+            // `wall` starts far down and not at 0: a lake can lie below 0 m.
             let (mut wet, mut all, mut level, mut wall, mut river) =
-                (0.0, 0.0, None, 0.0f32, false);
+                (0.0, 0.0, None, f32::MIN, false);
             for dz in -2i64..=2 {
                 for dx in -2i64..=2 {
                     let j = (i as i64 + dz * size as i64 + dx) as usize;

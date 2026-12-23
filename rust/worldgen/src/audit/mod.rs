@@ -206,6 +206,30 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 0.4,
     },
     RuleSpec {
+        id: "water_colour_edge",
+        what: "A side of a water triangle: the change of the colour (sRGB, 0 to 1) \
+               for each metre. A river and a lake of two colours that do not mix \
+               show a square edge (S-212)",
+        unit: "each m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: 0.05,
+        seed_count: 0,
+        seed_worst: 0.05,
+    },
+    RuleSpec {
+        id: "lake_floor_wall",
+        what: "The longest wall (one step, 3 m or more over the steps beside \
+               it) in the floor of a lake that goes straight along the grid: \
+               a pass changed the ground in a box",
+        unit: "m",
+        limit: 8.0,
+        gate_count: 0,
+        gate_worst: 8.0,
+        seed_count: 0,
+        seed_worst: 8.0,
+    },
+    RuleSpec {
         id: "water_query",
         what: "The middle of a drawn water triangle (deeper than 5 cm): the \
                drawn level against the level that the bear swims in (`Water::at`). \

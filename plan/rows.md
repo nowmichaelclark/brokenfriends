@@ -175,7 +175,6 @@ Ask Mikey for the other bugs after these three, or read his marks in the next pl
 
 Where: Claude Code (local). Model: Opus 5.5, high.
 
-
 ## S-220
 
 **Build: the water recipe** (`recipe.md`, "What each system row does"). System: `worldgen/water.rs`, `rivers.rs`, `waterfalls.rs`. Dial: `wet`; `strange` for the looks. Move the look weights of `pick_look`, `RIVER_LOOK_WEIGHTS` and the look tables (colour, clarity, density, viscosity) into data in `WaterParams`. Knobs, as a start: `lake_part_min`, `full_lake_chance`, `pond_part`, `wet_min_area_m2`, `river_part_min`, `river_part_max`, `flow_max_mps`. The bias of the look weights for `strange`: more milky, rust, mud and tar. Keep `bank_margin_m`, `min_depth_m` and the fall limits fixed.
@@ -308,8 +307,3 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-260
-
-**Fix: the bodies of the cave chunks come in another order in each run** (the last part of S-257). With `--fixed-fps`, the tour of one seed now gives the same report in each run (5 of 5 on seeds 1, 7 and 42). But the bear of seeds 1 and 42 still moves differently in the last digits from one step on. With the three seeds in one process, as in the game build, this grows: seed 42 gave 3, 4 and 5 clips and once a lost arm 0.93 m below the floor. With `--bf-caves=off`, four runs of seed 42 and two runs of the three seeds give the same trace to the last bit, so the cause is in `caves.rs`: the worker threads give the chunks in any order, and the game makes the bodies in that order. Jolt then solves the contacts in another order. With `--fixed-fps`, wait for the chunks of one request, sort them by their key, and only then make the bodies (`rocks.rs` does this in `on_zone_changed`). Read the flag with `autoplay::command_line`: `OS.get_cmdline_args` has no `--fixed-fps`. Check with `--bf-autoplay-trace`. Then lower `--bf-camera-limit` in `game-build.yml` from 10 to the count of the tour.
-
-Where: Claude Code (cloud). Model: Sonnet 5.5, low.

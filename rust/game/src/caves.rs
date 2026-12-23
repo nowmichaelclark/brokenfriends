@@ -42,7 +42,7 @@ use godot::classes::{
     ShaderMaterial, SphereMesh, StaticBody3D, Time,
 };
 use godot::prelude::*;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -673,7 +673,7 @@ pub struct BfCaves {
     /// of the cave shader follows it.
     cam_in_cave: f32,
     /// The far chunks of the zone.
-    far: HashMap<ChunkKey, Chunk>,
+    far: BTreeMap<ChunkKey, Chunk>,
     /// The sky visibility at the bear that the fur shader gets (smooth).
     sky_at_bear: f32,
     /// The deep-cave cut is on now.
@@ -693,7 +693,9 @@ pub struct BfCaves {
     world: Option<Arc<CaveWorld>>,
     params: Arc<CaveMeshParams>,
     generation: u64,
-    chunks: HashMap<ChunkKey, Chunk>,
+    /// In the order of the keys: the bodies of a frame go in this order
+    /// too, and a hash map has another order in each run (S-260).
+    chunks: BTreeMap<ChunkKey, Chunk>,
     sender: Option<Sender<Built>>,
     /// The chunk jobs that run on the worker threads now. The game waits
     /// for them when it quits: a job that still runs when Godot unloads
@@ -702,6 +704,8 @@ pub struct BfCaves {
     receiver: Option<Receiver<Built>>,
     /// Jobs of all zones that did not finish yet.
     jobs: usize,
+    /// The game runs with `--fixed-fps`: each frame waits for its jobs.
+    fixed_fps: bool,
     material: Option<Gd<ShaderMaterial>>,
     far_material: Option<Gd<ShaderMaterial>>,
     /// The shafts of light of the zone.
@@ -728,6 +732,7 @@ pub struct BfCaves {
 impl INode3D for BfCaves {
     fn ready(&mut self) {
         self.base_mut().add_to_group(CAVES_GROUP);
+        self.fixed_fps = crate::autoplay::fixed_fps();
         // `--bf-caves=off` on the command line hides the caves (a test
         // in a new process).
         for arg in Os::singleton().get_cmdline_user_args().as_slice() {
@@ -1207,11 +1212,28 @@ impl BfCaves {
     }
 
     /// Takes the finished jobs from the worker threads.
+    ///
+    /// With `--fixed-fps` (the bot, the checks), it waits for all jobs of
+    /// the last frame. Then the same frame has the same chunks in each run,
+    /// so the bodies come in the same order and Jolt gives the same result
+    /// (S-260).
     fn receive(&mut self) {
         let Some(receiver) = &self.receiver else {
             return;
         };
-        while let Ok(built) = receiver.try_recv() {
+        let mut finished = Vec::new();
+        if self.fixed_fps {
+            while finished.len() < self.jobs {
+                match receiver.recv_timeout(Duration::from_millis(100)) {
+                    Ok(built) => finished.push(built),
+                    // A job that failed sends nothing: do not wait for it.
+                    Err(_) if self.running.load(Ordering::Acquire) == 0 => break,
+                    Err(_) => {}
+                }
+            }
+        }
+        finished.extend(receiver.try_iter());
+        for built in finished {
             self.jobs = self.jobs.saturating_sub(1);
             if built.generation != self.generation {
                 continue;

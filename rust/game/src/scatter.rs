@@ -310,11 +310,7 @@ pub struct BfScatter {
 impl INode3D for BfScatter {
     fn ready(&mut self) {
         self.base_mut().add_to_group(SCATTER_GROUP);
-        // Godot's own list has no `--fixed-fps` (S-257).
-        self.fixed_fps = crate::autoplay::command_line(&godot::classes::Os::singleton())
-            .as_slice()
-            .iter()
-            .any(|a| a.to_string().starts_with("--fixed-fps"));
+        self.fixed_fps = crate::autoplay::fixed_fps();
         self.make_meshes();
         let tree = self.base().get_tree();
         if let Some(node) = tree.get_first_node_in_group(TERRAIN_GROUP) {

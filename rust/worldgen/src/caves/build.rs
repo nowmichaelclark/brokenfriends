@@ -1239,6 +1239,7 @@ fn build_system(
             drop: d.drop,
             lowest_y: lowest,
             highest_y: highest,
+            extra: Default::default(),
         },
         faults,
         d.hooks,

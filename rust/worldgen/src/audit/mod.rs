@@ -227,15 +227,61 @@ pub const RULES: &[RuleSpec] = &[
         // The cave rework (2026-12-19): more mesh, more double faces.
         // The second cave pass (2026-12-20): the rough rock, the rock
         // layers and the new rock forms make thin folds that Surface Nets
-        // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180). The
-        // 50-seed gate is a guess in the same ratio [unverified].
+        // pinches: 279 to 540 on seeds 1, 7 and 42 (was up to 180).
         // 2026-12-20, caves past the smoke wall: the mesh splits each
         // voxel face whose corners change sign all around (a saddle), so
         // no two sheets touch at an edge. 50 seeds give 14 at most.
-        gate_count: 30,
-        gate_worst: 10.0,
-        seed_count: 30,
+        // 2026-12-22: the split makes more passes. 12 seeds give 0.
+        gate_count: 4,
+        gate_worst: 4.0,
+        seed_count: 4,
         seed_worst: 2.5,
+    },
+    RuleSpec {
+        id: "cave_form_edge",
+        what: "An end of the rimstone sheet or of a crystal that is in the cave air, \
+               not in the rock (a hole shows beside it): its distance from the rock",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "cave_water_edge",
+        what: "An end of a cave water surface in the open air that still shows (a plate \
+               past its shore): its shore value",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "cave_water_ghost",
+        what: "A cave water surface that shows where the bear finds no water: its \
+               distance from the shore",
+        unit: "m",
+        limit: 0.3,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "cave_shore_line",
+        what: "The line where cave water starts to show, against the true shore of the \
+               cave field (a shore with scallops): the field at the line",
+        unit: "m",
+        limit: 0.15,
+        // Seeded 7 has 3 sharp bends, at most 0.20 m off. The old shore
+        // had up to 20 places and 0.37 m there.
+        gate_count: 4,
+        gate_worst: 0.25,
+        seed_count: 4,
+        seed_worst: 0.25,
     },
     RuleSpec {
         id: "cave_rim_gap",

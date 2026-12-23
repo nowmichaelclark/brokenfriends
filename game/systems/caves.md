@@ -131,11 +131,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   marked as riverbed (sand and pebbles). **Sinks** are off
   (`sink_chance` 0). `cargo test -p bf-worldgen print_joins --
   --ignored --nocapture` lists them with look-tour views.
-- **Cave water** (2026-12-20): pools, streams and falls in the caves. See `cave-water.md`.
+- **Cave water** (2026-12-20): see `cave-water.md`. **Special rooms** in seeded zones and the light of glowing things: see `cave-rooms.md`.
 - **`BfCaves`** shows the walkable caves (S-164, `rust/game/src/caves.rs`,
-  `cave.gdshader`; the chunk mesh code `cave_mesh.rs` is in
-  `rust/worldgen/src` since S-214 and `rust/game/src/cave_mesh.rs`
-  re-exports it).
+  `cave.gdshader`; the mesh code is `cave_mesh.rs` in
+  `rust/worldgen/src`).
   - **Zone.** `BfTerrain` makes the caves on its worker thread, after
     `highlands::generate` and before the obstacles. Then it makes a
     `CaveWorld`: the hole mask, a rim map, the list of wall chunks
@@ -150,6 +149,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     worker threads run Surface Nets on the air value. A chunk takes
     about 2 to 6 ms on one thread (up to 50 ms while another build ran).
     The chunks fit together with no gaps (a test checks this).
+    `split_saddles` stops sheets that touch (`cave_double_face`).
   - **The rim.** The air value holds the ground too. The rim mesh passes
     under the cut, then bends down (`skirt_m`, 2 m), which hides the
     height error of the far rings. Rules: `cave_rim_step`,
@@ -161,12 +161,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Fog colour.** The cave shader has its own fog (`fog_disabled`), in
     linear light (S-186). From outside, the smog stops at the mouth, and
     the light falls with depth (`mouth_dark_power`): a throat is dark.
-  - **Far walls** (cave rework). A chamber 120 m wide or more
-    (`far_min_width_m`) has far chunks: 128 m, with 4 m voxels and no
+  - **Far walls** (cave rework). All cave walls
+    (`far_min_width_m` 0) have far chunks: 128 m, with 4 m voxels and no
     minerals. They show within 560 m of a camera in a cave
-    (`far_radius_m`), 1.5 m behind the near walls (`far_push_m`), so a
-    near chunk hides them. No far chunk past the haze end is drawn,
-    so a bigger cavern draws more of them (the light pass). The far
+    (`far_radius_m`), 3 m behind the near walls (`far_push_m`), so a
+    near chunk hides them. No far chunk past the haze end is drawn. There,
+    a dark shell (`backstop_sky`) hides what is outside the hill, while
+    no mouth is in the picture. The far
     walls leave out the rock forms and show only past 80 m (`FAR_WALLS` in
     the shader). `--bf-cave-far=off` turns them off for one process.
   - **Near the camera.** Wall chunks within 96 m of the camera get a

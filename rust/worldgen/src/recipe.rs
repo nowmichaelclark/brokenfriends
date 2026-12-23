@@ -1037,7 +1037,13 @@ mod tests {
         let base = Base::default();
         for seed in [1, 7, 42] {
             let r = ZoneRecipe::seeded(seed, 0, 0, &base);
-            assert_eq!(r.caves, base.caves);
+            // The caves of a seeded zone differ from the base only in the
+            // chances of the special forms.
+            let caves = CaveParams {
+                forms: base.caves.forms.clone(),
+                ..r.caves.clone()
+            };
+            assert_eq!(caves, base.caves);
             assert_eq!(r.obstacles, base.obstacles);
             assert_eq!(r.smoke, base.smoke);
         }

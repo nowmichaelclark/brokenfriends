@@ -34,10 +34,15 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::sync::Arc;
 
+use crate::cave_light::Lamps;
+use crate::cave_shore::{self, Surface};
+use crate::caves::forms::{Gours, PoolPlan};
 use crate::caves::{Caves, EdgeKind, HookKind, VoidKind};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
+use rayon::prelude::*;
 
 /// The settings of the cave water.
 #[derive(Clone, Debug, PartialEq)]
@@ -308,6 +313,20 @@ pub struct WaterCell {
     pub sky: f32,
 }
 
+/// A cell beside a stream whose floor is deeper than this is past an open
+/// end. It is more than the 0.4 m of the picture (`cave_shore.rs`), which
+/// reads a level that is a little lower there.
+const STRIP_DEEP_M: f32 = 0.7;
+
+/// A cell that is only in part water (see `CaveWater::strip`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Strip {
+    body: u32,
+    level: f32,
+    floor: f32,
+    flow: [f32; 2],
+}
+
 /// One pool or stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaveBody {
@@ -334,6 +353,8 @@ pub struct CaveBody {
     pub line: Vec<[f32; 3]>,
     /// What feeds the body or where it goes, for the report.
     pub note: String,
+    /// A pool of a rimstone room: the terraces and the number of its step.
+    pub gour: Option<(Arc<Gours>, i32)>,
 }
 
 /// Where a fall gets its water.
@@ -403,10 +424,16 @@ pub struct CaveWater {
     pub system_moods: Vec<Mood>,
     pub bodies: Vec<CaveBody>,
     pub falls: Vec<CaveFall>,
+    /// The light of the glowing water (and of the crystals) on the rock.
+    pub lamps: Lamps,
     /// How often each step made water or gave up (for the report).
     pub stats: BTreeMap<&'static str, u32>,
     /// The wet cells: (cell) -> (body, index in its `cells`).
     index: HashMap<(i32, i32), Vec<(u32, u32)>>,
+    /// The water beside the wet cells, up to the rock: the middle of such a
+    /// cell is in the rock or on the bank, but a part of it is open water.
+    /// (The body, its level, the floor, the flow.)
+    strip: HashMap<(i32, i32), Vec<Strip>>,
 }
 
 /// A seeded number from 0 to 1.
@@ -475,8 +502,9 @@ struct Keep {
     x: f32,
     z: f32,
     r: f32,
-    /// The disc counts only for water below this height.
+    /// The disc counts only for water between these heights.
     top: f32,
+    bottom: f32,
 }
 
 /// A place where a pool can start.
@@ -494,6 +522,9 @@ type Wet = HashMap<(i32, i32), f32>;
 
 /// A stream follows a tunnel floor no steeper than this (rise per metre).
 const MAX_STREAM_SLOPE: f32 = 0.3;
+
+/// The floor of a lake is at most this far below its water.
+const LAKE_DEPTH_M: f32 = 10.5;
 
 /// The first flood crosses a lip this much lower than its rim.
 const SPILL_TOLERANCE_M: f32 = 0.25;
@@ -633,7 +664,7 @@ impl Gen<'_> {
     fn kept_out(&self, x: f32, z: f32, y: f32) -> bool {
         self.keep.iter().any(|k| {
             let (dx, dz) = (x - k.x, z - k.z);
-            y < k.top && dx * dx + dz * dz < k.r * k.r
+            y < k.top && y > k.bottom && dx * dx + dz * dz < k.r * k.r
         })
     }
 
@@ -689,17 +720,19 @@ impl Gen<'_> {
     /// The second pass: the wet cells at `level`, read just above the
     /// water, connected to `start`. Gives `None` if the water leaks (more
     /// than `max_cells`).
+    /// `deep_m`: a floor this far below the floor at the start is a way out.
     fn fill(
         &mut self,
         start: (i32, i32),
         level: f32,
+        deep_m: f32,
         max_cells: usize,
     ) -> Option<HashMap<(i32, i32), f32>> {
         let probe = level + 0.8;
         let mut wet: HashMap<(i32, i32), f32> = HashMap::new();
         let mut queue = VecDeque::new();
         let f = self.floor(start, probe)?;
-        let floor_min = f - 1.5;
+        let floor_min = f - deep_m;
         if f >= level {
             return None;
         }
@@ -753,6 +786,62 @@ impl Gen<'_> {
         n
     }
 
+    /// The water that a special room asks for: the wet cells and the level.
+    fn planned(&mut self, plan: &PoolPlan) -> Option<(Wet, f32)> {
+        if let Some((g, i)) = &plan.gour {
+            let r = (1.3 * g.reach_m / self.cell).ceil() as i32;
+            let c = self.cell_of(g.at[0], g.at[2]);
+            let mut wet = Wet::new();
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    let q = (c.0 + dx, c.1 + dz);
+                    let (x, z) = self.world(q);
+                    if g.shore(*i, x, z) < 0.1 {
+                        continue;
+                    }
+                    if let Some(f) = self.floor(q, plan.level + 0.6) {
+                        if f < plan.level - 0.02 && f > plan.level - 2.0 * g.step_m {
+                            wet.insert(q, f);
+                        }
+                    }
+                }
+            }
+            return (wet.len() >= 4).then_some((wet, plan.level));
+        }
+        let start = self.cell_of(plan.at[0], plan.at[2]);
+        // A basin whose rim is lower than planned gets less water.
+        for k in 0..6 {
+            let level = plan.level - 0.35 * k as f32;
+            let Some(f) = self.floor(start, level + 0.8) else {
+                self.note("lake: no floor at the start");
+                return None;
+            };
+            let Some(mut wet) = self.fill(start, level, f - level + LAKE_DEPTH_M, 9000) else {
+                self.note("lake: leaks");
+                continue;
+            };
+            // Another water keeps its cells.
+            wet.retain(|c, _| !self.taken.contains_key(c));
+            let kept = wet
+                .keys()
+                .filter(|&&c| {
+                    let (x, z) = self.world(c);
+                    self.kept_out(x, z, level)
+                })
+                .count();
+            if kept > 0 {
+                self.note("lake: at a landing or a mouth");
+                continue;
+            }
+            if wet.len() < 40 || self.low_banks(&wet, level) < 3 {
+                self.note("lake: too small or no bank");
+                continue;
+            }
+            return Some((wet, level));
+        }
+        None
+    }
+
     /// Makes a pool from a start, if the hollow holds one.
     fn pool(&mut self, s: &Start, mood: Mood, rng: &mut Rng) -> Option<(Wet, f32)> {
         let ch = mood.chances();
@@ -777,7 +866,7 @@ impl Gen<'_> {
             level = (f0 + self.p.pool_depth_min_m).min(spill - 0.05);
         }
         let max_cells = ((area_max * 1.3) / (self.cell * self.cell)) as usize + 64;
-        let Some(mut wet) = self.fill(start, level, max_cells) else {
+        let Some(mut wet) = self.fill(start, level, 1.5, max_cells) else {
             self.note("pool: leaks in the second pass");
             return None;
         };
@@ -787,7 +876,7 @@ impl Gen<'_> {
             let full = spill - 0.05;
             if full > level + 0.02 {
                 level = full;
-                let Some(w) = self.fill(start, level, max_cells) else {
+                let Some(w) = self.fill(start, level, 1.5, max_cells) else {
                     self.note("pool: leaks when full");
                     return None;
                 };
@@ -867,6 +956,11 @@ impl CaveWater {
             })
             .collect();
 
+        // A landing or a mouth keeps only the water near its own height
+        // away: a lake 200 m under a mouth is no danger there. The plain
+        // zone keeps its old rule (no water in the whole column).
+        let near = caves.params.forms != crate::caves::FormParams::default();
+        let bottom = |y: f32| if near { y } else { f32::NEG_INFINITY };
         let mut keep = Vec::new();
         for b in &caves.beams {
             keep.push(Keep {
@@ -874,6 +968,7 @@ impl CaveWater {
                 z: b.top[2],
                 r: b.radius_m + params.landing_clear_m,
                 top: f32::INFINITY,
+                bottom: bottom(b.floor_y - 8.0),
             });
         }
         for m in caves.mouths() {
@@ -882,6 +977,7 @@ impl CaveWater {
                 z: m.pos[2],
                 r: m.radius_m + params.mouth_clear_m,
                 top: f32::INFINITY,
+                bottom: bottom(m.pos[1] - 40.0),
             });
         }
         let mut gen = Gen {
@@ -967,12 +1063,28 @@ impl CaveWater {
 
             // Streams down the tunnels.
             let mut streams: Vec<CaveBody> = Vec::new();
-            for e in sys.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
-                if !rng.chance(ch.stream) {
+            for (ei, e) in sys.edges.iter().enumerate() {
+                if e.kind != EdgeKind::Tunnel {
                     continue;
                 }
-                let depth = rng.range(params.stream_depth_m.0, params.stream_depth_m.1)
+                // Where the caves have cut stream beds, the streams run in
+                // the beds and nowhere else.
+                let bed = sys.extra.beds.iter().find(|t| t.edge == ei);
+                let roll = rng.chance(ch.stream);
+                if !(bed.is_some() || roll && caves.params.forms.bed_chance <= 0.0) {
+                    continue;
+                }
+                let mut depth = rng.range(params.stream_depth_m.0, params.stream_depth_m.1)
                     * if mood == Mood::Flooded { 1.4 } else { 1.0 };
+                let mut path = e.path.clone();
+                let mut radii = e.radii.clone();
+                if let Some(t) = bed {
+                    // The line a little over the bottom of the bed, and
+                    // water that leaves a bank free.
+                    path = t.path.iter().map(|q| [q[0], q[1] + 1.2, q[2]]).collect();
+                    radii = t.half_width_m.iter().map(|w| w + 0.7).collect();
+                    depth = caves.params.forms.bed_depth_m * rng.range(0.5, 0.75);
+                }
                 let stream_look = if rng.chance(0.8) {
                     look
                 } else {
@@ -983,15 +1095,9 @@ impl CaveWater {
                 } else {
                     stream_look
                 };
-                if let Some(b) = make_stream(
-                    &mut gen,
-                    si,
-                    &e.path,
-                    &e.radii,
-                    depth,
-                    stream_look,
-                    &mut rng,
-                ) {
+                if let Some(b) =
+                    make_stream(&mut gen, si, &path, &radii, depth, stream_look, &mut rng)
+                {
                     gen.note("stream: made");
                     streams.push(b);
                 }
@@ -1094,6 +1200,36 @@ impl CaveWater {
             // Streams take their cells first, then the pools (a pool
             // takes the end of a stream that runs into it).
             let mut pools: Vec<(Start, Wet, f32, CaveLook)> = Vec::new();
+            let mut planned: Vec<usize> = Vec::new();
+            for (pi, plan) in sys.extra.pools.iter().enumerate() {
+                let Some((wet, lvl)) = gen.planned(plan) else {
+                    gen.note("planned pool: does not hold");
+                    continue;
+                };
+                // Water that builds rimstone is clear or milky blue. A lake
+                // is clear enough to show how deep it is, or it glows.
+                let mut r = Rng::new(caves.seed ^ 0x0C47_E5A7, 900 + si as i32);
+                let glow = caves.params.forms.crystal_glow;
+                let pool_look = match r.pick(&[1.0, 0.8, 0.5, 0.2 + glow, 0.2 + glow]) {
+                    0 => CaveLook::Turquoise,
+                    1 => CaveLook::Clear,
+                    2 if plan.gour.is_some() => CaveLook::Milky,
+                    2 | 3 => CaveLook::GlowBlue,
+                    _ => CaveLook::GlowGreen,
+                };
+                let id = (out.bodies.len() + streams.len() + pools.len()) as u32;
+                for &c in wet.keys() {
+                    gen.taken.insert(c, id);
+                }
+                let s = Start {
+                    at: plan.at,
+                    probe_m: params.probe_m,
+                    note: plan.note,
+                    fall: None,
+                };
+                planned.push(pi);
+                pools.push((s, wet, lvl, pool_look));
+            }
             for s in &starts {
                 let pool_look = if rng.chance(0.7) {
                     look
@@ -1134,9 +1270,12 @@ impl CaveWater {
                 }
                 out.bodies.push(b);
             }
-            for (s, wet, level, pool_look) in pools {
+            for (k, (s, wet, level, pool_look)) in pools.into_iter().enumerate() {
                 let number = out.bodies.len() as u32;
-                let b = make_pool(&mut gen, number, si, &s, &wet, level, pool_look, &mut rng);
+                let mut b = make_pool(&mut gen, number, si, &s, &wet, level, pool_look, &mut rng);
+                b.gour = planned
+                    .get(k)
+                    .and_then(|&i| sys.extra.pools[i].gour.clone());
                 if let Some(fi) = s.fall {
                     falls[fi].pool = Some(number);
                 }
@@ -1153,7 +1292,77 @@ impl CaveWater {
             }
         }
         out.rebuild_index();
+        out.find_strips(caves, ground);
+        out.lamps = Lamps::new(caves, &out);
         out
+    }
+
+    /// Finds the open water in the ring cells of each body.
+    fn find_strips(&mut self, caves: &Caves, ground: &HeightMap) {
+        self.strip.clear();
+        let cell = self.cell_m;
+        for b in &self.bodies {
+            let wet: HashMap<(i32, i32), f32> = b
+                .cells
+                .iter()
+                .filter(|c| c.1.wet)
+                .map(|c| (c.0, c.1.level))
+                .collect();
+            let ring: HashMap<(i32, i32), WaterCell> =
+                b.cells.iter().filter(|c| !c.1.wet).copied().collect();
+            // All cells beside a wet one, with its level.
+            let mut beside: BTreeMap<(i32, i32), WaterCell> = BTreeMap::new();
+            for (c, w) in b.cells.iter().filter(|c| c.1.wet) {
+                for d in N8 {
+                    let q = (c.0 + d.0, c.1 + d.1);
+                    if !wet.contains_key(&q) {
+                        let free = WaterCell {
+                            floor: f32::NAN,
+                            ..*w
+                        };
+                        let w = ring.get(&q).copied().unwrap_or(free);
+                        beside.entry(q).or_insert(w);
+                    }
+                }
+            }
+            for (c, w) in &beside {
+                // A stream falls from cell to cell: the mean of the wet cells
+                // beside this one.
+                let levels = N8.iter().filter_map(|d| wet.get(&(c.0 + d.0, c.1 + d.1)));
+                let (sum, count) = levels.fold((0.0, 0), |a, l| (a.0 + l, a.1 + 1));
+                let w = WaterCell {
+                    level: sum / count.max(1) as f32,
+                    ..*w
+                };
+                if b.gour.is_none() && w.floor < w.level - STRIP_DEEP_M {
+                    // Past an open end: the surface does not show there.
+                    continue;
+                }
+                let floor = N8
+                    .iter()
+                    .filter_map(|d| {
+                        let x = (c.0 as f32 + 0.42 * d.0 as f32) * cell;
+                        let z = (c.1 as f32 + 0.42 * d.1 as f32) * cell;
+                        if b.gour
+                            .as_ref()
+                            .is_some_and(|(g, i)| g.shore(*i, x, z) < 0.05)
+                        {
+                            return None;
+                        }
+                        caves.floor_below(ground, [x, w.level, z], 60.0)
+                    })
+                    .filter(|f| *f < w.level - 0.05)
+                    .fold(f32::INFINITY, f32::min);
+                if floor.is_finite() {
+                    self.strip.entry(*c).or_default().push(Strip {
+                        body: b.number,
+                        level: w.level,
+                        floor,
+                        flow: w.flow,
+                    });
+                }
+            }
+        }
     }
 
     fn rebuild_index(&mut self) {
@@ -1175,9 +1384,8 @@ impl CaveWater {
             (x / self.cell_m).round() as i32,
             (z / self.cell_m).round() as i32,
         );
-        let list = self.index.get(&c)?;
         let mut best: Option<(f32, CaveWaterHere)> = None;
-        for &(b, i) in list {
+        for &(b, i) in self.index.get(&c).into_iter().flatten() {
             let body = &self.bodies[b as usize];
             let w = body.cells[i as usize].1;
             let floor = if w.floor.is_finite() {
@@ -1201,7 +1409,52 @@ impl CaveWater {
                 ));
             }
         }
+        if best.is_none() {
+            let strips = self.strip.get(&c).into_iter().flatten();
+            best = strips
+                .filter(|s| y <= s.level + above_m && y >= s.floor - 0.5)
+                .map(|s| {
+                    let here = CaveWaterHere {
+                        body: &self.bodies[s.body as usize],
+                        level: s.level,
+                        depth: s.level - s.floor,
+                        flow: s.flow,
+                    };
+                    ((y - s.level).abs(), here)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+        }
         best.map(|(_, h)| h)
+    }
+
+    /// How damp the rock at a place is (0 to 1): 1 at the water line and
+    /// under the water, 0 from about half a metre over it.
+    pub fn damp(&self, p: [f32; 3]) -> f32 {
+        let c = (
+            (p[0] / self.cell_m).round() as i32,
+            (p[2] / self.cell_m).round() as i32,
+        );
+        let mut best = 0.0f32;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let q = (c.0 + dx, c.1 + dz);
+                let Some(list) = self.index.get(&q) else {
+                    continue;
+                };
+                let side = (q.0 as f32 * self.cell_m - p[0]).hypot(q.1 as f32 * self.cell_m - p[2])
+                    - 0.7 * self.cell_m;
+                for &(b, i) in list {
+                    let w = self.bodies[b as usize].cells[i as usize].1;
+                    let up = p[1] - w.level;
+                    if up < -12.0 {
+                        continue;
+                    }
+                    let k = 1.0 - (up.max(0.0) / 0.55).max(side.max(0.0) / 1.6);
+                    best = best.max(k);
+                }
+            }
+        }
+        best.clamp(0.0, 1.0)
     }
 
     /// The number of wet cells.
@@ -1338,7 +1591,7 @@ fn make_stream(
             && !steep(i)
             && !gen.keep.iter().any(|k| {
                 let (dx, dz) = (pts[i].0[0] - k.x, pts[i].0[2] - k.z);
-                dx * dx + dz * dz < k.r * k.r
+                pts[i].0[1] > k.bottom && dx * dx + dz * dz < k.r * k.r
             });
         match (ok, run_start) {
             (true, None) => run_start = Some(i),
@@ -1717,6 +1970,7 @@ fn finish_body(
         cells: all,
         line: Vec::new(),
         note,
+        gour: None,
     }
 }
 
@@ -1731,10 +1985,30 @@ pub const CAVE_FALL_FLAG: f32 = 1000.0;
 pub const CAVE_SPLASH_FLAG: f32 = 2000.0;
 /// `UV.y` of a spray vertex has this added.
 pub const CAVE_MIST_FLAG: f32 = 3000.0;
-/// `UV2.y` of still water is this plus the distance to the shore.
+/// `UV2.y` of still water is this (a stream has its flow there).
 pub const CAVE_STILL_FLAG: f32 = 1000.0;
-/// `COLOR.a` of a surface vertex is the clarity divided by this.
-pub const CAVE_CLARITY_SCALE: f32 = 8.0;
+/// The colour gets darker down to this depth plus two times the clarity.
+const DEPTH_TINT_M: f32 = 1.5;
+/// Shallow water and deep water: the colour of the body times these.
+const SHALLOW_LIFT: f32 = 1.25;
+const DEEP_DARK: f32 = 0.3;
+
+/// The colour (linear) and the opacity of water of a depth: shallow water
+/// is light and shows the floor, deep water is dark and hides it.
+fn water_colour(b: &CaveBody, depth_m: f32) -> [f32; 4] {
+    let lin = srgb_to_linear(b.colour);
+    let d = depth_m.max(0.0);
+    let t = (d / (DEPTH_TINT_M + 2.0 * b.clarity_m)).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let k = SHALLOW_LIFT + (DEEP_DARK - SHALLOW_LIFT) * t;
+    // Shallow water takes a little of the rock under it (grey).
+    let grey = (lin[0] + lin[1] + lin[2]) / 3.0;
+    let mix = 0.3 * (1.0 - (d / 0.8).clamp(0.0, 1.0));
+    let c = lin.map(|v| ((v + (grey - v) * mix) * k).clamp(0.0, 1.0));
+    let opacity = 1.0 - crate::detmath::exp(-d / b.clarity_m.max(0.05));
+    let tint = 0.62 * (d / 0.9).clamp(0.0, 1.0);
+    [c[0], c[1], c[2], opacity.max(tint).max(0.22)]
+}
 
 /// The mesh of the water of one cave system. `bf-game` gives it to Godot.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1742,7 +2016,7 @@ pub struct CaveWaterMesh {
     pub system: usize,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-    /// The deep colour (linear) and the clarity / `CAVE_CLARITY_SCALE`
+    /// The colour (linear) and the opacity at the depth of the vertex
     /// (a fall: its half width / 8).
     pub colours: Vec<[f32; 4]>,
     pub uv: Vec<[f32; 2]>,
@@ -1753,7 +2027,7 @@ pub struct CaveWaterMesh {
     pub radius: f32,
 }
 
-fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
+pub(crate) fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
     let f = |v: f32| {
         if v <= 0.04045 {
             v / 12.92
@@ -1787,89 +2061,29 @@ impl CaveWaterMesh {
         (self.positions.len() - 1) as u32
     }
 
-    /// Adds the surface of a pool or a stream.
-    fn add_body(&mut self, b: &CaveBody, cell: f32) {
-        let map: HashMap<(i32, i32), WaterCell> = b.cells.iter().copied().collect();
-        let lin = srgb_to_linear(b.colour);
-        let colour = [lin[0], lin[1], lin[2], b.clarity_m / CAVE_CLARITY_SCALE];
+    /// Adds the surface of a pool or a stream. The colour and the opacity
+    /// of each vertex have the depth in them (`water_colour`).
+    fn add_body(&mut self, b: &CaveBody, surface: &Surface) {
         let glow = b.look.glows();
-        let mut corners: HashMap<(i32, i32), u32> = HashMap::new();
-        for (c, _) in &b.cells {
-            let mut ids = [0u32; 4];
-            for (k, (dx, dz)) in [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate() {
-                let key = (c.0 + dx, c.1 + dz);
-                if let Some(&id) = corners.get(&key) {
-                    ids[k] = id;
-                    continue;
-                }
-                // The cells around the corner.
-                let around: Vec<WaterCell> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
-                    .iter()
-                    .filter_map(|(ox, oz)| map.get(&(key.0 + ox, key.1 + oz)).copied())
-                    .collect();
-                let wet: Vec<&WaterCell> = around.iter().filter(|w| w.wet).collect();
-                let pick: Vec<&WaterCell> = if wet.is_empty() {
-                    around.iter().collect()
-                } else {
-                    wet.clone()
-                };
-                let n = pick.len() as f32;
-                let level = pick.iter().map(|w| w.level).sum::<f32>() / n;
-                let floor = around
-                    .iter()
-                    .map(|w| {
-                        if !w.floor.is_finite() {
-                            // Rock: the water runs on into the wall.
-                            level - 0.6
-                        } else if w.wet {
-                            w.floor
-                        } else {
-                            // A dry cell is never under the water (a cliff
-                            // edge or a hole beside a stream): it fades.
-                            w.floor.max(level + 0.2)
-                        }
-                    })
-                    .sum::<f32>()
-                    / around.len() as f32;
-                let flow = [
-                    pick.iter().map(|w| w.flow[0]).sum::<f32>() / n,
-                    pick.iter().map(|w| w.flow[1]).sum::<f32>() / n,
-                ];
-                let foam = pick.iter().map(|w| w.foam).sum::<f32>() / n;
-                let sky = around.iter().map(|w| w.sky).sum::<f32>() / around.len() as f32;
-                let shore = around
-                    .iter()
-                    .map(|w| if w.wet { w.shore_m } else { -0.5 * cell })
-                    .sum::<f32>()
-                    / around.len() as f32;
-                let still = b.kind == CaveWaterKind::Pool;
-                let uv2 = if still {
-                    [0.0, CAVE_STILL_FLAG + shore]
-                } else {
-                    flow
-                };
-                let p = [
-                    (key.0 as f32 - 0.5) * cell,
-                    level,
-                    (key.1 as f32 - 0.5) * cell,
-                ];
-                let id = self.vertex(
-                    p,
-                    [0.0, 1.0, 0.0],
-                    colour,
-                    [level - floor, flags(foam, glow, sky, 0.0)],
-                    uv2,
-                );
-                corners.insert(key, id);
-                ids[k] = id;
-            }
-            self.indices
-                .extend_from_slice(&[ids[0], ids[2], ids[1], ids[0], ids[3], ids[2]]);
+        let base = self.positions.len() as u32;
+        for v in &surface.vertices {
+            let uv2 = if b.kind == CaveWaterKind::Pool {
+                [0.0, CAVE_STILL_FLAG]
+            } else {
+                v.flow
+            };
+            self.vertex(
+                v.pos,
+                [0.0, 1.0, 0.0],
+                water_colour(b, v.depth_m),
+                [v.shore_m, flags(v.foam, glow, v.sky, 0.0)],
+                uv2,
+            );
         }
+        self.indices
+            .extend(surface.indices.iter().map(|i| base + i));
     }
 
-    /// Adds a fall: a sheet over an edge, or a column down a sinkhole,
-    /// and a splash at its foot.
     /// Adds a grid of `rows` × `cols` quads; `at(s, a)` gives a vertex for
     /// the place `s` (0 at the top, 1 at the foot) and `a` (-1 to 1 across).
     fn add_grid(
@@ -2061,8 +2275,16 @@ impl CaveWaterMesh {
 }
 
 impl CaveWater {
+    /// The surface of each body, in the order of [`CaveWater::bodies`].
+    pub fn surfaces(&self, caves: &Caves, ground: &HeightMap) -> Vec<Surface> {
+        self.bodies
+            .par_iter()
+            .map(|b| cave_shore::surface(b, caves, ground, self.cell_m))
+            .collect()
+    }
+
     /// Makes one mesh for each cave system that has water.
-    pub fn meshes(&self) -> Vec<CaveWaterMesh> {
+    pub fn meshes(&self, caves: &Caves, ground: &HeightMap) -> Vec<CaveWaterMesh> {
         let systems = self
             .bodies
             .iter()
@@ -2076,8 +2298,8 @@ impl CaveWater {
                 ..Default::default()
             })
             .collect();
-        for b in &self.bodies {
-            out[b.system].add_body(b, self.cell_m);
+        for (b, s) in self.bodies.iter().zip(self.surfaces(caves, ground)) {
+            out[b.system].add_body(b, &s);
         }
         for f in &self.falls {
             out[f.system].add_fall(f);

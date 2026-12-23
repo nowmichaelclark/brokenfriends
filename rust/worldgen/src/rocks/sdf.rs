@@ -17,6 +17,8 @@
 //! Only `+`, `-`, `*`, `/`, `sqrt` and `floor` are used, so the same seed
 //! gives the same bits on all computers.
 
+use super::shapes::Shape;
+use super::strata::Strata;
 use crate::caves::noise3::{fbm3, hash3, noise3};
 
 /// A vector in metres.
@@ -82,7 +84,7 @@ pub fn smax(a: f32, b: f32, k: f32) -> f32 {
 }
 
 #[inline]
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+pub(super) fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -133,6 +135,8 @@ pub enum Part {
         taper: f32,
         square: f32,
     },
+    /// A shape with its own distance function (`shapes.rs`).
+    Shape(Shape),
 }
 
 impl Part {
@@ -140,6 +144,7 @@ impl Part {
     pub fn aabb(&self) -> (V3, V3) {
         let around = |c: &V3, h: V3| (sub(*c, h), add(*c, h));
         match self {
+            Part::Shape(s) => s.aabb(),
             Part::Ellipsoid { c, r } | Part::Chipped { c, r, .. } => around(c, *r),
             Part::RoundBox { c, h, .. } => around(c, *h),
             Part::TurnedBox { c, h, .. } => {
@@ -170,6 +175,7 @@ impl Part {
     /// The signed distance from a local point.
     pub fn distance(&self, p: V3) -> f32 {
         match self {
+            Part::Shape(s) => s.distance(p),
             Part::Ellipsoid { c, r } => {
                 let q = sub(p, *c);
                 let k0 = length([q[0] / r[0], q[1] / r[1], q[2] / r[2]]);
@@ -270,7 +276,7 @@ impl Part {
     }
 }
 
-fn round_box(q: V3, h: V3, round: f32) -> f32 {
+pub(super) fn round_box(q: V3, h: V3, round: f32) -> f32 {
     let d = [
         q[0].abs() - h[0] + round,
         q[1].abs() - h[1] + round,
@@ -299,16 +305,41 @@ pub struct Look {
     pub flute_m: f32,
     /// The depth of a soft layer, in metres (0: no layers).
     pub strata_m: f32,
-    /// The thickness of one layer, in metres.
-    pub layer_m: f32,
-    /// The tilt of the layers (rise for each metre along X and Z).
-    pub dip: [f32; 2],
+    /// The layers of the zone (the same for all forms).
+    pub strata: Strata,
     /// The depth of a joint groove, in metres (0: no joints).
     pub joint_m: f32,
     /// The size of a joint cell, in metres.
     pub joint_cell_m: f32,
     /// The joint cells are this many times taller than wide (columns).
     pub joint_stretch: f32,
+    /// The main direction of the joints (a unit vector on X and Z). Fins,
+    /// arches and dykes of the zone follow it.
+    pub joint_dir: [f32; 2],
+    /// Where the wind of the zone blows to (a unit vector on X and Z).
+    /// All yardangs of the zone point along it.
+    pub wind_dir: [f32; 2],
+}
+
+/// How much of each part of the look a form shows (1: all of it). Granite
+/// has no layers, a stone polished by the wind has no joints.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fabric {
+    pub warp: f32,
+    pub rough: f32,
+    pub flute: f32,
+    pub strata: f32,
+    pub joints: f32,
+}
+
+impl Fabric {
+    pub const ALL: Fabric = Fabric {
+        warp: 1.0,
+        rough: 1.0,
+        flute: 1.0,
+        strata: 1.0,
+        joints: 1.0,
+    };
 }
 
 impl Look {
@@ -323,37 +354,22 @@ impl Look {
             + 0.5
     }
 
-    /// The recess of the soft layers at a world point (0 or more).
-    pub fn strata(&self, w: V3) -> f32 {
+    /// The recess of the soft layers at a world point (0 or more), as a
+    /// mesh with voxels of `voxel_m` can show it.
+    pub fn strata_recess(&self, w: V3, voxel_m: f32) -> f32 {
         if self.strata_m <= 0.0 {
             return 0.0;
         }
-        // The layers bend a little, so they are not perfect planes.
-        let bend = noise3(w[0] / 90.0, 0.0, w[2] / 90.0, self.seed ^ 0x51A7) * self.layer_m * 0.8;
-        let y = (w[1] + self.dip[0] * w[0] + self.dip[1] * w[2] + bend) / self.layer_m;
-        let i = y.floor();
-        let f = y - i;
-        let soft = |k: f32| {
-            let h = (hash3(k as i32, 7, 3, self.seed) >> 8) as f32 * (1.0 / 16_777_216.0);
-            // About half of the layers are hard (no recess).
-            smoothstep(0.35, 0.75, h)
-        };
-        let here = soft(i);
-        // The edge of a hard layer is round: blend into the next layer
-        // over the last fifth.
-        let next = soft(i + 1.0);
-        let t = smoothstep(0.8, 1.0, f);
-        let prev = soft(i - 1.0);
-        let t0 = 1.0 - smoothstep(0.0, 0.2, f);
-        let v = here + (next - here) * t * 0.5 + (prev - here) * t0 * 0.5;
-        v * self.strata_m
+        // The mean over 1.6 voxels: a layer thinner than that is not cut,
+        // so it does not make steps of the grid.
+        let soft = self
+            .strata
+            .soft(self.strata.coord(w), (voxel_m * 1.6).max(0.3));
+        smoothstep(0.1, 0.85, soft) * self.strata_m
     }
 
-    /// The depth of the joint grooves at a world point (0 or more).
-    pub fn joints(&self, w: V3) -> f32 {
-        if self.joint_m <= 0.0 {
-            return 0.0;
-        }
+    /// The distance to the nearest joint (0 on it), in metres.
+    pub fn joint_gap(&self, w: V3) -> f32 {
         let cell = self.joint_cell_m;
         let (x, y, z) = (w[0] / cell, w[1] / (cell * self.joint_stretch), w[2] / cell);
         let (ix, iy, iz) = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
@@ -377,11 +393,19 @@ impl Look {
                 }
             }
         }
-        // The distance to the plane between the two nearest cells, in
-        // cell units (about).
-        let gap = (f2.sqrt() - f1.sqrt()) * 0.5;
-        let width = 0.06;
-        (1.0 - smoothstep(0.0, width, gap)) * self.joint_m
+        (f2.sqrt() - f1.sqrt()) * 0.5 * cell
+    }
+
+    /// The depth of the joint grooves at a world point (0 or more), as a
+    /// mesh with voxels of `voxel_m` can show it: a groove is at least 1.2
+    /// voxels wide, and cells smaller than 4 voxels have no grooves.
+    pub fn joints(&self, w: V3, voxel_m: f32) -> f32 {
+        let show = 1.0 - smoothstep(0.2, 0.4, voxel_m / self.joint_cell_m);
+        if self.joint_m <= 0.0 || show <= 0.0 {
+            return 0.0;
+        }
+        let width = (0.06 * self.joint_cell_m).max(1.2 * voxel_m);
+        (1.0 - smoothstep(0.0, width, self.joint_gap(w))) * self.joint_m * show
     }
 
     /// The warp of a local point (a move in metres) for a form of the
@@ -401,25 +425,36 @@ impl Look {
     }
 
     /// The roughness of the surface at a world point, in metres.
-    pub fn rough_of(&self, w: V3, size_m: f32, seed: u32) -> f32 {
+    pub fn rough_of(&self, w: V3, size_m: f32, seed: u32, voxel_m: f32) -> f32 {
         if self.rough <= 0.0 {
             return 0.0;
         }
         // Small forms get smaller bumps.
         let k = (size_m / 6.0).clamp(0.3, 1.0);
-        let f = 1.0 / (self.rough_m * k).max(0.25);
-        let bumps =
-            fbm3(w[0] * f, w[1] * f, w[2] * f, seed ^ 0x0B01, 3) * self.rough * self.rough_m * k;
-        let flutes = if self.flute > 0.0 && size_m > 5.0 {
-            let g = 1.0 / self.flute_m;
-            let n = noise3(w[0] * g, w[1] * g / 6.0, w[2] * g, self.seed ^ 0x0F1);
-            // A groove where the noise is near zero: sharp gullies,
-            // round ribs between them.
-            (0.5 - n.abs() * 1.6).max(0.0) * self.flute * self.flute_m
+        let wave = (self.rough_m * k).min(4.0);
+        // The octaves that the mesh can show: a wave of 3 voxels at least.
+        let octaves = if wave > 6.0 * voxel_m * 2.03 {
+            3
+        } else if wave > 3.0 * voxel_m * 1.4 {
+            2
         } else {
-            0.0
+            1
         };
-        bumps + flutes
+        let wave = wave.max(3.0 * voxel_m);
+        let f = 1.0 / wave;
+        fbm3(w[0] * f, w[1] * f, w[2] * f, seed ^ 0x0B01, octaves) * self.rough * self.rough_m * k
+    }
+
+    /// The depth of the vertical flutes at a world point (0 or more).
+    pub fn flutes(&self, w: V3, size_m: f32, voxel_m: f32) -> f32 {
+        if self.flute <= 0.0 || size_m <= 5.0 {
+            return 0.0;
+        }
+        let g = 1.0 / self.flute_m.max(4.0 * voxel_m);
+        let n = noise3(w[0] * g, w[1] * g / 6.0, w[2] * g, self.seed ^ 0x0F1);
+        // A groove where the noise is near zero: sharp gullies, round ribs
+        // between them.
+        (0.5 - n.abs() * 1.6).max(0.0) * self.flute * self.flute_m
     }
 }
 

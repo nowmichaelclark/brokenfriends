@@ -11,6 +11,7 @@ use bf_worldgen::caves::Caves;
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
 use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
+use bf_worldgen::rocks::Rocks;
 use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::Zone;
 use godot::classes::image::Format;
@@ -100,6 +101,8 @@ struct Generated {
     seconds: f32,
     /// The recipe that made the zone (S-219).
     recipe: Arc<ZoneRecipe>,
+    /// The rock forms of the zone.
+    rocks: Arc<Rocks>,
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -349,6 +352,13 @@ pub struct BfTerrain {
     /// smoke edge read their values from it.
     recipe: Option<Arc<ZoneRecipe>>,
 
+    /// The rock forms of the zone on the screen (`BfRocks` meshes them, the
+    /// scatter keeps out of them).
+    rocks: Option<Arc<Rocks>>,
+    /// The colours of the ground map (`BfRocks` colours the feet of the
+    /// forms with them).
+    ground_colours: Arc<Vec<[u8; 3]>>,
+
     /// The time to make the current zone on the worker thread, in seconds.
     generation_seconds: f32,
 
@@ -463,6 +473,12 @@ impl BfTerrain {
                 mut cave_seconds,
             } = make_world(&recipe, size, spacing, caves_on, MOUTH_PAD_CELLS);
             let colours = zone.ground_colours_in(&recipe.looks.ground);
+            let rocks = Arc::new(bf_worldgen::rocks::place(
+                &zone,
+                caves.as_ref(),
+                &obstacles,
+                &recipe,
+            ));
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
@@ -479,6 +495,7 @@ impl BfTerrain {
                 cave_seconds,
                 seconds,
                 recipe,
+                rocks,
             });
         });
         self.pending = Some(receiver);
@@ -803,6 +820,16 @@ impl BfTerrain {
         self.recipe.as_ref()
     }
 
+    /// Gives the rock forms of the zone on the screen, if there is one.
+    pub fn rocks(&self) -> Option<&Arc<Rocks>> {
+        self.rocks.as_ref()
+    }
+
+    /// Gives the colours of the ground map of the zone on the screen.
+    pub fn ground_colours(&self) -> &Arc<Vec<[u8; 3]>> {
+        &self.ground_colours
+    }
+
     /// Gives the base of the recipe: the middle values from the exports
     /// of the nodes (S-219). The smoke edge keeps its own exports, and
     /// they go in here, so the caves and the wall read the same front.
@@ -1095,7 +1122,11 @@ impl BfTerrain {
             cave_seconds,
             seconds,
             recipe,
+            rocks,
         } = generated;
+        self.rocks = Some(rocks);
+        let colours = Arc::new(colours);
+        self.ground_colours = colours.clone();
         self.obstacles = obstacles;
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
@@ -1150,7 +1181,7 @@ impl BfTerrain {
         for (i, (dst, c)) in bytes
             .as_mut_slice()
             .chunks_exact_mut(4)
-            .zip(&colours)
+            .zip(colours.iter())
             .enumerate()
         {
             dst.copy_from_slice(&[c[0], c[1], c[2], edge.map_or(255, |e| e[i])]);

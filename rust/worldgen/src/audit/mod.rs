@@ -444,6 +444,89 @@ pub const RULES: &[RuleSpec] = &[
         seed_count: 0,
         seed_worst: NO,
     },
+    RuleSpec {
+        id: "rock_prop_inside",
+        what: "Rock forms: a scatter prop inside a form: how deep a point at 0.4 of \
+               the height of the prop is in the rock",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_foot_gap",
+        what: "Rock forms: a foot of a form (the leg of an arch, a hoodoo, an end \
+               of a bridge) that does not stand in the ground: the distance from the \
+               rock to a point 0.3 m under the ground at the foot",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_lost_part",
+        what: "Rock forms: a part that the mesh dropped because it hung in the air \
+               (a neck that the weather cut through): the \
+               side of a cube with the volume of its box",
+        unit: "m",
+        limit: 1.5,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_far_step",
+        what: "Rock forms: the change between the near and the far mesh: the most \
+               that a vertex over the ground is away from the surface of the \
+               other mesh (1 m is about 4 pixels at 220 m)",
+        unit: "m",
+        limit: 2.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_seam",
+        what: "Rock forms: the part of rock colour in a vertex on the ground line \
+               (less than 5 cm from it): 0 is the colour of the ground, 1 a hard \
+               line round the foot",
+        unit: "part",
+        limit: 0.35,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_foot_light",
+        what: "Rock forms: the part of the faces at the foot (to 1 m over the \
+               ground) with a drawn normal more than 45 degrees off the face: \
+               there the sun light and the shadow map disagree (stripes, dark \
+               shards)",
+        unit: "%",
+        limit: 20.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
+    RuleSpec {
+        id: "rock_buried",
+        what: "Rock forms: a form that hardly shows: how much its highest point \
+               is lower than 0.75 m over the ground",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: NO,
+        seed_count: 0,
+        seed_worst: NO,
+    },
 ];
 
 /// The numbers that the rules need (not limits).
@@ -636,10 +719,11 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
     let mut facts = Vec::new();
     let mut found: Vec<(&'static str, Finding)> = Vec::new();
     found.extend(water::run(g, &mut facts));
-    found.extend(props::run(g, &mut facts));
+    let forms = crate::rocks::place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe);
+    found.extend(props::run(g, &forms, &mut facts));
     found.extend(caves::run(g, &mut facts));
     found.extend(start::run(g, &mut facts));
-    found.extend(rocks::run(g, &mut facts));
+    found.extend(rocks::run(g, &forms, &mut facts));
     let findings = RULES
         .iter()
         .map(|r| {

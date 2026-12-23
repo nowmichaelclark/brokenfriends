@@ -394,7 +394,13 @@ fn main() {
                 let mut what = String::from("bare");
                 if let Some(p) = portals.iter().find(|p| p.system == si && p.index == mi) {
                     let t = std::time::Instant::now();
-                    let mesh = p.mesh(&style.palette, &world.caves, &world.ground, p.form.voxel_m);
+                    let mesh = {
+                        let ground = bf_worldgen::rocks::mesh::Ground {
+                            heights: &world.ground,
+                            colours: &[],
+                        };
+                        p.mesh(&style.palette, &world.caves, &ground, p.form.voxel_m)
+                    };
                     what = format!(
                         "{}, {} triangles, {} loose, {} open, {} touch, {:.2} s",
                         p.kind.name(),

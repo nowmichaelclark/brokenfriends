@@ -298,9 +298,15 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 ## S-253
 
-**Fix: a thin dark line along the terrain edge of a cave rim** (found by S-186). On seed 1 (mouth at (-128, 321, 56), look tour kind `cave_mouth_above`) and seed 42 (mouth at (368, 172, 152), kind `cave_rim`), a 1 px dark sawtooth line (period about 1 cell) runs along the edge where the Terrain3D hole meets the rim mesh. It stays when the first ring cell sinks 0.5 cm, 1 cm or 2 cm, so it is not a height step [unverified: it may be the sun shadow of the terrain edge on the mesh, or a normal at the hole edge]. Test by turning the sun shadows off (`--hide sun`), by giving the rim mesh `shadow_mode` off and by a different hole edge normal in `terrain_light.gdshader`. Done when the line is gone in the three seeds, or the cause is written in `game/systems/caves.md`.
+**Fix: a thin dark line on the ground around a cave mouth** (S-186 found it as a sawtooth on seeds 1 and 42; the mouth rework of PR #74 changed the edge). Now it is a dotted line: `--recipe seeded`, seed 26, look tour kinds `cave_mouth` and `cave_mouth_above`. It goes when the sun is hidden, so it is a sun shadow. The dots lie on the cut line, on the cave side. Likely cause [unverified]: the rim mesh is about 2 cm under the terrain, so in a low sun the cut edge throws a thin shadow on it. Try a small `LIGHT_VERTEX` lift for the ground part in `cave.gdshader`. Done when the line is gone on plain seeds 1, 42 and seeded seed 26 and two new seeds, and `--bf-test=mouth-check` passes.
 
-Where: Claude Code (local). Model: Sonnet 5.5, medium.
+Where: Claude Code. Model: Sonnet 5.5, medium.
+
+## S-258
+
+**Fix: some cave mouths are long open trenches** (nature wave, PR #74). The tunnel runs just under the surface, so the way in has no rock over it. The worst place is plain seed 42 at (128, -296): 107 m. On 18 plain zones, 67 of 200 mouths are open for more than 2.5 tunnel widths, and the worst is 12 widths (audit rule `mouth_open_top`). Cause: `dig_entry` in `caves/build.rs` has no limit on the length of open tunnel. Plan: refuse a site that is open for more than about 2.2 widths, so that the seed takes a different site. This moves caves in plain zones too, so store the fingerprint again. The branch `claude/wave-mouths` (a0d56ba) has a probe that lists the open mouths. Done when the gates of `mouth_open_top` are lowered to the new state, the audit is clean and two new seeds look right.
+
+Where: Claude Code. Model: Opus 5.5, high.
 
 ## S-251
 

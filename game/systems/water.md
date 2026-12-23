@@ -186,8 +186,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       through the water, holes. `ground_sheer` counts slabs of ground
       and `ground_spike` thin walls. `lake_floor_wall` and
       `bank_ribs` look at the lakes beside the falls: `soft_banks`
-      (`fall_site.rs`) gives a high bank a smooth foot. No cave mouth opens within 15 m of
-      the side of a fall.
+      (`fall_site.rs`) gives a high bank a smooth foot. `rim_crest`
+      counts sharp crests beside water: `round_rims` makes the walls of
+      high pools round. No cave mouth opens within 15 m of the side of a
+      fall.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.
     - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,

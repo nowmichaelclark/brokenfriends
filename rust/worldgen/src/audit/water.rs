@@ -240,6 +240,35 @@ fn bank_ribs(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
     }
 }
 
+/// Gives how much each dry sample near water is over the mean of its four
+/// neighbours: a sharp crest. Where it crosses the grid at an angle, it has
+/// teeth.
+fn rim_crests(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const NEAR: usize = 5;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let y = &h.data;
+    for i in n..n * (n - 1) {
+        let (x, z) = (i % n, i / n);
+        if water.owner[i] != 0 || x < NEAR || z < NEAR || x + NEAR >= n || z + NEAR >= n {
+            continue;
+        }
+        let over = y[i] - 0.25 * (y[i - 1] + y[i + 1] + y[i - n] + y[i + n]);
+        let wet = |j: usize| water.owner[j] != 0;
+        // The first row is the shore, with rules of its own.
+        if over < 0.3 || [i - 1, i + 1, i - n, i + n].into_iter().any(wet) {
+            continue;
+        }
+        if (z - NEAR..=z + NEAR).any(|zz| (zz * n + x - NEAR..=zz * n + x + NEAR).any(wet)) {
+            see(
+                over,
+                (x as f32 - half) * h.spacing,
+                (z as f32 - half) * h.spacing,
+            );
+        }
+    }
+}
+
 pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
@@ -259,6 +288,7 @@ pub(super) fn run(
     let mut blend = Acc::new("water_colour_edge");
     let mut floor = Acc::new("lake_floor_wall");
     let mut ribs = Acc::new("bank_ribs");
+    let mut rims = Acc::new("rim_crest");
     let mut query = Acc::new("water_query");
     let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
@@ -277,6 +307,7 @@ pub(super) fn run(
             blend.finish(),
             floor.finish(),
             ribs.finish(),
+            rims.finish(),
             query.finish(),
             wall.finish(),
         ];
@@ -320,6 +351,13 @@ pub(super) fn run(
             x,
             z,
             note: "beside a lake or a pond".into(),
+        });
+    });
+    rim_crests(g, |over, x, z| {
+        rims.see(over, || Place {
+            x,
+            z,
+            note: "beside water".into(),
         });
     });
     let rivers = water
@@ -765,6 +803,7 @@ pub(super) fn run(
         blend.finish(),
         floor.finish(),
         ribs.finish(),
+        rims.finish(),
         query.finish(),
         wall.finish(),
     ]

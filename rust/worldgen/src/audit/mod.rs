@@ -243,6 +243,18 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 14.8,
     },
     RuleSpec {
+        id: "rim_crest",
+        what: "The dry ground to 5 m from water: how much a sample is over the mean \
+               of its four neighbours. A sharp crest that crosses the grid at an \
+               angle has teeth",
+        unit: "m",
+        limit: 1.0,
+        gate_count: 575,
+        gate_worst: 28.3,
+        seed_count: 455,
+        seed_worst: 15.1,
+    },
+    RuleSpec {
         id: "water_query",
         what: "The middle of a drawn water triangle (deeper than 5 cm): the \
                drawn level against the level that the bear swims in (`Water::at`). \

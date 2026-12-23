@@ -1448,6 +1448,7 @@ pub(crate) fn build_sites(
     trim_edges(water);
     round_shores(water, heights, &first);
     soft_banks(water, heights, &first);
+    round_rims(water, heights, &first);
     soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
@@ -2922,6 +2923,65 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
         .collect();
     for (i, y) in new {
         heights.data[i] = y;
+    }
+}
+
+/// Makes the sharp crests round that the sites made.
+///
+/// A thin wall between a high pool and the ground below it had a sharp
+/// crest. Where such a crest crosses the 1 m grid at an angle, it is high on
+/// one sample and low on the next: the rim of the pool had teeth of more
+/// than 1 m (seeded seed 38 at (220, -447)). The wall still holds its water.
+fn round_rims(water: &Water, heights: &mut HeightMap, first: &[f32]) {
+    /// The radius of a crest in metres.
+    const RADIUS_M: f32 = 3.0;
+    /// A crest comes down by this at most, in metres.
+    const MOST_M: f32 = 2.5;
+    /// The wall stays so high over the water that is near.
+    const OVER_M: f32 = 0.7;
+    const NEAR: usize = 3;
+    const PASSES: usize = 24;
+    let n = heights.size;
+    let level = water.level_field();
+    let h = &heights.data;
+    let changed: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| water.owner[i] == 0 && (h[i] - first[i]).abs() > 0.1)
+        .collect();
+    let mut rims: Vec<usize> = changed.iter().flat_map(|&i| square(i, 3, n)).collect();
+    rims.par_sort_unstable();
+    rims.dedup();
+    let edge = |i: usize| {
+        let (x, z) = (i % n, i / n);
+        x == 0 || z == 0 || x + 1 == n || z + 1 == n
+    };
+    let rims: Vec<(usize, f32)> = rims
+        .into_par_iter()
+        .filter(|&i| {
+            // The first row beside the water is the shore: it stays.
+            !edge(i) && square(i, 1, n).all(|j| water.owner[j] == 0)
+        })
+        .map(|i| {
+            let hold = square(i, NEAR, n)
+                .filter(|&j| water.owner[j] != 0)
+                .map(|j| level[j] + OVER_M)
+                .fold(h[i] - MOST_M, f32::max);
+            (i, hold)
+        })
+        .collect();
+    let limit = water.spacing * water.spacing / (4.0 * RADIUS_M);
+    for _ in 0..PASSES {
+        let h = &heights.data;
+        let new: Vec<(usize, f32)> = rims
+            .par_iter()
+            .filter_map(|&(i, low)| {
+                let top = 0.25 * (h[i - 1] + h[i + 1] + h[i - n] + h[i + n]) + limit;
+                (h[i] > top.max(low)).then(|| (i, top.max(low)))
+            })
+            .collect();
+        for (i, y) in new {
+            heights.data[i] = y;
+        }
     }
 }
 

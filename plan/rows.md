@@ -233,13 +233,13 @@ Where: Mikey's laptop.
 
 **Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
 
-- Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
-- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seeds 2, 10, 12); `water_end_in_air` on seed 2.
-- Water, after S-134 (audit, plain seeds): a river still on a high bank for a short way (`river_on_wall`, plain 10, 22, 32, 33, 38, seeded 2, 14, 19, 39; worst 16 m; on 22 and 33 the last metres run out over a lower lake). Water that ends in the air, at most 1.5 m (20 (-562, 792), 50 (-498, -60)). A side stream that ends on the face of another fall (3 (138, 539), 32 (-532, -418)). Seeps that float up to 1 m (`fall_float`, 12, 18, 19, 25, 37, 38, 49).
+- Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-501, 329); a hard edge of the splash on seed 14.
+- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seed 12).
+- Water that stays (audit of 50 plain seeds, 2026-12-23): ragged edges (`water_shore_jag`, 6, 14, 17, 22, 31, 38, 44; seeded 12 at (548, 605): banks 4 m high with teeth); small steps (`water_step`, 4, 14, 20, 50); a river 8 m too high (22 (399, -274)); a side stream that ends on the face of another fall (3 (138, 539)); a fall under the bank of the pool beside it (1 (229, 201), 5 m; seeded 2 (-472, -132), 11 m: `seal` in `fall_site.rs` holds the pool and covers the fall); a thin bank between a pool and a lower fall (1 (765, -628)); seeps that float up to 1 m (`fall_float`, 11, 19, 35, 37, 46).
 - The cave layout changes with each small change of the ground, so a water fix can turn a cave rule red in another place. The 3 m of `round_shores` (`fall_site.rs`) is partly chosen for that. Make the layout steady first.
-- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on seeds 21, 30, 41, 45; no test that the bear can climb the ways up.
+- Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up.
 - Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seeded seed 1, mouth at (-301, -19), and on plain seed 7, mouth at (-170, -446), 12 px; a mouth more than 300 m away down a straight tunnel does not show.
-- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
+- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 
 Where: Claude Code. Model: Opus 5.5, high.

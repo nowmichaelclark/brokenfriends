@@ -541,14 +541,19 @@ const N8: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// Two waters at one cell are in the same passage if their levels are this
+/// near, in metres.
+const SAME_PASSAGE_M: f32 = 8.0;
+
 struct Gen<'a> {
     caves: &'a Caves,
     ground: &'a HeightMap,
     p: &'a CaveWaterParams,
     cell: f32,
     keep: Vec<Keep>,
-    /// The wet cells of the bodies made so far.
-    taken: HashMap<(i32, i32), u32>,
+    /// The wet cells of the bodies made so far, with the levels of the water.
+    /// Two caves can lie one over the other, each with its own water.
+    taken: HashMap<(i32, i32), Vec<f32>>,
     /// A cache of the floor reads: (cell, probe height in cm) -> floor.
     floors: HashMap<(i32, i32, i32), Option<f32>>,
     stats: BTreeMap<&'static str, u32>,
@@ -659,6 +664,17 @@ impl Gen<'_> {
         };
         self.floors.insert(key, f);
         f
+    }
+
+    fn take(&mut self, c: (i32, i32), level: f32) {
+        self.taken.entry(c).or_default().push(level);
+    }
+
+    /// `true` if there is other water at this cell, in the same passage.
+    fn is_taken(&self, c: (i32, i32), level: f32) -> bool {
+        self.taken
+            .get(&c)
+            .is_some_and(|l| l.iter().any(|l| (l - level).abs() < SAME_PASSAGE_M))
     }
 
     fn kept_out(&self, x: f32, z: f32, y: f32) -> bool {
@@ -821,7 +837,7 @@ impl Gen<'_> {
                 continue;
             };
             // Another water keeps its cells.
-            wet.retain(|c, _| !self.taken.contains_key(c));
+            wet.retain(|c, _| !self.is_taken(*c, level));
             let kept = wet
                 .keys()
                 .filter(|&&c| {
@@ -894,7 +910,7 @@ impl Gen<'_> {
                 self.note("pool: at a landing or a mouth");
                 return None;
             }
-            if self.taken.contains_key(&c) {
+            if self.is_taken(c, level) {
                 self.note("pool: on other water");
                 return None;
             }
@@ -1217,9 +1233,8 @@ impl CaveWater {
                     2 | 3 => CaveLook::GlowBlue,
                     _ => CaveLook::GlowGreen,
                 };
-                let id = (out.bodies.len() + streams.len() + pools.len()) as u32;
                 for &c in wet.keys() {
-                    gen.taken.insert(c, id);
+                    gen.take(c, lvl);
                 }
                 let s = Start {
                     at: plan.at,
@@ -1248,7 +1263,7 @@ impl CaveWater {
                 };
                 let id = (out.bodies.len() + streams.len() + pools.len()) as u32;
                 for &c in wet.keys() {
-                    gen.taken.insert(c, id);
+                    gen.take(c, lvl);
                 }
                 if let Some(fi) = s.fall {
                     falls[fi].pool = Some(id);
@@ -1258,14 +1273,14 @@ impl CaveWater {
 
             for mut b in streams {
                 b.cells
-                    .retain(|(c, cell)| !cell.wet || !gen.taken.contains_key(c));
+                    .retain(|(c, cell)| !cell.wet || !gen.is_taken(*c, cell.level));
                 if b.cells.iter().filter(|(_, c)| c.wet).count() < 8 {
                     continue;
                 }
                 b.number = out.bodies.len() as u32;
                 for (c, cell) in &b.cells {
                     if cell.wet {
-                        gen.taken.insert(*c, b.number);
+                        gen.take(*c, cell.level);
                     }
                 }
                 out.bodies.push(b);
@@ -1746,7 +1761,7 @@ fn make_stream(
     let keys: Vec<(i32, i32)> = cells.keys().copied().collect();
     for c in keys {
         let (x, z) = gen.world(c);
-        if gen.taken.contains_key(&c) || gen.kept_out(x, z, f32::NEG_INFINITY) {
+        if gen.is_taken(c, cells[&c].level) || gen.kept_out(x, z, f32::NEG_INFINITY) {
             cells.remove(&c);
         }
     }

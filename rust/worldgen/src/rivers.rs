@@ -326,6 +326,12 @@ pub fn add_rivers(
                         if level[at] >= l && at != i {
                             break;
                         }
+                        // The ground goes away under it: a fall starts here.
+                        // The level of the lake must not go on over a cliff,
+                        // or the river runs on a wall.
+                        if l > level[at] + INLET_DROP_M {
+                            break;
+                        }
                         level[at] = if at == i { lake } else { l };
                         let r = receiver(at);
                         if r == at || !wet[r] {

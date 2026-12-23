@@ -382,10 +382,8 @@ levels.
 **State (2026-12-22, S-227).** The three levels are built
 (`rust/worldgen/src/audit/recipes.rs`; run `--example recipe_audit`),
 without promises (S-226) and cost numbers (S-228). The 10,000 recipes
-pass. Of the 28 corners on seed 3, one has a fault: with
-`ridge_sharpness` 0.9, a lake mesh hangs (`water_hangs`, 395 places).
-The nature wave (PR 74, merged 2026-12-23) changed the water and the
-gates, so the corners must run again (S-134).
+pass. The 28 corners on seed 3 ran again on 2026-12-23 (S-134): no
+lake mesh hangs. The other faults are those of plain seed 3 (S-262).
 
 The report `audit.md` gets a "Recipes" section: the dial tables, the
 failed promises with their seeds, and the worst cost numbers. For

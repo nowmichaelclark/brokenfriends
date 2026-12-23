@@ -97,6 +97,18 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 1.0,
     },
     RuleSpec {
+        id: "river_on_wall",
+        what: "A river (not in a waterfall) over the ground 12 m away on both \
+               sides: it runs on a wall, not in a valley",
+        unit: "m",
+        limit: 6.0,
+        // 2026-12-23: 100 zones give 20 and 16.1 m at most (S-262).
+        gate_count: 25,
+        gate_worst: 20.0,
+        seed_count: 0,
+        seed_worst: 6.0,
+    },
+    RuleSpec {
         id: "river_hole",
         what: "A river sample inside the river (not at its shore, not near a \
                waterfall) where the data says water but the mesh draws none: the \

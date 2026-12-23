@@ -34,14 +34,6 @@ Where: Mikey's TUF laptop. Model: Mikey.
 
 Where: Project chat. Model: Opus 5.5, medium.
 
-## S-134
-
-**Build: fix what the first nightly autoplay finds** (`diagnostics.md`, "Autoplay"). Read `autoplay-nightly.md` on the `game-latest` release and the "Autoplay" notes of the game builds. Fix the bugs that it shows (falls through the ground, errors, many stuck or climb loop events at one place). If a task of the tour is often "missed" on a seed, make the bot better (`playtest/autoplay.rs`). Also look at the small put-back (0.26 m) on seed 7 at the stepping stones near (-256, 201): the collision and the heightmap do not agree there.
-
-**State (2026-12-22).** The nightly wander is clean: 8 seeds, no fall through the ground, one stuck place (seed 7 at (-280, 54, -261), on a climb). The nightly audit fails on seeds 20, 34, 39 (`water_hangs`) and 44 (`water_edge_over`, `water_over_bank`). That audit is from before the nature wave (PR 74, merged 2026-12-23), which changed the water. Read the next nightly audit first. Also run the corners of the recipe audit again (`recipe.md`, S-227): `ridge_sharpness` 0.9 on seed 3 had a lake mesh that hangs.
-
-Where: Claude Code. Model: Sonnet 5.5, medium.
-
 ## S-141
 
 **Build: tune the scatter from the playtest** (wiki: `Broken Friends/Ground scatter`). Read Mikey's notes, the overlay line `scatter:` in the marks, and the frame time with the scatter on and off (dev menu). Change the defaults on `BfScatter` (density, size scale, ranges, collision) and `ScatterParams::default()` with them. If the draw calls or the chunk build time are too high on the Intel GPU, use the ideas in `inbox.md`. Also find the hitches of the Benchmark on seed 1 (one 400 ms frame on build ae685ec), the slow first 10 to 20 s of the first run (GPU 18 to 22 ms, not 12 ms), and the shader compiles in the first minute of play (`play-notes.md`, 2026-11-15).
@@ -161,7 +153,7 @@ Where: Claude Code (local). Model: Opus 5.5, high.
 
 ## S-212
 
-**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (S-134 has it). The contact sheets and the tour report of 2026-11-29 are on Mikey's computer in `~/dev/bf-look/2026-11-29/`; he has seen the steep shore and deep chamber sheets.
+**Fix: the visual and collision bugs that Mikey sees now** (Mikey, 2026-11-15). Do this row after the tool rows S-214 to S-216. These three bugs are the test of the tools: a tool must show each one before a session fixes it. Mikey gives one line for each bug in his own words (what he saw, and about where), or taps a mark in a play. For each bug: find the seed and the place (the mark, the newest zips in `~/Games/broken-friends-linux/playtests/`, or the fly camera), make a picture, and use `/fix`. Known places to look at first: the tall vertical panels beyond the lake of seed 42 near (-331, 451) (`inbox.md`), the stepped walls at the river mouths (seed 7, river #49), the cave rim (S-186 has it), and the small put-back on seed 7 near (-256, 201) (at the stepping stones: the collision and the heightmap do not agree there; look again after the nature wave). The contact sheets and the tour report of 2026-11-29 are on Mikey's computer in `~/dev/bf-look/2026-11-29/`; he has seen the steep shore and deep chamber sheets.
 
 Mikey's first list (2026-11-15, his words in short; he says there are more):
 
@@ -253,8 +245,9 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 **Fix: the faults that stay from the nature wave** (PR #74). All on seeded zones, if no other word. Take them from the top; each one with its cause.
 
-- Falls: seed 29 (204, 276) sheer ground, worst 239 m, and a torn fall; seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
-- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seeds 2, 10, 12); `water_end_in_air` on seed 2; a river on a high bank at the zone border (seed 1).
+- Falls: seed 5 (-908, -694) ground through the water; rock spikes on seeds 3 (317, -719), 14 (-244, 501), 19 (-466, 336); a hard edge of the splash on seed 14.
+- Rivers: ragged edges of rapids (seed 42, look kind `rapids`; `water_shore_jag` over its gate on seeds 2, 10, 12); `water_end_in_air` on seed 2.
+- Water, after S-134 (audit, plain seeds): a river still on a high bank for a short way (`river_on_wall`, plain 10, 22, 32, 33, 38, seeded 2, 14, 19, 39; worst 16 m; on 22 and 33 the last metres run out over a lower lake). Water that ends in the air, at most 1.5 m (20 (-562, 792), 50 (-498, -60)). A side stream that ends on the face of another fall (3 (138, 539), 32 (-532, -418)). A spike of 92 m on seed 50 (-543, -262). Seeps that float up to 1 m (`fall_float`, 12, 18, 19, 25, 37, 38, 49).
 - The cave layout changes with each small change of the ground, so a water fix can turn a cave rule red in another place. The 3 m of `round_shores` (`fall_site.rs`) is partly chosen for that. Make the layout steady first.
 - Rocks: shelves look like a loose slab (seeds 25, 38); the foot of the dome on seed 38 has a saw-tooth edge; `rock_foot_light` on seeds 21, 30, 41, 45; no test that the bear can climb the ways up.
 - Caves: crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); the stream of `cave_stream` on seed 21 ends in a straight cut; `mouth_ring_gap` on seed 1, mouth at (-301, -19); a mouth more than 300 m away down a straight tunnel does not show.

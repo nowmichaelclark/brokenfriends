@@ -110,4 +110,4 @@ session sorts them.
 - Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.
 - CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
 - Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap in the music. Try `buffer_seconds` 0.6.
-- Caves (for S-134): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
+- Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.

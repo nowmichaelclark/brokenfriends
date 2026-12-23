@@ -30,6 +30,7 @@
 //! The tool is in `tools/README.md` ("World audit").
 
 mod caves;
+mod falls;
 mod mouths;
 mod props;
 pub mod recipes;
@@ -80,10 +81,10 @@ pub const RULES: &[RuleSpec] = &[
                square water edge of S-212",
         unit: "m",
         limit: 0.5,
-        gate_count: 397,
-        gate_worst: 63.8,
-        seed_count: 257,
-        seed_worst: 1.77,
+        gate_count: 2,
+        gate_worst: 1.0,
+        seed_count: 0,
+        seed_worst: 0.5,
     },
     RuleSpec {
         id: "water_edge_short_river",
@@ -114,10 +115,10 @@ pub const RULES: &[RuleSpec] = &[
                wet: the distance to the nearest wet sample",
         unit: "m",
         limit: 1.0,
-        gate_count: 37,
-        gate_worst: 3.75,
-        seed_count: 20,
-        seed_worst: 3.54,
+        gate_count: 0,
+        gate_worst: 1.0,
+        seed_count: 0,
+        seed_worst: 1.0,
     },
     RuleSpec {
         id: "water_over_bank",
@@ -125,10 +126,10 @@ pub const RULES: &[RuleSpec] = &[
                above a low bank)",
         unit: "m",
         limit: 0.15,
-        gate_count: 58,
-        gate_worst: 2.97,
-        seed_count: 35,
-        seed_worst: 2.77,
+        gate_count: 0,
+        gate_worst: 0.15,
+        seed_count: 0,
+        seed_worst: 0.15,
     },
     RuleSpec {
         id: "water_hangs",
@@ -136,10 +137,172 @@ pub const RULES: &[RuleSpec] = &[
                place of its body (a quad that hangs in the air): the extra depth",
         unit: "m",
         limit: 0.5,
-        gate_count: 100,
+        gate_count: 0,
+        gate_worst: 0.5,
+        seed_count: 0,
+        seed_worst: 0.5,
+    },
+    RuleSpec {
+        id: "water_end_in_air",
+        what: "The outer edge of the drawn water (a side of a triangle with no \
+               neighbour), each metre of it, not at a waterfall: how high the \
+               surface is over the ground there. At a shore it is 0; a sheet that \
+               stops in the air is over the limit",
+        unit: "m",
+        limit: 0.12,
+        gate_count: 2,
+        gate_worst: 0.48,
+        seed_count: 0,
+        seed_worst: 0.12,
+    },
+    RuleSpec {
+        id: "water_end_steps",
+        what: "The same edge of the drawn water, at a waterfall: how far it is from \
+               the lines where the curtain starts and ends. A sheet that ends on \
+               whole cells of the grid (a staircase) is over the limit",
+        unit: "m",
+        limit: 0.1,
+        gate_count: 165,
+        gate_worst: 64.0,
+        seed_count: 190,
+        seed_worst: 1.9,
+    },
+    RuleSpec {
+        id: "water_shore_jag",
+        what: "The drawn shore line in windows of 6 m: the turns to the left and \
+               to the right that cancel (a saw tooth), in half turns. A smooth bay \
+               or a point gives about 0",
+        unit: "half turns",
+        limit: 1.0,
+        gate_count: 12,
         gate_worst: 2.95,
-        seed_count: 25,
-        seed_worst: 2.64,
+        seed_count: 12,
+        seed_worst: 2.2,
+    },
+    RuleSpec {
+        id: "water_step",
+        what: "A side of a water triangle between a river and other water: the \
+               step of the level at the joint, over what the river's slope gives",
+        unit: "m",
+        limit: 0.4,
+        gate_count: 0,
+        gate_worst: 0.4,
+        seed_count: 0,
+        seed_worst: 0.4,
+    },
+    RuleSpec {
+        id: "water_query",
+        what: "The middle of a drawn water triangle (deeper than 5 cm): the \
+               drawn level against the level that the bear swims in (`Water::at`). \
+               64 if the query finds no water",
+        unit: "m",
+        limit: 0.05,
+        gate_count: 3,
+        gate_worst: 64.0,
+        seed_count: 4,
+        seed_worst: 0.06,
+    },
+    RuleSpec {
+        id: "fall_float",
+        what: "Waterfalls: a visible vertex of a sheet that is not in free fall: its height over the water or the ground there (foam in the air)",
+        unit: "m",
+        limit: 0.7,
+        gate_count: 8,
+        gate_worst: 1.2,
+        seed_count: 8,
+        seed_worst: 1.2,
+    },
+    RuleSpec {
+        id: "fall_dry_foam",
+        what: "Waterfalls: foam of a pool: the distance to the nearest water (foam on dry ground)",
+        unit: "m",
+        limit: 2.0,
+        gate_count: 0,
+        gate_worst: 2.0,
+        seed_count: 0,
+        seed_worst: 2.0,
+    },
+    RuleSpec {
+        id: "fall_gap",
+        what: "Waterfalls: the height between the first or the last row of a sheet and the water that it starts from or ends in",
+        unit: "m",
+        limit: 0.4,
+        gate_count: 8,
+        gate_worst: 6.0,
+        seed_count: 8,
+        seed_worst: 3.5,
+    },
+    RuleSpec {
+        id: "fall_unfed",
+        what: "Waterfalls: the distance from the start of a sheet to the river above it, or how much wider than a thread a stream starts on dry ground",
+        unit: "m",
+        limit: 3.0,
+        gate_count: 1,
+        gate_worst: 4.0,
+        seed_count: 0,
+        seed_worst: 3.0,
+    },
+    RuleSpec {
+        id: "fall_no_end",
+        what: "Waterfalls: the distance from the end of a sheet to the water below it",
+        unit: "m",
+        limit: 4.0,
+        gate_count: 0,
+        gate_worst: 4.0,
+        seed_count: 0,
+        seed_worst: 4.0,
+    },
+    RuleSpec {
+        id: "fall_torn",
+        what: "Waterfalls: the height between two places beside each other on a sheet, for each metre between them (torn water)",
+        unit: "m/m",
+        limit: 8.0,
+        gate_count: 260,
+        gate_worst: 190.0,
+        seed_count: 0,
+        seed_worst: 8.0,
+    },
+    RuleSpec {
+        id: "fall_buried",
+        what: "Waterfalls: the middle half of a sheet under the ground (rock that shows through the water): how deep",
+        unit: "m",
+        limit: 0.1,
+        gate_count: 130,
+        gate_worst: 8.0,
+        seed_count: 60,
+        seed_worst: 3.5,
+    },
+    RuleSpec {
+        id: "fall_hole",
+        what: "Waterfalls: a place on the course that neither the sheet nor the river mesh draws (a hole in the water): 1 for each",
+        unit: "hole",
+        limit: 0.5,
+        gate_count: 240,
+        gate_worst: 1.0,
+        seed_count: 50,
+        seed_worst: 1.0,
+    },
+    RuleSpec {
+        id: "ground_spike",
+        what: "The ground at a sample over the higher of two neighbours across from each other: a wall one sample thick, or a spike",
+        unit: "m",
+        limit: 3.0,
+        gate_count: 240,
+        gate_worst: 60.0,
+        seed_count: 40,
+        seed_worst: 8.5,
+    },
+    RuleSpec {
+        id: "ground_sheer",
+        what: "Two neighbour samples of the ground (1 m apart) with a step of more than 15 m between them: a slab",
+        unit: "m",
+        limit: 15.0,
+        // 2026-12-22, seeds 1 to 30. Most slabs are where a river cuts a hill,
+        // or a cliff of the landscape. Lower the gate when they go.
+        gate_count: 980,
+        gate_worst: 245.0,
+        seed_count: 310,
+        seed_worst: 46.0,
     },
     RuleSpec {
         id: "scatter_float",
@@ -575,7 +738,12 @@ pub struct Finding {
     /// The largest number.
     pub worst: f32,
     pub place: Option<Place>,
+    /// The first things over the limit (`LISTED` at most), for `--list`.
+    pub list: Vec<(f32, Place)>,
 }
+
+/// The most places that a finding lists.
+const LISTED: usize = 4000;
 
 /// Collects the numbers of one rule.
 pub(crate) struct Acc {
@@ -603,11 +771,28 @@ impl Acc {
     }
 
     /// Adds one number. `place` runs only if the number is the worst so far.
-    pub(crate) fn see(&mut self, value: f32, place: impl FnOnce() -> Place) {
+    pub(crate) fn see(&mut self, value: f32, place: impl Fn() -> Place) {
         self.f.checked += 1;
         self.sum += f64::from(value);
         if value > self.limit {
             self.f.over += 1;
+            if self.f.list.len() < LISTED {
+                let p = place();
+                self.f.list.push((value, p.clone()));
+                if value > self.f.worst || (value == self.f.worst && self.f.place.is_none()) {
+                    self.f.worst = value;
+                    self.f.place = Some(p);
+                } else if value == self.f.worst
+                    && self
+                        .f
+                        .place
+                        .as_ref()
+                        .is_some_and(|q| (p.x, p.z) < (q.x, q.z))
+                {
+                    self.f.place = Some(p);
+                }
+                return;
+            }
         }
         if value > self.f.worst {
             self.f.worst = value;
@@ -631,6 +816,7 @@ impl Acc {
     pub(crate) fn merge(&mut self, other: Acc) {
         self.f.checked += other.f.checked;
         self.f.over += other.f.over;
+        self.f.list.extend(other.f.list);
         self.sum += other.sum;
         let key = |p: &Option<Place>| p.as_ref().map(|p| (p.x, p.z));
         let better = other.f.worst > self.f.worst
@@ -714,26 +900,54 @@ fn gate_text(n: u64) -> String {
     }
 }
 
+/// Runs only the waterfall rules: quick, for work on the falls.
+pub fn audit_falls(g: &GameZone) -> Vec<(&'static str, Finding)> {
+    falls::run(g, &mut Vec::new())
+}
+
 /// Runs all rules on a zone that was made as the game makes it.
 pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
+    audit_part(seed, g, zone_s, None)
+}
+
+/// Runs the rules of one part (`water`, `props`, `caves`, `start` or
+/// `rocks`), or all of them. The other rules show nothing.
+pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> SeedAudit {
     let t = Instant::now();
+    let on = |part: &str| only.is_none_or(|o| o == part);
     let mut facts = Vec::new();
     let mut found: Vec<(&'static str, Finding)> = Vec::new();
-    found.extend(water::run(g, &mut facts));
-    let forms = crate::rocks::place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe);
-    found.extend(props::run(g, &forms, &mut facts));
-    found.extend(caves::run(g, &mut facts));
-    found.extend(start::run(g, &mut facts));
-    found.extend(rocks::run(g, &forms, &mut facts));
+    if on("water") {
+        found.extend(water::run(g, &mut facts));
+    }
+    if on("falls") {
+        found.extend(falls::run(g, &mut facts));
+    }
+    let forms = (on("props") || on("rocks"))
+        .then(|| crate::rocks::place(&g.zone, Some(&g.caves), &g.obstacles, &g.recipe));
+    if let (true, Some(forms)) = (on("props"), &forms) {
+        found.extend(props::run(g, forms, &mut facts));
+    }
+    if on("caves") {
+        found.extend(caves::run(g, &mut facts));
+    }
+    if on("start") {
+        found.extend(start::run(g, &mut facts));
+    }
+    if let (true, Some(forms)) = (on("rocks"), &forms) {
+        found.extend(rocks::run(g, forms, &mut facts));
+    }
     let findings = RULES
         .iter()
         .map(|r| {
             found
                 .iter()
                 .find(|(id, _)| *id == r.id)
-                .unwrap_or_else(|| panic!("rule {} was not run", r.id))
-                .1
-                .clone()
+                .map(|(_, f)| f.clone())
+                .unwrap_or_else(|| {
+                    assert!(only.is_some(), "rule {} was not run", r.id);
+                    Finding::default()
+                })
         })
         .collect();
     SeedAudit {
@@ -748,18 +962,28 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
 /// Makes the zone of a seed as the game makes it and runs all rules.
 /// Audits the seeded zone of a seed (the recipe, `plan/variety.md`).
 pub fn audit_seeded(seed: u32) -> SeedAudit {
+    audit_seeded_part(seed, None)
+}
+
+/// The same for one part of the rules (`audit_part`).
+pub fn audit_seeded_part(seed: u32, only: Option<&str>) -> SeedAudit {
     let t = Instant::now();
     let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &crate::recipe::Base::default());
     let g = crate::fingerprint::game_zone_of(&recipe);
     let zone_s = t.elapsed().as_secs_f32();
-    audit_zone(seed, &g, zone_s)
+    audit_part(seed, &g, zone_s, only)
 }
 
 pub fn audit_seed(seed: u32) -> SeedAudit {
+    audit_seed_part(seed, None)
+}
+
+/// The same for one part of the rules (`audit_part`).
+pub fn audit_seed_part(seed: u32, only: Option<&str>) -> SeedAudit {
     let t = Instant::now();
     let g = game_zone(seed);
     let zone_s = t.elapsed().as_secs_f32();
-    audit_zone(seed, &g, zone_s)
+    audit_part(seed, &g, zone_s, only)
 }
 
 /// Writes `audit.md`: the gate, a summary table for all seeds, then one

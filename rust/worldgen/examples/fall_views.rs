@@ -6,7 +6,9 @@
 //! `cargo run --release -p bf-worldgen --example fall_views -- 1 7 42`
 
 use bf_worldgen::fall_shape::{class_name, FallShapeParams};
-use bf_worldgen::fingerprint::game_zone;
+use bf_worldgen::fingerprint::{game_zone as plain_zone, game_zone_of, GameZone};
+use bf_worldgen::recipe::{Base, ZoneRecipe};
+use bf_worldgen::water::WaterKind;
 use bf_worldgen::waterfalls::Waterfall;
 use bf_worldgen::HeightMap;
 
@@ -70,6 +72,15 @@ fn view(f: &Waterfall, h: &HeightMap, far: f32) -> (f32, f32, f32, f32, f32) {
     (ex, ez, yaw, pitch, above)
 }
 
+/// The zone of a seed: plain, or the seeded recipe with `BF_SEEDED=1`.
+fn game_zone(seed: u32) -> GameZone {
+    if std::env::var("BF_SEEDED").is_ok() {
+        game_zone_of(&ZoneRecipe::seeded(seed, 0, 0, &Base::default()))
+    } else {
+        plain_zone(seed)
+    }
+}
+
 fn main() {
     let p = FallShapeParams::default();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -97,6 +108,20 @@ fn main() {
                     m.pos[0], m.pos[1], m.pos[2], d
                 );
             }
+        }
+        return;
+    }
+    // `--list seed`: each fall of a zone, one line.
+    if args.first().map(|a| a == "--list").unwrap_or(false) {
+        let g = game_zone(args[1].parse().expect("a seed"));
+        for f in &g.zone.water.falls {
+            println!(
+                "#{} {} body {} h {:.1} len {:.1} w {:.1}->{:.1} at ({:.0},{:.0}) y {:.1}->{:.1} dir {:.1},{:.1} joins {:?} thick {} glow {}",
+                f.number, f.feature.name(), f.body, f.height_m, f.length_m, f.widths[0],
+                f.widths[f.widths.len() - 1], f.top()[0], f.top()[2], f.top()[1], f.bottom()[1],
+                f.dir[0], f.dir[1], f.joins, f.thick, f.glow
+            );
+            println!("    form {} q {:.2}", f.form.name(), f.unit_flow);
         }
         return;
     }
@@ -150,6 +175,83 @@ fn main() {
                 })
                 .collect();
             println!("{:+4} {}", dz, row.join(" "));
+        }
+        return;
+    }
+    // `--lakes seed...`: the lakes and ponds, to see that a change of the
+    // falls did not move them (compare two commits with `diff`).
+    if args.first().map(|a| a == "--lakes").unwrap_or(false) {
+        for a in &args[1..] {
+            let w = game_zone(a.parse().expect("a seed")).zone.water;
+            for b in w.bodies.iter().filter(|b| b.kind != WaterKind::River) {
+                println!(
+                    "{a} {:?} level {:.2} spill {:.2} area {:.0} box {:?} {:?} samples {}",
+                    b.kind,
+                    b.level,
+                    b.spill,
+                    b.area_m2,
+                    b.min,
+                    b.max,
+                    w.owner
+                        .iter()
+                        .filter(|&&o| o != 0 && std::ptr::eq(b, &w.bodies[o as usize - 1]))
+                        .count()
+                );
+            }
+            let rivers = w
+                .bodies
+                .iter()
+                .filter(|b| b.kind == WaterKind::River)
+                .count();
+            println!(
+                "{a} rivers {rivers} cells {} falls {}",
+                w.river_cells.len(),
+                w.falls.len()
+            );
+        }
+        return;
+    }
+    // `--audit seed`: only the waterfall rules of the world audit.
+    if args.first().map(|a| a == "--audit").unwrap_or(false) {
+        let g = game_zone(args[1].parse().expect("a seed"));
+        for (id, f) in bf_worldgen::audit::audit_falls(&g) {
+            let p = f.place.as_ref().map_or(String::new(), |p| {
+                format!("({:.0}, {:.0}) {}", p.x, p.z, p.note)
+            });
+            println!(
+                "{id:14} seed {:>3} n {:>6} over {:>5} worst {:>7.2} {p}",
+                args[1], f.checked, f.over, f.worst
+            );
+        }
+        return;
+    }
+    // `--profile seed n`: the course of a fall, each metre: the distance,
+    // the bed, the water, the ground there and the widths.
+    if args.first().map(|a| a == "--profile").unwrap_or(false) {
+        let g = game_zone(args[1].parse().expect("a seed"));
+        let n: usize = args[2].parse().expect("a fall number");
+        let f = g
+            .zone
+            .water
+            .falls
+            .iter()
+            .find(|f| f.number as usize == n)
+            .expect("no such fall");
+        let c = &f.course;
+        println!(
+            "form {} lip {} foot {} shoe {:.1} q {:.2}",
+            f.form.name(),
+            c.lip,
+            c.foot,
+            c.horseshoe,
+            f.unit_flow
+        );
+        for (i, p) in c.pts.iter().enumerate().step_by(2) {
+            println!(
+                "s {:6.1} bed {:7.2} water {:7.2} ground {:7.2} half {:5.1} pool {:4.1} at {:.1},{:.1}{}",
+                c.s_of(i), p.bed, p.water, g.zone.heights.sample_world(p.x, p.z), p.half, p.pool, p.x, p.z,
+                if c.steep_at(c.s_of(i)) { " steep" } else { "" }
+            );
         }
         return;
     }
@@ -261,13 +363,14 @@ fn main() {
 pub fn map(seed: u32, cx: f32, cz: f32, half: f32, out: &str) {
     let g = game_zone(seed);
     let (h, w) = (&g.zone.heights, &g.zone.water);
-    let n = (half * 2.0) as u32;
+    let zoom = (780.0 / (half * 2.0)).clamp(1.0, 8.0);
+    let n = (half * 2.0 * zoom) as u32;
     let size = h.size;
     let mid = size as f32 * 0.5;
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for z in 0..n {
         for x in 0..n {
-            let v = h.sample_world(cx - half + x as f32, cz - half + z as f32);
+            let v = h.sample_world(cx - half + x as f32 / zoom, cz - half + z as f32 / zoom);
             lo = lo.min(v);
             hi = hi.max(v);
         }
@@ -275,27 +378,30 @@ pub fn map(seed: u32, cx: f32, cz: f32, half: f32, out: &str) {
     let mut img = image::RgbImage::new(n, n);
     for z in 0..n {
         for x in 0..n {
-            let (wx, wz) = (cx - half + x as f32, cz - half + z as f32);
+            let (wx, wz) = (cx - half + x as f32 / zoom, cz - half + z as f32 / zoom);
             let v = h.sample_world(wx, wz);
             let s = ((wx / h.spacing + mid).round() as usize).min(size - 1)
                 + ((wz / h.spacing + mid).round() as usize).min(size - 1) * size;
-            let t = ((v - lo) / (hi - lo).max(1.0) * 200.0 + 30.0) as u8;
+            // A light from the upper left, over a slow grey by height.
+            let (gx, gz) = (
+                h.sample_world(wx + 0.7, wz) - h.sample_world(wx - 0.7, wz),
+                h.sample_world(wx, wz + 0.7) - h.sample_world(wx, wz - 0.7),
+            );
+            let l = (gx + gz + 1.0) / (1.0 + gx * gx + gz * gz).sqrt();
+            let grey = (v - lo) / (hi - lo).max(1.0) * 60.0 + 60.0 + 90.0 * l;
+            let t = grey.clamp(0.0, 255.0) as u8;
             let mut px = [t, t, t];
             if w.owner[s] != 0 {
                 let level = w.at(h, wx, wz).map(|a| a.depth).unwrap_or(0.0);
                 let d = (level * 40.0).min(150.0) as u8;
                 px = [20, 80u8.saturating_add(100 - d.min(100)), 255 - d];
             }
-            // Contour lines every 2 m.
-            if (v / 2.0).floor() != ((v + 0.4) / 2.0).floor() {
-                px = [px[0] / 2 + 40, px[1] / 2 + 40, px[2] / 2 + 40];
-            }
             img.put_pixel(x, z, image::Rgb(px));
         }
     }
     for f in &w.falls {
         for p in &f.path {
-            let (x, z) = (p[0] - cx + half, p[2] - cz + half);
+            let (x, z) = ((p[0] - cx + half) * zoom, (p[2] - cz + half) * zoom);
             if x >= 0.0 && z >= 0.0 && (x as u32) < n && (z as u32) < n {
                 img.put_pixel(x as u32, z as u32, image::Rgb([255, 0, 0]));
             }

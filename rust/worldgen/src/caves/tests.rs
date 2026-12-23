@@ -299,7 +299,7 @@ fn seeded_zones() -> &'static [(u32, crate::fingerprint::GameZone)] {
     static ZONES: std::sync::OnceLock<Vec<(u32, crate::fingerprint::GameZone)>> =
         std::sync::OnceLock::new();
     ZONES.get_or_init(|| {
-        [5, 21]
+        [7, 21]
             .map(|seed| {
                 let base = crate::recipe::Base::default();
                 let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
@@ -495,13 +495,18 @@ fn the_queries_answer_without_a_mesh() {
         let (zone, caves) = zone(seed);
         let ground = &zone.heights;
         let sys = &caves.systems[0];
-        let hall_i = sys.chambers().next().unwrap();
+        // The first chamber that no other chamber reaches into: where two
+        // overlap, the query gives the deeper one.
+        let middle = |i: usize| {
+            let n = &sys.nodes[i];
+            [n.pos[0], n.floor_y + n.half_height_m * 0.5, n.pos[2]]
+        };
+        let hall_i = sys
+            .chambers()
+            .find(|&i| caves.chamber_at(middle(i)) == Some(ChamberRef { system: 0, node: i }))
+            .expect("a chamber of its own");
         let hall = sys.nodes[hall_i];
-        let inside = [
-            hall.pos[0],
-            hall.floor_y + hall.half_height_m * 0.5,
-            hall.pos[2],
-        ];
+        let inside = middle(hall_i);
         assert!(
             caves.in_cave(ground, inside),
             "seed {seed}: the hall is not a cave"

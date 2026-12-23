@@ -18,6 +18,7 @@
 //!
 //! The same seed always gives the same falls.
 
+use crate::fall_site::{Course, FallForm};
 use crate::heightmap::HeightMap;
 use crate::rivers::{RiverCell, RiverStep};
 use crate::water::{Water, WaterKind, WaterParams};
@@ -121,9 +122,61 @@ pub struct Waterfall {
     /// A sink stream: the hole that it pours into (x, z, radius). Over
     /// the hole there is no ground, so the sheet falls free into it.
     pub hole: Option<[f32; 3]>,
+    /// The river cells of the fall, from the lip to the foot.
+    pub cells: Vec<u32>,
+    /// How its bed drops (`fall_site.rs`).
+    pub form: FallForm,
+    /// The water over the lip for each metre of its width, in m²/s.
+    pub unit_flow: f32,
+    /// The line that the ground, the water and the sheet follow.
+    pub course: Course,
 }
 
+/// A river quad on a fall that is steeper than this is the sheet's.
+const COVER_SLOPE: f32 = 0.6;
+
 impl Waterfall {
+    /// `true` if the falling sheet draws the water at (x, z), where the
+    /// river surface drops `slope` metres for each metre: the river mesh
+    /// leaves these quads out. Everywhere else on the course (the river
+    /// above the lip, the pools, the river below) the river mesh draws the
+    /// water, and the sheet lies over it and fades out.
+    pub fn covers(&self, x: f32, z: f32, slope: f32) -> bool {
+        let c = &self.course;
+        if c.pts.is_empty() || slope < COVER_SLOPE {
+            return false;
+        }
+        let near = self.width_m + self.length_m + 10.0;
+        let t = self.top();
+        if (x - t[0]).abs() > near || (z - t[2]).abs() > near {
+            return false;
+        }
+        c.project(x, z).is_some_and(|(s, n)| {
+            let sigma = c.sigma(s, n);
+            let p = c.at(sigma);
+            // Only where the course is steep: there is the sheet.
+            n.abs() <= p.half + p.pool + 3.0
+                && [0.0, -1.5, 1.5].iter().any(|d| c.steep_at(sigma + d))
+        })
+    }
+
+    /// The lip and the foot: the place, the direction away from the fall on
+    /// the ground (x, z), and half the width of the curtain there. The river
+    /// ends on a line across these (`rivers.rs`, `water_mesh.rs`).
+    pub fn ends(&self) -> [([f32; 3], [f32; 2], f32); 2] {
+        let n = self.path.len();
+        let (lip, foot) = (self.path[0], self.path[n - 1]);
+        let before = self.path[n.saturating_sub(2)];
+        let (dx, dz) = (foot[0] - before[0], foot[2] - before[2]);
+        let l = (dx * dx + dz * dz).sqrt();
+        let last = if l > 1e-4 { [dx / l, dz / l] } else { self.dir };
+        let half = |w: Option<&f32>| w.map_or(self.width_m, |w| *w) * 0.5;
+        [
+            (lip, [-self.dir[0], -self.dir[1]], half(self.widths.first())),
+            (foot, last, half(self.widths.last())),
+        ]
+    }
+
     /// The top of the fall: the lip.
     pub fn top(&self) -> [f32; 3] {
         self.path[0]
@@ -253,10 +306,8 @@ pub(crate) fn make_falls(
         if taken.contains(&first.from) {
             continue;
         }
-        // The cells of the fall, from the lip down. A wide fall also
-        // takes in a short flat stretch and the fall below it (8 % of
-        // its width, 8 m at most): two curtains 100 m wide, one just below
-        // the other, crossed and looked crumpled (2026-12-20, seed 7).
+        // The cells of the fall, from the lip down. A fall also takes in
+        // a short flat stretch and the fall below it.
         let mut ids = vec![first.from];
         let mut froms: Vec<u32> = Vec::new();
         let mut total = 0.0f32;
@@ -281,14 +332,8 @@ pub(crate) fn make_falls(
                 step = start_at.get(&s.to).copied();
             }
             let last = *ids.last().unwrap();
-            // Only a wide fall, and only a short flat: a long flat drawn
-            // as curtain lay on the pool as a shiny slab.
-            let w = cells[last as usize].width_m;
-            let gap = if w >= 20.0 {
-                ((w * 0.08 / 2.0).ceil() as usize).min(4)
-            } else {
-                0
-            };
+            // A short flat between two drops is a pool of one tiered fall.
+            let gap = p.fall_gap_cells;
             let mut c = cells[last as usize].next;
             let mut bridge = Vec::new();
             while c != u32::MAX && bridge.len() < gap {
@@ -315,17 +360,10 @@ pub(crate) fn make_falls(
         for &c in &ids {
             fall_of.entry(c).or_insert(out.len() as u32);
         }
-        let mut path: Vec<[f32; 3]> = ids
+        let path: Vec<[f32; 3]> = ids
             .iter()
             .map(|&c| water.river_cell_world(&cells[c as usize]))
             .collect();
-        // A fall into a lake or pond that lies lower than its last river
-        // cell ends on the water: its foot and its foam are on the lake,
-        // not over it (2026-12-20: on seed 1 a glow fall's foot hung as a
-        // cyan slab over lake 18).
-        if let Some(end) = still_below(water, &path) {
-            path.push(end);
-        }
         let top = path[0];
         let bottom = path[path.len() - 1];
         let height = top[1] - bottom[1];
@@ -348,10 +386,6 @@ pub(crate) fn make_falls(
                 (bed + 2.0 * WET_MARGIN_M.min(bed / 3.0)).max(MIN_WIDTH_M)
             })
             .collect();
-        let mut widths = widths;
-        while widths.len() < path.len() {
-            widths.push(*widths.last().unwrap());
-        }
         let widest = widths.iter().copied().fold(MIN_WIDTH_M, f32::max);
         let body = &water.bodies[first.body as usize];
         out.push(Waterfall {
@@ -370,39 +404,17 @@ pub(crate) fn make_falls(
             colour: body.deep_colour,
             feature: FallFeature::Plain,
             hole: None,
+            cells: ids,
+            form: FallForm::default(),
+            unit_flow: 0.0,
+            course: Course::default(),
         });
     }
-    choose_features(&mut out, p);
     out
 }
 
-/// The point on a lake or pond just past the end of a fall's path, at
-/// the water level, if that water is lower than the path's end.
-fn still_below(water: &Water, path: &[[f32; 3]]) -> Option<[f32; 3]> {
-    let n = path.len();
-    let (a, b) = (path[n.saturating_sub(2)], path[n - 1]);
-    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
-    let len = (dx * dx + dz * dz).sqrt();
-    if len < 1e-3 {
-        return None;
-    }
-    let (ux, uz) = (dx / len, dz / len);
-    for step in [1.0f32, 2.0, 3.0, 4.0] {
-        let (x, z) = (b[0] + ux * step, b[2] + uz * step);
-        let (sx, sz) = water.nearest_sample(x, z)?;
-        let Some(body) = water.body_at_sample(sx, sz) else {
-            continue;
-        };
-        if body.kind == WaterKind::River {
-            return None;
-        }
-        return (body.level < b[1] - 0.05).then_some([x, body.level, z]);
-    }
-    None
-}
-
 /// Marks the tall fall and the wide fall of the zone.
-fn choose_features(falls: &mut [Waterfall], p: &WaterParams) {
+pub(crate) fn choose_features(falls: &mut [Waterfall], p: &WaterParams) {
     // The tall fall: the highest fall, if it is high enough.
     let tall = falls
         .iter()

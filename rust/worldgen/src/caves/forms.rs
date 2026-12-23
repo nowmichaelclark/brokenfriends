@@ -374,6 +374,12 @@ impl Gours {
         (self.height_m * (1.0 - t) + self.step_m * (1.1 * n1 + 0.35 * n2)).min(self.height_m)
     }
 
+    /// The sheet ends inside this distance from the middle: the noise of
+    /// `field` is at most 1.45 steps, and the sheet ends one step down.
+    pub fn far_m(&self) -> f32 {
+        self.reach_m * (1.0 + 2.45 * self.step_m / self.height_m)
+    }
+
     /// The number of the step at a place and the place in it (0 to 1):
     /// up to `RISE` the outer face of the dam, then the pool.
     pub fn step_at(&self, x: f32, z: f32) -> (i32, f32) {
@@ -410,16 +416,18 @@ impl Gours {
         })
     }
 
-    /// Points on the outer end of the sheet.
+    /// Points on the outer end of the sheet: the points of the mesh there
+    /// and the middles between them.
     fn outline(&self) -> Vec<[f32; 3]> {
-        let far = 1.4 * self.reach_m;
-        let n = (far / 0.45).ceil() as i32;
+        let c = 0.5 * crate::cave_mesh::GOUR_CELL_M;
+        let far = self.far_m();
+        let span = |a: f32| ((a - far) / c).floor() as i32..=((a + far) / c).ceil() as i32;
         let mut out = Vec::new();
-        for j in -n..=n {
-            for i in -n..=n {
-                let (x, z) = (self.at[0] + i as f32 * 0.45, self.at[2] + j as f32 * 0.45);
+        for j in span(self.at[2]) {
+            for i in span(self.at[0]) {
+                let (x, z) = (i as f32 * c, j as f32 * c);
                 let s = self.field(x, z) / self.step_m;
-                if s > -1.0 && s < -0.6 {
+                if s > -1.0 && s < -0.5 {
                     if let Some(y) = self.sheet(x, z) {
                         out.push([x, y, z]);
                     }
@@ -1643,7 +1651,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
     }
     for g in &e.gours {
         let mut s = rock(Form::Gours(g.clone()), 0.0, 0.05, 1.3, Mat::Travertine);
-        let far = 1.3 * g.reach_m + 2.6 * s.reach_m;
+        let far = g.far_m() + 2.6 * s.reach_m;
         let up = g.height_m + 2.0 * g.step_m + 2.7 * s.reach_m;
         s.lo = [g.at[0] - far, g.at[1] - 14.0, g.at[2] - far];
         s.hi = [g.at[0] + far, g.at[1] + up, g.at[2] + far];
@@ -1744,12 +1752,15 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
 pub(super) const CARVE_SMOOTH_M: f32 = 0.7;
 
 impl Crystal {
-    /// Points on the edge of the foot, a little outside of it.
+    /// Points on the edge of the foot: the corners, and the middle of each
+    /// side (a side can cross a hollow between two corners in the rock).
     fn foot_ring(&self) -> Vec<[f32; 3]> {
+        let low = |p: &[f32; 3]| dot(sub(*p, self.foot), self.dir).abs() < 0.01;
         self.faces()
-            .chunks(3)
-            .flat_map(|f| [f[0].0[0], f[0].0[1], f[0].0[2]])
-            .filter(|p| dot(sub(*p, self.foot), self.dir).abs() < 0.01)
+            .iter()
+            .flat_map(|(t, _)| (0..3).map(|k| (t[k], t[(k + 1) % 3])))
+            .filter(|(a, b)| low(a) && low(b))
+            .flat_map(|(a, b)| [a, [0, 1, 2].map(|k| 0.5 * (a[k] + b[k])), b])
             .collect()
     }
 

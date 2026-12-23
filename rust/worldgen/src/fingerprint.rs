@@ -405,7 +405,12 @@ pub fn game_zone(seed: u32) -> GameZone {
     let heights_before_obstacles = zone.heights.checksum();
     // The caves read the heights before the obstacles dig their pits.
     let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+    crate::joins::join_cave_water(&mut zone, &caves, &CaveParams::default());
+    // The streams cut the ground: no obstacle stands where they let the
+    // water in.
+    zone.water.settle(&zone.heights);
     let obstacles = place_obstacles(&mut zone, &game_obstacle_params(&caves));
+    zone.water.settle(&zone.heights);
     GameZone {
         zone,
         caves,
@@ -428,9 +433,14 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
     );
     let heights_before_obstacles = zone.heights.checksum();
     let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
+    crate::joins::join_cave_water(&mut zone, &caves, &recipe.caves);
+    // The streams cut the ground: no obstacle stands where they let the
+    // water in.
+    zone.water.settle(&zone.heights);
     let mut params = recipe.obstacles.clone();
     params.keep_out = game_obstacle_params(&caves).keep_out;
     let obstacles = place_obstacles(&mut zone, &params);
+    zone.water.settle(&zone.heights);
     GameZone {
         zone,
         caves,
@@ -470,40 +480,40 @@ mod tests {
         (
             1,
             [
-                0x97da_fe19_8643_5b00,
-                0xa268_034c_1595_c69e,
+                0x89bb_9089_1bb0_a5f5,
+                0x4d5b_6114_b290_e14d,
                 0xf9ac_46ee_8b55_3b09,
-                0xc8f5_f8bb_8eb4_c4a5,
-                0x8fa0_299b_92e6_23a1,
-                0xc74b_f751_b4aa_0f3d,
-                0xfc2f_f7cf_d7a0_ee9f,
-                0xbd84_d2cd_9b72_2814,
+                0xbd87_92fd_1d44_93fd,
+                0xe29c_0a8c_c11f_a3b1,
+                0x5039_9bca_cb6e_a85a,
+                0x7544_2d29_8ddc_c3ab,
+                0x9806_f2ce_7362_9f8c,
             ],
         ),
         (
             7,
             [
-                0x4e2f_00e8_0bec_cda4,
-                0x268a_51de_a2dd_2e85,
+                0xaf0a_675f_27f4_a762,
+                0xdec7_1408_829c_55a2,
                 0x3199_6d09_6f23_1dbe,
-                0x9bbc_977a_8a9f_b381,
-                0x64a1_b819_3ec5_5867,
-                0xa54a_4b4e_0174_d53d,
-                0xd86e_861f_b27b_b53b,
+                0xaee7_6531_2e02_b4e8,
+                0x6f25_d510_d9a9_1d05,
+                0x7d00_df1e_f7d1_9c9b,
+                0x7587_a12d_88dd_debc,
                 0xac4a_41fb_4397_8059,
             ],
         ),
         (
             42,
             [
-                0x6edc_62a9_cf94_d086,
-                0xc413_5e01_1ae7_f176,
+                0x5f44_d319_ef90_d804,
+                0xe997_2dc6_1c0c_5296,
                 0x7521_74a8_eb53_4665,
-                0x0609_5568_36e4_f26d,
-                0xb235_a6d2_5337_7e01,
-                0x77ec_ece8_78f0_5401,
-                0x9ade_d95a_f0d5_ee75,
-                0x18e1_029a_d071_8b38,
+                0xa6f7_60c6_b52c_b4df,
+                0xc176_ad00_fe1f_e47b,
+                0xa19b_3d80_843d_0eac,
+                0x8b9c_3c4d_cdc7_5ef9,
+                0xd468_c4e6_b213_555f,
             ],
         ),
     ];

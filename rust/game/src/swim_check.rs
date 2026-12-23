@@ -716,8 +716,10 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
     let calm = |first: &bf_worldgen::rivers::RiverCell| {
         let mut c = first;
         for _ in 0..8 {
+            // The bear drifts for some metres: a river that ends in a lake
+            // before that carries it into still water.
             let Some(next) = water.river_cells.get(c.next as usize) else {
-                return true;
+                return false;
             };
             if first.level - next.level > 0.8 {
                 return false;
@@ -731,7 +733,7 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
         .iter()
         .filter(|c| c.foam < 0.5 && calm(c))
         .filter_map(|c| {
-            let at = water.world(c.sample.0, c.sample.1);
+            let at = (c.at[0], c.at[1]);
             let here = water.at(&zone.heights, at.0, at.1)?;
             (near(at.0, at.1) && here.depth >= 0.3).then_some((c, at))
         })
@@ -829,6 +831,10 @@ fn steep_spot(terrain: &BfTerrain) -> Option<Spot> {
                 }
                 let out_dir = [acc[0] / len, acc[1] / len];
                 let (wx, wz) = w.world(x as u32, z as u32);
+                // The far end of a large lake can be in the smoke wall.
+                if wx * wx + wz * wz > RADIUS_M * RADIUS_M {
+                    continue;
+                }
                 let h0 = zone.heights.sample_world(wx, wz);
                 let h1 = zone
                     .heights

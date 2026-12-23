@@ -32,10 +32,14 @@
 //!   small hollows (`fill_m`), so its lip is a straight edge, not a row
 //!   of pits.
 //!
+//! `fall_site.rs` then gives each fall its own ground from these widths:
+//! its edge, its steps and its pools (2026-12-21).
+//!
 //! Each zone also gets at least one great fall and one creek fall when
 //! it has a reach that fits them. The same seed always gives the same
 //! widths.
 
+use crate::fall_site::Want;
 use crate::heightmap::HeightMap;
 use crate::water::rand;
 
@@ -88,6 +92,32 @@ pub struct FallShapeParams {
     /// The cliff of a wide fall is at least this steep (height over run),
     /// so the sheet falls free of the rock.
     pub steep_slope_wide: f32,
+    /// How steep the faces of a fall are (height over run): so steep that
+    /// the water leaves the rock, but a height map can still show them.
+    /// The steps of a cascade are gentler.
+    pub face_slope: f32,
+    pub face_slope_cascade: f32,
+    /// The height of the steps of a tiered fall: its rock layers (seeded
+    /// from the first to the second number).
+    pub strata_m: (f32, f32),
+    /// The deepest cut of a fall into its slope, plus an eighth of its
+    /// width.
+    pub cut_max_m: f32,
+    /// The deepest cut of a great step: a high free fall in an alcove of
+    /// the slope. And the chance of one for a step of layered rock.
+    pub great_cut_m: f32,
+    pub great_step_chance: f32,
+    /// The chance that the water runs down the open slope between two
+    /// steps of layered rock.
+    pub chute_chance: f32,
+    /// The side walls of the cut: their slope (seeded).
+    pub wall_slope: (f32, f32),
+    /// The depth of a plunge pool, as a part of what the jet can dig in
+    /// loose rock (Veronese), and its limit.
+    pub scour_part: f32,
+    pub scour_max_m: f32,
+    /// A pool is at most this much wider than its fall, on each side.
+    pub pool_side_max_m: f32,
     /// A channel wider than its river may raise the ground this much for
     /// each metre of extra width, up to `fill_max_m`, to fill hollows.
     pub fill_per_m: f32,
@@ -136,6 +166,17 @@ impl Default for FallShapeParams {
             steep_part_narrow: (0.5, 1.0),
             steep_part_wide: (0.3, 0.55),
             steep_slope_wide: 3.0,
+            face_slope: 5.0,
+            face_slope_cascade: 1.7,
+            strata_m: (4.0, 15.0),
+            cut_max_m: 11.0,
+            great_cut_m: 34.0,
+            great_step_chance: 0.3,
+            chute_chance: 0.4,
+            wall_slope: (1.3, 3.0),
+            scour_part: 0.6,
+            scour_max_m: 4.5,
+            pool_side_max_m: 8.0,
             fill_per_m: 0.08,
             fill_max_m: 4.0,
             border_m: 200.0,
@@ -187,6 +228,15 @@ pub(crate) struct Shaped {
     pub width: Vec<f32>,
     pub fill: Vec<f32>,
     pub reaches: Vec<(Vec<u32>, f32)>,
+    /// The width that each fall wants: its site makes it (`fall_site.rs`).
+    pub wants: Vec<Want>,
+    /// The ground before the riverbeds: a site takes the old bed of its
+    /// fall out again before it shapes its own.
+    pub ground: Vec<f32>,
+    /// The natural width of the river at each coarse cell, the cells in a
+    /// row and the samples between two cells.
+    pub natural: Vec<f32>,
+    pub cells: (usize, usize),
 }
 
 fn smooth(t: f32) -> f32 {
@@ -212,6 +262,7 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
     let n = cs * cs;
     let mut width: Vec<f32> = inp.natural.to_vec();
     let mut reaches_out: Vec<(Vec<u32>, f32)> = Vec::new();
+    let mut wants: Vec<Want> = Vec::new();
     let rec = |i: usize| inp.receiver[i] as usize;
     let dist = |a: usize, b: usize| {
         if a % cs != b % cs && a / cs != b / cs {
@@ -589,6 +640,18 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
             p.steep_part_narrow
         };
         let part = lo + (hi - lo) * rand(key, seed, 65);
+        let sample = |c: u32| {
+            let c = c as usize;
+            (
+                ((c % cs) * inp.step).min(size - 1) as u32,
+                ((c / cs) * inp.step).min(size - 1) as u32,
+            )
+        };
+        wants.push(Want {
+            top: pl.top,
+            bottom: pl.bottom,
+            reach: pl.cells.iter().map(|&c| sample(c)).collect(),
+        });
         reaches_out.push((pl.cells.clone(), part));
     }
     reaches_out.sort_by_key(|r| r.0[0]);
@@ -599,5 +662,9 @@ pub(crate) fn shape_falls(inp: &ShapeInput, seed: u32, p: &FallShapeParams) -> S
         width,
         fill,
         reaches: reaches_out,
+        wants,
+        ground: inp.heights.data.clone(),
+        natural: inp.natural.to_vec(),
+        cells: (cs, inp.step),
     }
 }

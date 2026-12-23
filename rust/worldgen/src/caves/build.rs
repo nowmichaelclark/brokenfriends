@@ -98,6 +98,19 @@ impl Land<'_> {
     /// `r` around (x, z), or near it. A mouth there would put a water
     /// surface over a hole.
     fn wet(&self, x: f32, z: f32, r: f32) -> bool {
+        // The face of a fall has no wet samples, but its sheet is there, and
+        // the ground beside it is a cliff.
+        const FALL_M: f32 = 15.0;
+        let falls = self.water.falls.iter().any(|f| {
+            // Each fourth point (2 m) is enough.
+            let near = |c: &crate::fall_site::CoursePoint| {
+                (c.x - x).hypot(c.z - z) < c.half + c.pool + r + FALL_M
+            };
+            f.course.pts.iter().step_by(4).any(near)
+        });
+        if falls {
+            return true;
+        }
         let reach = r + 6.0;
         let step = 3.0_f32;
         let n = (reach / step).ceil() as i32;

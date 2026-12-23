@@ -1098,6 +1098,23 @@ fn site(zone: &Zone, x: f32, z: f32, r: f32) -> Site {
     }
 }
 
+/// The steepest ground (rise for each metre, over 4 m) on twelve lines from
+/// a place out to `r`.
+fn steepest(zone: &Zone, x: f32, z: f32, r: f32) -> f32 {
+    const STEP_M: f32 = 4.0;
+    let h = &zone.heights;
+    let mut most = 0.0f32;
+    for i in 0..12 {
+        let (s, c) = sin_cos(i as f32 * (std::f32::consts::PI / 6.0));
+        for k in 0..4 {
+            let from = r * k as f32 / 3.0;
+            let y = |d: f32| h.sample_world(x + c * d, z + s * d);
+            most = most.max((y(from + STEP_M) - y(from)).abs() / STEP_M);
+        }
+    }
+    most
+}
+
 /// Tells if the rock under a place is thick enough over the caves.
 fn roof_is_thick(zone: &Zone, caves: Option<&Caves>, x: f32, z: f32, r: f32) -> bool {
     let Some(caves) = caves else {
@@ -1392,6 +1409,11 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             let h = 2.0 * first * r.range(0.55, 1.3);
             let s = site(zone, x, z, w * 1.6);
             if s.slope > 0.6 || s.high - s.low > h * 0.8 {
+                return None;
+            }
+            // On a sharp ridge the slope at the centre is small. A foot that
+            // goes over the edge of the ridge gets wrong light.
+            if steepest(zone, x, z, w * 1.2) > 0.9 {
                 return None;
             }
             let top_y = h + (s.high - s.low);

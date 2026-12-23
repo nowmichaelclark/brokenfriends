@@ -506,14 +506,14 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
 
 /// The side of one square of the rimstone mesh. A dam is about half a
 /// metre thick, too thin for the voxels.
-const GOUR_CELL_M: f32 = 0.45;
+pub(crate) const GOUR_CELL_M: f32 = 0.45;
 
 /// Adds the squares of the rimstone terraces whose middle is in the chunk.
 /// The sheet goes on a little into the rock around it.
 fn add_gours(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
     let lo = chunk_origin(key);
     for g in input.caves.systems.iter().flat_map(|s| &s.extra.gours) {
-        let far = 1.35 * g.reach_m;
+        let far = g.far_m();
         let apart = [0, 2]
             .iter()
             .any(|&a| lo[a] > g.at[a] + far || lo[a] + CHUNK_M < g.at[a] - far)

@@ -757,7 +757,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // The large riverbeds get water (S-162).
     add_rivers(
         &mut water,
-        &heights,
+        &mut heights,
         &RiverInput {
             coarse_size: csize,
             step,
@@ -771,6 +771,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             stamp_cell: &best_cell,
         },
         seed,
+        &params.water,
+    );
+
+    // Each fall shapes its own ground, pools and water (`fall_site.rs`).
+    crate::fall_site::build_sites(
+        &mut heights,
+        &mut riverbed,
+        &mut water,
+        shaped,
+        seed,
+        &params.falls,
         &params.water,
     );
 

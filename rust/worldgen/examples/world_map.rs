@@ -578,7 +578,7 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         .zip(&fed)
         .filter(|(_, f)| !**f)
         .map(|(c, _)| {
-            let (x, z) = world(c.sample);
+            let (x, z) = (c.at[0], c.at[1]);
             format!("[{}, {}, {}, {}]", num(x), num(z), num(c.level), c.body)
         })
         .collect();
@@ -591,7 +591,7 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         .iter()
         .filter(|c| c.next == u32::MAX)
         .map(|c| {
-            let (x, z) = world(c.sample);
+            let (x, z) = (c.at[0], c.at[1]);
             format!("[{}, {}, {}, {}]", num(x), num(z), num(c.level), c.body)
         })
         .collect();
@@ -603,7 +603,10 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         .iter()
         .filter(|s| !s.fall)
         .map(|s| {
-            let (x, z) = world(w.river_cells[s.from as usize].sample);
+            let (x, z) = {
+                let c = &w.river_cells[s.from as usize];
+                (c.at[0], c.at[1])
+            };
             format!("[{}, {}, {}]", num(x), num(z), num(s.drop_m))
         })
         .collect();
@@ -615,8 +618,11 @@ fn features(ctx: &Ctx, columns: &[Option<Column>]) -> String {
         .iter()
         .filter(|c| (c.next as usize) < w.river_cells.len())
         .map(|c| {
-            let (ax, az) = world(c.sample);
-            let (bx, bz) = world(w.river_cells[c.next as usize].sample);
+            let (ax, az) = (c.at[0], c.at[1]);
+            let (bx, bz) = {
+                let n = &w.river_cells[c.next as usize];
+                (n.at[0], n.at[1])
+            };
             (bx - ax).hypot(bz - az)
         })
         .sum();

@@ -34,15 +34,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       down to the lake. A river that leaves a full lake starts at the
       lake level.
     - The water is never higher than the lowest bank to its left and
-      right (`bank_margin_m`). At the bed it is at least 0.25 m deep,
-      plus half of the drop of the bed to the next cell
-      (`steep_depth_part`), so the ground does not show through a
-      rapid. The surface never rises downstream.
+      right (`bank_margin_m`). The surface never rises downstream.
+    - **The channel** (`channel.rs`, 2026-12-22). The cells become the
+      nodes of a smooth line. The distance to its shore gives the ground
+      and the level, so a river has round edges and a level cross-section.
+      The width wobbles with noise. Where two rivers meet, the shores
+      join with a round corner. A river takes the level of a lake over
+      7 m. It gets thin at a spring and where it ends on dry ground.
+    - **At a fall** the river has a round end (half an oval) at the lip and
+      at the foot. The deep plunge pool belongs to the fall's site. The pool and the curtain end on one line
+      (`Waterfall::ends`), and the mesh cuts the sheet there. A river that
+      ends on a cliff over a lake gets a last fall down to it.
     - A drop of more than 0.5 m from one cell to the next is a rapid. A
       drop of more than 2.5 m, or steeper than 45 degrees, is a
-      waterfall (`river_steps`; S-165 draws the falls). A river quad
-      that drops more than 1 m (`max_quad_drop_m`, 45 degrees) is left
-      out, so a fall has a gap in the water until S-165.
+      waterfall (`river_steps`).
     - Each cell has a flow vector: the direction down the river and a
       speed of 0.3 to 3.5 m/s from the slope of the surface, averaged
       with the cells before and after it. Each cell has foam from 0 to 1:
@@ -52,12 +57,6 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       in the order of their mouths. `Water::at` gives the level and the
       flow of the river at a place; the float of the bear uses the
       level.
-    - Numbers (2048 m zone): seed 1 has 15 rivers (1832 cells, about
-      43 000 m² of water), seed 7 has 13 (875 cells, 17 000 m²) and
-      seed 42 has 14 (1355 cells, 32 000 m²). Most of them are short,
-      steep streams that run down into a lake. About half of the cells
-      are rapids. Each seed has a rapid within 580 m of the centre. The
-      rivers add about 0.1 s to a zone.
     - The preview tool writes `seed_N_water.png`: rivers are cyan,
       rapids orange and falls red.
   - **Looks.** Each body gets a seeded look: clear spring, silty brown,
@@ -74,13 +73,17 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Numbers.** Seeds 1, 7 and 42 have 35 to 43 bodies (about 20 to 27
     lakes) and 380 000 to 650 000 m² of water. The water step adds
     about 0.22 s to a zone (2.52 s to 2.74 s, release build).
-  - **Meshes.** Each body is a flat grid of quads at its level: 2 m
-    quads, or 4 m quads for a lake larger than 20 000 m². A 4 m quad at
-    the shore (a corner less than 1.5 m deep) becomes four 2 m quads.
-    The quads at the shore reach a little over the dry ground: the
-    terrain hides that part. Each vertex has the depth (level minus
-    ground), the deep colour and the clarity. The meshes are made when a
-    zone shows, in about 30 to 60 ms.
+  - **Meshes** (2026-12-22). All water is one field: the level minus the
+    ground on the 1 m samples. The mesh is the part above zero, cut on
+    the zero line (marching triangles), with larger quads far from the
+    shore. Thus a shore is a contour, not a row of quads. The sheet goes
+    0.35 m into the bank (`skirt_m`), and the ground hides its edge.
+    `Water::at` reads the same triangles, so the bear swims in the water
+    that you see. The shores of lakes are smoothed first (`relax_shores`).
+    `Water::settle` floods or dries the shore after a stream or a pit
+    changes the ground. The world audit checks all of this
+    (`water_end_in_air`, `water_end_steps`, `water_shore_jag`,
+    `water_step`, `water_query`).
   - **Draw calls.** The quads go into tiles of 1024 m (`tile_m`). A tile
     is one mesh and one draw call: 4 at most for the full zone. Its
     opaque quads add a second draw call: 8 at most. The water casts no
@@ -101,11 +104,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     stronger ripples (`flow_ripple_gain`). Foam whitens the water and
     makes it less clear (`foam_colour`, `foam_strength`). A little foam
     shows only on the ripple crests. This needs no more texture reads
-    than the still water. Rivers use 1 m quads (`river_cell_m`): they
-    are shallow, and 2 m quads let the 1 m detail of the ground show
-    through. Each river vertex averages the level and the flow of the
-    wet samples in a square of 5 × 5 samples (`river_smooth_samples`),
-    so the surface has no steps between the 2 m river cells.
+    than the still water. Rivers use 1 m quads.
   - **The cost of the rivers** (S-162, not measured on the Intel GPU;
     the session measures it in S-190). With the rivers, the water of a
     full zone has 165 000 to 181 000 triangles in 4 tiles (seeds 1, 7,
@@ -116,7 +115,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     off. All are on the `Water` node. Each is a command-line option for
     one test process: `-- --bf-water-<name>=<value>` (`ripple_layers`,
     `shore_fade_m`, `receive_shadows`, `shaded`, `opaque_clarities`,
-    `cell_m`, `large_cell_m`, `large_area_m2`, `tile_m`, and `fog_off`
+    `tile_m`, and `fog_off`
     for a test only).
   - **The default look after S-180.** `shaded` is off: the shader makes
     its own light (a Lambert term of the sun, the flat ambient light,
@@ -157,50 +156,36 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       drops 30 m or more where it can (`great_tall_m`), else a broad one
       drops 40 m or more (`tall_broad_m`). No broad or great fall is
       within 200 m of the border.
-    - **The channel.** The bed of a fall is cut as wide as the fall, with
-      the depth of the natural river, so it is wide and shallow. Its sides
-      are steeper than a river bank (a gorge). Above a wide lip the river
-      widens over 1.2 widths (or from a lake), and below the foot it
-      narrows over 1.5 widths (or into a lake). The bed drops in the first
-      part of the reach (`steep_part`, 0.3 to 0.55 of a wide fall, 0.5
-      to 1 of a narrow one) and is flat below it: a cliff, then a pool.
-      A wide fall's cliff is 3 to 1 or steeper (`steep_slope_wide`). A
-      wide channel fills hollows up to 4 m (`fill_per_m`). A lip 22 m wide
-      or more is a seeded horseshoe (`lip_curve_part`).
+    - **The site** (`fall_site.rs`, 2026-12-22). Each fall gets a smooth
+      line, the course: river, lip, face, pools, river. Its form is
+      plunge, tiered, slide or cascade, from the drop, the slope and a
+      seeded rock. The site takes the old wide bed out, shapes the ground
+      from the course and sets the wet samples and levels. Falls closer
+      than 60 m share one water. A river from the side lands in the main
+      channel. A spring starts 1.4 m wide and grows. A lip 22 m wide or
+      more is a seeded horseshoe (`lip_curve_part`).
     `BfWaterfalls` (a child of `BfWater`, `waterfall.rs`,
-    `waterfall_mesh.rs`, `waterfall.gdshader`) draws them: each tile
-    of the zone has two surfaces, so a fall adds 2 draw calls for each
-    tile in view (8 at the most).
-    - **The curtain** follows the path. Each row is as wide as the fall
-      there; it stops where the ground is 0.5 m above the water
-      (`bank_rise_m`), and its edge goes 0.35 m into the bank and 0.6 m
-      under it, so the terrain gives it a clean edge. Only an edge in the
-      open air fades. Opaque with an alpha scissor, no holes, no blending.
-      The river mesh leaves out every quad under the curtain (its width
-      at each point). Rows are 1 m apart near the lip and the foot and
-      up to 2.5 m apart between them (`row_far_m`).
-    - **Geometry** (2026-12-20). Each column lies on the ground until the
-      ground drops away under it; there it leaves the rock at the lip
-      speed (1.6 to 3 m/s, more for a large river) and falls in an arc
-      until it meets a ledge or a slope. So an uneven lip, a curved cliff,
-      a ledge and a landing on a slope each shape the sheet. Free columns
-      are smoothed across the sheet. A fall 20 m wide and 8 m high or
-      more (`smooth_face_m`, `wide_min_drop_m`) is one smooth face. Each column leaves the rock
-      where the ground under it drops 6 % of the fall's height
-      (`lip_drop_part`) and arcs out to land at the foot, so the sheet
-      hangs clear of the cliff. Rock is a bank only over the top of the
-      fall, so the sheet spans a curved lip. The shader adds a few
-      seeded breaks (`break_m`) and a torn top edge.
-    - **Volume.** The sheet is rounded across (up to 1.4 m) over a dark
-      back layer (`back_gap_m`). A wide sheet rolls over its lip
-      (`roll_m`), bows out up to 14 m, thickens, tears at its sides and
-      sprays at its foot. A light from above (`shape_up`) shades it.
-    - **The effects** are blended: one foam patch and ring for each 30 m
-      of the foot, splash particles (none under 2 m, up to 96, more on a
-      wide fall), 3 to 12 mist cards (none under 4 m) and, on a fall of
-      12 m or more, a spray card every 12 m. They are cards that face the
-      camera and move in the vertex shader. Splash shrinks away beyond
-      160 m, mist beyond 250 m, and a mist card fades out near the camera.
+    `waterfall.gdshader`) draws them: each tile of the zone has two
+    surfaces, so a fall adds 2 draw calls for each tile in view.
+    - **The joint.** The sheet draws the samples in
+      `Water::river_sample_fall` (steep water on a course,
+      `Waterfall::covers`). The river mesh draws all other water. The
+      sheet lies over the river for a short way and fades out on it.
+    - **The sheet** (`worldgen/waterfall_mesh.rs`). Each column of water
+      runs down the ground with friction. At an edge it leaves the rock
+      and flies in an arc, until it meets a ledge or the pool. A seep
+      stays on round rock. The sides go on into the bank. The shader reads
+      the speed, the age, the foam and the depth of the water from the
+      vertices (4 noise reads for each pixel). One clock for the sheet
+      (`clock`) keeps the streaks straight.
+    - **The effects** are cards that face the camera: mist and splash where
+      water lands after a drop of 0.8 m or more (`mist_max`, `splash_max`).
+      They shrink away beyond `splash_far_m` and `mist_far_m`.
+    - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
+      air, foam on dry ground, gaps, no source, no end, tears, rock
+      through the water, holes. `ground_sheer` counts slabs of ground
+      and `ground_spike` thin walls. No cave mouth opens within 15 m of
+      the side of a fall.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.
     - **The push on the bear** (`BfBear`, `fall_push_accel` 16 m/s²,

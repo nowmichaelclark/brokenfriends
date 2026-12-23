@@ -5,7 +5,7 @@ Updated: 2026-12-23 (the first half of the nature wave is on `main`, PR 74.) Wri
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next: Mikey plays** S-137 and S-167 in one sitting (build 860ac76 or newer). Then Tune (S-174, S-109). Speed (S-258) needs the laptop and can run before the play.
-- **While the cycle waits, in the cloud:** Fix, in this order: S-253, S-262. S-259, S-253 and S-262 change the same cave files, so run them one at a time.
+- **While the cycle waits, in the cloud:** Fix, S-262 first. S-259 and S-262 change the same cave files, so run them one at a time.
 - **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-264. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
@@ -52,7 +52,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | # | Row | Model, effort | Status |
 |---|---|---|---|
 | S-212 | Mikey's bugs: square water edge, bright haze in deep caves (the camera bug is fixed) | Opus 5.5, high | **ready** |
-| S-253 | A thin dotted dark line on the ground around a cave mouth (seeded seed 26) | Sonnet 5.5, medium | **ready** |
 | S-262 | The faults that stay from the nature wave (falls, rocks, caves, sky) | Opus 5.5, high | **ready** |
 | S-259 | A narrow cave tunnel holds the bear and the camera (seed 1) | Sonnet 5.5, medium | **ready** |
 

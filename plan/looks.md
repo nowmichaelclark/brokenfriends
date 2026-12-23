@@ -52,7 +52,7 @@ Faults to look for:
   texture, a hard ring around the opening. `cave_rim` (about 10 m, low)
   shows the lip: the patch of rim mesh must have the colour and grain of
   the terrain around it. A pale grey patch means the fog colour is wrong.
-  A thin dark line along the terrain edge is known (row S-253).
+  A dotted dark line along the terrain edge is a fault (S-253 fixed it).
 - **Tunnel, chamber:** rock walls. The light is less with each metre from
   the mouth, and the far end is dark.
 - **Deep chamber** (far from every mouth): almost black. Only near rock can

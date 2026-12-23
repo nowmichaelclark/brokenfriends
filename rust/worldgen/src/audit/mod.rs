@@ -506,7 +506,7 @@ pub const RULES: &[RuleSpec] = &[
         limit: 2.5,
         // 2026-12-22: 50 plain seeds give 9 and 12.07 at most (146 of 466
         // mouths are over). The shape of the entrances is the next job
-        // (plan/wave-nature.md): lower these gates with it.
+        // (S-261 to S-263): lower these gates with it.
         gate_count: 12,
         gate_worst: 14.0,
         seed_count: 8,

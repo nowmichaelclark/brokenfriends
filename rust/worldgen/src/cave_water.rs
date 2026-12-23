@@ -789,7 +789,7 @@ impl Gen<'_> {
     /// The water that a special room asks for: the wet cells and the level.
     fn planned(&mut self, plan: &PoolPlan) -> Option<(Wet, f32)> {
         if let Some((g, i)) = &plan.gour {
-            let r = (1.3 * g.reach_m / self.cell).ceil() as i32;
+            let r = (g.far_m() / self.cell).ceil() as i32;
             let c = self.cell_of(g.at[0], g.at[2]);
             let mut wet = Wet::new();
             for dz in -r..=r {

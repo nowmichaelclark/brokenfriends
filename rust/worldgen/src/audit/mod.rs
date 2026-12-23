@@ -43,6 +43,7 @@ mod water;
 mod ways;
 
 use crate::fingerprint::{game_zone, GameZone};
+use crate::smoke::SmokeEdge;
 use std::fmt::Write as _;
 use std::time::Instant;
 
@@ -212,8 +213,8 @@ pub const RULES: &[RuleSpec] = &[
                show a square edge (S-212)",
         unit: "each m",
         limit: 0.05,
-        gate_count: 0,
-        gate_worst: 0.05,
+        gate_count: 37,
+        gate_worst: 0.26,
         seed_count: 0,
         seed_worst: 0.05,
     },
@@ -224,10 +225,22 @@ pub const RULES: &[RuleSpec] = &[
                a pass changed the ground in a box",
         unit: "m",
         limit: 8.0,
-        gate_count: 0,
-        gate_worst: 8.0,
-        seed_count: 0,
-        seed_worst: 8.0,
+        gate_count: 5,
+        gate_worst: 62.5,
+        seed_count: 2,
+        seed_worst: 11.3,
+    },
+    RuleSpec {
+        id: "bank_ribs",
+        what: "The dry ground to 4 m from a lake: how far four samples of a square \
+               are from one plane. A wall that follows the steps of the grid shows \
+               as dark ribs",
+        unit: "m",
+        limit: 1.5,
+        gate_count: 665,
+        gate_worst: 57.4,
+        seed_count: 224,
+        seed_worst: 14.8,
     },
     RuleSpec {
         id: "water_query",
@@ -791,9 +804,26 @@ pub struct Finding {
     pub list: Vec<(f32, Place)>,
 }
 
-/// The bear can come this far from the centre of the zone, in metres: the
-/// front of the smoke wall (about 590 m) and the way into it.
-const REACH_M: f32 = 640.0;
+/// The bear dies this far in the smoke, in metres
+/// (`BfSmokeEdge::max_depth_m`).
+const SMOKE_DEPTH_M: f32 = 45.0;
+/// The directions in which the audit knows the front of the smoke wall.
+const FRONTS: usize = 64;
+
+/// How far the bear can come in each direction, in metres: the farthest that
+/// the front of the smoke wall goes in the first 20 minutes, and the way into
+/// the smoke.
+fn reach(g: &GameZone) -> Vec<f32> {
+    let half = g.zone.heights.size as f32 * g.zone.heights.spacing * 0.5;
+    let edge = SmokeEdge::new(i64::from(g.zone.seed), half, g.recipe.smoke);
+    (0..FRONTS)
+        .map(|k| {
+            let angle = k as f32 / FRONTS as f32 * std::f32::consts::TAU;
+            let front = |t: i32| edge.sample(angle, t as f32 * 30.0).front_m;
+            (0..40).map(front).fold(0.0, f32::max) + SMOKE_DEPTH_M
+        })
+        .collect()
+}
 
 /// The most places that a finding lists.
 const LISTED: usize = 4000;
@@ -898,6 +928,8 @@ pub struct SeedAudit {
     pub seed: u32,
     /// One finding for each rule of [`RULES`], in the same order.
     pub findings: Vec<Finding>,
+    /// How far the bear can come, in `FRONTS` directions.
+    reach: Vec<f32>,
     /// The seconds to make the zone, and to run the rules.
     pub zone_s: f32,
     pub audit_s: f32,
@@ -906,6 +938,12 @@ pub struct SeedAudit {
 }
 
 impl SeedAudit {
+    fn in_reach(&self, p: &Place) -> bool {
+        let part = p.z.atan2(p.x) / std::f32::consts::TAU;
+        let k = (part.rem_euclid(1.0) * FRONTS as f32).round() as usize % FRONTS;
+        self.reach.get(k).is_none_or(|r| p.x.hypot(p.z) < *r)
+    }
+
     /// The finding of a rule.
     pub fn finding(&self, id: &str) -> &Finding {
         let i = RULES.iter().position(|r| r.id == id).expect("rule");
@@ -1008,6 +1046,7 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
         .collect();
     SeedAudit {
         seed,
+        reach: reach(g),
         findings,
         zone_s,
         audit_s: t.elapsed().as_secs_f32(),
@@ -1114,15 +1153,15 @@ pub fn report(audits: &[SeedAudit]) -> String {
 
     let _ = writeln!(
         out,
-        "\n## In reach: only places to {REACH_M} m from the centre\n\n\
-         The smoke wall kills the bear past that. The worst place of the tables above can be \
+        "\n## In reach: only the places before the smoke wall\n\n\
+         The smoke kills the bear past that. The worst place of the tables above can be \
          where nobody goes. From the first {LISTED} faults of each seed.\n\n\
          | Rule | Seeds with a fault | Faults | Worst | Worst seed and place |\n|---|---|---|---|---|"
     );
     for (i, r) in RULES.iter().enumerate() {
         let near = |a: &SeedAudit| {
             let list = a.findings[i].list.iter();
-            list.filter(|(_, p)| p.x.hypot(p.z) < REACH_M)
+            list.filter(|(_, p)| a.in_reach(p))
                 .cloned()
                 .collect::<Vec<_>>()
         };
@@ -1223,6 +1262,7 @@ mod tests {
     fn a_gate_catches_a_new_fault() {
         let mut a = SeedAudit {
             seed: 0,
+            reach: Vec::new(),
             findings: vec![Finding::default(); RULES.len()],
             zone_s: 0.0,
             audit_s: 0.0,

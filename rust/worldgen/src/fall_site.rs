@@ -1447,6 +1447,7 @@ pub(crate) fn build_sites(
     slope_shores(water, heights);
     trim_edges(water);
     round_shores(water, heights, &first);
+    soft_banks(water, heights, &first);
     soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
@@ -2481,7 +2482,7 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
                 } else {
                     water.spacing * std::f32::consts::SQRT_2
                 };
-                h[i] = h[i].max(h[j] - SLOPE * run);
+                h[i] = h[i].max((h[j] - SLOPE * run).min(hills[i]));
             }
         }
     };
@@ -2835,6 +2836,86 @@ fn slope_shores(water: &Water, heights: &mut HeightMap) {
     for (i, y) in new {
         heights.data[i] = y;
     }
+}
+
+/// Takes the ribs off the banks behind the shores that the sites changed.
+///
+/// `slope_shores` and `round_shores` bring down the first row of dry samples
+/// at a high bank. The wall behind that row followed its steps: dark ribs on
+/// the bank (plain seed 6 at (-158, -181)). Here the bank goes up from the
+/// shore in a smooth curve until it meets the hill.
+fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
+    /// The curve goes so many samples back.
+    const BACK: usize = 9;
+    /// Only at a wall: the next sample is this much higher than the first
+    /// row, in metres.
+    const WALL_M: f32 = 1.4;
+    /// Another water so near that is higher: the bank holds it.
+    const DAM: usize = 7;
+    let n = water.size;
+    let level = water.level_field();
+    let sheet: HashSet<usize> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+        .map(|(&s, _)| s as usize)
+        .collect();
+    let wet = |i: usize| water.owner[i] != 0;
+    let h = &heights.data;
+    let walls: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| {
+            !wet(i)
+                && (h[i] - first[i]).abs() > 0.02
+                && square(i, 1, n).any(|j| wet(j) && !sheet.contains(&j))
+                && square(i, 1, n)
+                    .any(|j| h[j] > h[i] + WALL_M && !wet(j) && !square(j, 1, n).any(wet))
+        })
+        .collect();
+    let mut banks: Vec<usize> = walls.iter().flat_map(|&i| square(i, BACK, n)).collect();
+    banks.sort_unstable();
+    banks.dedup();
+    // The nearest water: the distance in metres and the level.
+    let near = |i: usize| -> Option<(f32, f32)> {
+        square(i, BACK, n)
+            .filter(|&k| wet(k))
+            .map(|k| {
+                let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
+                ((dx as f32).hypot(dz as f32) * water.spacing, level[k])
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let new: Vec<(usize, f32)> = banks
+        .par_iter()
+        .filter(|&&i| !wet(i))
+        .filter_map(|&i| {
+            // The mean of nine samples: smooth along the steps of the grid.
+            let (mut d, mut l) = (0.0, 0.0);
+            for j in square(i, 1, n) {
+                let (run, own) = near(j)?;
+                d += run / 9.0;
+                l += own / 9.0;
+            }
+            let holds = |j: usize| wet(j) && level[j] > l + 0.3;
+            if square(i, 3, n).any(|j| sheet.contains(&j)) || square(i, DAM, n).any(holds) {
+                return None;
+            }
+            let back = (d - water.spacing).max(0.0);
+            let top = l + 0.5 + back + 0.35 * back * back;
+            (h[i] > top).then_some((i, top))
+        })
+        .collect();
+    for (i, y) in new {
+        heights.data[i] = y;
+    }
+}
+
+/// The samples of a square round a sample, `r` samples to each side.
+fn square(i: usize, r: usize, size: usize) -> impl Iterator<Item = usize> {
+    let (x, z) = (i % size, i / size);
+    let span = move |v: usize| v.saturating_sub(r)..=(v + r).min(size - 1);
+    span(z).flat_map(move |z| span(x).map(move |x| z * size + x))
 }
 
 /// Makes a dry sample wet that has the same river on two sides across from

@@ -200,6 +200,46 @@ fn floor_walls(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
     }
 }
 
+/// Gives the twist of each square of four dry samples beside a lake: how far
+/// the four are from one plane. A slope has none. A wall that follows the
+/// steps of the grid has one at each step: a rib in the light.
+fn bank_ribs(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const NEAR: usize = 4;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let mut near = vec![false; n * n];
+    for (i, &o) in water.owner.iter().enumerate() {
+        let (x, z) = (i % n, i / n);
+        let lake = o != 0 && water.bodies[o as usize - 1].kind != WaterKind::River;
+        // Only the samples of the shore reach dry ground.
+        if !lake || x < NEAR || z < NEAR || x + NEAR >= n || z + NEAR >= n {
+            continue;
+        }
+        if [i - 1, i + 1, i - n, i + n]
+            .iter()
+            .all(|&j| water.owner[j] != 0)
+        {
+            continue;
+        }
+        for zz in z - NEAR..=z + NEAR {
+            near[zz * n + x - NEAR..=zz * n + x + NEAR].fill(true);
+        }
+    }
+    for i in (0..n * (n - 1)).filter(|i| i % n + 1 < n) {
+        let four = [i, i + 1, i + n, i + n + 1];
+        if four.iter().any(|&j| !near[j] || water.owner[j] != 0) {
+            continue;
+        }
+        let [a, b, c, d] = four.map(|j| h.data[j]);
+        let (x, z) = ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+        see(
+            (a - b - c + d).abs(),
+            (x - half) * h.spacing,
+            (z - half) * h.spacing,
+        );
+    }
+}
+
 pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
@@ -218,6 +258,7 @@ pub(super) fn run(
     let mut step = Acc::new("water_step");
     let mut blend = Acc::new("water_colour_edge");
     let mut floor = Acc::new("lake_floor_wall");
+    let mut ribs = Acc::new("bank_ribs");
     let mut query = Acc::new("water_query");
     let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
@@ -235,6 +276,7 @@ pub(super) fn run(
             step.finish(),
             blend.finish(),
             floor.finish(),
+            ribs.finish(),
             query.finish(),
             wall.finish(),
         ];
@@ -271,6 +313,13 @@ pub(super) fn run(
             x,
             z,
             note: "straight along the grid".into(),
+        });
+    });
+    bank_ribs(g, |twist, x, z| {
+        ribs.see(twist, || Place {
+            x,
+            z,
+            note: "beside a lake or a pond".into(),
         });
     });
     let rivers = water
@@ -715,6 +764,7 @@ pub(super) fn run(
         step.finish(),
         blend.finish(),
         floor.finish(),
+        ribs.finish(),
         query.finish(),
         wall.finish(),
     ]

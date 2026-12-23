@@ -49,7 +49,7 @@ something without Mikey (R29).
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `tools/store-fingerprints.py`, and say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |
 | Ground grid | Heights and water of a square as numbers | `--example ground_grid -- 14 seeded -330,460,-190,590,8` | Data only. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` | Data only. |
-| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
+| World audit | Shape rules on a zone, no Godot: water, props, caves, start, rock forms (also `--example rocks`). A table has the faults in reach of the bear | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. Pits left out. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad. |
 
 Details: `game/systems/debug-tools.md` and `check-tools.md`.

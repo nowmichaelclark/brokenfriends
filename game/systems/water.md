@@ -184,7 +184,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
       air, foam on dry ground, gaps, no source, no end, tears, rock
       through the water, holes. `ground_sheer` counts slabs of ground
-      and `ground_spike` thin walls. No cave mouth opens within 15 m of
+      and `ground_spike` thin walls. `lake_floor_wall` and
+      `bank_ribs` look at the lakes beside the falls: `soft_banks`
+      (`fall_site.rs`) gives a high bank a smooth foot. No cave mouth opens within 15 m of
       the side of a fall.
     - **Thick water** (viscosity 0.5 or more: mud, tar) falls as one
       heavy, slow sheet of ropes, darker in the folds, with no mist.

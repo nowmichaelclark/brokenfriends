@@ -81,6 +81,13 @@ uniform float fade_distance = 25.0;
 varying float v_h;
 varying float v_density;
 varying vec2 v_uv;
+// Out from the wall, in the view space.
+varying vec3 v_out;
+
+float front(int idx) {
+    vec4 d = texelFetch(edge_data, ivec2((idx + int(samples)) % int(samples), 0), 0);
+    return d.x + outer * d.z;
+}
 
 void vertex() {
     int idx = int(UV.x * samples + 0.5) % int(samples);
@@ -90,6 +97,10 @@ void vertex() {
     float r = d.x + outer * d.z;
     float y = d.w - bottom_m + UV.y * (d.y + bottom_m);
     VERTEX = vec3(cos(a) * r, y, sin(a) * r);
+    // How the front goes in or out along the wall turns its normal.
+    float turn = (front(idx + 1) - front(idx - 1)) * samples / (2.0 * 6.2831853 * r);
+    vec3 along = vec3(-sin(a), 0.0, cos(a));
+    v_out = (VIEW_MATRIX * vec4(vec3(cos(a), 0.0, sin(a)) - along * turn, 0.0)).xyz;
     v_h = (y - d.w) / d.y;
     v_uv = vec2(UV.x * 48.0, y * 0.012);
 }
@@ -98,13 +109,18 @@ void fragment() {
     vec2 uv1 = v_uv + vec2(TIME * scroll, -TIME * scroll * 1.7);
     vec2 uv2 = v_uv * 1.9 + vec2(-TIME * scroll * 0.7, -TIME * scroll * 2.3);
     float n = texture(puffs, uv1).r * 0.6 + texture(puffs, uv2).r * 0.4;
-    float body = smoothstep(0.2, 0.5, n + (v_density - 0.7) * 0.4);
+    // Where the wall bends out of view it comes apart in puffs. Without this,
+    // it ended in a hard, straight edge like a panel.
+    float side = abs(dot(normalize(v_out), normalize(VERTEX)));
+    float bend = smoothstep(0.0, 0.65, side);
+    float body = smoothstep(0.2, 0.5, n + (v_density - 0.7) * 0.4 - (1.0 - bend) * 0.45);
     float top = 1.0 - smoothstep(0.55, 1.0, v_h);
     float dist = length(VERTEX);
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
     ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb, haze);
-    ALPHA = clamp(body * top * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky);
+    ALPHA = clamp(body * top * near * smoothstep(0.0, 0.2, bend) * opacity, 0.0, 1.0)
+        * smoothstep(0.05, 0.3, bf_cave_sky);
 }
 ";
 

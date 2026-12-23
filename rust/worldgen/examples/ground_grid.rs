@@ -31,18 +31,18 @@ fn main() {
     let step = area[4].max(1) as usize;
     let columns = || (area[0]..=area[2]).step_by(step);
     let mut seen = BTreeSet::new();
-    let head: Vec<String> = columns().map(|x| format!("{x:>14}")).collect();
+    let head: Vec<String> = columns().map(|x| format!("{x:>7}{:9}", "")).collect();
     println!("      {}", head.join(""));
     for z in (area[1]..=area[3]).step_by(step) {
         let mut line = format!("{z:6}");
         for x in columns() {
             let i = (z + half) as usize * h.size + (x + half) as usize;
             line += &match water.owner[i] {
-                0 => format!("{:7.1}{:7}", h.data[i], ""),
+                0 => format!("{:7.1}{:9}", h.data[i], ""),
                 o => {
                     seen.insert(o as usize - 1);
                     format!(
-                        "{:7.1} ~{:<5}",
+                        "{:7.1} ~{:<7}",
                         h.data[i],
                         format!("{}:{:.1}", o - 1, level[i] - h.data[i])
                     )

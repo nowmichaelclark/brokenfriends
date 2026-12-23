@@ -2850,6 +2850,8 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
     /// Only at a wall: the next sample is this much higher than the first
     /// row, in metres.
     const WALL_M: f32 = 1.4;
+    /// The bank comes down by this at most, in metres.
+    const MOST_M: f32 = 6.0;
     /// Another water so near that is higher: the bank holds it.
     const DAM: usize = 7;
     let n = water.size;
@@ -2897,13 +2899,25 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
                 d += run / 9.0;
                 l += own / 9.0;
             }
-            let holds = |j: usize| wet(j) && level[j] > l + 0.3;
-            if square(i, 3, n).any(|j| sheet.contains(&j)) || square(i, DAM, n).any(holds) {
-                return None;
-            }
             let back = (d - water.spacing).max(0.0);
             let top = l + 0.5 + back + 0.35 * back * back;
-            (h[i] > top).then_some((i, top))
+            let over = h[i] - top;
+            if over <= 0.0 {
+                return None;
+            }
+            // It fades out, so it makes no new edge: at the end of the curve,
+            // on a high cliff, and near a fall or a bank that holds water.
+            let holds = |j: usize| sheet.contains(&j) || (wet(j) && level[j] > l + 0.3);
+            let dam = square(i, DAM, n)
+                .filter(|&j| holds(j))
+                .map(|j| (j % n).abs_diff(i % n).max((j / n).abs_diff(i / n)))
+                .min()
+                .unwrap_or(DAM + 1);
+            let end = 1.0 - (d / (BACK as f32 * water.spacing)).min(1.0).powi(2);
+            let cliff = ((5.0 - over / MOST_M) / 4.0).clamp(0.0, 1.0);
+            let calm = smooth((dam as f32 - 3.0) / (DAM as f32 - 2.0));
+            let down = over.min(MOST_M) * cliff * end * calm;
+            Some((i, h[i] - down))
         })
         .collect();
     for (i, y) in new {

@@ -39,6 +39,29 @@ fn water_near(water: &Water, x: f32, z: f32, most: i32) -> Option<(f32, f32)> {
     best
 }
 
+/// How far a height is from the water at a place, in metres. A fall can end
+/// on the face of another one: the water there is steep, and the levels of
+/// two samples beside each other are metres apart. All heights between the
+/// levels of the nearest samples are on its water.
+fn off_water(water: &Water, [x, y, z]: [f32; 3]) -> f32 {
+    /// The samples this near count, over the distance of the nearest.
+    const ROUND_M: f32 = 1.5;
+    let Some((near, _)) = water_near(water, x, z, 12) else {
+        return 0.0;
+    };
+    let most = near + ROUND_M;
+    let n = most.ceil() as i32;
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    for (dx, dz) in (-n..=n).flat_map(|a| (-n..=n).map(move |b| (a as f32, b as f32))) {
+        if dx.hypot(dz) <= most {
+            if let Some(l) = level_at(water, x + dx, z + dz) {
+                (low, high) = (low.min(l), high.max(l));
+            }
+        }
+    }
+    (y - high).max(low - y).max(0.0)
+}
+
 fn place(f: &Waterfall, x: f32, z: f32, y: f32) -> Place {
     Place {
         x,
@@ -180,9 +203,9 @@ fn check(r: &mut Rules, g: &GameZone, zone: &crate::highlands::Zone, f: &Waterfa
     let (first, last) = (s.positions[mid], s.positions[(rows - 1) * cols + mid]);
     if river && f.course.at(0.0).half * 2.0 > 1.6 {
         // The river above: the sheet starts on its water.
-        let (d, l) = water_near(water, first[0], first[2], 12).unwrap_or((12.0, first[1]));
+        let d = water_near(water, first[0], first[2], 12).map_or(12.0, |w| w.0);
         r.unfed.see(d, || place(f, first[0], first[2], first[1]));
-        r.gap.see((l - first[1]).abs(), || {
+        r.gap.see(off_water(water, first), || {
             place(f, first[0], first[2], first[1])
         });
     } else {
@@ -197,10 +220,11 @@ fn check(r: &mut Rules, g: &GameZone, zone: &crate::highlands::Zone, f: &Waterfa
     }
     // The foot: water, or another fall, or the shaft of a sink.
     if f.hole.is_none() && f.joins.is_none() {
-        let (d, l) = water_near(water, last[0], last[2], 12).unwrap_or((12.0, last[1]));
+        let d = water_near(water, last[0], last[2], 12).map_or(12.0, |w| w.0);
         r.no_end.see(d, || place(f, last[0], last[2], last[1]));
-        r.gap
-            .see((last[1] - l).abs(), || place(f, last[0], last[2], last[1]));
+        r.gap.see(off_water(water, last), || {
+            place(f, last[0], last[2], last[1])
+        });
     }
 }
 

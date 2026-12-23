@@ -827,6 +827,8 @@ pub(crate) fn build_sites(
     let mut done = vec![false; chains.len()];
     // The river cells that a site has made.
     let mut made: HashSet<u32> = HashSet::new();
+    // The bed and the water where a site ends at a cell of another one.
+    let mut ends_at: HashMap<u32, (f32, f32)> = HashMap::new();
     // The samples of the channels that are made: no other site changes them.
     let mut taken = vec![false; size * size];
     // The level of the water of each site on its banks.
@@ -1057,7 +1059,21 @@ pub(crate) fn build_sites(
         };
         let mut line: Vec<Raw> = ups_ids.iter().rev().map(|&c| raw_of(c)).collect();
         if let End::Side(c) = start_at {
+            // The other site can go on to the first cell of this one. Then its
+            // last step is done, and this line starts under it.
+            let first = line.first().copied().unwrap_or(raw_of(ids[0]));
+            let there = ups_ids
+                .is_empty()
+                .then(|| ends_at.get(&ids[0]).copied())
+                .flatten();
             line.insert(0, raw_of(c));
+            if let Some((bed, level)) = there {
+                line[0] = Raw {
+                    bed,
+                    level,
+                    ..first
+                };
+            }
         }
         // A source that is a lake: the line starts in the lake.
         let mut lake_above = None;
@@ -1147,7 +1163,7 @@ pub(crate) fn build_sites(
             foot_w *= 0.88;
         }
         // Water that comes out of the ground here: it starts as a thread.
-        let source = ups_ids.is_empty() && lake_above.is_none();
+        let source = from_source && ups_ids.is_empty() && lake_above.is_none();
         let nat: Vec<f32> = {
             let mut b: Vec<f32> = pts_line.iter().map(|r| r.bed).collect();
             for i in 1..b.len() {
@@ -1252,11 +1268,22 @@ pub(crate) fn build_sites(
         }
         let up_ramp = (lip as f32 * COURSE_STEP_M).max(1.0);
         let down_ramp = ((m - 1 - foot) as f32 * COURSE_STEP_M).max(1.0);
-        // How fast a spring gets wide: it has the width of the river at the
-        // end of the course.
-        let spring = {
+        // A course that starts at the end of another one has no way above its
+        // lip where it could get wide. It starts as wide as the river that
+        // comes there. A spring starts as a thread.
+        let start_w = if source {
+            Some(1.4)
+        } else if ups_ids.is_empty() && lake_above.is_none() {
+            Some(river_width(pts_line[0].cell))
+        } else {
+            None
+        };
+        // How fast it gets wide: it has the width of the river at the end of
+        // the course.
+        let widen = {
             let own = river_width(pts_line[m - 1].cell);
-            ((own - 1.4) / ((m - lip) as f32 * COURSE_STEP_M * 0.8).max(1.0)).clamp(0.08, 0.5)
+            let from = start_w.unwrap_or(own);
+            ((own - from) / ((m - lip) as f32 * COURSE_STEP_M * 0.8).max(1.0)).clamp(0.08, 0.5)
         };
         let mut pts = dirs;
         for i in 0..m {
@@ -1277,12 +1304,8 @@ pub(crate) fn build_sites(
                 let t = smooth((i - foot) as f32 * COURSE_STEP_M / down_ramp);
                 foot_w + (own - foot_w) * t
             };
-            let w = if source {
-                // A spring: it takes in more water all the way down.
-                w.min(1.4 + spring * s.max(0.0))
-            } else {
-                w
-            };
+            // It takes in more water all the way down.
+            let w = start_w.map_or(w, |from| w.min(from + widen * s.max(0.0)));
             pts[i].bed = bed[i];
             pts[i].water = level[i];
             // The water reaches a little past the bed, onto its banks.
@@ -1341,12 +1364,24 @@ pub(crate) fn build_sites(
                     matches!(start_at, End::Met | End::Side(_)) || lake_above.is_some(),
                     end_at != End::Free,
                 ),
+                through: (
+                    matches!(start_at, End::Met | End::Side(_)),
+                    match end_at {
+                        End::Met => true,
+                        End::Side(c) => up_main[c as usize] == *down_ids.last().unwrap_or(&foot_id),
+                        _ => false,
+                    },
+                ),
                 size,
                 half_size,
                 spacing,
             },
         );
         made.extend(&mine);
+        if let End::Side(c) = end_at {
+            let e = &course.pts[course.pts.len() - 1];
+            ends_at.insert(c, (e.bed, e.water));
+        }
         // The river cells follow the new bed.
         for &c in &mine {
             // The other sites start from what this one made.
@@ -1360,8 +1395,14 @@ pub(crate) fn build_sites(
                 (if first { lo } else { hi }, 0.0)
             });
             {
-                let (s, n) = near;
-                let q = course.at(course.sigma(s, n));
+                // The cell moves onto the line, so it has the height there. Its
+                // old place beside the line can be over the edge of a step.
+                // The last cell is the end of the line: the next site starts from
+                // it, and the last step can be right before it.
+                let last = c == *down_ids.last().unwrap_or(&foot_id)
+                    && matches!(end_at, End::Free | End::Met);
+                let s = if last { course.range().1 } else { near.0 };
+                let q = course.at(course.sigma(s, 0.0));
                 // A river from the side comes to the new line.
                 let on = course.at(s);
                 let cell = &mut water.river_cells[c as usize];
@@ -1393,7 +1434,7 @@ pub(crate) fn build_sites(
             water.river_cells[c as usize].next = u32::MAX;
         }
     }
-    close_dry_cuts(water, heights, riverbed, &hills);
+    close_dry_cuts(water, heights, riverbed, &hills, &first);
     water.settle(heights);
     join_strips(water);
     thin_walls(water, heights, &hills);
@@ -1675,6 +1716,9 @@ struct Site<'a> {
     /// The course starts or ends at the course of another fall or in a
     /// lake: there it does not fade out.
     met: (bool, bool),
+    /// The other course there is of the same river, one after the other: the
+    /// banks go on too, not only the bed.
+    through: (bool, bool),
     size: usize,
     half_size: f32,
     spacing: f32,
@@ -1861,6 +1905,13 @@ fn shape(
     // The banks of the lakes and of the other rivers stay as they are.
     let w = x1 - x0 + 1;
     let mut other = vec![0.0f32; w * (z1 - z0 + 1)];
+    // Where two courses meet, the other one has no bank to keep. A later
+    // site shapes its own, and an earlier one has its channel in `taken`
+    // and its walls in `ground`. With a bank there, a trench of the old
+    // wide stamps stayed across the river (plain seed 14 at (-76, -602)).
+    let body = |cell: u32| water.river_cells[cell as usize].body;
+    let own_body = site.cells.first().map(|&c| body(c));
+    let meets = |cell: u32| (site.met.0 || site.met.1) && Some(body(cell)) == own_body;
     const BANK_M: isize = 5;
     for iz in z0..=z1 {
         for ix in x0..=x1 {
@@ -1871,7 +1922,11 @@ fn shape(
             let shore = still
                 && near8(s, site.size)
                     .any(|j| water.owner.get(j as usize).is_some_and(|&p| p != o));
-            if !shore && wet.get(&s).is_none_or(|(c, _)| site.mine.contains(c)) {
+            if !shore
+                && wet
+                    .get(&s)
+                    .is_none_or(|(c, _)| site.mine.contains(c) || meets(*c))
+            {
                 continue;
             }
             for (dx, dz) in (-BANK_M..=BANK_M).flat_map(|a| (-BANK_M..=BANK_M).map(move |b| (a, b)))
@@ -1974,13 +2029,23 @@ fn shape(
             // The site starts and ends softly, over a longer way on its
             // sides. In the channel it does not, where two courses meet.
             let fade = 5.0 + 0.4 * out.max(0.0);
-            let bed = 1.0 - smooth((out - 0.8) / 2.5);
+            // Else the ground of the old stamp stays between their banks, and
+            // it can be far below the river.
+            let part = |through: bool| {
+                let (from, over) = if through { (16.0, 14.0) } else { (0.8, 2.5) };
+                1.0 - smooth((out - from) / over)
+            };
+            let bed = part(site.through.0);
             let begin = if site.source {
                 (smooth((s - start + 1.0) / 1.5) * bed).max(smooth((s - start) / fade))
             } else {
                 smooth((s - start) / fade).max(if site.met.0 { bed } else { 0.0 })
             };
-            let left = smooth((end - s) / fade).max(if site.met.1 { bed } else { 0.0 });
+            let left = smooth((end - s) / fade).max(if site.met.1 {
+                part(site.through.1)
+            } else {
+                0.0
+            });
             let ends = begin * left;
             // Where the course goes over into the river's own bed, the old
             // ground stays.
@@ -2071,7 +2136,9 @@ fn shape(
             if out <= reach && ((carved - hill).abs() > 0.05 || out <= 1.6) {
                 ground[i] += (new - ground[i]) * ends;
             }
-            taken[i] = out <= 1.6 && ends > 0.5;
+            // The strip just past the end has no water of this site: the next
+            // one fills it.
+            taken[i] = out <= 1.6 && ends > 0.5 && s >= start && s <= end;
             // Bare rock on the faces and the walls, gravel in the bed.
             let steep = c.steep_at(sigma);
             let moved = (new - old).abs() > 0.05;
@@ -2109,7 +2176,11 @@ fn shape(
                 let own = site.mine.contains(&cell);
                 if own
                     && (out > 0.0 || q.water <= new)
-                    && (ends > 0.5 || (site.source && s < 0.5 * (start + end)))
+                    && (ends > 0.5
+                        // The hill is back where the old wide stamp was, also
+                        // beside the last metres of the course.
+                        || (out > 0.0 && pad * free > 0.5)
+                        || (site.source && s < 0.5 * (start + end)))
                 {
                     // The old bed of this reach is dry now.
                     wet.remove(&(i as u32));
@@ -2249,7 +2320,13 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
 /// Gives the hills back where a river cut deep and no water is near: the
 /// flat half disc above the lip of a wide fall, its trench, and the slot of
 /// a dry channel through a hill.
-fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8], hills: &[f32]) {
+fn close_dry_cuts(
+    water: &mut Water,
+    heights: &mut HeightMap,
+    riverbed: &mut [u8],
+    hills: &[f32],
+    first: &[f32],
+) {
     /// The walls beside the water stay for this far, and go over into the
     /// hill in the next metres.
     const KEEP_M: f32 = 9.0;
@@ -2310,7 +2387,9 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
             *bed = (f32::from(*bed) * (1.0 - k)) as u8;
         });
     // The old cut also filled some shallow water of the lakes: they flow
-    // back over the ground that went down.
+    // back over the ground that went down, here or where a site put the
+    // natural floor back (`first` is the ground before the sites).
+    const FLOOR_M: f32 = 0.5;
     let mut open: Vec<usize> = (0..n * n).filter(|&i| lake(i)).collect();
     let mut k = 0;
     while k < open.len() {
@@ -2319,8 +2398,10 @@ fn close_dry_cuts(water: &mut Water, heights: &mut HeightMap, riverbed: &mut [u8
         for j in near8(open[k] as u32, n).map(|j| j as usize) {
             if j < n * n
                 && water.owner[j] == 0
-                && heights.data[j] < before[j] - 0.01
                 && heights.data[j] < level
+                && (heights.data[j] < before[j] - 0.01
+                    || (heights.data[j] < first[j] - 0.01
+                        && (heights.data[j] - hills[j]).abs() < FLOOR_M))
             {
                 water.owner[j] = id;
                 // The floor of a lake, not a riverbed.
@@ -2377,11 +2458,25 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
 /// Gives the strips of a river that lie in a lake to the lake.
 ///
 /// The end of an old bed can stay as a few wet samples between those of the
-/// lake, at its level. The river mesh drew them as planks on the lake.
+/// lake, at its level. The river mesh drew them as planks on the lake. The
+/// pool where a river ends can also be lower than the lake round it: then it
+/// was a hole in the lake (plain seed 50 at (-556, -268)).
 fn join_strips(water: &mut Water) {
     /// The levels are the same up to this difference, in metres.
     const SAME_M: f32 = 0.06;
+    /// A pool can be this far under the lake, and its river ends in at most
+    /// so many cells.
+    const UNDER_M: f32 = 3.0;
+    const END_CELLS: usize = 24;
     let n = water.size;
+    let cells = &water.river_cells;
+    let ends = |cell: u32| {
+        let mut c = cell;
+        (0..END_CELLS).any(|_| {
+            c = cells.get(c as usize).map_or(u32::MAX, |c| c.next);
+            c == u32::MAX
+        })
+    };
     let mut at: HashMap<u32, usize> = water
         .river_samples
         .iter()
@@ -2394,7 +2489,8 @@ fn join_strips(water: &mut Water) {
     while let Some(s) = open.pop() {
         let Some(&k) = at.get(&s) else { continue };
         let level = water.river_sample_level[k];
-        let (mut river, mut still, mut lake) = (0, 0, 0);
+        let end = ends(water.river_sample_cell[k]);
+        let (mut river, mut still, mut lake, mut over) = (0, 0, 0, false);
         for j in near8(s, n) {
             let o = water.owner.get(j as usize).copied().unwrap_or(0);
             if o == 0 {
@@ -2406,10 +2502,12 @@ fn join_strips(water: &mut Water) {
             } else if (b.level - level).abs() < SAME_M {
                 still += 1;
                 lake = o;
+            } else if end && b.level > level && b.level < level + UNDER_M {
+                (over, lake) = (true, o);
             }
         }
         // The front of a real mouth has more of the river round it.
-        if still >= 3 && still > river {
+        if over || (still >= 3 && still > river) {
             water.owner[s as usize] = lake;
             at.remove(&s);
             gone.insert(k);

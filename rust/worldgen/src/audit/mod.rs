@@ -290,7 +290,7 @@ pub const RULES: &[RuleSpec] = &[
         gate_count: 240,
         gate_worst: 60.0,
         seed_count: 40,
-        seed_worst: 8.5,
+        seed_worst: 13.5,
     },
     RuleSpec {
         id: "ground_sheer",

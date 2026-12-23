@@ -46,6 +46,16 @@ const NOISE_SIZE: usize = 128;
 /// How far below the lowest ground of a place the sheets reach, in metres.
 const BOTTOM_M: f32 = 250.0;
 
+/// The smoke draws after all water and falls. The renderer sorts by the
+/// distance to the middle of a mesh, and the middle of the wall is the middle
+/// of the zone: near the wall, the lakes and rivers behind it drew over it.
+/// The near water has the ground behind it, so the smoke does not cover it.
+const DRAW_ORDER: i32 = 3;
+
+/// The draw order of small things in the air before the smoke: the mist of the
+/// falls and the dust.
+pub const AIR_DRAW_ORDER: i32 = DRAW_ORDER + 1;
+
 /// The shader for the two sheets. The vertex shader reads the shape of
 /// the wall from `edge_data`: row 0 has the front radius, the height,
 /// the band and the ground height. Row 1 has the density.
@@ -744,6 +754,7 @@ fn make_material(
     shader.set_code(code);
     let mut material = ShaderMaterial::new_gd();
     material.set_shader(&shader);
+    material.set_render_priority(DRAW_ORDER);
     material.set_shader_parameter(
         "edge_data",
         &data.clone().upcast::<Texture2D>().to_variant(),

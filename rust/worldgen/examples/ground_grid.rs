@@ -41,7 +41,11 @@ fn main() {
                 0 => format!("{:7.1}{:7}", h.data[i], ""),
                 o => {
                     seen.insert(o as usize - 1);
-                    format!("{:7.1} ~{:<5}", h.data[i], format!("{}:{:.1}", o - 1, level[i] - h.data[i]))
+                    format!(
+                        "{:7.1} ~{:<5}",
+                        h.data[i],
+                        format!("{}:{:.1}", o - 1, level[i] - h.data[i])
+                    )
                 }
             };
         }

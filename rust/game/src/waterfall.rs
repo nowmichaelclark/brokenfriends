@@ -297,7 +297,8 @@ impl BfWaterfalls {
             shader.set_code(&FALL_SHADER.replace("/*DEFINES*/", define));
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
-            // The river draws first, then the sheet, then the effects.
+            // The river draws first, then the sheet, the smoke wall and the
+            // effects.
             material.set_render_priority(priority);
             if let Some(noise) = &noise {
                 material.set_shader_parameter(
@@ -308,7 +309,7 @@ impl BfWaterfalls {
             material
         };
         let curtain = make("#define SHEET\n", 1);
-        let effects = make("#define EFFECTS\n", 2);
+        let effects = make("#define EFFECTS\n", crate::smoke_edge::AIR_DRAW_ORDER);
         self.sheet_material = Some(curtain.clone());
         self.effects_material = Some(effects.clone());
         (curtain, effects)

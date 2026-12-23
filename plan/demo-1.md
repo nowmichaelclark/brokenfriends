@@ -1,8 +1,11 @@
 # Demo 1: the scorched highlands
 
-Status: draft, 2026-11-13. Mikey chose the goal and the movement. The
-biome and the items marked **assumed** are proposals. Mikey can accept
-or change them.
+Status: built. It waits for Mikey's feel notes (S-137). Mikey chose the
+goal and the movement. The biome and the items marked **assumed** are
+proposals. Mikey can accept or change them. This spec is from
+2026-11-13. Water, caves and more than one look of a zone came with
+demo 2 (`demo-2.md`, `variety.md`). `game/README.md` tells what the
+build has now.
 
 ## The goal
 
@@ -93,7 +96,7 @@ is done when Mikey plays for ten minutes and wants to continue.
 - Friends and care
 - Buildings
 - Saving
-- Music and sound (Ballad Falls comes later)
+- Sound (Ballad Falls music plays since 2026-12-19, `BfMusic`)
 - Menus
 - Imported art (assumed: code makes all art, as in the 2D build)
 

@@ -37,8 +37,10 @@ pub const VIEW_MAX_META: &str = "bf_view_max_m";
 
 /// The metadata of a ranged prop: metres that the end of the range
 /// gets in addition. A MultiMesh chunk is one big node. Godot measures
-/// its distance from the middle of the chunk [unverified], so the
-/// margin must be about half the diagonal of the chunk.
+/// its distance from the middle of its box, not from its origin
+/// [checked: <https://github.com/godotengine/godot-docs/pull/11511>,
+/// Godot 4.5, 2026-12-22], so the margin must be about half the diagonal
+/// of the chunk.
 pub const VIEW_MARGIN_META: &str = "bf_view_margin_m";
 
 /// Gives the end of the visibility range of a prop in metres. The range

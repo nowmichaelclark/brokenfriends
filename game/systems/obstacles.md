@@ -13,6 +13,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Fewer near the start.** No obstacle is nearer than 18 m to the
     start point. The number and the difficulty grow with the distance.
     The nearest obstacle of each type is easy.
+  - **Not in caves.** A bear more than 2 m below the ground is in a cave.
+    It does not wake the obstacles above it, and they do nothing to it.
   - **Ash crust.** A pale, cracked disc on flat ground, 6 to 9 m
     wide, over a pit of 0.9 to 1.6 m. When the bear walks on it, it
     shakes for 1.8 s (hard: 0.9 s) and then falls. A bear that

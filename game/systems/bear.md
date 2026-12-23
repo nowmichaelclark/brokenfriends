@@ -206,6 +206,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
+    A limb that comes off inside the ground (a bear that drags itself up
+    a slope) starts above it. The terrain has collision only near the
+    camera, so a limb that slides when the bear goes far away can fall
+    through. It goes back on the ground and stays there.
   - **Sew a limb on.** Stand still on a lost limb for 1 s. The seam is
     new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.
@@ -225,4 +229,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     mesh.
 - **`BfFollowCamera`** is the third-person camera. The mouse or the
   right stick turns it around the bear. It reads the heightmap and
-  comes nearer when the ground is in the way.
+  comes nearer when the ground is in the way. It stops above each
+  triangle of the ground mesh near it. (The top of the 1 m cell is metres
+  too high on a steep wall.) If the look point is in the
+  ground on such a wall, the camera moves the point out of it
+  (`look_clearance_m`).

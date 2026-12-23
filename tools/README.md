@@ -40,25 +40,23 @@ something without Mikey (R29).
 | Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Limits in `look-review-limits.txt`. Misses a change under 50 px. |
 | Marks | See the moment that Mikey names | Back button or F9 | One picture, 10 s of samples. |
 | Benchmark, Draw distance | Compare speed on a fixed path | `-- --bf-test=benchmark`, `--bf-test=draw-distance`, with `--gpu-index 0` | Noise about 0.5 ms. Valid only with no build running. |
-| Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off` | One view of each kind. Can select a small fall. |
+| Water view | Measure and see water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. Can select a small fall. |
 | Cave tour | Measure and see the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Swim check | Drop the bear in a lake, a thick body and a river: float, wet fur, exit, drying, current | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. Fixed push, no gamepad. No fall within 16 m of a river place. Exit 1 on a fault. |
 | Mouth, drop, cave cam | Mouth line; shaft drops; chamber camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera` | 1;3;1 min |
-| Autoplay | Bot play: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (options at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. The tour does not swim or go into caves (S-171). |
+| Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `--example preview -- --fingerprint --seed N`, store `EXPECTED`, say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` | Data only. |
-| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
+| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad. |
 
-Details: `game/systems/debug-tools.md`.
+Details: `game/systems/debug-tools.md` and `check-tools.md`.
 
 ## Tools that are planned
 
 | Tool | Row |
 |---|---|
-| Water sweep (GPU ms for many settings) | S-182 |
-| Recipe audit (ranges, promises, corners) | S-227 |
 | Corner recipes and cost numbers (worst recipe speed) | S-228 |
 
 ## Wishes

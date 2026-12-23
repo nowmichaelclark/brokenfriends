@@ -1,0 +1,65 @@
+# Look tour, mouth check and swim check
+
+This file is part of what the build is now (`game/README.md`). It tells how these checks work today. The other debug tools are in `debug-tools.md`.
+
+## Look tour (S-215)
+
+- **Start.** `tools/look-tour.sh` (Intel GPU, full screen, 1080p), or
+  `-- --bf-test=look-tour` with `--bf-look-seeds=1,7,42`,
+  `--bf-look-kinds=a,b` and `--bf-look-out=DIR`. `BfLookTour` is the node;
+  `rust/game/src/playtest/look.rs` picks the views (pure, seeded, with
+  unit tests).
+- **Kinds (30).** steep and flat shore (each also from the bank), river
+  mouth, rapids, tall fall (also from 40 m), cave mouth (also from above, and the close lip `cave_rim`, S-186),
+  tunnel, deep chamber, the chamber of the Cave tour, the 11
+  obstacle types, smoke wall, the bear swimming in a lake (S-163, 1.6 m), bear near (2.2 m) and far (30 m), wide view.
+  A kind that a zone does not have is listed as missing in the report.
+- **At each view.** The camera stops. The overlay and the stamina ring
+  hide, and the bear hides (except in the three bear views). The tour
+  waits at least `settle_seconds` and until the cave queue is empty, then
+  saves a full picture, 5 burst frames (960 px, JPEG) and a caption.
+- **Numbers** in `report.md` and `report.json`: mean brightness (0 to
+  255) and the largest change between two burst frames. Limits are data
+  in `look.rs` (`kinds()`): the deep chamber, the tunnel and the
+  chamber must be dark; the still kinds must not move. `HIDDEN`: for an
+  obstacle or a bear view, the ground hides the subject from every eye
+  that the tour tried (8 directions, 4 heights; S-246).
+- **A place (S-245).** `--bf-look-at=seed,x,z,yaw,pitch[,height]` makes
+  one picture (`free.png`): yaw 0 looks to -Z, yaw 90 to -X, pitch up is
+  positive, the height is above the ground (default 1.5 m).
+  `--bf-look-mark=DIR,N` uses mark N of an unzipped playtest (the seed,
+  the camera and the bear; a mark keeps the camera direction since
+  S-245). `--bf-look-bear=x,z` puts the bear there.
+- **Parts off.** `--bf-look-hide=fog,dust,Water` turns parts off for the
+  run: `fog`, `sky`, `ambient`, `sun`, `dust`, or a node name.
+
+## Mouth check (S-187)
+
+- **Start.** `godot --headless --path game --fixed-fps 60 -- --bf-test=mouth-check --bf-mouth-seeds=1,7,42`
+  (`--bf-mouth-out=FILE`). `BfMouthCheck` (`rust/game/src/mouth_check.rs`).
+  For each seed: the bear floats in the largest lake, the line runs, and
+  after 2.5 s the bear must not swim, must stand on the ground within 32 m
+  of the mouth, and the fur must still be wet. With the caves off the line
+  must do nothing. The exit code is 1 on a fault. About 1 min.
+- The unit test `a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42`
+  (`rust/worldgen/src/caves/tests.rs`) checks the pick without Godot.
+
+## Swim check (S-163)
+
+- **Start.** `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42`.
+  Options: `--bf-swim-kinds=lake,thick,river`, `--bf-swim-trace=1` (the bear
+  twice each second) and `--bf-swim-out=FILE` (Markdown). `BfSwimCheck`
+  (`rust/game/src/swim_check.rs`) is the node. The exit code is 1 if a check
+  fails.
+- **Cases.** For each seed it drops the bear 0.5 m above the deepest place of
+  the largest lake near the centre, of the thickest deep body (viscosity 0.5
+  or more) and of the fastest calm river place. The bear uses
+  `set_test_input` on `Bear`: a fixed push in the world, not the gamepad.
+  - *lake:* floats 4 s with no push (float line within 6 cm, the fur is
+    wet), paddles to the nearest shore (24 directions) and gets out within
+    150 s, then the fur dries in 75 s.
+  - *thick:* the same, but only 10 s of paddle: it tells the paddle speed.
+  - *river:* floats 3 s with no push: it tells the drift against the flow.
+- **Limits.** A river place has no drop of 0.8 m or more in the next 16 m;
+  a seed may have no such place. The current of a narrow river bumps the
+  bear against the banks, so the drift is lower than the flow.

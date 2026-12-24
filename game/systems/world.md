@@ -177,6 +177,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   makes the renderer draw the sky light map again (S-139).
   - **The sun shadows** use 2 cascades to 100 m, a map of 2048 pixels
     (`shadow_map_size`) and hard edges (`soft_shadows = false`).
+  - **The big shadows of the hills** (`sun_map.rs`) come from a map that the
+    worker makes with the zone: one byte for each 2 x 2 m, 0 in the shadow
+    and 255 in the sun. The ground and the rocks read it, so a hill throws a
+    shadow at any distance. The edge gets softer away from the hill. The map
+    starts a little before the shadow of the renderer and covers its teeth.
+    The sun of a zone does not move. If it moves one day, the map must too.
   - **The ambient light** is one flat colour: the mean of the sky top
     and horizon colours. There are no sky reflections. The setting
     `ambient_from_sky = true` gives the light of the sky map back. It

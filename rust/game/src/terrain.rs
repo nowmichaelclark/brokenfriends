@@ -103,6 +103,8 @@ struct Generated {
     recipe: Arc<ZoneRecipe>,
     /// The rock forms of the zone.
     rocks: Arc<Rocks>,
+    /// How much of the sun each part of the ground sees, and its size.
+    sun: (Vec<u8>, usize),
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -360,6 +362,9 @@ pub struct BfTerrain {
     /// The rock forms of the zone on the screen (`BfRocks` meshes them, the
     /// scatter keeps out of them).
     rocks: Option<Arc<Rocks>>,
+
+    /// See `sun_texture`.
+    sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// The colours of the ground map (`BfRocks` colours the feet of the
     /// forms with them).
     ground_colours: Arc<Vec<[u8; 3]>>,
@@ -467,6 +472,9 @@ impl BfTerrain {
         let spacing = self.vertex_spacing.max(0.25);
         let caves_on = self.caves_enabled;
         let recipe = Arc::new(self.make_recipe(seed));
+        let sun = self.atmosphere().map_or((215.0, 38.0), |a| {
+            a.bind().sun_angles(recipe.looks.sun_shift_deg)
+        });
         let (sender, receiver) = channel();
         self.join_worker();
         let worker = std::thread::spawn(move || {
@@ -484,6 +492,7 @@ impl BfTerrain {
                 &obstacles,
                 &recipe,
             ));
+            let sun = bf_worldgen::sun_map::sun_map(&zone.heights, sun.0, sun.1);
             let cave_start = Instant::now();
             let caves = caves.map(|c| {
                 let ground = zone.heights.clone();
@@ -501,6 +510,7 @@ impl BfTerrain {
                 seconds,
                 recipe,
                 rocks,
+                sun,
             });
         });
         self.pending = Some(receiver);
@@ -862,20 +872,52 @@ impl BfTerrain {
         }
     }
 
-    /// Makes the recipe of the next zone from the base and the mode.
+    /// The big shadows of the hills and the metres on one side of the map.
+    pub fn sun_texture(&self) -> Option<&(Gd<ImageTexture>, f32)> {
+        self.sun_texture.as_ref()
+    }
+
+    /// The node of the sky, the smog and the sun.
+    fn atmosphere(&self) -> Option<Gd<crate::atmosphere::BfAtmosphere>> {
+        if !self.base().is_inside_tree() {
+            return None;
+        }
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(crate::atmosphere::ATMOSPHERE_GROUP)?
+            .try_cast()
+            .ok()
+    }
+
     /// Gives the looks of the zone to `BfAtmosphere` (sky, smog, sun).
     fn send_looks(&self, looks: &bf_worldgen::looks::LookParams) {
-        if !self.base().is_inside_tree() {
-            return;
+        if let Some(mut atmosphere) = self.atmosphere() {
+            atmosphere.bind_mut().set_zone_looks(looks.clone());
         }
-        let tree = self.base().get_tree();
-        if let Some(node) = tree.get_first_node_in_group(crate::atmosphere::ATMOSPHERE_GROUP) {
-            if let Ok(mut atmosphere) = node.try_cast::<crate::atmosphere::BfAtmosphere>() {
-                atmosphere.bind_mut().set_zone_looks(looks.clone());
+    }
+
+    /// Gives the big shadows of the hills to the light terrain shader.
+    fn set_sun_map(&mut self, terrain: &Gd<Node3D>, map: &[u8], cells: usize, world_m: f32) {
+        let n = cells as i32;
+        let bytes = PackedByteArray::from(map);
+        let Some(mut image) = Image::create_from_data(n, n, false, Format::R8, &bytes) else {
+            godot_error!("BfTerrain: could not make the sun map.");
+            return;
+        };
+        image.generate_mipmaps();
+        let texture = ImageTexture::create_from_image(&image);
+        self.sun_texture = texture.clone().map(|t| (t, world_m));
+        if let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() {
+            for (name, value) in [
+                ("sun_map", texture.to_variant()),
+                ("sun_map_m", world_m.to_variant()),
+            ] {
+                material.call("set_shader_param", &[name.to_variant(), value]);
             }
         }
     }
 
+    /// Makes the recipe of the next zone from the base and the mode.
     fn make_recipe(&self, seed: u32) -> ZoneRecipe {
         let base = self.recipe_base();
         if self.recipe_seeded {
@@ -1127,6 +1169,7 @@ impl BfTerrain {
             seconds,
             recipe,
             rocks,
+            sun,
         } = generated;
         self.rocks = Some(rocks);
         let colours = Arc::new(colours);
@@ -1228,6 +1271,8 @@ impl BfTerrain {
                 1.0.to_variant(),
             ],
         );
+
+        self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;
         godot_print!(

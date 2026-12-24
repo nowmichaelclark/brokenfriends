@@ -48,6 +48,10 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 // How far the shadow test moves out from a triangle that is not parallel to
 // its smooth normal, in metres at a right angle between them.
 uniform float face_shadow_lift_m = 0.8;
+// The big shadows of the hills (`sun_map.rs`): 0 in the shadow, 1 in the sun.
+// It is as wide as the zone, `sun_map_m` metres.
+uniform sampler2D sun_map : hint_default_white, filter_linear_mipmap, repeat_disable;
+uniform float sun_map_m = 2048.0;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -182,4 +186,14 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	LIGHT_VERTEX = VERTEX + face * lift_m;
+}
+
+// The same as `diffuse_lambert`, but the sun does not reach the ground
+// behind a hill. The shadow map of the renderer ends at 100 m.
+void light() {
+	float shine = ATTENUATION;
+	if (LIGHT_IS_DIRECTIONAL) {
+		shine = min(shine, textureLod(sun_map, v_vertex.xz / sun_map_m + 0.5, 0.0).r);
+	}
+	DIFFUSE_LIGHT += clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * shine * LIGHT_COLOR / PI;
 }

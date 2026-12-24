@@ -1963,12 +1963,31 @@ fn shape(
     for i in strips {
         water.owner[i] = 0;
     }
+    // Where each sample is on the course, and how rough its rock is. These
+    // are the slow parts, and no sample needs another one for them.
+    let places: Vec<Option<(f32, f32, f32)>> = (0..w * (z1 - z0 + 1))
+        .into_par_iter()
+        .map(|k| {
+            let (ix, iz) = (x0 + k % w, z0 + k / w);
+            let x = (ix as f32 - site.half_size) * site.spacing;
+            let z = (iz as f32 - site.half_size) * site.spacing;
+            let (s, n) = c.project(x, z)?;
+            // The rough rock of the walls.
+            let rough = if taken[iz * site.size + ix] {
+                0.0
+            } else {
+                gradient_noise(x / 13.0, z / 13.0, c.seed ^ 0x20C4).value
+                    + 0.35 * gradient_noise(x / 5.0, z / 5.0, c.seed ^ 0x20C5).value
+            };
+            Some((s, n, rough))
+        })
+        .collect();
     for iz in z0..=z1 {
         for ix in x0..=x1 {
             let i = iz * site.size + ix;
             let x = (ix as f32 - site.half_size) * site.spacing;
             let z = (iz as f32 - site.half_size) * site.spacing;
-            let Some((s, n)) = c.project(x, z) else {
+            let Some((s, n, rough)) = places[(iz - z0) * w + ix - x0] else {
                 // The old shelf goes on past the place where two courses
                 // meet.
                 let first = (x - c.pts[0].x).hypot(z - c.pts[0].z);
@@ -2066,9 +2085,6 @@ fn shape(
             } else {
                 old + (ground[i] - old) * pad
             };
-            // The rough rock of the walls.
-            let rough = gradient_noise(x / 13.0, z / 13.0, c.seed ^ 0x20C4).value
-                + 0.35 * gradient_noise(x / 5.0, z / 5.0, c.seed ^ 0x20C5).value;
             let wall = site.wall * (1.0 + 0.5 * rough);
             let (low, _) = banks(q.bed, q.water, out, wall);
             // The walls lie back from the edge of a step, so the head of a
@@ -2350,26 +2366,29 @@ fn far_from(set: impl Fn(usize) -> bool + Sync, n: usize, spacing: f32, most: f3
         .into_par_iter()
         .map(|t| square(t, 1, tiles).any(|k| span[k] != (span[t].0, span[t].0)))
         .collect();
+    // Two buffers that take turns: a tile that is not busy is the same in
+    // both, so only the busy ones are written.
+    let mut new = d.clone();
     for _ in 0..2 {
         for step in [1, n] {
             let from = &d;
-            let mut new = from.clone();
             new.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
                 let lane = &busy[z / TILE * tiles..][..tiles];
                 for t in (0..tiles).filter(|&t| lane[t]) {
                     let cells = row.iter_mut().enumerate();
                     for (x, cell) in cells.skip(t * TILE).take(TILE) {
                         let k = if step == 1 { x } else { z };
+                        let i = z * n + x;
                         if k < R || k + R >= n {
+                            *cell = from[i];
                             continue;
                         }
-                        let i = z * n + x;
                         let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
                         *cell = sum / (2 * R + 1) as f32;
                     }
                 }
             });
-            d = new;
+            std::mem::swap(&mut d, &mut new);
         }
     }
     d
@@ -2904,6 +2923,33 @@ fn slope_shores(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// The wet sample nearest to a sample, at most `r` samples away on each axis.
+/// Of two that are equally far, it is the first one in the order of the grid.
+fn nearest_in(owner: &[u16], i: usize, r: usize, n: usize) -> Option<usize> {
+    let (x, z) = (i % n, i / n);
+    let (x0, x1) = (x.saturating_sub(r), (x + r).min(n - 1));
+    let mut best = usize::MAX;
+    // From the row of the sample outward: near water ends the search soon.
+    for dz in 0..=r {
+        if dz * dz >= best {
+            break;
+        }
+        for row in [z.checked_sub(dz), (z + dz < n).then_some(z + dz)] {
+            let Some(row) = row else { continue };
+            for (k, &o) in owner[row * n + x0..=row * n + x1].iter().enumerate() {
+                if o != 0 {
+                    best = best.min((x0 + k).abs_diff(x).pow(2) + dz * dz);
+                }
+            }
+        }
+    }
+    if best == usize::MAX {
+        return None;
+    }
+    let at = |k: usize| (k % n).abs_diff(x).pow(2) + (k / n).abs_diff(z).pow(2);
+    square(i, r, n).find(|&k| owner[k] != 0 && at(k) == best)
+}
+
 /// Takes the ribs off the banks behind the shores that the sites changed.
 ///
 /// `slope_shores` and `round_shores` bring down the first row of dry samples
@@ -2922,13 +2968,10 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
     const DAM: usize = 7;
     let n = water.size;
     let level = water.level_field();
-    let sheet: HashSet<usize> = water
-        .river_samples
-        .iter()
-        .zip(&water.river_sample_fall)
-        .filter(|(_, f)| **f)
-        .map(|(&s, _)| s as usize)
-        .collect();
+    let mut sheet = vec![false; n * n];
+    for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
+        sheet[s as usize] = f;
+    }
     let wet = |i: usize| water.owner[i] != 0;
     let h = &heights.data;
     let walls: Vec<usize> = (0..n * n)
@@ -2936,7 +2979,7 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
         .filter(|&i| {
             !wet(i)
                 && (h[i] - first[i]).abs() > 0.02
-                && square(i, 1, n).any(|j| wet(j) && !sheet.contains(&j))
+                && square(i, 1, n).any(|j| wet(j) && !sheet[j])
                 && square(i, 1, n)
                     .any(|j| h[j] > h[i] + WALL_M && !wet(j) && !square(j, 1, n).any(wet))
         })
@@ -2947,16 +2990,16 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
     let nearest: Vec<Option<(f32, f32)>> = round
         .par_iter()
         .map(|&i| {
-            square(i, BACK, n)
-                .filter(|&k| wet(k))
-                .map(|k| {
-                    let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
-                    ((dx as f32).hypot(dz as f32) * water.spacing, level[k])
-                })
-                .min_by(|a, b| a.0.total_cmp(&b.0))
+            let k = nearest_in(&water.owner, i, BACK, n)?;
+            let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
+            Some(((dx as f32).hypot(dz as f32) * water.spacing, level[k]))
         })
         .collect();
-    let near = |i: usize| nearest[round.binary_search(&i).ok()?];
+    let mut place = vec![u32::MAX; n * n];
+    for (k, &i) in round.iter().enumerate() {
+        place[i] = k as u32;
+    }
+    let near = |i: usize| *nearest.get(place[i] as usize)?;
     let new: Vec<(usize, f32)> = banks
         .par_iter()
         .filter(|&&i| !wet(i))
@@ -2976,7 +3019,7 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
             }
             // It fades out, so it makes no new edge: at the end of the curve,
             // on a high cliff, and near a fall or a bank that holds water.
-            let holds = |j: usize| sheet.contains(&j) || (wet(j) && level[j] > l + 0.3);
+            let holds = |j: usize| sheet[j] || (wet(j) && level[j] > l + 0.3);
             let dam = square(i, DAM, n)
                 .filter(|&j| holds(j))
                 .map(|j| (j % n).abs_diff(i % n).max((j / n).abs_diff(i / n)))

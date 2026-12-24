@@ -705,6 +705,7 @@ mod tests {
         let mut a = SeedAudit {
             seed: 1,
             findings: vec![crate::audit::Finding::default(); RULES.len()],
+            reach: Vec::new(),
             zone_s: 0.0,
             audit_s: 0.0,
             facts: Vec::new(),

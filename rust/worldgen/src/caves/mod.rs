@@ -37,7 +37,7 @@ mod walk;
 
 pub use field::{Block, Fill};
 pub use forms::{CaveExtra, FormParams, Mat, RoomKind};
-pub use landing::{mouths_by_distance, Landing, LANDING_MAX_SLOPE};
+pub use landing::{mouths_by_distance, sees_mouth, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
 use crate::heightmap::HeightMap;
@@ -847,6 +847,9 @@ impl WaterHook {
 pub struct CaveSystem {
     /// The number of the system in the zone (0, 1, 2 ...).
     pub index: usize,
+    /// A seeded number from the place of the first mouth. It stays the same
+    /// when another system of the zone comes or goes.
+    pub key: u32,
     /// The chambers and joints.
     pub nodes: Vec<CaveNode>,
     /// The tunnels, shafts and inside links.

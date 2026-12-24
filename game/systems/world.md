@@ -88,7 +88,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     Rust) gives the wisps. Rust sends the shape to the GPU as a float
     texture, 20 times each second. The wall is not hidden by the fog of
     the environment, so it shows from far away. It fades to the smog
-    colour with its own density.
+    colour with its own density. Where the wall bends out of view, it comes
+    apart in puffs. It draws after the water (`DRAW_ORDER`), or the lakes
+    behind it show as white lines in the sky.
   - **Debug.** The F3 overlay shows the distance to the wall, or the
     time in the smoke. The recorder writes `smoke_m` and `smoke_s` each
     second, and the events `smoke_enter`, `smoke_leave` and

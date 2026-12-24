@@ -1447,6 +1447,8 @@ pub(crate) fn build_sites(
     slope_shores(water, heights);
     trim_edges(water);
     round_shores(water, heights, &first);
+    soft_banks(water, heights, &first);
+    round_rims(water, heights, &first);
     soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
@@ -2262,26 +2264,70 @@ fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
     .map(move |(x, z)| (z * n + x) as u32)
 }
 
+/// The side of a tile in `far_from`, in samples.
+const TILE: usize = 16;
+
+/// The lowest and the highest value in each tile.
+fn tile_spans(d: &[f32], n: usize) -> Vec<(f32, f32)> {
+    let tiles = n.div_ceil(TILE);
+    (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| {
+            let (x0, z0) = (t % tiles * TILE, t / tiles * TILE);
+            let x1 = (x0 + TILE).min(n);
+            (z0..(z0 + TILE).min(n))
+                .flat_map(|z| &d[z * n + x0..z * n + x1])
+                .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+        })
+        .collect()
+}
+
+/// All samples within `r` of one of these, in order.
+fn spread(from: &[usize], r: usize, n: usize) -> Vec<usize> {
+    let mut on = vec![false; n * n];
+    for &i in from {
+        let x = i % n;
+        for z in (i / n).saturating_sub(r)..=(i / n + r).min(n - 1) {
+            on[z * n + x.saturating_sub(r)..=z * n + (x + r).min(n - 1)].fill(true);
+        }
+    }
+    (0..n * n).into_par_iter().filter(|&i| on[i]).collect()
+}
+
 /// The distance of each sample to the nearest one of a set, in metres, up to
 /// about `most` (two passes over the zone, then a blur: the steps of the
 /// passes would show on a steep slope).
-fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> Vec<f32> {
+fn far_from(set: impl Fn(usize) -> bool + Sync, n: usize, spacing: f32, most: f32) -> Vec<f32> {
     let (one, two) = (spacing, spacing * std::f32::consts::SQRT_2);
     let mut d: Vec<f32> = (0..n * n)
+        .into_par_iter()
         .map(|i| if set(i) { 0.0 } else { most })
         .collect();
+    // A pass changes only the samples near an edge of the set. The other
+    // tiles are left out: this is most of the zone.
+    let spans = tile_spans(&d, n);
+    let tiles = n.div_ceil(TILE);
+    let reach = (most / spacing / TILE as f32).ceil() as usize;
+    let edges: Vec<bool> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| spans[t].1 > 0.0 && square(t, reach, tiles).any(|k| spans[k].0 == 0.0))
+        .collect();
     for z in 1..n - 1 {
-        for x in 1..n - 1 {
-            let i = z * n + x;
-            let near = (d[i - 1].min(d[i - n]) + one).min(d[i - n - 1].min(d[i - n + 1]) + two);
-            d[i] = d[i].min(near);
+        for t in (0..tiles).filter(|t| edges[z / TILE * tiles + t]) {
+            for x in (t * TILE).max(1)..((t + 1) * TILE).min(n - 1) {
+                let i = z * n + x;
+                let near = (d[i - 1].min(d[i - n]) + one).min(d[i - n - 1].min(d[i - n + 1]) + two);
+                d[i] = d[i].min(near);
+            }
         }
     }
     for z in (1..n - 1).rev() {
-        for x in (1..n - 1).rev() {
-            let i = z * n + x;
-            let near = (d[i + 1].min(d[i + n]) + one).min(d[i + n + 1].min(d[i + n - 1]) + two);
-            d[i] = d[i].min(near);
+        for t in (0..tiles).rev().filter(|t| edges[z / TILE * tiles + t]) {
+            for x in ((t * TILE).max(1)..((t + 1) * TILE).min(n - 1)).rev() {
+                let i = z * n + x;
+                let near = (d[i + 1].min(d[i + n]) + one).min(d[i + n + 1].min(d[i + n - 1]) + two);
+                d[i] = d[i].min(near);
+            }
         }
     }
     // The border has no neighbours on one side: it follows the next sample.
@@ -2297,20 +2343,32 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
         }
     }
     const R: usize = 3;
+    // The blur reaches 6 samples in all: it does not change a tile that has
+    // one value, with the same value in all tiles round it.
+    let span = tile_spans(&d, n);
+    let busy: Vec<bool> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| square(t, 1, tiles).any(|k| span[k] != (span[t].0, span[t].0)))
+        .collect();
     for _ in 0..2 {
         for step in [1, n] {
             let from = &d;
-            let new: Vec<f32> = (0..n * n)
-                .into_par_iter()
-                .map(|i| {
-                    let k = if step == 1 { i % n } else { i / n };
-                    if k < R || k + R >= n {
-                        return from[i];
+            let mut new = from.clone();
+            new.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+                let lane = &busy[z / TILE * tiles..][..tiles];
+                for t in (0..tiles).filter(|&t| lane[t]) {
+                    let cells = row.iter_mut().enumerate();
+                    for (x, cell) in cells.skip(t * TILE).take(TILE) {
+                        let k = if step == 1 { x } else { z };
+                        if k < R || k + R >= n {
+                            continue;
+                        }
+                        let i = z * n + x;
+                        let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
+                        *cell = sum / (2 * R + 1) as f32;
                     }
-                    let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
-                    sum / (2 * R + 1) as f32
-                })
-                .collect();
+                }
+            });
             d = new;
         }
     }
@@ -2446,12 +2504,60 @@ const ARM_M: f32 = 1.5;
 /// Gives a shallow floor to the arm of a lake that lies in the cut of a
 /// river: the river dug it as deep as if no lake was there.
 fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: &[f32]) {
+    /// The floor goes down into the arm with this slope. A wall there shows
+    /// as a square step in the colour of the water (plain seed 7 at
+    /// (-292, 49), S-212).
+    const SLOPE: f32 = 0.4;
+    const DUG_M: f32 = 1.0;
+    let n = water.size;
     let fall = under_falls(water, 0.0);
-    for (i, h) in heights.data.iter_mut().enumerate() {
+    let lake = |i: usize| {
         let o = water.owner[i] as usize;
-        if o != 0 && !fall[i] && riverbed[i] > 0 && water.bodies[o - 1].kind != WaterKind::River {
-            *h = h.max(hills[i].min(water.bodies[o - 1].level - ARM_M));
+        (o != 0 && !fall[i] && water.bodies[o - 1].kind != WaterKind::River).then(|| o - 1)
+    };
+    // A river that comes into a lake cut its bed only down to the level of
+    // the lake. There the lake had no depth: bare ground with foam on it and
+    // a wall at its end (seeded seed 404 at (328, -232)). It gets deeper
+    // with the distance from the shore.
+    let far = far_from(|i| water.owner[i] == 0, n, water.spacing, 8.0);
+    let h = &mut heights.data;
+    let mut arm: Vec<usize> = Vec::new();
+    for i in 0..h.len() {
+        // Also where the river dug past its bed: the floor was a straight
+        // wall along the edge of the bed (plain seed 8 at (591, 66)).
+        let dug = riverbed[i] > 0 || hills[i] - h[i] > DUG_M;
+        if let Some(b) = lake(i).filter(|_| dug) {
+            h[i] = h[i].max(hills[i].min(water.bodies[b].level - ARM_M));
+            arm.push(i);
+            if riverbed[i] > 0 {
+                let deep = (SLOPE * (far[i] - 1.0)).clamp(0.0, ARM_M);
+                h[i] = h[i].min(water.bodies[b].level - deep);
+            }
         }
+    }
+    let mut raise = |i: usize, sides: [isize; 4]| {
+        let (x, z) = (i % n, i / n);
+        if x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+            return;
+        }
+        for d in sides {
+            let j = (i as isize + d) as usize;
+            if water.owner[j] == water.owner[i] && !fall[j] {
+                let run = if d.unsigned_abs() == 1 || d.unsigned_abs() == n {
+                    water.spacing
+                } else {
+                    water.spacing * std::f32::consts::SQRT_2
+                };
+                h[i] = h[i].max((h[j] - SLOPE * run).min(hills[i]));
+            }
+        }
+    };
+    let w = n as isize;
+    for &i in &arm {
+        raise(i, [-1, -w - 1, -w, -w + 1]);
+    }
+    for &i in arm.iter().rev() {
+        raise(i, [1, w + 1, w, w - 1]);
     }
 }
 
@@ -2761,8 +2867,9 @@ fn slope_shores(water: &Water, heights: &mut HeightMap) {
                 continue;
             }
             // Not where a river is: its own shores are smooth.
+            // `wall` starts far down and not at 0: a lake can lie below 0 m.
             let (mut wet, mut all, mut level, mut wall, mut river) =
-                (0.0, 0.0, None, 0.0f32, false);
+                (0.0, 0.0, None, f32::MIN, false);
             for dz in -2i64..=2 {
                 for dx in -2i64..=2 {
                     let j = (i as i64 + dz * size as i64 + dx) as usize;
@@ -2795,6 +2902,160 @@ fn slope_shores(water: &Water, heights: &mut HeightMap) {
     for (i, y) in new {
         heights.data[i] = y;
     }
+}
+
+/// Takes the ribs off the banks behind the shores that the sites changed.
+///
+/// `slope_shores` and `round_shores` bring down the first row of dry samples
+/// at a high bank. The wall behind that row followed its steps: dark ribs on
+/// the bank (plain seed 6 at (-158, -181)). Here the bank goes up from the
+/// shore in a smooth curve until it meets the hill.
+fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
+    /// The curve goes so many samples back.
+    const BACK: usize = 9;
+    /// Only at a wall: the next sample is this much higher than the first
+    /// row, in metres.
+    const WALL_M: f32 = 1.4;
+    /// The bank comes down by this at most, in metres.
+    const MOST_M: f32 = 6.0;
+    /// Another water so near that is higher: the bank holds it.
+    const DAM: usize = 7;
+    let n = water.size;
+    let level = water.level_field();
+    let sheet: HashSet<usize> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_fall)
+        .filter(|(_, f)| **f)
+        .map(|(&s, _)| s as usize)
+        .collect();
+    let wet = |i: usize| water.owner[i] != 0;
+    let h = &heights.data;
+    let walls: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| {
+            !wet(i)
+                && (h[i] - first[i]).abs() > 0.02
+                && square(i, 1, n).any(|j| wet(j) && !sheet.contains(&j))
+                && square(i, 1, n)
+                    .any(|j| h[j] > h[i] + WALL_M && !wet(j) && !square(j, 1, n).any(wet))
+        })
+        .collect();
+    let banks = spread(&walls, BACK, n);
+    // The nearest water of each sample: the distance in metres and the level.
+    let round = spread(&banks, 1, n);
+    let nearest: Vec<Option<(f32, f32)>> = round
+        .par_iter()
+        .map(|&i| {
+            square(i, BACK, n)
+                .filter(|&k| wet(k))
+                .map(|k| {
+                    let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
+                    ((dx as f32).hypot(dz as f32) * water.spacing, level[k])
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        })
+        .collect();
+    let near = |i: usize| nearest[round.binary_search(&i).ok()?];
+    let new: Vec<(usize, f32)> = banks
+        .par_iter()
+        .filter(|&&i| !wet(i))
+        .filter_map(|&i| {
+            // The mean of nine samples: smooth along the steps of the grid.
+            let (mut d, mut l) = (0.0, 0.0);
+            for j in square(i, 1, n) {
+                let (run, own) = near(j)?;
+                d += run / 9.0;
+                l += own / 9.0;
+            }
+            let back = (d - water.spacing).max(0.0);
+            let top = l + 0.5 + back + 0.35 * back * back;
+            let over = h[i] - top;
+            if over <= 0.0 {
+                return None;
+            }
+            // It fades out, so it makes no new edge: at the end of the curve,
+            // on a high cliff, and near a fall or a bank that holds water.
+            let holds = |j: usize| sheet.contains(&j) || (wet(j) && level[j] > l + 0.3);
+            let dam = square(i, DAM, n)
+                .filter(|&j| holds(j))
+                .map(|j| (j % n).abs_diff(i % n).max((j / n).abs_diff(i / n)))
+                .min()
+                .unwrap_or(DAM + 1);
+            let end = 1.0 - (d / (BACK as f32 * water.spacing)).min(1.0).powi(2);
+            let cliff = ((5.0 - over / MOST_M) / 4.0).clamp(0.0, 1.0);
+            let calm = smooth((dam as f32 - 3.0) / (DAM as f32 - 2.0));
+            let down = over.min(MOST_M) * cliff * end * calm;
+            Some((i, h[i] - down))
+        })
+        .collect();
+    for (i, y) in new {
+        heights.data[i] = y;
+    }
+}
+
+/// Makes the sharp crests round that the sites made.
+///
+/// A thin wall between a high pool and the ground below it had a sharp
+/// crest. Where such a crest crosses the 1 m grid at an angle, it is high on
+/// one sample and low on the next: the rim of the pool had teeth of more
+/// than 1 m (seeded seed 38 at (220, -447)). The wall still holds its water.
+fn round_rims(water: &Water, heights: &mut HeightMap, first: &[f32]) {
+    /// The radius of a crest in metres.
+    const RADIUS_M: f32 = 3.0;
+    /// A crest comes down by this at most, in metres.
+    const MOST_M: f32 = 2.5;
+    /// The wall stays so high over the water that is near.
+    const OVER_M: f32 = 0.7;
+    const NEAR: usize = 3;
+    const PASSES: usize = 24;
+    let n = heights.size;
+    let level = water.level_field();
+    let h = &heights.data;
+    let changed: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| water.owner[i] == 0 && (h[i] - first[i]).abs() > 0.1)
+        .collect();
+    let rims = spread(&changed, 3, n);
+    let edge = |i: usize| {
+        let (x, z) = (i % n, i / n);
+        x == 0 || z == 0 || x + 1 == n || z + 1 == n
+    };
+    let rims: Vec<(usize, f32)> = rims
+        .into_par_iter()
+        .filter(|&i| {
+            // The first row beside the water is the shore: it stays.
+            !edge(i) && square(i, 1, n).all(|j| water.owner[j] == 0)
+        })
+        .map(|i| {
+            let hold = square(i, NEAR, n)
+                .filter(|&j| water.owner[j] != 0)
+                .map(|j| level[j] + OVER_M)
+                .fold(h[i] - MOST_M, f32::max);
+            (i, hold)
+        })
+        .collect();
+    let limit = water.spacing * water.spacing / (4.0 * RADIUS_M);
+    for _ in 0..PASSES {
+        let h = &heights.data;
+        let new: Vec<(usize, f32)> = rims
+            .par_iter()
+            .filter_map(|&(i, low)| {
+                let top = 0.25 * (h[i - 1] + h[i + 1] + h[i - n] + h[i + n]) + limit;
+                (h[i] > top.max(low)).then(|| (i, top.max(low)))
+            })
+            .collect();
+        for (i, y) in new {
+            heights.data[i] = y;
+        }
+    }
+}
+
+/// The samples of a square round a sample, `r` samples to each side.
+fn square(i: usize, r: usize, size: usize) -> impl Iterator<Item = usize> {
+    let (x, z) = (i % size, i / size);
+    let span = move |v: usize| v.saturating_sub(r)..=(v + r).min(size - 1);
+    span(z).flat_map(move |z| span(x).map(move |x| z * size + x))
 }
 
 /// Makes a dry sample wet that has the same river on two sides across from

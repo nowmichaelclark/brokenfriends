@@ -14,9 +14,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     **Go to the nearest cave mouth** (S-187, `BfCaves::go_to_nearest_mouth`).
     The mouth line puts the bear on dry, flat ground 3 to 26 m in front
     of the nearest mouth (out of a tunnel, or beside a shaft), looking at
-    it. The pick is plain Rust (`caves/landing.rs`, `Caves::nearest_landing`);
+    it. A spot with the mouth in view and no water between comes first
+    (S-251). The pick is plain Rust (`caves/landing.rs`, `Caves::nearest_landing`);
     a mouth with no spot is skipped. `Bear::go_to` ends a swim; the wet
-    fur stays. With the caves off the line does nothing.
+    fur stays. With the caves off the line does nothing, and the holes in
+    the ground stay (the menu says so).
   - **Recipe line** (S-219, the last item): "plain" or "seeded". A
     makes the zone again. A line under the list shows `describe()` and
     the version. Command line: `--bf-recipe=plain|seeded`.

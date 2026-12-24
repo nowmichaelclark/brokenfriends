@@ -46,9 +46,10 @@ something without Mikey (R29).
 | Mouth, drop, camera | Mouth; shaft drops; close camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera`, `=hill-camera` | 1;3;1;1 min |
 | Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
-| Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `--example preview -- --fingerprint --seed N`, store `EXPECTED`, say so in the commit | ~9 s. Default exports. Scatter: 4 chunks. Linux CI only. |
+| Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `tools/store-fingerprints.py`, and say so in the commit | ~9 s. Default exports. Linux CI only. |
+| Ground grid, cave slice | Ground, caves as text | `--example ground_grid`, `cave_slice` | Data only. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` | Data only. |
-| World audit | Shape rules on a zone, no Godot: water edges and banks, floating props, cave seams, mouth rims, start point, rock forms (also `--example rocks`, `game/systems/rocks.md`) | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. River rules use mesh levels. Pits left out. |
+| World audit | Shape rules on a zone, no Godot: water, props, caves, start, rock forms (also `--example rocks`). A table has the faults in reach of the bear | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. Pits left out. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad. |
 
 Details: `game/systems/debug-tools.md` and `check-tools.md`.

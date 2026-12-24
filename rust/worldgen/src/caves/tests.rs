@@ -848,6 +848,38 @@ fn a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42() 
     }
 }
 
+/// The bear sees the mouth from its landing (S-251): from nearly each mouth
+/// of the three zones, when it is the nearest one.
+#[test]
+fn a_landing_has_the_mouth_in_view() {
+    let (mut seen, mut all) = (0, 0);
+    for seed in SEEDS {
+        let (zone, caves) = zone(seed);
+        let g = &zone.heights;
+        let mask = caves.hole_mask(g, 2);
+        let wet = |x: f32, z: f32| zone.water.at(g, x, z).is_some();
+        for m in caves.mouths() {
+            let Some(l) = caves.nearest_landing(g, &mask, m.pos[0], m.pos[2], wet) else {
+                continue;
+            };
+            all += 1;
+            if sees_mouth(g, &l.mouth, l.pos, &wet) {
+                seen += 1;
+            } else {
+                println!(
+                    "seed {seed}: {:?} at {:?} is hidden from {:?}",
+                    l.mouth.kind, l.mouth.pos, l.pos
+                );
+            }
+        }
+    }
+    println!("{seen} of {all} landings see their mouth");
+    assert!(
+        seen * 10 >= all * 9,
+        "{seen} of {all} landings see their mouth"
+    );
+}
+
 // The cave rework (2026-12-19): caverns, drop holes, lobes, rock forms,
 // more mouths and the water hooks.
 
@@ -1033,4 +1065,83 @@ fn each_hillside_mouth_leads_to_a_room() {
             "seed {seed}: {mouths} hillside mouths, each leads to a room; steepest {worst:.2}"
         );
     }
+}
+
+/// Small changes of the ground, as a fix of a stream or a shore makes
+/// them: `n` soft bumps and dents, 1 m high at most and 24 m wide.
+fn with_small_bumps(zone: &Zone, n: i32, set: u32) -> Zone {
+    let mut z = zone.clone();
+    let half = z.heights.world_size() * 0.5;
+    for k in 0..n {
+        let r = |salt: i32| crate::noise::hash01(k, salt, 0x57EA ^ set) * 2.0 - 1.0;
+        let (cx, cz, up) = (r(1) * half * 0.6, r(2) * half * 0.6, r(3));
+        let sp = z.heights.spacing;
+        let (ix, iz) = (((cx + half) / sp) as isize, ((cz + half) / sp) as isize);
+        let reach = (12.0 / sp).ceil() as isize;
+        for jz in iz - reach..=iz + reach {
+            for jx in ix - reach..=ix + reach {
+                let d = (jx as f32 * sp - half - cx).hypot(jz as f32 * sp - half - cz);
+                if d < 12.0 {
+                    let i = jz as usize * z.heights.size + jx as usize;
+                    z.heights.data[i] += up * (1.0 - (d / 12.0).powi(2)).powi(2);
+                }
+            }
+        }
+    }
+    z
+}
+
+/// The part of the rooms, the mouths and the rock forms of `a` that are at
+/// the same place (within 3 m) in `b`.
+fn kept(a: &Caves, b: &Caves) -> [(usize, usize); 3] {
+    let near = |p: [f32; 3], q: [f32; 3]| {
+        (p[0] - q[0]).hypot(p[2] - q[2]) < 3.0 && (p[1] - q[1]).abs() < 3.0
+    };
+    let all = |c: &Caves| {
+        let mut out: [Vec<[f32; 3]>; 3] = Default::default();
+        for s in &c.systems {
+            out[0].extend(
+                s.nodes
+                    .iter()
+                    .filter(|n| n.kind == NodeKind::Chamber)
+                    .map(|n| n.pos),
+            );
+            out[1].extend(s.mouths.iter().map(|m| m.pos));
+            out[2].extend(s.rocks.iter().map(|r| r.path[0]));
+        }
+        out
+    };
+    let (a, b) = (all(a), all(b));
+    std::array::from_fn(|k| {
+        let same = a[k].iter().filter(|p| b[k].iter().any(|q| near(**p, *q)));
+        (same.count(), a[k].len())
+    })
+}
+
+/// A small change of the ground must not move the caves far from it
+/// (S-262): a fix of a stream turned a cave rule red on the other side of
+/// the zone.
+#[test]
+fn a_small_change_of_the_ground_keeps_the_caves() {
+    let mut sum = [(0, 0); 3];
+    for seed in [1, 2, 3, 5, 7, 12, 42, 99] {
+        let zone = generate(seed, 512, 4.0, &HighlandsParams::default());
+        let make = |z: &Zone| Caves::generate(z, &SmokeParams::default(), &CaveParams::default());
+        let before = make(&zone);
+        for set in 0..3 {
+            let k = kept(&before, &make(&with_small_bumps(&zone, 40, set)));
+            for i in 0..3 {
+                sum[i] = (sum[i].0 + k[i].0, sum[i].1 + k[i].1);
+            }
+        }
+    }
+    let part = sum.map(|(a, b)| a as f32 / b as f32);
+    // Before: 0.70 of the rooms, 0.48 of the mouths, 0.49 of the rock forms.
+    assert!(
+        part.iter().all(|&p| p > 0.93),
+        "kept: rooms {:.3}, mouths {:.3}, rocks {:.3}",
+        part[0],
+        part[1],
+        part[2]
+    );
 }

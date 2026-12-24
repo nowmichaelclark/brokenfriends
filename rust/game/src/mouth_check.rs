@@ -220,6 +220,8 @@ impl BfMouthCheck {
                     .and_then(|v| v.try_to::<Vector3>().ok())
                     .unwrap_or_default();
                 let kind = found.get("kind").map(|v| v.to_string()).unwrap_or_default();
+                let in_view = found.get("in_view").is_some_and(|v| v.booleanize());
+                check(a, "the mouth is in view from the landing", in_view);
                 let after = bear.call("recorder_state", &[]).to::<VarDictionary>();
                 let wet_after = after
                     .get("wet")

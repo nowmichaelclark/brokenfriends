@@ -39,7 +39,7 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   (`--bf-mouth-out=FILE`). `BfMouthCheck` (`rust/game/src/mouth_check.rs`).
   For each seed: the bear floats in the largest lake, the line runs, and
   after 2.5 s the bear must not swim, must stand on the ground within 32 m
-  of the mouth, and the fur must still be wet. With the caves off the line
+  of the mouth, the mouth must be in view, and the fur must still be wet. With the caves off the line
   must do nothing. The exit code is 1 on a fault. About 1 min.
 - The unit test `a_landing_in_front_of_the_nearest_mouth_is_dry_flat_ground_on_seeds_1_7_42`
   (`rust/worldgen/src/caves/tests.rs`) checks the pick without Godot.

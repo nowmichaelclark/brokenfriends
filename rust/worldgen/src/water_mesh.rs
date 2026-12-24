@@ -24,8 +24,11 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 /// `UV.y` (the foam) of a vertex has this added when its body glows
-/// (`Look::Glow`): the shader takes it off and adds the glow.
+/// (`Look::Glow`): the shader takes it off and adds the glow. Where a glowing
+/// water runs into a plain one, a part of it: steps of [`GLOW_STEP`].
 pub const GLOW_FLAG: f32 = 10.0;
+/// One step of the glow in `UV.y`. The foam is always less than this.
+pub const GLOW_STEP: f32 = 2.0;
 
 /// `UV2.y` of a vertex of a lake or a pond (still water, no flow) is this
 /// plus its distance to the shore in metres (negative on dry ground), so
@@ -152,7 +155,7 @@ pub(crate) fn linear(c: f32) -> f32 {
 }
 
 /// Changes a linear colour part (0 to 1) back to sRGB.
-fn srgb(c: f32) -> f32 {
+pub(crate) fn srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 {
         c * 12.92
     } else {
@@ -795,7 +798,20 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
         .enumerate()
         .map(|(k, &s)| (s, k))
         .collect();
-    let triangles = triangles_of(water, &dry.owner, &level, heights, p);
+    let looks: Vec<[f32; 4]> = water.bodies.iter().map(|b| body_colour(b, p)).collect();
+    let meets = meets(water, &level, &looks, p);
+    let mut triangles = triangles_of(water, &dry.owner, &level, heights, p);
+    // The current of a river runs on into the lake and dies away there.
+    for t in triangles.iter_mut().filter(|t| !t[0].flowing) {
+        let runs = |c: &Corner| {
+            let m = meets.at.get(&c.wet);
+            m.is_some_and(|m| m.flow[0].hypot(m.flow[1]) > 0.02)
+        };
+        if t.iter().any(runs) {
+            t.iter_mut().for_each(|c| c.flowing = true);
+        }
+    }
+    let triangles = triangles;
     // The place of a corner on the sample grid, and its part between the
     // wet and the dry sample. The sheet goes `skirt` metres into the bank:
     // the terrain cuts its squares on another line than the water does, so a
@@ -823,8 +839,6 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
         .collect();
     let shore = shore_distances(size, spacing, &lines);
     let landing = landings(water, p);
-    let mouths = mouths(water, p);
-    let looks: Vec<[f32; 4]> = water.bodies.iter().map(|b| body_colour(b, p)).collect();
     let vert = |c: &Corner| -> Vert {
         let (at, t) = place(c, p.skirt_m);
         let i = c.wet as usize;
@@ -841,20 +855,23 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
             (level[i] + (o - level[i]) * t, depth, -p.skirt_m)
         };
         let k = foam_at.get(lent.get(&c.wet).unwrap_or(&c.wet)).copied();
+        let meet = meets.at.get(&c.wet);
         let mut foam = 0.0f32;
-        let mut flow = [0.0f32; 2];
+        let mut flow = meet.map_or([0.0f32; 2], |m| m.flow);
         if let Some(k) = k {
             foam = water.river_sample_foam[k];
             flow = water.river_sample_flow[k];
             foam = foam.max(cascade(water, &level, i, p));
         }
         foam = foam.max(landing_foam(&landing, wx, y, wz));
-        if b.look.glows() {
-            foam += GLOW_FLAG;
-        }
+        let glow = meet.map_or(b.look.glows() as u32 as f32, |m| m.glow);
+        foam += (glow * GLOW_FLAG / GLOW_STEP).round() * GLOW_STEP;
         Vert {
             pos: [wx, y, wz],
-            colour: mouth_colour(&mouths, body, &looks, wx, wz),
+            colour: match meet {
+                Some(m) => m.look,
+                None => mouth_colour(&meets.far, body, &looks, wx, wz),
+            },
             uv: [depth, foam],
             flow: if c.flowing {
                 flow
@@ -1003,6 +1020,236 @@ fn cascade(water: &Water, level: &[f32], i: usize, p: &MeshParams) -> f32 {
     ((slope - p.cascade_slope) / p.cascade_slope.max(0.01)).clamp(0.0, 1.0)
 }
 
+/// A sample near the line where two waters meet.
+#[derive(Clone, Copy, Debug)]
+struct Meet {
+    /// The colour (linear) and the clarity: at the line, half of each water.
+    look: [f32; 4],
+    /// How much it glows, 0 to 1.
+    glow: f32,
+    /// In a lake: the current of the river that runs in.
+    flow: [f32; 2],
+}
+
+/// Where the waters of a zone meet.
+struct Meets {
+    at: HashMap<u32, Meet>,
+    /// The mouths of the rivers that meet their lake at no line (a fall is
+    /// between them).
+    far: Vec<Mouth>,
+}
+
+/// Finds the samples near each line where two waters meet with no step. The
+/// distance goes through the water from the line itself, so both sides have
+/// the same colour along all of it. (Before, the colours mixed in a circle
+/// round the last sample of the river. A wide mouth showed a square edge
+/// between the two colours, S-212.)
+fn meets(water: &Water, level: &[f32], looks: &[[f32; 4]], p: &MeshParams) -> Meets {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashSet};
+    let n = water.size;
+    let owner = &water.owner;
+    let sample: HashMap<u32, usize> = water
+        .river_samples
+        .iter()
+        .enumerate()
+        .map(|(k, &s)| (s, k))
+        .collect();
+    let is_river = |i: usize| water.bodies[owner[i] as usize - 1].kind == WaterKind::River;
+    let current = |i: usize| -> Option<([f32; 2], f32)> {
+        let &k = sample.get(&(i as u32)).filter(|_| is_river(i))?;
+        let cell = water.river_sample_cell[k] as usize;
+        let width = water.river_cells.get(cell).map_or(2.0, |c| c.width_m);
+        Some((water.river_sample_flow[k], width))
+    };
+    let mut pairs: HashSet<(usize, usize)> = HashSet::new();
+    // The queue: (the part of the reach in 1/4096, the sample) first, then
+    // the source.
+    let mut queue = BinaryHeap::new();
+    let mut from: Vec<(usize, f32, [f32; 2])> = Vec::new();
+    for z in 0..n - 1 {
+        for x in 0..n - 1 {
+            let i = z * n + x;
+            for j in [i + 1, i + n] {
+                if owner[i] == 0 || owner[j] == 0 || owner[i] == owner[j] {
+                    continue;
+                }
+                if (level[i] - level[j]).abs() > JOIN_STEP_M {
+                    continue;
+                }
+                let run = [current(i), current(j)];
+                let width = run.iter().flatten().map(|r| r.1).fold(0.0, f32::max);
+                let reach = (width * p.plume_widths).clamp(p.plume_min_m, PLUME_MAX_M);
+                for (a, b, river) in [(i, j, run[1]), (j, i, run[0])] {
+                    let (body, other) = (owner[a] as usize - 1, owner[b] as usize - 1);
+                    pairs.insert((body, other));
+                    let flow = match river {
+                        Some((f, _)) if !is_river(a) => f,
+                        _ => [0.0; 2],
+                    };
+                    let part = 0.5 * water.spacing / reach;
+                    queue.push(Reverse((
+                        (part * 4096.0) as u32,
+                        a as u32,
+                        from.len() as u32,
+                    )));
+                    from.push((other, reach, flow));
+                }
+            }
+        }
+    }
+    let mut far = mouths(water, p);
+    far.retain(|m| !pairs.contains(&(m.lake, m.river)));
+    let look_at = |i: usize| {
+        let (x, z) = water.world((i % n) as u32, (i / n) as u32);
+        mouth_colour(&far, owner[i] as usize - 1, looks, x, z)
+    };
+    let glow_of = |body: usize| water.bodies[body].look.glows() as u32 as f32;
+    let mut at: HashMap<u32, Meet> = HashMap::new();
+    while let Some(Reverse((d, i, k))) = queue.pop() {
+        if at.contains_key(&i) {
+            continue;
+        }
+        let (other, reach, flow) = from[k as usize];
+        let t = 1.0 - d as f32 / 4096.0;
+        let part = t * t * (3.0 - 2.0 * t) * 0.5;
+        let glow = glow_of(owner[i as usize] as usize - 1);
+        at.insert(
+            i,
+            Meet {
+                look: mix_look(look_at(i as usize), looks[other], part),
+                glow: glow + (glow_of(other) - glow) * part,
+                flow: flow.map(|f| f * t * t),
+            },
+        );
+        let (x, z) = (i as usize % n, i as usize / n);
+        for zz in z.saturating_sub(1)..=(z + 1).min(n - 1) {
+            for xx in x.saturating_sub(1)..=(x + 1).min(n - 1) {
+                let j = zz * n + xx;
+                if owner[j] != owner[i as usize] || at.contains_key(&(j as u32)) {
+                    continue;
+                }
+                let run = (xx as f32 - x as f32).hypot(zz as f32 - z as f32) * water.spacing;
+                let next = d + (run / reach * 4096.0) as u32;
+                if next < 4096 {
+                    queue.push(Reverse((next, j as u32, k)));
+                }
+            }
+        }
+    }
+    // Each sample of the lake has the current of the nearest part of the
+    // mouth. Between two parts, the current turns in one step: a line in the
+    // ripples. So it takes the mean of the samples round it, many times.
+    let mut runs: Vec<u32> = at
+        .iter()
+        .filter(|(_, m)| m.flow != [0.0; 2])
+        .map(|(&i, _)| i)
+        .collect();
+    runs.sort_unstable();
+    let place = |i: u32| runs.binary_search(&i).ok();
+    let round: Vec<Vec<usize>> = runs
+        .iter()
+        .map(|&i| near4(i, n).filter_map(place).collect())
+        .collect();
+    let mut flow: Vec<[f32; 2]> = runs.iter().map(|i| at[i].flow).collect();
+    for _ in 0..FLOW_PASSES {
+        flow = (0..flow.len())
+            .map(|k| {
+                let around = round[k].iter().map(|&j| flow[j]);
+                let sum = around.fold(flow[k], |a, f| [a[0] + f[0], a[1] + f[1]]);
+                sum.map(|v| v / (round[k].len() + 1) as f32)
+            })
+            .collect();
+    }
+    for (i, f) in runs.iter().zip(flow) {
+        if let Some(m) = at.get_mut(i) {
+            m.flow = f;
+        }
+    }
+    // Two rivers that run in side by side: the lake between them changes from
+    // the colour of the one to that of the other in one step. So the colour
+    // takes the mean too, across the line of the two waters.
+    let mut all: Vec<u32> = at.keys().copied().collect();
+    all.sort_unstable();
+    // The look in sRGB, the clarity and the glow.
+    let five = |c: [f32; 4], g: f32| [srgb(c[0]), srgb(c[1]), srgb(c[2]), c[3], g];
+    let mut look: Vec<[f32; 5]> = all.iter().map(|i| five(at[i].look, at[i].glow)).collect();
+    // The samples beside each one, and the sum of those with a fixed look.
+    let round: Vec<(Vec<usize>, [f32; 5], usize)> = all
+        .par_iter()
+        .map(|&i| {
+            let (mut list, mut sum, mut fixed) = (Vec::with_capacity(4), [0.0; 5], 0);
+            for j in near4(i, n) {
+                let j_ = j as usize;
+                if owner[j_] == 0 || (level[i as usize] - level[j_]).abs() > JOIN_STEP_M {
+                    continue;
+                }
+                if let Ok(k) = all.binary_search(&j) {
+                    list.push(k);
+                } else {
+                    let v = five(look_at(j_), glow_of(owner[j_] as usize - 1));
+                    sum = std::array::from_fn(|k| sum[k] + v[k]);
+                    fixed += 1;
+                }
+            }
+            (list, sum, fixed)
+        })
+        .collect();
+    for _ in 0..LOOK_PASSES {
+        look = round
+            .par_iter()
+            .enumerate()
+            .map(|(k, (list, sum, fixed))| {
+                let mut v = look[k];
+                for (a, b) in v.iter_mut().zip(sum) {
+                    *a += b;
+                }
+                for &j in list {
+                    for (a, b) in v.iter_mut().zip(look[j]) {
+                        *a += b;
+                    }
+                }
+                v.map(|a| a / (list.len() + fixed + 1) as f32)
+            })
+            .collect();
+    }
+    for (i, v) in all.iter().zip(look) {
+        if let Some(m) = at.get_mut(i) {
+            m.look = [linear(v[0]), linear(v[1]), linear(v[2]), v[3]];
+            m.glow = v[4];
+        }
+    }
+    Meets { at, far }
+}
+
+/// So many times the colour of the water takes the mean of its neighbours.
+const LOOK_PASSES: usize = 40;
+
+/// So many times the current in a lake takes the mean of its neighbours.
+const FLOW_PASSES: usize = 24;
+
+/// The four samples beside a sample (not at the border of the zone).
+fn near4(i: u32, size: usize) -> impl Iterator<Item = u32> {
+    let n = size as u32;
+    [i.wrapping_sub(n), i.wrapping_sub(1), i + 1, i + n]
+        .into_iter()
+        .filter(move |&j| j < n * n)
+}
+
+/// The longest reach of the colour of a river in a lake, in metres.
+const PLUME_MAX_M: f32 = 45.0;
+
+/// Mixes a part of the look `o` into the look `c`. The mix is in sRGB, so a
+/// strong colour (rust) does not take over the lake.
+fn mix_look(mut c: [f32; 4], o: [f32; 4], part: f32) -> [f32; 4] {
+    for k in 0..3 {
+        let (a, b) = (srgb(c[k]), srgb(o[k]));
+        c[k] = linear(a + (b - a) * part);
+    }
+    c[3] += (o[3] - c[3]) * part;
+    c
+}
+
 /// The mouth of a river in a lake of another look: where (x, z), how far
 /// the two waters mix, and the two bodies.
 struct Mouth {
@@ -1056,9 +1303,7 @@ fn mouths(water: &Water, p: &MeshParams) -> Vec<Mouth> {
 }
 
 /// The colour (linear) and the clarity of the water of a body at (x, z).
-/// Where a river of another look meets a lake, the two waters mix on both
-/// sides of the joint, so there is no line between them. The mix is in sRGB,
-/// so a strong colour (rust) does not take over the lake.
+/// Where a river of another look falls into a lake, the two waters mix.
 fn mouth_colour(mouths: &[Mouth], body: usize, looks: &[[f32; 4]], x: f32, z: f32) -> [f32; 4] {
     let mut c = looks[body];
     for m in mouths {
@@ -1075,12 +1320,7 @@ fn mouth_colour(mouths: &[Mouth], body: usize, looks: &[[f32; 4]], x: f32, z: f3
         if w <= 0.0 {
             continue;
         }
-        let o = looks[other];
-        for k in 0..3 {
-            let (a, b) = (srgb(c[k]), srgb(o[k]));
-            c[k] = linear(a + (b - a) * w);
-        }
-        c[3] += (o[3] - c[3]) * w;
+        c = mix_look(c, looks[other], w);
     }
     c
 }
@@ -1348,11 +1588,7 @@ mod tests {
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             // The foam, with the flag of a glowing river taken off.
             assert!(m.uvs.iter().all(|uv| {
-                let foam = if uv[1] >= 5.0 {
-                    uv[1] - GLOW_FLAG
-                } else {
-                    uv[1]
-                };
+                let foam = uv[1] - (uv[1] / GLOW_STEP).floor() * GLOW_STEP;
                 (0.0..=1.0).contains(&foam)
             }));
         }

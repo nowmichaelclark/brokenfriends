@@ -40,8 +40,10 @@ pub mod recipes;
 mod rocks;
 mod start;
 mod water;
+mod ways;
 
 use crate::fingerprint::{game_zone, GameZone};
+use crate::smoke::SmokeEdge;
 use std::fmt::Write as _;
 use std::time::Instant;
 
@@ -203,6 +205,65 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 1.2,
         seed_count: 0,
         seed_worst: 0.4,
+    },
+    RuleSpec {
+        id: "water_colour_edge",
+        what: "A side of a water triangle: the change of the colour (sRGB, 0 to 1) \
+               for each metre. A river and a lake of two colours that do not mix \
+               show a square edge (S-212)",
+        unit: "each m",
+        limit: 0.05,
+        gate_count: 37,
+        gate_worst: 0.26,
+        seed_count: 0,
+        seed_worst: 0.05,
+    },
+    RuleSpec {
+        id: "lake_floor_wall",
+        what: "The longest wall (one step, 3 m or more over the steps beside \
+               it) in the floor of a lake that goes straight along the grid: \
+               a pass changed the ground in a box",
+        unit: "m",
+        limit: 8.0,
+        gate_count: 5,
+        gate_worst: 62.5,
+        seed_count: 2,
+        seed_worst: 11.3,
+    },
+    RuleSpec {
+        id: "bank_ribs",
+        what: "The dry ground to 4 m from a lake: how far four samples of a square \
+               are from one plane. A wall that follows the steps of the grid shows \
+               as dark ribs",
+        unit: "m",
+        limit: 1.5,
+        gate_count: 665,
+        gate_worst: 57.4,
+        seed_count: 224,
+        seed_worst: 14.8,
+    },
+    RuleSpec {
+        id: "rim_crest",
+        what: "The dry ground to 5 m from water: how much a sample is over the mean \
+               of its four neighbours. A sharp crest that crosses the grid at an \
+               angle has teeth",
+        unit: "m",
+        limit: 1.0,
+        gate_count: 575,
+        gate_worst: 28.3,
+        seed_count: 455,
+        seed_worst: 15.1,
+    },
+    RuleSpec {
+        id: "lake_mouth_dry",
+        what: "A lake where a river comes in, 3 m or more from dry ground: how much \
+               less than 0.3 m deep it is. It looks like bare ground",
+        unit: "m",
+        limit: 0.1,
+        gate_count: 25,
+        gate_worst: 0.4,
+        seed_count: 2,
+        seed_worst: 0.3,
     },
     RuleSpec {
         id: "water_query",
@@ -395,6 +456,17 @@ pub const RULES: &[RuleSpec] = &[
         gate_worst: 0.5,
         seed_count: 0,
         seed_worst: 0.5,
+    },
+    RuleSpec {
+        id: "cave_way_closed",
+        what: "The longest part of a cave tunnel with only rock in the middle \
+               (S-259): the bear cannot get through",
+        unit: "m",
+        limit: 0.0,
+        gate_count: 0,
+        gate_worst: 0.0,
+        seed_count: 0,
+        seed_worst: 0.0,
     },
     RuleSpec {
         id: "cave_double_face",
@@ -755,6 +827,27 @@ pub struct Finding {
     pub list: Vec<(f32, Place)>,
 }
 
+/// The bear dies this far in the smoke, in metres
+/// (`BfSmokeEdge::max_depth_m`).
+const SMOKE_DEPTH_M: f32 = 45.0;
+/// The directions in which the audit knows the front of the smoke wall.
+const FRONTS: usize = 64;
+
+/// How far the bear can come in each direction, in metres: the farthest that
+/// the front of the smoke wall goes in the first 20 minutes, and the way into
+/// the smoke.
+fn reach(g: &GameZone) -> Vec<f32> {
+    let half = g.zone.heights.size as f32 * g.zone.heights.spacing * 0.5;
+    let edge = SmokeEdge::new(i64::from(g.zone.seed), half, g.recipe.smoke);
+    (0..FRONTS)
+        .map(|k| {
+            let angle = k as f32 / FRONTS as f32 * std::f32::consts::TAU;
+            let front = |t: i32| edge.sample(angle, t as f32 * 30.0).front_m;
+            (0..40).map(front).fold(0.0, f32::max) + SMOKE_DEPTH_M
+        })
+        .collect()
+}
+
 /// The most places that a finding lists.
 const LISTED: usize = 4000;
 
@@ -858,6 +951,8 @@ pub struct SeedAudit {
     pub seed: u32,
     /// One finding for each rule of [`RULES`], in the same order.
     pub findings: Vec<Finding>,
+    /// How far the bear can come, in `FRONTS` directions.
+    reach: Vec<f32>,
     /// The seconds to make the zone, and to run the rules.
     pub zone_s: f32,
     pub audit_s: f32,
@@ -866,6 +961,12 @@ pub struct SeedAudit {
 }
 
 impl SeedAudit {
+    fn in_reach(&self, p: &Place) -> bool {
+        let part = p.z.atan2(p.x) / std::f32::consts::TAU;
+        let k = (part.rem_euclid(1.0) * FRONTS as f32).round() as usize % FRONTS;
+        self.reach.get(k).is_none_or(|r| p.x.hypot(p.z) < *r)
+    }
+
     /// The finding of a rule.
     pub fn finding(&self, id: &str) -> &Finding {
         let i = RULES.iter().position(|r| r.id == id).expect("rule");
@@ -923,8 +1024,8 @@ pub fn audit_zone(seed: u32, g: &GameZone, zone_s: f32) -> SeedAudit {
     audit_part(seed, g, zone_s, None)
 }
 
-/// Runs the rules of one part (`water`, `props`, `caves`, `start` or
-/// `rocks`), or all of them. The other rules show nothing.
+/// Runs the rules of one part (`water`, `falls`, `props`, `caves`, `ways`,
+/// `start` or `rocks`), or all of them. The other rules show nothing.
 pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> SeedAudit {
     let t = Instant::now();
     let on = |part: &str| only.is_none_or(|o| o == part);
@@ -943,6 +1044,9 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
     }
     if on("caves") {
         found.extend(caves::run(g, &mut facts));
+    }
+    if on("caves") || on("ways") {
+        found.extend(ways::run(g, &mut facts));
     }
     if on("start") {
         found.extend(start::run(g, &mut facts));
@@ -965,6 +1069,7 @@ pub fn audit_part(seed: u32, g: &GameZone, zone_s: f32, only: Option<&str>) -> S
         .collect();
     SeedAudit {
         seed,
+        reach: reach(g),
         findings,
         zone_s,
         audit_s: t.elapsed().as_secs_f32(),
@@ -1069,6 +1174,39 @@ pub fn report(audits: &[SeedAudit]) -> String {
         );
     }
 
+    let _ = writeln!(
+        out,
+        "\n## In reach: only the places before the smoke wall\n\n\
+         The smoke kills the bear past that. The worst place of the tables above can be \
+         where nobody goes. From the first {LISTED} faults of each seed.\n\n\
+         | Rule | Seeds with a fault | Faults | Worst | Worst seed and place |\n|---|---|---|---|---|"
+    );
+    for (i, r) in RULES.iter().enumerate() {
+        let near = |a: &SeedAudit| {
+            let list = a.findings[i].list.iter();
+            list.filter(|(_, p)| a.in_reach(p))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<(u32, Vec<(f32, Place)>)> = audits.iter().map(|a| (a.seed, near(a))).collect();
+        let worst = all
+            .iter()
+            .flat_map(|(s, v)| v.iter().map(move |f| (*s, f)))
+            .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        if let Some((seed, (w, p))) = worst {
+            let _ = writeln!(
+                out,
+                "| `{}` | {}/{} | {} | {w:.3} {} | seed {seed} {} |",
+                r.id,
+                all.iter().filter(|a| !a.1.is_empty()).count(),
+                audits.len(),
+                all.iter().map(|a| a.1.len()).sum::<usize>(),
+                r.unit,
+                place_text(p)
+            );
+        }
+    }
+
     for a in audits {
         let _ = writeln!(
             out,
@@ -1147,6 +1285,7 @@ mod tests {
     fn a_gate_catches_a_new_fault() {
         let mut a = SeedAudit {
             seed: 0,
+            reach: Vec::new(),
             findings: vec![Finding::default(); RULES.len()],
             zone_s: 0.0,
             audit_s: 0.0,

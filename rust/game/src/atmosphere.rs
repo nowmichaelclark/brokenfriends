@@ -388,6 +388,7 @@ impl BfAtmosphere {
         shader.set_code(DUST_SHADER);
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
+        material.set_render_priority(crate::smoke_edge::AIR_DRAW_ORDER);
 
         let mut mesh = QuadMesh::new_gd();
         mesh.set_material(&material.upcast::<Material>());

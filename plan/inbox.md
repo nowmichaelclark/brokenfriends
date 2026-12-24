@@ -88,7 +88,6 @@ session sorts them.
 - Water: a lake mesh with large quads in deep water and small quads at the shore only, with stitched edges, if the triangles of the large lakes cost vertex time on the Intel GPU.
 - Water: steam over hot bodies (temperature above 0.7) with a few cards, after the GPU budget allows it.
 - Water: the colour of the smog for `sky_colour` from `BfAtmosphere`, so the water follows a change of the smog.
-- Seed 42: the Water view (largest lake near (-331, 451)) shows tall vertical panels with the ground grain beyond the lake. They are not water. Check what they are (terrain rings, the zone edge, an obstacle) with the fly camera.
 - Scatter: no rocks and pebbles under the water of ponds and lakes, or a darker, wet look for them.
 - Caves: merge the cave chunks into fewer meshes (2 × 2 × 2 chunks) if the Cave tour shows more than 80 cave draw calls in a chamber.
 - Caves: build the collision faces of a chunk from a coarser mesh or split them, if `ConcavePolygonShape3D::set_faces` makes upload frames over 1 ms on the TUF.
@@ -111,3 +110,4 @@ session sorts them.
 - CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
 - Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap in the music. Try `buffer_seconds` 0.6.
 - Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
+- Swimming (for S-170): on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9) for more than 23 s, 32 swims. The bed is 0.7 m deep with an edge of about 0.5 m, in a wide open room.

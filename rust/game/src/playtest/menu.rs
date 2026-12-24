@@ -239,7 +239,8 @@ impl MenuState {
                 on(self.rocks)
             ),
             Kind::Water => format!("Water (lakes, ponds, rivers): {}", on(self.water)),
-            Kind::Caves => format!("Caves: {}", on(self.caves)),
+            Kind::Caves if self.caves => "Caves: on".into(),
+            Kind::Caves => "Caves: off (the holes in the ground stay)".into(),
             Kind::CaveHaze => format!(
                 "Cave haze (off: a clear view for tests): {}",
                 on(self.cave_haze)

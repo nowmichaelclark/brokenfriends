@@ -29,6 +29,8 @@ uniform float detail_strength : hint_range(0.0, 1.5) = 0.8;
 uniform float edge_break : hint_range(0.0, 4.0) = 2.6;
 
 uniform float face_shadow_lift_m = 1.0;
+// The same, where the rock has the colour of the ground.
+uniform float cover_shadow_lift_m = 2.0;
 
 varying vec3 world_pos;
 varying vec3 world_nrm;
@@ -63,5 +65,9 @@ void fragment() {
 	vec3 n = normalize(NORMAL);
 	vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 	face = dot(face, n) < 0.0 ? -face : face;
-	LIGHT_VERTEX = VERTEX + face * (face_shadow_lift_m * max(length(cross(face, n)) - 0.2, 0.0));
+	float lift = face_shadow_lift_m * max(length(cross(face, n)) - 0.2, 0.0);
+	// The cover at the foot has the light of the ground, also on a wall that
+	// looks away from the sun. There the test moves out from the rock, if
+	// not the foot is a dark band with teeth (seeded seed 38, the dome).
+	LIGHT_VERTEX = VERTEX + face * mix(cover_shadow_lift_m, lift, smoothstep(0.75, 1.0, COLOR.a));
 }

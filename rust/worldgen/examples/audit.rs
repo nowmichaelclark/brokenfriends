@@ -7,8 +7,9 @@
 //! - `--count N`: the seeds 1 to N (the nightly job uses 50).
 //! - `--out FILE`: the report (default `audit.md`).
 //! - `--gate`: exit with code 1 if a rule is over its gate.
-//! - `--only PART`: only the rules of `water`, `props`, `caves`, `start` or
-//!   `rocks` (fast; the caves take most of the time).
+//! - `--only PART`: only the rules of `water`, `falls`, `props`, `caves`,
+//!   `ways` (the cave tunnels), `start` or `rocks` (fast; the caves take
+//!   most of the time).
 //! - `--list RULE`: print each place over the limit of a rule, the ones within
 //!   12 m of each other as one line (the count, the worst, the place).
 //! - `--seeded`: the seeded zones (the recipe), not the plain ones.

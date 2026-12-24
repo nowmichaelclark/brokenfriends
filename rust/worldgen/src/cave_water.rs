@@ -447,6 +447,19 @@ impl Rng {
     fn new(seed: u32, stream: i32) -> Self {
         Self { seed, stream, n: 0 }
     }
+    /// Its own numbers for one thing, from a number that belongs to the
+    /// thing. So the water in the other places stays when this one goes.
+    fn fork(&self, tag: u32) -> Self {
+        Self::new(
+            crate::noise::hash2(tag as i32, self.stream, self.seed),
+            tag as i32,
+        )
+    }
+    /// The same for a place (in cells of 8 m).
+    fn at(&self, p: [f32; 3]) -> Self {
+        let cell = |v: f32| (v / 8.0).round() as i32;
+        self.fork(crate::noise::hash2(cell(p[0]), cell(p[2]), 0x00CA_7E57))
+    }
     fn f(&mut self) -> f32 {
         self.n += 1;
         hash01(self.n, self.stream, self.seed)
@@ -989,9 +1002,9 @@ impl CaveWater {
         let cell = params.cell_m.max(0.25);
         let mut zone_rng = Rng::new(caves.seed ^ 0x0C47_E5A7, -7);
         let zone_mood = MOODS[zone_rng.pick(&params.mood_weights)];
-        let system_moods: Vec<Mood> = (0..caves.systems.len())
-            .map(|si| {
-                let mut r = Rng::new(caves.seed ^ 0x0C47_E5A7, si as i32);
+        let system_moods: Vec<Mood> = (caves.systems.iter())
+            .map(|sys| {
+                let mut r = Rng::new(caves.seed ^ sys.key, 1);
                 if r.chance(params.mood_shift_chance) {
                     let i = zone_mood as i32 + if r.chance(0.5) { 1 } else { -1 };
                     MOODS[i.clamp(0, 3) as usize]
@@ -1045,13 +1058,14 @@ impl CaveWater {
         for (si, sys) in caves.systems.iter().enumerate() {
             let mood = system_moods[si];
             let ch = mood.chances();
-            let mut rng = Rng::new(caves.seed ^ 0x0C47_E5A7, 100 + si as i32);
+            let mut rng = Rng::new(caves.seed ^ sys.key, 100);
             let look = CAVE_LOOKS[rng.pick(&CaveLook::weights(mood))];
 
             // Falls first: their feet are pool starts.
             let mut starts: Vec<Start> = Vec::new();
             let mut falls: Vec<CaveFall> = Vec::new();
             for h in caves.hooks.iter().filter(|h| h.system == si) {
+                let mut rng = rng.at(h.top);
                 let source = match h.kind {
                     HookKind::Ledge => FallSource::Ledge,
                     HookKind::WallOutlet => FallSource::WallOutlet,
@@ -1114,6 +1128,7 @@ impl CaveWater {
                 }
                 // Where the caves have cut stream beds, the streams run in
                 // the beds and nowhere else.
+                let mut rng = rng.fork(e.noise_seed);
                 let bed = sys.extra.beds.iter().find(|t| t.edge == ei);
                 let roll = rng.chance(ch.stream);
                 if !(bed.is_some() || roll && caves.params.forms.bed_chance <= 0.0) {
@@ -1164,6 +1179,7 @@ impl CaveWater {
             }
             let mut rivulets: Vec<CaveBody> = Vec::new();
             for (at, rl, fall) in sources {
+                let mut rng = rng.at([at[0] + 1000.0, at[1], at[2]]);
                 let (path, hollow) = gen.runoff(at, 160.0);
                 let end = path.last().copied();
                 if path.len() as f32 * gen.cell >= 8.0 && rng.chance(0.85) {
@@ -1209,7 +1225,7 @@ impl CaveWater {
                 let node = sys.nodes[ci];
                 let is_lobe = sys.lobes.contains(&ci);
                 let p = if is_lobe { ch.pit } else { ch.pool };
-                if !rng.chance(p) {
+                if !rng.at(node.pos).chance(p) {
                     continue;
                 }
                 if let Some(low) = lowest_floor(
@@ -1232,7 +1248,7 @@ impl CaveWater {
                 }
             }
             for v in sys.voids.iter().filter(|v| v.kind == VoidKind::Pothole) {
-                if rng.chance(ch.pothole) {
+                if rng.at(v.base).chance(ch.pothole) {
                     starts.push(Start {
                         at: v.base,
                         probe_m: v.height_m + 2.0,
@@ -1253,7 +1269,7 @@ impl CaveWater {
                 };
                 // Water that builds rimstone is clear or milky blue. A lake
                 // is clear enough to show how deep it is, or it glows.
-                let mut r = Rng::new(caves.seed ^ 0x0C47_E5A7, 900 + si as i32);
+                let mut r = Rng::new(caves.seed ^ sys.key, 900);
                 let glow = caves.params.forms.crystal_glow;
                 let pool_look = match r.pick(&[1.0, 0.8, 0.5, 0.2 + glow, 0.2 + glow]) {
                     0 => CaveLook::Turquoise,
@@ -1275,6 +1291,7 @@ impl CaveWater {
                 pools.push((s, wet, lvl, pool_look));
             }
             for s in &starts {
+                let mut rng = rng.at([s.at[0], s.at[1], s.at[2] + 1000.0]);
                 let pool_look = if rng.chance(0.7) {
                     look
                 } else {
@@ -1316,6 +1333,7 @@ impl CaveWater {
             }
             for (k, (s, wet, level, pool_look)) in pools.into_iter().enumerate() {
                 let number = out.bodies.len() as u32;
+                let mut rng = rng.at([s.at[0], s.at[1], s.at[2] + 2000.0]);
                 let mut b = make_pool(&mut gen, number, si, &s, &wet, level, pool_look, &mut rng);
                 b.gour = planned
                     .get(k)
@@ -1635,7 +1653,9 @@ fn make_stream(
             && !steep(i)
             && !gen.keep.iter().any(|k| {
                 let (dx, dz) = (pts[i].0[0] - k.x, pts[i].0[2] - k.z);
-                pts[i].0[1] > k.bottom && dx * dx + dz * dz < k.r * k.r
+                // The water beside the line stays out too.
+                let r = k.r + pts[i].1.min(3.0);
+                pts[i].0[1] > k.bottom && dx * dx + dz * dz < r * r
             });
         match (ok, run_start) {
             (true, None) => run_start = Some(i),

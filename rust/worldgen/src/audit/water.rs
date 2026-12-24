@@ -19,7 +19,7 @@ use super::{Acc, Finding, Place, PARAMS};
 use crate::fingerprint::GameZone;
 use crate::obstacles::Kind;
 use crate::water::WaterKind;
-use crate::water_mesh::{build_meshes, cover_lines, MeshParams, TileMesh};
+use crate::water_mesh::{build_meshes, cover_lines, srgb, MeshParams, TileMesh};
 use rayon::prelude::*;
 use std::collections::HashSet;
 
@@ -158,6 +158,146 @@ fn draw(tiles: &[TileMesh], size: usize, spacing: f32, ground: &[f32]) -> Shown 
 /// `river_on_wall` looks at the ground this far from the river, in metres.
 const WALL_M: f32 = 12.0;
 
+/// Gives each wall in the floor of a lake that goes straight along the grid:
+/// its length and its middle. A wall is one step alone: a steep slope has more
+/// of them side by side. Rock never does that; a pass that changes the ground
+/// in a box does (seeded seed 14 at (-248, 530): 65 m long, 20 m high).
+fn floor_walls(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const STEP_M: f32 = 3.0;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let step = |i: usize, j: usize| (h.data[i] - h.data[j]).abs();
+    let wall = |i: usize, d: usize| {
+        let (o, j) = (water.owner[i], i + d);
+        o != 0
+            && o == water.owner[j]
+            && water.bodies[o as usize - 1].kind != WaterKind::River
+            && i >= d
+            && j + d < n * n
+            && step(i, j) - step(i - d, i).max(step(j, j + d)) >= STEP_M
+    };
+    for (across, along) in [(1, n), (n, 1)] {
+        for line in 0..n - 1 {
+            let mut run = 0;
+            for k in 0..n {
+                let i = line * across + k * along;
+                if wall(i, across) {
+                    run += 1;
+                    continue;
+                }
+                if run > 0 {
+                    let mid = (line * across + (k - 1 - run / 2) * along) as f32;
+                    let (x, z) = (mid % n as f32, (mid / n as f32).floor());
+                    see(
+                        run as f32 * h.spacing,
+                        (x - half) * h.spacing,
+                        (z - half) * h.spacing,
+                    );
+                }
+                run = 0;
+            }
+        }
+    }
+}
+
+/// Gives the twist of each square of four dry samples beside a lake: how far
+/// the four are from one plane. A slope has none. A wall that follows the
+/// steps of the grid has one at each step: a rib in the light.
+fn bank_ribs(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const NEAR: usize = 4;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let mut near = vec![false; n * n];
+    for (i, &o) in water.owner.iter().enumerate() {
+        let (x, z) = (i % n, i / n);
+        let lake = o != 0 && water.bodies[o as usize - 1].kind != WaterKind::River;
+        // Only the samples of the shore reach dry ground.
+        if !lake || x < NEAR || z < NEAR || x + NEAR >= n || z + NEAR >= n {
+            continue;
+        }
+        if [i - 1, i + 1, i - n, i + n]
+            .iter()
+            .all(|&j| water.owner[j] != 0)
+        {
+            continue;
+        }
+        for zz in z - NEAR..=z + NEAR {
+            near[zz * n + x - NEAR..=zz * n + x + NEAR].fill(true);
+        }
+    }
+    for i in (0..n * (n - 1)).filter(|i| i % n + 1 < n) {
+        let four = [i, i + 1, i + n, i + n + 1];
+        if four.iter().any(|&j| !near[j] || water.owner[j] != 0) {
+            continue;
+        }
+        let [a, b, c, d] = four.map(|j| h.data[j]);
+        let (x, z) = ((i % n) as f32 + 0.5, (i / n) as f32 + 0.5);
+        see(
+            (a - b - c + d).abs(),
+            (x - half) * h.spacing,
+            (z - half) * h.spacing,
+        );
+    }
+}
+
+/// Gives how much each sample of a lake is less deep than 0.3 m where a
+/// river comes in, 3 m or more from dry ground: there the lake looks like
+/// bare ground.
+fn dry_mouths(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const FAR: usize = 3;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    for i in FAR * n..(n - FAR) * n {
+        let (x, z) = (i % n, i / n);
+        let o = water.owner[i] as usize;
+        if o == 0 || g.zone.riverbed[i] == 0 || x < FAR || x + FAR >= n {
+            continue;
+        }
+        let b = &water.bodies[o - 1];
+        let depth = b.level - h.data[i];
+        if b.kind == WaterKind::River || depth > 0.3 {
+            continue;
+        }
+        let dry = |zz: usize| water.owner[zz * n + x - FAR..=zz * n + x + FAR].contains(&0);
+        if !(z - FAR..=z + FAR).any(dry) {
+            see(
+                0.3 - depth,
+                (x as f32 - half) * h.spacing,
+                (z as f32 - half) * h.spacing,
+            );
+        }
+    }
+}
+
+/// Gives how much each dry sample near water is over the mean of its four
+/// neighbours: a sharp crest. Where it crosses the grid at an angle, it has
+/// teeth.
+fn rim_crests(g: &GameZone, mut see: impl FnMut(f32, f32, f32)) {
+    const NEAR: usize = 5;
+    let (water, h) = (&g.zone.water, &g.zone.heights);
+    let (n, half) = (h.size, h.size as f32 * 0.5);
+    let y = &h.data;
+    for i in n..n * (n - 1) {
+        let (x, z) = (i % n, i / n);
+        if water.owner[i] != 0 || x < NEAR || z < NEAR || x + NEAR >= n || z + NEAR >= n {
+            continue;
+        }
+        let over = y[i] - 0.25 * (y[i - 1] + y[i + 1] + y[i - n] + y[i + n]);
+        let wet = |j: usize| water.owner[j] != 0;
+        // The first row is the shore, with rules of its own.
+        if over < 0.3 || [i - 1, i + 1, i - n, i + n].into_iter().any(wet) {
+            continue;
+        }
+        if (z - NEAR..=z + NEAR).any(|zz| (zz * n + x - NEAR..=zz * n + x + NEAR).any(wet)) {
+            see(
+                over,
+                (x as f32 - half) * h.spacing,
+                (z as f32 - half) * h.spacing,
+            );
+        }
+    }
+}
+
 pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
@@ -174,6 +314,11 @@ pub(super) fn run(
     let mut steps = Acc::new("water_end_steps");
     let mut jag = Acc::new("water_shore_jag");
     let mut step = Acc::new("water_step");
+    let mut blend = Acc::new("water_colour_edge");
+    let mut floor = Acc::new("lake_floor_wall");
+    let mut ribs = Acc::new("bank_ribs");
+    let mut rims = Acc::new("rim_crest");
+    let mut mouths = Acc::new("lake_mouth_dry");
     let mut query = Acc::new("water_query");
     let mut wall = Acc::new("river_on_wall");
     if water.owner.is_empty() {
@@ -189,6 +334,11 @@ pub(super) fn run(
             steps.finish(),
             jag.finish(),
             step.finish(),
+            blend.finish(),
+            floor.finish(),
+            ribs.finish(),
+            rims.finish(),
+            mouths.finish(),
             query.finish(),
             wall.finish(),
         ];
@@ -200,6 +350,54 @@ pub(super) fn run(
     let world_z = |i: usize| ((i / size) as f32 - half) * spacing;
     let tiles = build_meshes(water, heights, &MeshParams::default());
     let triangles: usize = tiles.iter().map(TileMesh::triangles).sum();
+    for t in &tiles {
+        for tri in t
+            .indices
+            .chunks_exact(3)
+            .chain(t.deep_indices.chunks_exact(3))
+        {
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (tri[a] as usize, tri[b] as usize);
+                let (p, q) = (t.positions[a], t.positions[b]);
+                let run = (p[0] - q[0]).hypot(p[2] - q[2]).max(1.0);
+                let (c, d) = (t.colours[a], t.colours[b]);
+                let part = |k: usize| (srgb(c[k]) - srgb(d[k])).abs() / run;
+                blend.see(part(0).max(part(1)).max(part(2)), || Place {
+                    x: p[0],
+                    z: p[2],
+                    note: format!("two waters at y {:.1}", p[1]),
+                });
+            }
+        }
+    }
+    floor_walls(g, |run, x, z| {
+        floor.see(run, || Place {
+            x,
+            z,
+            note: "straight along the grid".into(),
+        });
+    });
+    bank_ribs(g, |twist, x, z| {
+        ribs.see(twist, || Place {
+            x,
+            z,
+            note: "beside a lake or a pond".into(),
+        });
+    });
+    dry_mouths(g, |short, x, z| {
+        mouths.see(short, || Place {
+            x,
+            z,
+            note: "in the bed of a river".into(),
+        });
+    });
+    rim_crests(g, |over, x, z| {
+        rims.see(over, || Place {
+            x,
+            z,
+            note: "beside water".into(),
+        });
+    });
     let rivers = water
         .bodies
         .iter()
@@ -640,6 +838,11 @@ pub(super) fn run(
         steps.finish(),
         jag.finish(),
         step.finish(),
+        blend.finish(),
+        floor.finish(),
+        ribs.finish(),
+        rims.finish(),
+        mouths.finish(),
         query.finish(),
         wall.finish(),
     ]

@@ -8,7 +8,8 @@
 //   UV.x       the water depth at the vertex: level minus ground (negative
 //              on dry ground at the shore)
 //   UV.y       foam, 0 to 1 (rapids and falls of the rivers), plus 10
-//              for a body that glows (bioluminescent, Look::Glow)
+//              for a body that glows (bioluminescent, Look::Glow); a part
+//              of the glow has steps of 2
 //   UV2        the flow vector in m/s of a river; for a lake or a pond
 //              (0, 1000 + the distance to the shore in metres, negative
 //              on dry ground)
@@ -145,7 +146,8 @@ varying float cam_dist;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	depth = UV.x;
-	glow = UV.y >= 5.0 ? 1.0 : 0.0;
+	// Steps of 2 (`GLOW_STEP`): a glowing river fades into a plain lake.
+	glow = floor(UV.y * 0.5 + 0.001) * 0.2;
 	foam = UV.y - glow * 10.0;
 	if (UV2.y > 500.0) {
 		flow = vec2(0.0);
@@ -318,13 +320,16 @@ void fragment() {
 #ifndef OPAQUE_WATER
 	// The blended water reaches full opacity where the opaque quads start
 	// (`opaque_clarities`), so there is no seam between the two.
-	float solid = opaque_from_m > 0.0 ? smoothstep(0.6, 1.0, d / (opaque_from_m * clarity)) : 0.0;
+	// It takes a part of what is still clear: a sum was full too soon, a hard
+	// line along one depth (S-212).
+	float solid = opaque_from_m > 0.0 ? smoothstep(0.3, 1.0, d / (opaque_from_m * clarity)) : 0.0;
 	// Clear water still tints the ground under it with its colour.
 	// It starts in thin water too: a tint that only grew at 1 m showed
 	// strong colours (rust) as patches over a shallow bed (playtest).
 	float tint = tint_alpha * smoothstep(0.0, 0.35, d);
 	// The wash and the lip stay where the shore fades the water out.
-	ALPHA = max(clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha + solid, 0.0, 1.0) * shore, max(wash, lip * 0.85));
+	float cover = clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha, 0.0, 1.0);
+	ALPHA = max(mix(cover, 1.0, solid) * shore, max(wash, lip * 0.85));
 #endif
 #ifdef FAKE_GLINT
 	// Unshaded water mirrors the sky below, with a cap (`reflect_max`).
@@ -357,11 +362,11 @@ void fragment() {
 	float sharp = min(pow(max(dot(mirror, sun_dir), 0.0), min(lobe, 200.0)), glint_cap);
 	EMISSION += sun_light * specular * glint * near_fade * sharp;
 #endif
-	if (glow > 0.5) {
+	if (glow > 0.01) {
 		// Bioluminescent water: it lights itself, a little more where the
 		// water moves and breaks. The fog still covers it far away.
 		float pulse = 0.85 + 0.15 * sin(TIME * 1.3 + world_pos.x * 0.21 + world_pos.z * 0.17);
-		EMISSION += look.rgb * glow_strength * (0.6 + 0.8 * pattern + froth) * pulse;
+		EMISSION += look.rgb * glow_strength * (0.6 + 0.8 * pattern + froth) * pulse * glow;
 	}
 #ifdef FAKE_GLINT
 	// Unshaded water shows only its ALBEDO: Godot drops EMISSION there.

@@ -3,6 +3,20 @@
 Mikey's notes from play sessions. The newest section is at the top.
 Claude sessions use these notes to change the default values.
 
+## 2026-12-23, build of PR 77 (d8d06d3), notes in the chat, no zip
+
+- **The camera is what he likes least.** Sometimes a steep hill is behind
+  the bear, and he wants the camera behind the bear. Then he cannot bring
+  the camera closer to the bear and look up. It feels as if the hill stops
+  the camera when he tries to look up. He names Death Stranding and Breath
+  of the Wild as examples of a camera close to the character.
+  Fixed the same day (`game/systems/bear.md`, `BfFollowCamera`).
+- **Speed tests and other tests:** another time, in a Claude Code session on
+  his own computer.
+- **The bear in water:** how it moves and swims in different kinds and
+  depths of water. This and its other movement need several sessions of
+  their own. He holds them for later, probably on his computer (S-170).
+
 ## 2026-11-15, lead Brain: water, rivers, falls and caves on the Intel GPU, build 2e2d5f8
 
 The lead Brain ran six tests on the Intel GPU (`--gpu-index 0`), each

@@ -256,6 +256,17 @@ impl Ragdoll {
         self.body(id).map(|b| b.node.get_global_position())
     }
 
+    /// Sets how much of the parts shows (0 to 1), as `BfBearModel::set_shown`.
+    pub fn set_shown(&self, shown: f32) {
+        for body in &self.bodies {
+            for child in body.node.get_children().iter_shared() {
+                if let Ok(mut mesh) = child.try_cast::<MeshInstance3D>() {
+                    mesh.set_instance_shader_parameter("shown", &shown.to_variant());
+                }
+            }
+        }
+    }
+
     /// Removes the ragdoll.
     pub fn free(mut self) {
         self.root.queue_free();

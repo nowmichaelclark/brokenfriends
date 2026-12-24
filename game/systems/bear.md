@@ -234,3 +234,21 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   too high on a steep wall.) If the look point is in the
   ground on such a wall, the camera moves the point out of it
   (`look_clearance_m`).
+  - **The look belongs to the player** (Mikey, 2026-12-23). The camera
+    never turns the look away because a hill, a wall, a rock or a roof is
+    in the way. Before, it went up over the bear and looked down.
+  - **The way to the bear** (`motion::Boom`). From 1.8 m to 0.9 m, the
+    camera is on a line from the look point. Nearer than that, the way
+    bends up to a point over the head (`close_rise_m`). The camera takes
+    the farthest free place on it.
+  - **Looking up.** Down to 10 degrees, the camera goes down as the look
+    goes up. After that it stays near the ground behind the bear (25
+    degrees at most) and tilts up, to 70 degrees.
+  - **The fade.** The bear fades with a dither from 0.38 m to 0.2 m
+    (`BfBear::set_shown`). Its shadow stays. A lost limb does not fade.
+  - **Speed.** On open ground it comes nearer in some frames
+    (`ease_in_rate`), for a body or in a cave at once. It goes back at
+    4 m/s.
+  - **No free place at all** (between stepping stones): only then it goes
+    up or turns around the bear (S-247).
+  - **Check:** `--bf-test=hill-camera` (`check-tools.md`).

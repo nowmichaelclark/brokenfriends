@@ -59,6 +59,8 @@ mouse_filter = 2
 
 [node name="CaveCameraCheck" type="BfCaveCameraCheck" parent="."]
 
+[node name="HillCameraCheck" type="BfHillCameraCheck" parent="."]
+
 [node name="RockCheck" type="BfRockCheck" parent="."]
 
 [node name="SmokeCaveCheck" type="BfSmokeCaveCheck" parent="."]

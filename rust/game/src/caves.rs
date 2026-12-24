@@ -950,7 +950,10 @@ impl BfCaves {
             Some(l) if scatter > 0.001 => {
                 let z = l.get_global_transform().basis.col_c();
                 let c = l.get_color().srgb_to_linear();
-                let k = l.get_param(godot::classes::light_3d::Param::ENERGY) * scatter;
+                // The renderer counts the energy of a sun `PI` times.
+                let k = l.get_param(godot::classes::light_3d::Param::ENERGY)
+                    * scatter
+                    * std::f32::consts::PI;
                 (z, Vector3::new(c.r * k, c.g * k, c.b * k))
             }
             _ => (Vector3::UP, Vector3::ZERO),

@@ -2264,26 +2264,70 @@ fn near8(i: u32, size: usize) -> impl Iterator<Item = u32> {
     .map(move |(x, z)| (z * n + x) as u32)
 }
 
+/// The side of a tile in `far_from`, in samples.
+const TILE: usize = 16;
+
+/// The lowest and the highest value in each tile.
+fn tile_spans(d: &[f32], n: usize) -> Vec<(f32, f32)> {
+    let tiles = n.div_ceil(TILE);
+    (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| {
+            let (x0, z0) = (t % tiles * TILE, t / tiles * TILE);
+            let x1 = (x0 + TILE).min(n);
+            (z0..(z0 + TILE).min(n))
+                .flat_map(|z| &d[z * n + x0..z * n + x1])
+                .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+        })
+        .collect()
+}
+
+/// All samples within `r` of one of these, in order.
+fn spread(from: &[usize], r: usize, n: usize) -> Vec<usize> {
+    let mut on = vec![false; n * n];
+    for &i in from {
+        let x = i % n;
+        for z in (i / n).saturating_sub(r)..=(i / n + r).min(n - 1) {
+            on[z * n + x.saturating_sub(r)..=z * n + (x + r).min(n - 1)].fill(true);
+        }
+    }
+    (0..n * n).into_par_iter().filter(|&i| on[i]).collect()
+}
+
 /// The distance of each sample to the nearest one of a set, in metres, up to
 /// about `most` (two passes over the zone, then a blur: the steps of the
 /// passes would show on a steep slope).
-fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> Vec<f32> {
+fn far_from(set: impl Fn(usize) -> bool + Sync, n: usize, spacing: f32, most: f32) -> Vec<f32> {
     let (one, two) = (spacing, spacing * std::f32::consts::SQRT_2);
     let mut d: Vec<f32> = (0..n * n)
+        .into_par_iter()
         .map(|i| if set(i) { 0.0 } else { most })
         .collect();
+    // A pass changes only the samples near an edge of the set. The other
+    // tiles are left out: this is most of the zone.
+    let spans = tile_spans(&d, n);
+    let tiles = n.div_ceil(TILE);
+    let reach = (most / spacing / TILE as f32).ceil() as usize;
+    let edges: Vec<bool> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| spans[t].1 > 0.0 && square(t, reach, tiles).any(|k| spans[k].0 == 0.0))
+        .collect();
     for z in 1..n - 1 {
-        for x in 1..n - 1 {
-            let i = z * n + x;
-            let near = (d[i - 1].min(d[i - n]) + one).min(d[i - n - 1].min(d[i - n + 1]) + two);
-            d[i] = d[i].min(near);
+        for t in (0..tiles).filter(|t| edges[z / TILE * tiles + t]) {
+            for x in (t * TILE).max(1)..((t + 1) * TILE).min(n - 1) {
+                let i = z * n + x;
+                let near = (d[i - 1].min(d[i - n]) + one).min(d[i - n - 1].min(d[i - n + 1]) + two);
+                d[i] = d[i].min(near);
+            }
         }
     }
     for z in (1..n - 1).rev() {
-        for x in (1..n - 1).rev() {
-            let i = z * n + x;
-            let near = (d[i + 1].min(d[i + n]) + one).min(d[i + n + 1].min(d[i + n - 1]) + two);
-            d[i] = d[i].min(near);
+        for t in (0..tiles).rev().filter(|t| edges[z / TILE * tiles + t]) {
+            for x in ((t * TILE).max(1)..((t + 1) * TILE).min(n - 1)).rev() {
+                let i = z * n + x;
+                let near = (d[i + 1].min(d[i + n]) + one).min(d[i + n + 1].min(d[i + n - 1]) + two);
+                d[i] = d[i].min(near);
+            }
         }
     }
     // The border has no neighbours on one side: it follows the next sample.
@@ -2299,20 +2343,31 @@ fn far_from(set: impl Fn(usize) -> bool, n: usize, spacing: f32, most: f32) -> V
         }
     }
     const R: usize = 3;
+    // The blur reaches 6 samples in all: it does not change a tile that has
+    // one value, with the same value in all tiles round it.
+    let span = tile_spans(&d, n);
+    let busy: Vec<bool> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|t| square(t, 1, tiles).any(|k| span[k] != (span[t].0, span[t].0)))
+        .collect();
     for _ in 0..2 {
         for step in [1, n] {
             let from = &d;
-            let new: Vec<f32> = (0..n * n)
-                .into_par_iter()
-                .map(|i| {
-                    let k = if step == 1 { i % n } else { i / n };
-                    if k < R || k + R >= n {
-                        return from[i];
+            let mut new = from.clone();
+            new.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+                let lane = &busy[z / TILE * tiles..][..tiles];
+                for t in (0..tiles).filter(|&t| lane[t]) {
+                    for x in t * TILE..((t + 1) * TILE).min(n) {
+                        let k = if step == 1 { x } else { z };
+                        if k < R || k + R >= n {
+                            continue;
+                        }
+                        let i = z * n + x;
+                        let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
+                        row[x] = sum / (2 * R + 1) as f32;
                     }
-                    let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
-                    sum / (2 * R + 1) as f32
-                })
-                .collect();
+                }
+            });
             d = new;
         }
     }
@@ -2885,19 +2940,22 @@ fn soft_banks(water: &Water, heights: &mut HeightMap, first: &[f32]) {
                     .any(|j| h[j] > h[i] + WALL_M && !wet(j) && !square(j, 1, n).any(wet))
         })
         .collect();
-    let mut banks: Vec<usize> = walls.iter().flat_map(|&i| square(i, BACK, n)).collect();
-    banks.sort_unstable();
-    banks.dedup();
-    // The nearest water: the distance in metres and the level.
-    let near = |i: usize| -> Option<(f32, f32)> {
-        square(i, BACK, n)
-            .filter(|&k| wet(k))
-            .map(|k| {
-                let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
-                ((dx as f32).hypot(dz as f32) * water.spacing, level[k])
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-    };
+    let banks = spread(&walls, BACK, n);
+    // The nearest water of each sample: the distance in metres and the level.
+    let round = spread(&banks, 1, n);
+    let nearest: Vec<Option<(f32, f32)>> = round
+        .par_iter()
+        .map(|&i| {
+            square(i, BACK, n)
+                .filter(|&k| wet(k))
+                .map(|k| {
+                    let (dx, dz) = ((k % n).abs_diff(i % n), (k / n).abs_diff(i / n));
+                    ((dx as f32).hypot(dz as f32) * water.spacing, level[k])
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        })
+        .collect();
+    let near = |i: usize| nearest[round.binary_search(&i).ok()?];
     let new: Vec<(usize, f32)> = banks
         .par_iter()
         .filter(|&&i| !wet(i))
@@ -2957,9 +3015,7 @@ fn round_rims(water: &Water, heights: &mut HeightMap, first: &[f32]) {
         .into_par_iter()
         .filter(|&i| water.owner[i] == 0 && (h[i] - first[i]).abs() > 0.1)
         .collect();
-    let mut rims: Vec<usize> = changed.iter().flat_map(|&i| square(i, 3, n)).collect();
-    rims.par_sort_unstable();
-    rims.dedup();
+    let rims = spread(&changed, 3, n);
     let edge = |i: usize| {
         let (x, z) = (i % n, i / n);
         x == 0 || z == 0 || x + 1 == n || z + 1 == n

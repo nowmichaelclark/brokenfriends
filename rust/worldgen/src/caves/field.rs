@@ -977,6 +977,11 @@ impl Caves {
         self.cave_from_mode(p, self.grid.at(p[0], p[2]), Fill::Mesh)
     }
 
+    /// The cave value of the far walls ([`Fill::Far`]).
+    pub fn far_value(&self, p: [f32; 3]) -> f32 {
+        self.cave_from_mode(p, self.grid.at(p[0], p[2]), Fill::Far)
+    }
+
     /// The material of the surface at a point: the special form whose
     /// surface is there, or the rock of the walls.
     pub fn material(&self, p: [f32; 3]) -> Mat {

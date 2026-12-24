@@ -1049,8 +1049,29 @@ pub fn impacts(s: &Sheet) -> Vec<Impact> {
 /// The most half width of a mist card, in metres.
 const MIST_MAX_M: f32 = 9.0;
 
+/// The room for a cloud of mist round a point: the distance to the nearest
+/// rock that is higher than the point, up to `most` metres. The rock behind
+/// the fall does not count: `out` is the direction away from it. A card that is
+/// larger than its room goes into the rock, which cuts it in a straight line.
+fn room(heights: &HeightMap, at: [f32; 3], out: [f32; 2], most: f32) -> f32 {
+    const WAYS: usize = 12;
+    let mut r = 1.5;
+    while r < most {
+        let free = (0..WAYS).all(|k| {
+            let (sn, cs) = crate::detmath::sin_cos(k as f32 / WAYS as f32 * std::f32::consts::TAU);
+            cs * out[0] + sn * out[1] < -0.3
+                || heights.sample_world(at[0] + cs * r, at[2] + sn * r) < at[1] + r * 0.5
+        });
+        if !free {
+            return r;
+        }
+        r += 1.0;
+    }
+    most
+}
+
 /// Adds the splash and the mist where the water lands.
-fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, p: &FallParams) {
+fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap, p: &FallParams) {
     let keep = if f.glow { 0.85 } else { 0.35 };
     let tint = [0, 1, 2].map(|k| linear(f.colour[k]) * keep + 1.0 - keep);
     let glow = if f.glow { GLOW_KIND_FLAG } else { 0.0 };
@@ -1096,14 +1117,18 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, p: &FallParams) {
             // Side by side across the foot, and a little before the water.
             let at = place((k as f32 + rand(id, nth, 5)) / cards as f32);
             let (dx, dz) = (at[0] - f.top()[0], at[2] - f.top()[2]);
-            let out = size * 0.45 / dx.hypot(dz).max(0.1);
-            t.effects.card(
-                [at[0] + dx * out, at[1] + size * 0.25, at[2] + dz * out],
-                tint,
-                size * (0.75 + 0.5 * rand(id, nth, 6)),
-                KIND_MIST + glow,
-                rand(id, nth, 7),
-            );
+            let place = |size: f32| {
+                let out = size * 0.45 / dx.hypot(dz).max(0.1);
+                [at[0] + dx * out, at[1] + size * 0.25, at[2] + dz * out]
+            };
+            let size = size * (0.75 + 0.5 * rand(id, nth, 6));
+            // The soft edge of a card can go into the rock.
+            // It stays a cloud in a narrow gorge too.
+            let l = dx.hypot(dz).max(0.1);
+            let free = room(heights, place(size), [dx / l, dz / l], size);
+            let size = (free * 1.15).clamp(size * 0.6, size);
+            t.effects
+                .card(place(size), tint, size, KIND_MIST + glow, rand(id, nth, 7));
             t.mist += 1;
         }
         let size = (0.25 + 0.16 * i.drop_m.sqrt() * (0.7 + 0.3 * q)).min(1.6);
@@ -1140,7 +1165,7 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
             ..TileFalls::default()
         });
         add_sheet(&mut t.curtain, f, &s);
-        add_effects(t, f, &s, p);
+        add_effects(t, f, &s, heights, p);
         t.falls += 1;
     }
     let mut out: Vec<TileFalls> = tiles.into_values().collect();

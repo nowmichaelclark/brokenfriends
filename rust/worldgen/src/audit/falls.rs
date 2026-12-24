@@ -289,8 +289,9 @@ pub(super) fn run(
     g: &GameZone,
     facts: &mut Vec<(&'static str, String)>,
 ) -> Vec<(&'static str, Finding)> {
-    let mut zone = g.zone.clone();
-    crate::joins::join_cave_water(&mut zone, &g.caves, &g.recipe.caves);
+    // The zone has its cave streams (`fingerprint::game_zone`). A second
+    // call of `join_cave_water` here added streams that the game has not.
+    let zone = &g.zone;
     let p = FallParams::default();
     let mut r = Rules {
         float: Acc::new("fall_float"),
@@ -303,13 +304,13 @@ pub(super) fn run(
         hole: Acc::new("fall_hole"),
     };
     let water = &zone.water;
-    let sheer = sheer(&zone);
-    let spike = spike(&zone);
+    let sheer = sheer(zone);
+    let spike = spike(zone);
     let mut drawn = 0;
     for f in &water.falls {
         if let Some(s) = sheet_of(f, water, &zone.heights, &p) {
             drawn += 1;
-            check(&mut r, g, &zone, f, &s);
+            check(&mut r, g, zone, f, &s);
             check_holes(&mut r, water, f, &s);
         }
     }

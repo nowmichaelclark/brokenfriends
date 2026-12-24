@@ -54,6 +54,64 @@ pub fn exp(x: f32) -> f32 {
     (p * two_k) as f32
 }
 
+/// Added to a number, it leaves the nearest whole number in the lowest bits.
+const TO_WHOLE: f64 = 6_755_399_441_055_744.0; // 1.5 * 2^52
+
+/// The same as [`sin_cos`] for `N` angles at once, bit for bit. It has no
+/// branch and no call, so the compiler makes vector code of it.
+#[inline]
+pub fn sin_cos_n<const N: usize>(x: &[f32; N]) -> ([f32; N], [f32; N]) {
+    let (mut sin, mut cos) = ([0.0f32; N], [0.0f32; N]);
+    for i in 0..N {
+        let x = f64::from(x[i]);
+        let whole = x * (1.0 / FRAC_PI_2) + TO_WHOLE;
+        let quarter = whole.to_bits();
+        let r = x - (whole - TO_WHOLE) * FRAC_PI_2;
+        let r2 = r * r;
+        let s = r
+            * (1.0
+                + r2 * (-1.0 / 6.0
+                    + r2 * (1.0 / 120.0
+                        + r2 * (-1.0 / 5040.0
+                            + r2 * (1.0 / 362_880.0 + r2 * (-1.0 / 39_916_800.0))))));
+        let c = 1.0
+            + r2 * (-0.5
+                + r2 * (1.0 / 24.0
+                    + r2 * (-1.0 / 720.0 + r2 * (1.0 / 40_320.0 + r2 * (-1.0 / 3_628_800.0)))));
+        // The quarter turns swap the two and change their signs.
+        let swap = 0u64.wrapping_sub(quarter & 1);
+        let (s, c) = (s.to_bits(), c.to_bits());
+        let change = (s ^ c) & swap;
+        let sign_s = (quarter & 2) << 62;
+        let sign_c = (quarter.wrapping_add(1) & 2) << 62;
+        sin[i] = f64::from_bits(s ^ change ^ sign_s) as f32;
+        cos[i] = f64::from_bits(c ^ change ^ sign_c) as f32;
+    }
+    (sin, cos)
+}
+
+/// The same as [`exp`] for `N` numbers from -700 to 700 at once, bit for bit.
+#[inline]
+pub fn exp_n<const N: usize>(x: &[f32; N]) -> [f32; N] {
+    let mut out = [0.0f32; N];
+    for i in 0..N {
+        let x = f64::from(x[i]);
+        let whole = x * (1.0 / LN_2) + TO_WHOLE;
+        let r = x - (whole - TO_WHOLE) * LN_2;
+        let p = 1.0
+            + r * (1.0
+                + r * (0.5
+                    + r * (1.0 / 6.0
+                        + r * (1.0 / 24.0
+                            + r * (1.0 / 120.0
+                                + r * (1.0 / 720.0
+                                    + r * (1.0 / 5040.0 + r * (1.0 / 40_320.0))))))));
+        let two_k = f64::from_bits(whole.to_bits().wrapping_add(1023) << 52);
+        out[i] = (p * two_k) as f32;
+    }
+    out
+}
+
 /// Gives the natural logarithm of `x`. `x` must be more than 0.
 #[inline]
 pub fn ln(x: f32) -> f32 {
@@ -101,6 +159,28 @@ mod tests {
             let (s, c) = sin_cos(x);
             assert!((s - x.sin()).abs() < 2e-6, "sin {x}: {s} vs {}", x.sin());
             assert!((c - x.cos()).abs() < 2e-6, "cos {x}: {c} vs {}", x.cos());
+        }
+    }
+
+    #[test]
+    fn many_at_once_give_the_same_bits() {
+        for i in -20_000..20_000 {
+            let x = [
+                i as f32 * 0.013_7,
+                i as f32 * 0.000_31,
+                i as f32 * -0.7,
+                0.0,
+            ];
+            let (s, c) = sin_cos_n(&x);
+            let e = exp_n(&x.map(|v| v.clamp(-80.0, 80.0)));
+            for k in 0..4 {
+                let (s1, c1) = sin_cos(x[k]);
+                // `+ 0.0`: a zero can have the other sign.
+                assert_eq!((s[k] + 0.0).to_bits(), (s1 + 0.0).to_bits(), "sin {}", x[k]);
+                assert_eq!((c[k] + 0.0).to_bits(), (c1 + 0.0).to_bits(), "cos {}", x[k]);
+                let e1 = exp(x[k].clamp(-80.0, 80.0));
+                assert_eq!(e[k].to_bits(), e1.to_bits(), "exp {}", x[k]);
+            }
         }
     }
 

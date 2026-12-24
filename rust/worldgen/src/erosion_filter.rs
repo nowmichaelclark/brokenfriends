@@ -10,7 +10,8 @@
 //
 // Changes for Broken Friends: the cell hash has a seed, the maths
 // functions are from `detmath` (same bits on all computers), cells with
-// no weight are skipped, and the code uses no vector library.
+// no weight are skipped, four cells go at once, and the code uses no
+// vector library.
 
 //! The erosion filter: gullies and ridges without a simulation.
 //!
@@ -155,27 +156,40 @@ fn phacelle(
     let fy = py - iy;
     let (cx, cy) = (ix as i32, iy as i32);
 
-    let mut sum_c = 0.0;
-    let mut sum_s = 0.0;
-    let mut weight_sum = 0.0;
+    // The cells whose weight is not 0, in order: about 7 of the 16. The
+    // last item is for a write past the end.
+    let (mut vx, mut vy, mut dist) = ([0.0f32; 17], [0.0f32; 17], [0.0f32; 17]);
+    let mut n = 0;
     for j in -1..=2 {
         for i in -1..=2 {
             let h = hash2(cx.wrapping_add(i), cy.wrapping_add(j), seed);
             // A random offset between -0.5 and 0.5 on each axis.
             let rx = (h & 0xffff) as f32 * (1.0 / 65_536.0) - 0.5;
             let ry = (h >> 16) as f32 * (1.0 / 65_536.0) - 0.5;
-            let vx = fx - i as f32 - rx;
-            let vy = fy - j as f32 - ry;
-            let sqr_dist = vx * vx + vy * vy;
+            vx[n] = fx - i as f32 - rx;
+            vy[n] = fy - j as f32 - ry;
+            dist[n] = vx[n] * vx[n] + vy[n] * vy[n];
             // The weight is 0 at this distance. Do not calculate the wave.
-            if sqr_dist >= 2.25 {
-                continue;
-            }
-            let weight = (detmath::exp(-sqr_dist * 2.0) - 0.011_11).max(0.0);
+            n += usize::from(dist[n] < 2.25);
+        }
+    }
+    let mut sum_c = 0.0;
+    let mut sum_s = 0.0;
+    let mut weight_sum = 0.0;
+    // Four at once: this is most of the time of a zone.
+    for from in (0..n).step_by(4) {
+        let (mut turn, mut fall) = ([0.0f32; 4], [0.0f32; 4]);
+        for k in 0..4 {
+            turn[k] = vx[from + k] * side.0 + vy[from + k] * side.1 + offset;
+            fall[k] = -dist[from + k] * 2.0;
+        }
+        let (s, c) = detmath::sin_cos_n(&turn);
+        let e = detmath::exp_n(&fall);
+        for k in 0..(n - from).min(4) {
+            let weight = (e[k] - 0.011_11).max(0.0);
             weight_sum += weight;
-            let (s, c) = detmath::sin_cos(vx * side.0 + vy * side.1 + offset);
-            sum_c += c * weight;
-            sum_s += s * weight;
+            sum_c += c[k] * weight;
+            sum_s += s[k] * weight;
         }
     }
     if weight_sum <= 0.0 {

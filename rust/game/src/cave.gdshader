@@ -108,6 +108,23 @@ uniform float baked_light : hint_range(0.0, 8.0) = 3.0;
 // Forms with their own colour: how strong the thin lines are that water
 // drew down their sides.
 uniform float flow_lines : hint_range(0.0, 1.0) = 0.5;
+// The glow of the smoky air round the shafts of light: the three nearest
+// shafts (BfCaves). xz: the middle, y: the radius of the glow, w: how
+// strong it is now. `shaft_y`: the floor and the top of each one.
+uniform vec4 shaft_air[3];
+uniform vec2 shaft_y[3];
+uniform vec3 shaft_colour : source_color = vec3(1.0, 0.86, 0.62);
+// The cavern with the glowing points on its roof (`Caves::star_chamber`):
+// its middle, its half size in each direction (0: no such cavern), the
+// colour of the points and of the air, and the strength of their light.
+uniform vec3 star_at;
+uniform vec3 star_size = vec3(0.0);
+uniform vec3 star_colour = vec3(0.10, 0.42, 0.62);
+uniform float star_light : hint_range(0.0, 4.0) = 0.5;
+uniform float star_haze : hint_range(0.0, 1.0) = 0.05;
+uniform float star_glow : hint_range(0.0, 8.0) = 1.6;
+// One point has a cell of this size, in metres.
+uniform float star_cell_m = 2.2;
 #ifdef FAR_WALLS
 // The far walls show only past this distance from the camera, where the
 // near walls may have no mesh (BfCaves `mesh_radius_m`).
@@ -270,6 +287,39 @@ void fragment() {
 	// without it, the lip was a dark band with teeth.
 	float bounce = 0.8 * (1.0 - smoothstep(-0.35, 0.25, nw.y));
 	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce * smoothstep(0.4, 0.8, sky)) * max(eye, mouth_dark);
+	// The cavern with the stars: small points on the roof in long drifts,
+	// and their cool light from above on all below.
+	float in_star = 0.0;
+	if (star_size.x > 0.0) {
+		vec3 sp = (world_pos - star_at) / star_size;
+		in_star = 1.0 - smoothstep(0.8, 1.15, length(sp));
+		if (in_star > 0.0) {
+			emission += albedo * star_colour * star_light * (0.15 + 0.85 * max(nw.y, 0.0)) * in_star;
+			// Only the roof: not the hollows of a pillar.
+			float roof = smoothstep(0.3, 0.65, -nw.y) * smoothstep(-0.1, 0.25, sp.y) * in_star;
+			if (roof > 0.0 && !crystal) {
+				vec2 sc = world_pos.xz / star_cell_m;
+				vec2 si = floor(sc);
+				float h1 = hash3(vec3(si, 3.0));
+				float h2 = hash3(vec3(si, 17.0));
+				float h3 = hash3(vec3(si, 41.0));
+				// Dense in the drifts, rare between them.
+				float drift = noise3(vec3(world_pos.xz * vec2(0.021, 0.034), 9.0));
+				float dense = smoothstep(0.42, 0.75, drift);
+				float here = step(h3, mix(0.05, 0.7, dense));
+				vec2 o = (fract(sc) - (vec2(h1, h2) * 0.6 + 0.2)) * star_cell_m;
+				// At least about a pixel wide, so far points do not flicker.
+				float rad = max(0.05 + 0.16 * h1 * h1, dist * 0.0014);
+				float point = 1.0 - smoothstep(rad * 0.4, rad, length(o));
+				float slow = 0.8 + 0.2 * sin(TIME * (0.4 + h1) + h2 * 40.0);
+				// Each star has its own tint, the haze between them has one
+				// tint: with the tint of the cell it showed as squares.
+				vec3 tint = mix(star_colour, vec3(luma(star_colour) * 1.6), h2 * 0.5);
+				emission += (tint * point * (0.15 + 1.5 * h1 * h1) * slow * here
+					+ star_colour * 0.03 * dense) * star_glow * roof;
+			}
+		}
+	}
 	// The light of glowing water and crystals.
 	emission += baked.rgb * 2.0 * (crystal ? vec3(1.0) : (albedo + 0.012) * baked_light);
 	if (crystal) {
@@ -307,7 +357,29 @@ void fragment() {
 	float fog = mix(cave_fog, max(smog_fog, cave_fog), near_sky);
 	vec3 view_w = normalize(world_pos - CAMERA_POSITION_WORLD);
 	vec3 smog_colour = smog_fog_colour + sun_scatter * pow(max(dot(view_w, normalize(sun_dir)), 0.0), 8.0);
-	vec3 fog_colour = mix(cave_fog_colour, smog_colour, near_sky);
+	// `cave_fog_colour` has the haze of the stars in it for an eye there.
+	vec3 fog_colour = mix(mix(cave_fog_colour, star_colour * star_haze, in_star), smog_colour, near_sky);
 	ALBEDO = albedo * (1.0 - fog);
 	EMISSION = emission * (1.0 - fog) + fog_colour * fog;
+	// The air round a shaft: how near the way of the eye comes to the
+	// middle line of the shaft, in front of this rock.
+	float flat2 = max(dot(view_w.xz, view_w.xz), 0.0001);
+	float air = 0.0;
+	for (int i = 0; i < 3; i++) {
+		// They come nearest first: past an empty one there is no more.
+		if (shaft_air[i].w <= 0.0) {
+			break;
+		}
+		vec2 o = CAMERA_POSITION_WORLD.xz - shaft_air[i].xz;
+		float t = clamp(-dot(o, view_w.xz) / flat2, 0.0, dist);
+		vec2 off = o + view_w.xz * t;
+		float y = CAMERA_POSITION_WORLD.y + view_w.y * t;
+		float r2 = shaft_air[i].y * shaft_air[i].y;
+		float past = max(shaft_y[i].x - y, y - shaft_y[i].y);
+		past = max(past, 0.0);
+		// Only air between the eye and the shaft glows: an eye in the
+		// light sees no haze.
+		air += shaft_air[i].w * r2 / (r2 + dot(off, off) + past * past) * min(t * 0.02, 1.0);
+	}
+	EMISSION += shaft_colour * air * camera_in_cave;
 }

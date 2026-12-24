@@ -635,6 +635,10 @@ fn gour_vertex(
     out.baked.push(baked(input, pos, nrm, 1.0));
 }
 
+/// The most light a crystal takes from the lamps around, stored as
+/// `ChunkMesh::baked`.
+const CRYSTAL_LIT_MAX: f32 = 0.12;
+
 /// Adds the exact faces of the crystals whose middle is in the chunk.
 fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
     for sys in &input.caves.systems {
@@ -651,7 +655,12 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
                     let v = [p[0] - c.foot[0], p[1] - c.foot[1], p[2] - c.foot[2]];
                     let along = (v[0] * c.dir[0] + v[1] * c.dir[1] + v[2] * c.dir[2]) / c.len_m;
                     let k = 0.25 + 0.75 * along.clamp(0.0, 1.0);
+                    // The light of the crystals around, with a soft limit:
+                    // without it a group of big crystals was a white patch.
                     let near = baked(input, p, n, 1.0);
+                    let near = [0, 1, 2].map(|i| near[i] * 0.35 * colour[i].max(0.3));
+                    let top = near[0].max(near[1]).max(near[2]);
+                    let near = near.map(|v| v / (1.0 + top / CRYSTAL_LIT_MAX));
                     let own = glow * k * k * 0.32 / BAKED_LIGHT_MAX;
                     out.indices.push(out.positions.len() as u32);
                     out.positions.push(p);
@@ -662,9 +671,9 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
                     // A hue over 1 tells the shader that this is a crystal.
                     out.uvs.push([0.0, 2.0]);
                     out.baked.push([
-                        near[0] * 0.35 + own * colour[0],
-                        near[1] * 0.35 + own * colour[1],
-                        near[2] * 0.35 + own * colour[2],
+                        near[0] + own * colour[0],
+                        near[1] + own * colour[1],
+                        near[2] + own * colour[2],
                         1.0,
                     ]);
                 }

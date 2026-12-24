@@ -171,7 +171,14 @@ pub(crate) struct Shape {
     pub path_b: f32,
     /// What its surface is made of.
     pub mat: Mat,
+    /// A rock form that the far walls show too ([`Fill::Far`]).
+    pub far: bool,
 }
+
+/// A rock form is on the far walls only if it is at least this thick from
+/// end to end (its radius, in metres). A thinner one is less than two of
+/// the 4 m voxels, and breaks into floating bits.
+const FAR_FORM_RADIUS_M: f32 = 4.0;
 
 #[inline]
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -433,6 +440,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_a: n.mouth_path_m,
                 path_b: n.mouth_path_m,
                 mat: Mat::Wall,
+                far: false,
             });
         }
         for e in &sys.edges {
@@ -497,6 +505,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_a: path(along),
                     path_b: path(along + seg),
                     mat: Mat::Wall,
+                    far: false,
                 });
                 along += seg;
             }
@@ -553,6 +562,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_a: 0.0,
                 path_b: 0.0,
                 mat: Mat::Wall,
+                far: false,
             });
         }
         // The hollows: air cylinders that join the chamber air.
@@ -582,9 +592,13 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_a: path,
                 path_b: path,
                 mat: Mat::Wall,
+                far: false,
             });
         }
         for rock in &sys.rocks {
+            // A bridge is a flat slab, thinner than its radius.
+            let far = !matches!(rock.kind, RockKind::Bridge | RockKind::Arch)
+                && rock.radii.iter().all(|r| *r >= FAR_FORM_RADIUS_M);
             let rock_shape = |form: Form,
                               r_small: f32,
                               r_big: f32,
@@ -615,6 +629,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_a: f32::INFINITY,
                     path_b: f32::INFINITY,
                     mat: Mat::Wall,
+                    far,
                 }
             };
             if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
@@ -839,8 +854,8 @@ pub enum Fill {
     /// The mesh of a near chunk: no crystals and no rimstone (it adds
     /// their exact faces).
     Mesh,
-    /// The coarse far walls: no rock forms, no rough bumps and no layers.
-    /// At 4 m a rough fin would make a floating fleck.
+    /// The coarse far walls: only the thick rock forms, no rough bumps and
+    /// no layers. At 4 m a rough fin would make a floating fleck.
     Far,
 }
 
@@ -931,7 +946,7 @@ impl Caves {
                 let skip = match fill {
                     Fill::All => false,
                     Fill::Mesh => exact,
-                    Fill::Far => !matches!(s.form, Form::Sponge(_)),
+                    Fill::Far => !s.far,
                 };
                 if skip {
                     continue;

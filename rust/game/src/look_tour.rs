@@ -10,7 +10,7 @@
 //! (a filter on the kind names), `--bf-look-out=PATH`.
 //!
 //! A free view (S-245) makes one picture at a place, with no other view:
-//! `--bf-look-at=seed,x,z,yaw,pitch[,height]` (yaw 0 looks to -Z, yaw 90 to
+//! `--bf-look-at=seed,x,z,yaw,pitch[,height]`, more places after a `;` (yaw 0 looks to -Z, yaw 90 to
 //! -X, pitch up is positive, height above the ground, default 1.5 m), or
 //! `--bf-look-mark=DIR,N` (mark N of an unzipped playtest folder: the
 //! seed, the camera and the bear of the mark). `--bf-look-bear=x,z` puts
@@ -34,9 +34,9 @@ use crate::caves::{BfCaves, CAVES_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::playtest::leak;
 use crate::playtest::look::{
-    burst_change, caption, check, free_look_view, free_spec, kinds, make_json, make_markdown,
-    mark_view, mean_luma, parse_look_at, parse_look_bear, select_views, FreeView, KindSpec,
-    LookView, LookWorld, Pick, ViewResult, FREE_KIND,
+    burst_change, caption, check, free_kind, free_look_view, free_spec, kinds, make_json,
+    make_markdown, mark_view, mean_luma, parse_look_at, parse_look_bear, select_views, FreeView,
+    KindSpec, LookView, LookWorld, Pick, ViewResult,
 };
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
@@ -85,8 +85,8 @@ struct Active {
     hidden: Vec<(Gd<Node>, bool)>,
     bear_was_visible: bool,
     filter: Vec<String>,
-    /// The one view of a free run (S-245).
-    free: Option<FreeView>,
+    /// The views of a free run (S-245). Empty: the normal tour.
+    free: Vec<FreeView>,
     /// Count the sky that shows through rock (`--bf-look-leak`).
     leak: bool,
     /// The leaking pixels of the view that runs now.
@@ -196,11 +196,11 @@ fn arg_value(name: &str) -> Option<String> {
         .find_map(|a| a.to_string().strip_prefix(&prefix).map(str::to_string))
 }
 
-/// The free view of the command line, if there is one.
-fn free_from_args() -> Result<Option<FreeView>, String> {
+/// The free views of the command line, if there are some.
+fn free_from_args() -> Result<Vec<FreeView>, String> {
     let mut free = match (arg_value("at"), arg_value("mark")) {
         (Some(_), Some(_)) => return Err("give --bf-look-at or --bf-look-mark, not both".into()),
-        (Some(at), None) => Some(parse_look_at(&at)?),
+        (Some(at), None) => at.split(';').map(parse_look_at).collect::<Result<_, _>>()?,
         (None, Some(mark)) => {
             let (dir, n) = mark.rsplit_once(',').ok_or("--bf-look-mark needs DIR,N")?;
             let n: u32 = n
@@ -213,15 +213,17 @@ fn free_from_args() -> Result<Option<FreeView>, String> {
             };
             let events = read(dir.join("events.jsonl"))?;
             let frames = read(dir.join("marks").join(format!("mark-{n:02}.jsonl")))?;
-            Some(mark_view(&events, &frames, n)?)
+            vec![mark_view(&events, &frames, n)?]
         }
-        (None, None) => None,
+        (None, None) => Vec::new(),
     };
     if let Some(bear) = arg_value("bear") {
         let at = parse_look_bear(&bear)?;
-        match &mut free {
-            Some(f) => f.bear = Some((at, None)),
-            None => return Err("--bf-look-bear needs --bf-look-at or --bf-look-mark".into()),
+        if free.is_empty() {
+            return Err("--bf-look-bear needs --bf-look-at or --bf-look-mark".into());
+        }
+        for f in &mut free {
+            f.bear = Some((at, None));
         }
     }
     Ok(free)
@@ -358,14 +360,19 @@ impl BfLookTour {
             .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect())
             .filter(|v: &Vec<i64>| !v.is_empty())
             .unwrap_or_else(|| vec![1, 7, 42]);
-        let seeds = match &free {
-            Some(f) => vec![f.seed],
-            None => seeds,
+        let seeds = if free.is_empty() {
+            seeds
+        } else {
+            let mut own: Vec<i64> = Vec::new();
+            for f in &free {
+                if !own.contains(&f.seed) {
+                    own.push(f.seed);
+                }
+            }
+            own
         };
         let mut spec_list = kinds();
-        if free.is_some() {
-            spec_list.push(free_spec());
-        }
+        spec_list.extend((0..free.len()).map(free_spec));
         let filter: Vec<String> = arg_value("kinds")
             .map(|s| s.split(',').map(|v| v.trim().to_string()).collect())
             .unwrap_or_default();
@@ -565,14 +572,17 @@ impl BfLookTour {
             start,
         };
         let seed = zone.seed as i64;
-        let free = self.active.as_ref().and_then(|a| a.free.clone());
-        let picks = match &free {
-            Some(f) => vec![Pick {
-                kind: FREE_KIND.to_string(),
-                view: Some(free_look_view(zone, f)),
+        let free = self.active.as_ref().map_or(Vec::new(), |a| a.free.clone());
+        let picks: Vec<Pick> = if free.is_empty() {
+            select_views(&world, seed, &front_at)
+        } else {
+            let mine = free.iter().enumerate().filter(|(_, f)| f.seed == seed);
+            mine.map(|(i, f)| Pick {
+                kind: free_kind(i),
+                view: Some(free_look_view(zone, f, i)),
                 missing: String::new(),
-            }],
-            None => select_views(&world, seed, &front_at),
+            })
+            .collect()
         };
         drop(t);
         let Some(a) = &mut self.active else {
@@ -586,7 +596,7 @@ impl BfLookTour {
         }
         a.queue = picks
             .iter()
-            .filter(|p| a.free.is_some() || wanted(&a.filter, &p.kind))
+            .filter(|p| !a.free.is_empty() || wanted(&a.filter, &p.kind))
             .filter_map(|p| p.view.clone())
             .rev()
             .collect();

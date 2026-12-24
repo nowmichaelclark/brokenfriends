@@ -1176,6 +1176,7 @@ fn build_system(
         add_high_bridges(ctx, &mut d, &mut rng.fork(50_000 + tag), ci);
         add_bridges(ctx, &mut d, &mut rng.fork(60_000 + tag), ci);
         add_rocks(ctx, &mut d, &mut rng.fork(70_000 + tag), ci);
+        add_giants(ctx, &mut d, &mut rng.fork(170_000 + tag), ci);
     }
     // The depth rule counts from the highest mouth, so a hillside mouth
     // above the first one raises the limit for the hollows.
@@ -2081,6 +2082,73 @@ fn add_rocks(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
             radii,
         });
         made += 1;
+    }
+}
+
+/// Puts giant pillars in a cavern, from the floor to the roof: marks that
+/// the eye finds from every side. The bear goes round them and sees the
+/// cavern bit by bit. The giant columns of `add_rocks` count.
+fn add_giants(ctx: &Ctx, d: &mut Draft, rng: &mut Rng, ci: usize) {
+    let p = ctx.p;
+    let c = d.nodes[ci];
+    if c.radius_m * 2.0 < p.cavern_width_min_m || p.giant_spacing_m <= 0.0 {
+        return;
+    }
+    let waist = |r: &CaveRock| r.radii.iter().cloned().fold(f32::INFINITY, f32::min);
+    let has = d
+        .rocks
+        .iter()
+        .filter(|r| r.node == ci && r.kind == RockKind::Column && waist(r) >= 5.0)
+        .count() as f32;
+    let want = (c.radius_m * 2.0 / p.giant_spacing_m).round() - has;
+    if want < 1.0 {
+        return;
+    }
+    let keep = keep_list(d, &c);
+    let noise = (p.chamber_noise_part * c.half_height_m).min(p.noise_max_m) + c.relief_m;
+    let embed = noise + 4.0;
+    let mut made = 0.0;
+    for t in 0..want as i32 * 12 {
+        if made >= want {
+            break;
+        }
+        let rng = &mut rng.fork(t);
+        // Not in the middle: there it hides the whole cavern.
+        let t = rng.range(0.3, 0.72);
+        let dir = rotate([1.0, 0.0], rng.range(0.0, std::f32::consts::TAU));
+        let (x, z) = (
+            c.pos[0] + dir[0] * t * c.radius_m,
+            c.pos[2] + dir[1] * t * c.radius_m,
+        );
+        let (floor, roof) = room_span(&c, t);
+        let height = roof - floor;
+        let (low, high) = others_at(d, ci, x, z);
+        if height < 25.0 || low < floor - 1.0 || high > roof + 1.0 {
+            continue;
+        }
+        let r = rng.range(7.0, 6.0 + 0.06 * c.radius_m).min(height * 0.35);
+        let foot = r * rng.range(1.5, 1.9);
+        let top = r * rng.range(1.2, 1.7);
+        let wide = foot.max(top);
+        if !clear_of(&keep, x, z, wide, 8.0)
+            || !clear_of_rocks(d, ci, x, z, wide, 4.0)
+            || !ctx.deep_at(x, z, wide + 4.0)
+        {
+            continue;
+        }
+        let j = [rng.range(-0.4, 0.4) * r, rng.range(-0.4, 0.4) * r];
+        d.rocks.push(CaveRock {
+            kind: RockKind::Column,
+            node: ci,
+            path: vec![
+                [x, floor - embed, z],
+                [x + j[0] * 0.5, floor + height * 0.22, z + j[1] * 0.5],
+                [x + j[0], floor + height * rng.range(0.5, 0.7), z + j[1]],
+                [x, roof + embed, z],
+            ],
+            radii: vec![foot, r, r * rng.range(0.75, 0.95), top],
+        });
+        made += 1.0;
     }
 }
 

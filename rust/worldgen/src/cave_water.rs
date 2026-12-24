@@ -1362,7 +1362,7 @@ impl CaveWater {
         }
         out.rebuild_index();
         out.find_strips(caves, ground);
-        out.lamps = Lamps::new(caves, &out);
+        out.lamps = Lamps::new(caves, ground, &out);
         out
     }
 

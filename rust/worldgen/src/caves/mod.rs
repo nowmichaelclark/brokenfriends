@@ -205,6 +205,9 @@ pub struct CaveParams {
     pub rock_radius_min_m: f32,
     /// The largest radius at the foot of a rock form.
     pub rock_radius_max_m: f32,
+    /// A cavern (`cavern_width_min_m`) has one giant pillar for each this
+    /// many metres of its width (0: none).
+    pub giant_spacing_m: f32,
     /// The longest arch.
     pub arch_span_max_m: f32,
     /// The height of the bumps of a rock form, as a part of its radius.
@@ -352,6 +355,9 @@ pub struct CaveParams {
     pub beam_light: f32,
     /// The light of the patch falls to half at this depth below the hole.
     pub beam_half_m: f32,
+    /// How much of the light on the floor under a hole goes on to the rock
+    /// around (0: none). It is baked in the cave mesh.
+    pub beam_bounce: f32,
     /// A system where no drop hole fits the limits above tries again with
     /// these: the steepest ground at the hole,
     pub drop_far_slope: f32,
@@ -512,6 +518,7 @@ impl Default for CaveParams {
             rock_weights: [0.25, 0.3, 0.2, 0.1, 0.15],
             rock_radius_min_m: 1.5,
             rock_radius_max_m: 7.0,
+            giant_spacing_m: 120.0,
             arch_span_max_m: 90.0,
             rock_noise_part: 0.4,
             rock_smooth_m: 3.0,
@@ -570,6 +577,7 @@ impl Default for CaveParams {
             beam_spread: 0.18,
             beam_light: 0.6,
             beam_half_m: 60.0,
+            beam_bounce: 2.0,
             drop_far_slope: 1.3,
             drop_far_shaft_m: 280.0,
             drop_far_fall_m: 330.0,
@@ -769,6 +777,9 @@ pub struct CaveVoid {
     /// The radius at the top.
     pub radius_top_m: f32,
 }
+
+/// A smaller chamber gets no stars ([`Caves::star_chamber`]).
+const STAR_MIN_RADIUS_M: f32 = 40.0;
 
 /// A cone of light under a sinkhole or a drop hole.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -982,6 +993,27 @@ impl Caves {
             .collect();
         caves.beams = caves.find_beams(&zone.heights);
         caves
+    }
+
+    /// The chamber with the glowing points on its roof, like stars: the
+    /// widest one with no daylight. A zone has one, so it is a find.
+    pub fn star_chamber(&self) -> Option<ChamberRef> {
+        let mut best: Option<(f32, ChamberRef)> = None;
+        for (system, sys) in self.systems.iter().enumerate() {
+            for node in sys.chambers() {
+                let c = &sys.nodes[node];
+                let lit = self.beams.iter().any(|b| {
+                    (b.top[0] - c.pos[0]).hypot(b.top[2] - c.pos[2]) < c.radius_m + b.radius_m
+                        && b.floor_y < c.pos[1] + c.half_height_m
+                        && b.top[1] > c.floor_y
+                });
+                if !lit && c.radius_m >= STAR_MIN_RADIUS_M && best.is_none_or(|b| c.radius_m > b.0)
+                {
+                    best = Some((c.radius_m, ChamberRef { system, node }));
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// Finds the cone of light under each sinkhole and drop hole: the

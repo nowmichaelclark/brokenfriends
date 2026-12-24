@@ -1145,3 +1145,51 @@ fn a_small_change_of_the_ground_keeps_the_caves() {
         part[2]
     );
 }
+
+/// The cavern with the stars (`Caves::star_chamber`) is wide and dark: no
+/// light of a hole falls in it. Most zones have one.
+#[test]
+fn the_cavern_with_the_stars_has_no_daylight() {
+    let mut found = 0;
+    for seed in [1, 7, 12, 42, 99, 404] {
+        let zone = generate(seed, 512, 4.0, &HighlandsParams::default());
+        let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+        let Some(r) = caves.star_chamber() else {
+            continue;
+        };
+        found += 1;
+        let c = &caves.systems[r.system].nodes[r.node];
+        assert!(c.radius_m >= 40.0);
+        for b in &caves.beams {
+            let over = (b.top[0] - c.pos[0]).hypot(b.top[2] - c.pos[2]) < c.radius_m;
+            let level = b.floor_y < c.pos[1] && b.top[1] > c.pos[1];
+            assert!(!(over && level), "seed {seed}: a hole over the stars");
+        }
+    }
+    assert!(found >= 4, "only {found} of 6 zones have the stars");
+}
+
+/// A wide cavern has pillars from the floor to the roof that the far walls
+/// show too, and none of them is thin.
+#[test]
+fn a_wide_cavern_has_giant_pillars() {
+    let p = CaveParams::default();
+    let (mut wide, mut with) = (0, 0);
+    for seed in [1, 7, 12, 42, 99, 404] {
+        let zone = generate(seed, 512, 4.0, &HighlandsParams::default());
+        let caves = Caves::generate(&zone, &SmokeParams::default(), &p);
+        for s in &caves.systems {
+            for ci in s.chambers() {
+                if s.nodes[ci].radius_m * 2.0 < p.cavern_width_min_m {
+                    continue;
+                }
+                wide += 1;
+                with += s.rocks.iter().any(|r| {
+                    r.node == ci && r.kind == RockKind::Column && r.radii.iter().all(|r| *r >= 5.0)
+                }) as u32;
+            }
+        }
+    }
+    assert!(wide >= 4, "only {wide} wide caverns");
+    assert!(with * 10 >= wide * 7, "{with} of {wide} caverns have one");
+}

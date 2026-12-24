@@ -44,6 +44,9 @@ uniform float wet : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 wobble_centre = vec3(0.0);
 uniform float wobble_radius = 0.0;
 uniform vec3 wobble_offset = vec3(0.0);
+// How much of the bear shows: the follow camera fades a bear that is too
+// close to it. A lost limb has its own value.
+instance uniform float shown : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 obj_pos;
 varying vec3 obj_normal;
@@ -70,7 +73,19 @@ vec4 triplanar(vec3 p, vec3 w) {
         + texture(fur_texture, p.xy) * w.z;
 }
 
+// An ordered dither of 4 x 4 pixels, 0 to 1.
+float dither(vec2 pixel) {
+    int y = int(pixel.y) & 3;
+    int a = (int(pixel.x) & 3) ^ y;
+    int v = ((a & 1) << 3) | ((y & 1) << 2) | (a & 2) | ((y & 2) >> 1);
+    return (float(v) + 0.5) / 16.0;
+}
+
 void fragment() {
+    // The shadow stays, so the player sees where the bear is.
+    if (shown < 1.0 && !IN_SHADOW_PASS && dither(FRAGCOORD.xy) > shown) {
+        discard;
+    }
     float fur = COLOR.r;
     vec3 w = pow(abs(normalize(obj_normal)), vec3(4.0));
     w /= (w.x + w.y + w.z);
@@ -536,6 +551,21 @@ impl BfBearModel {
             self.wet[i] = wet.clamp(0.0, 1.0);
         }
         self.apply_look();
+    }
+
+    /// Sets how much of the bear shows (0 to 1).
+    pub fn set_shown(&mut self, shown: f32) {
+        for (_, node, _) in &mut self.parts {
+            node.set_instance_shader_parameter("shown", &shown.to_variant());
+        }
+        // The threads are thin lines with a plain material.
+        if let Some(mut node) = self
+            .base()
+            .get_node_or_null("Threads")
+            .and_then(|n| n.try_cast::<Node3D>().ok())
+        {
+            node.set_visible(shown > 0.5);
+        }
     }
 
     /// Gives the wet value of one part.

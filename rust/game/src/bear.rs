@@ -780,6 +780,9 @@ pub struct BfBear {
     /// The visible bear. It turns; the collision shape does not.
     body: Option<Gd<Node3D>>,
     model: Option<Gd<BfBearModel>>,
+    /// How much of the bear shows (`set_shown`).
+    #[init(val = 1.0)]
+    shown: f32,
     base: Base<CharacterBody3D>,
 }
 
@@ -1171,6 +1174,33 @@ impl BfBear {
     #[func]
     pub fn is_exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    /// Sets how much of the bear shows (0 to 1). The follow camera fades
+    /// the bear when it is too close to it. The shadow stays.
+    pub fn set_shown(&mut self, shown: f32) {
+        // The steps of the dither: less than one is no change.
+        let shown = (shown.clamp(0.0, 1.0) * 16.0).round() / 16.0;
+        if shown == self.shown {
+            return;
+        }
+        self.shown = shown;
+        self.apply_shown();
+    }
+
+    fn apply_shown(&mut self) {
+        if let Some(mut model) = self.model.clone() {
+            model.bind_mut().set_shown(self.shown);
+        }
+        if let Some(ragdoll) = &self.ragdoll {
+            ragdoll.set_shown(self.shown);
+        }
+    }
+
+    /// Gives how much of the bear shows (0 to 1).
+    #[func]
+    pub fn shown(&self) -> f32 {
+        self.shown
     }
 
     /// Tells if the bear is on a wall now.
@@ -1725,6 +1755,7 @@ impl BfBear {
             to_godot(spin),
             scale,
         ));
+        self.apply_shown();
         model.set_visible(false);
         self.set_capsule(false);
         self.mode = Mode::Tumble;

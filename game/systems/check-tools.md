@@ -1,4 +1,4 @@
-# Look tour, mouth check and swim check
+# Look tour, mouth check, swim check and hill camera check
 
 This file is part of what the build is now (`game/README.md`). It tells how these checks work today. The other debug tools are in `debug-tools.md`.
 
@@ -63,3 +63,24 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
 - **Limits.** A river place has no drop of 0.8 m or more in the next 16 m;
   a seed may have no such place. The current of a narrow river bumps the
   bear against the banks, so the drift is lower than the flow.
+
+## Hill camera check (Mikey, 2026-12-23)
+
+- **Start.** `godot --headless --path game --fixed-fps 60 -- --bf-test=hill-camera --bf-hillcam-seeds=1`
+  (about 1 min for each seed). Options: `--bf-hillcam-kinds=slope,foot`,
+  `--bf-hillcam-places=N` (default 3 of each kind), `--bf-hillcam-out=FILE`
+  and `--bf-hillcam-limit=N`. `BfHillCameraCheck`
+  (`rust/game/src/hill_camera_check.rs`). The exit code is 1 on a fault.
+- **Places.** A slope of 35 to 48 degrees, the foot of a steep hill and a
+  rock form. Then a wall that the bear hangs on, a cave wall, a shore and a
+  lake. The places are the same in each run.
+- **Views.** The camera stands on the side of the hill, then on the three
+  other sides. It looks at -30, 0, 20, 40 and 60 degrees. Then it turns
+  slowly from down to up on the side of the hill.
+- **A fault** is a look more than 3 degrees from the asked one. A camera in
+  the ground, in a shape or in the bear is a fault too. The report also gives the
+  distance to the look point and the largest jump in one frame.
+- **Pictures.** `--bf-hillcam-shots=DIR` in a window saves the five views on
+  the side of the hill, and only those.
+- **Limits.** The bear stands or hangs still. The bot (`tools/bot-run.sh`)
+  tests the camera in motion.

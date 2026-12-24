@@ -135,11 +135,13 @@ impl CameraProbe {
         }
 
         // 2. The camera is in the bear: the shape test leaves the bear out.
-        if let Some(d) = bear_clip(
+        // A bear that the camera faded hides little (2026-12-23).
+        let near = bear_clip(
             view.pos,
             [feet.x, feet.y, feet.z],
             self.detector.params.bear_near_m,
-        ) {
+        );
+        if let Some(d) = near.filter(|_| bear.bind().shown() > 0.5) {
             frame.clips.push(ClipSample {
                 kind: ClipKind::InBear,
                 depth: 0.0,

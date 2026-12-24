@@ -406,6 +406,7 @@ pub fn game_zone(seed: u32) -> GameZone {
     // The caves read the heights before the obstacles dig their pits.
     let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
     crate::joins::join_cave_water(&mut zone, &caves, &CaveParams::default());
+    crate::crags::cut_ledges(&mut zone, Some(&caves), &HighlandsParams::default().crags);
     // The streams cut the ground: no obstacle stands where they let the
     // water in.
     zone.water.settle(&zone.heights);
@@ -434,6 +435,7 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
     let heights_before_obstacles = zone.heights.checksum();
     let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
     crate::joins::join_cave_water(&mut zone, &caves, &recipe.caves);
+    crate::crags::cut_ledges(&mut zone, Some(&caves), &recipe.highlands.crags);
     // The streams cut the ground: no obstacle stands where they let the
     // water in.
     zone.water.settle(&zone.heights);
@@ -486,8 +488,8 @@ mod tests {
                 0x765c_f390_6bae_e50c,
                 0x4e52_81e3_10ad_b7d0,
                 0xc791_8a16_9c4c_66bb,
-                0x695f_b1be_d3ee_7f82,
-                0x98bc_e6b5_c9b0_930a,
+                0x86b6_b805_c13e_d61b,
+                0x45c1_4072_b817_6c06,
             ],
         ),
         (
@@ -499,8 +501,8 @@ mod tests {
                 0x8294_37de_c8a8_90e2,
                 0xfa98_c1fc_ae9a_5a2d,
                 0x80cf_044d_41a4_ad74,
-                0x642b_eeb3_dbd4_dac3,
-                0xac4a_41fb_4397_8059,
+                0xf056_05f3_b72a_aa0f,
+                0x4198_af3a_216b_43da,
             ],
         ),
         (
@@ -512,8 +514,8 @@ mod tests {
                 0x99b6_65e6_1b68_e759,
                 0x8075_2286_bf86_b74f,
                 0xeed3_025e_b4d9_5af5,
-                0x1fbe_0b11_36f7_5f0d,
-                0x8116_3cc1_8a57_894e,
+                0x0681_6bef_8faa_2174,
+                0x9761_cdf4_5158_ad31,
             ],
         ),
     ];

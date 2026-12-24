@@ -11,6 +11,7 @@ pub mod cave_shore;
 pub mod cave_water;
 pub mod caves;
 pub mod channel;
+pub mod crags;
 pub mod detmath;
 pub mod drainage;
 pub mod erosion_filter;

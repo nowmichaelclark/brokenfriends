@@ -10,6 +10,7 @@
 //! 6. The water step fills the lakes and ponds (S-160) and the large
 //!    riverbeds (S-162, `rivers.rs`).
 
+use crate::crags::{read_row, shape_light, CragParams};
 use crate::detmath::smoothstep;
 use crate::drainage::{flow, partial_fill_basins, Basin, PartialFill};
 use crate::erosion_filter::{erosion_filter, ErosionParams};
@@ -91,6 +92,8 @@ pub struct HighlandsParams {
     pub bed_spike_m: f32,
     /// The radius of the ring around a riverbed sample for the spire test.
     pub bed_spike_ring_m: f32,
+    /// The ledges on the steep dry slopes (`crags.rs`).
+    pub crags: CragParams,
     /// The start point search looks on a finer, wider grid when the
     /// first grid has no flat place. The seeded recipe turns it on
     /// (`plan/variety.md`). Off, the plain zones keep their start.
@@ -135,6 +138,7 @@ impl Default for HighlandsParams {
             falls: FallShapeParams::default(),
             bed_spike_m: 4.0,
             bed_spike_ring_m: 6.0,
+            crags: CragParams::default(),
             fine_start: false,
         }
     }
@@ -148,6 +152,9 @@ pub struct Zone {
     /// The start point search also looks on a finer grid when the 20 m
     /// grid has no flat place (`HighlandsParams::fine_start`).
     pub fine_start: bool,
+    /// The start point from before the ledges, which keep away from it.
+    /// `None`: `start_point` looks for it.
+    pub start: Option<(f32, f32)>,
     /// The ground heights in metres.
     pub heights: HeightMap,
     /// For each sample: 255 in the bed of a dry river, 0 away from it.
@@ -797,6 +804,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     Zone {
         seed,
         fine_start: params.fine_start,
+        start: None,
         heights,
         riverbed,
         lakebed,
@@ -1015,27 +1023,139 @@ impl Zone {
         let spacing = self.heights.spacing;
         let half = size as f32 * 0.5;
         let seed = self.seed;
+        let light = shape_light(&self.heights);
+        // The tone of the thin rock layers, from low to high.
+        let layers: Vec<f32> = (0..4096)
+            .map(|i| gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value)
+            .collect();
+        // The slow noises, one value for 4 x 4 samples: they change over 20 m
+        // and more.
+        const SLOW: usize = 4;
+        let n = size.div_ceil(SLOW);
+        let slow = |f: &(dyn Fn(f32, f32) -> f32 + Sync)| -> Vec<f32> {
+            (0..n * n)
+                .into_par_iter()
+                .map(|c| {
+                    let at = |i: usize| ((i * SLOW) as f32 + 1.5 - half) * spacing;
+                    f(at(c % n), at(c / n))
+                })
+                .collect()
+        };
+        let patches = slow(&|x, z| fbm(x / 90.0, z / 90.0, seed ^ 0x7777_7777, 3, 2.0, 0.5).value);
+        let lies = slow(&|x, z| gradient_noise(x / 95.0, z / 95.0, seed ^ 0x51ED_6E03).value);
         let mut out = vec![[0u8; 3]; size * size];
         out.par_chunks_mut(size).enumerate().for_each(|(z, row)| {
+            let light = light(z);
+            let patches = read_row(&patches, n, SLOW, z, size);
+            let lies = read_row(&lies, n, SLOW, z, size);
             for (x, px) in row.iter_mut().enumerate() {
                 let g = self.ground_at_sample(x, z);
-                let (wx, wz) = ((x as f32 - half) * spacing, (z as f32 - half) * spacing);
-
-                let patches = fbm(wx / 90.0, wz / 90.0, seed ^ 0x7777_7777, 3, 2.0, 0.5).value;
+                let patches = patches[x];
                 let mut c = mix(ochre, dust, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
                 c = mix(c, mix(rust, ash, g.ash), g.rock);
                 c = mix(c, lake, g.lake * (1.0 - g.rock));
                 c = mix(c, sand, g.sand);
+                // Thin layers in the steep rock, in the lie of the ledges.
+                let bare = g.rock * (1.0 - g.sand);
+                let mut tone = light[x];
+                if bare > 0.0 {
+                    let h = self.heights.data[z * size + x];
+                    let lie = lies[x];
+                    let u = (h + lie * 9.0) / 2.3 * 16.0;
+                    let layer = layers[(u as i32).rem_euclid(4096) as usize];
+                    tone *= 1.0 + layer * 0.22 * bare;
+                }
 
-                *px = [
-                    (c[0] * 255.0).round() as u8,
-                    (c[1] * 255.0).round() as u8,
-                    (c[2] * 255.0).round() as u8,
-                ];
+                *px = c.map(|v| (v * tone * 255.0).round().clamp(0.0, 255.0) as u8);
             }
         });
         self.water.damp_shores(&self.heights, &mut out);
+        self.wet_falls(&mut out);
         out
+    }
+}
+
+/// The spray of a fall wets the rock this far to each side of the water:
+/// this part of its height, and at least and at most these (metres).
+const SPRAY_PART: f32 = 0.22;
+const SPRAY_M: (f32, f32) = (4.0, 26.0);
+
+impl Zone {
+    /// Makes the rock beside each fall dark and wet, with streaks down the
+    /// cliff, and the ground at its foot. A thick fall (mud, tar) and a low
+    /// one throw no spray.
+    fn wet_falls(&self, colours: &mut [[u8; 3]]) {
+        let (size, spacing) = (self.heights.size, self.heights.spacing);
+        let half = size as f32 * 0.5;
+        // The wet samples of one fall, and how wet they are.
+        let spray = |f: &crate::waterfalls::Waterfall| -> Vec<(usize, f32)> {
+            let mut found = Vec::new();
+            // A thin creek throws little spray, from any height.
+            let most = (SPRAY_M.0 + 1.5 * f.width_m).min(SPRAY_M.1);
+            let side = (f.height_m * SPRAY_PART).clamp(SPRAY_M.0, most);
+            let top = f.path[0][1];
+            for (k, w) in f.path.windows(2).enumerate() {
+                let (a, b) = (w[0], w[1]);
+                let last = k + 2 == f.path.len();
+                let wide = f.widths.get(k).copied().unwrap_or(f.width_m) * 0.5;
+                let reach = wide + side * if last { 1.6 } else { 1.0 };
+                let (x0, x1) = (a[0].min(b[0]) - reach, a[0].max(b[0]) + reach);
+                let (z0, z1) = (a[2].min(b[2]) - reach, a[2].max(b[2]) + reach);
+                let at = |v: f32| ((v / spacing + half).round().max(0.0) as usize).min(size - 1);
+                let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+                let l2 = (dx * dx + dz * dz).max(1e-4);
+                for z in at(z0)..=at(z1) {
+                    for x in at(x0)..=at(x1) {
+                        let (wx, wz) = ((x as f32 - half) * spacing, (z as f32 - half) * spacing);
+                        let t = (((wx - a[0]) * dx + (wz - a[2]) * dz) / l2).clamp(0.0, 1.0);
+                        let d = (wx - a[0] - dx * t).hypot(wz - a[2] - dz * t) - wide;
+                        // The spray grows on the way down.
+                        let y = a[1] + (b[1] - a[1]) * t;
+                        let down = ((top - y) / f.height_m.max(1.0)).clamp(0.0, 1.0);
+                        let r =
+                            side * (0.35 + 0.65 * down) * if last { 1.0 + 0.6 * t } else { 1.0 };
+                        let i = z * size + x;
+                        if d >= r || self.heights.data[i] > top + 2.0 {
+                            continue;
+                        }
+                        // Streaks that run down the cliff, and a soft end.
+                        let across = wx * f.dir[1] - wz * f.dir[0];
+                        let run =
+                            gradient_noise(across / 2.1, f.number as f32 * 3.7, self.seed).value;
+                        let v = 1.0 - (d / r).max(0.0);
+                        let v = (v * 1.4 + run * 0.45 - 0.05).clamp(0.0, 1.0);
+                        if v > 0.0 {
+                            found.push((i, v));
+                        }
+                    }
+                }
+            }
+            found
+        };
+        let falls: Vec<_> = self
+            .water
+            .falls
+            .iter()
+            .filter(|f| !f.thick && f.height_m >= 4.0)
+            .collect();
+        // Two parts of a fall, or two falls, can wet the same sample.
+        let mut wet = vec![0.0f32; size * size];
+        let sprays: Vec<_> = falls.par_iter().map(|f| spray(f)).collect();
+        for &(i, v) in sprays.iter().flatten() {
+            wet[i] = wet[i].max(v);
+        }
+        for &(i, _) in sprays.iter().flatten() {
+            // Each sample gets its darkest value once.
+            let v = std::mem::take(&mut wet[i]);
+            if v == 0.0 {
+                continue;
+            }
+            // Wet rock is darker, and a little cooler.
+            let dark = [0.50, 0.46, 0.40];
+            for (c, k) in colours[i].iter_mut().zip(dark) {
+                *c = (f32::from(*c) * (1.0 - (1.0 - k) * v)).round() as u8;
+            }
+        }
     }
 }
 
@@ -1101,6 +1221,14 @@ pub const KNOBS: &[Knob] = &[
         dial_part: -0.6,
         wobble: 0.3,
     },
+    Knob {
+        name: "terrain.crag_share",
+        lo: 0.35,
+        hi: 1.0,
+        dial: Dial::Rugged,
+        dial_part: 0.8,
+        wobble: 0.4,
+    },
 ];
 
 /// Makes the `HighlandsParams` of a zone from the base, the dials and the
@@ -1115,6 +1243,7 @@ pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsPa
     p.detail_height_m = v(4, base.detail_height_m);
     p.river_min_area_m2 = v(5, base.river_min_area_m2);
     p.shallow_basin_m = v(6, base.shallow_basin_m);
+    p.crags.share = v(7, base.crags.share);
     p.fine_start = base.fine_start || dials.wobble > 0.0;
     p
 }

@@ -66,6 +66,7 @@ fn field_of(name: &str) -> Option<Option<Field>> {
         "terrain.detail_height_m" => field!(highlands.detail_height_m),
         "terrain.river_min_area_m2" => field!(highlands.river_min_area_m2),
         "terrain.shallow_basin_m" => field!(highlands.shallow_basin_m),
+        "terrain.crag_share" => field!(highlands.crags.share),
         "water.full_lake_chance" => field!(highlands.water.full_lake_chance),
         "water.lake_part_min" => field!(highlands.water.lake_part_min),
         "water.pond_part" => field!(highlands.water.pond_part),

@@ -422,6 +422,19 @@ pub fn chunk_instances(
                     continue;
                 }
             }
+            // A shrub on a steep face hangs over its lower side.
+            if class == Class::Shrub {
+                let most = if params.drop_bad_fit { 0.2 } else { 0.3 };
+                let r = 0.5 * size * sx.max(sz);
+                let lo = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)]
+                    .iter()
+                    .fold(ground_h(x, z), |m, (dx, dz)| {
+                        m.min(ground_h(x + dx, z + dz))
+                    });
+                if y - lo > most {
+                    continue;
+                }
+            }
             if params.drop_bad_fit {
                 let top = y + match class {
                     Class::Shrub => size,
@@ -429,17 +442,6 @@ pub fn chunk_instances(
                 };
                 if top < ground_h(x, z) {
                     continue;
-                }
-                if class == Class::Shrub {
-                    let r = 0.5 * size * sx.max(sz);
-                    let lo = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)]
-                        .iter()
-                        .fold(ground_h(x, z), |m, (dx, dz)| {
-                            m.min(ground_h(x + dx, z + dz))
-                        });
-                    if y - lo > 0.2 {
-                        continue;
-                    }
                 }
             }
 

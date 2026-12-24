@@ -381,3 +381,4 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Cave water** (2026-12-20, `cave-water.md`). Moods, chances, looks, bank rule: guesses. Mikey says by eye and in play.
 - **The nature wave** (2026-12-23, PR #74). Alien rocks (knots, ribs, lattices) only in wild worlds; wide rocks may shrink to half size; white crystals; a round pool at every fall; a river starts as a trickle. Mikey: colour bands on rocks, the white of falls, how dark a mouth is?
 - **Rock forms** (`rocks.md`): mix, sizes and places are guesses. Mikey: which worlds feel right?
+- **Giant places** (2026-12-24, `giant-places.md`): one star cavern in each world, the light round a hole, the share of mountains with ledges and the wet rock are guesses. Mikey: too striped? Stars too bright?

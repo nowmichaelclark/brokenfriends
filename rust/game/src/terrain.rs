@@ -148,6 +148,10 @@ fn make_world(
     // of the zone water, so the water and the falls draw them.
     if let Some(caves) = &caves {
         bf_worldgen::joins::join_cave_water(&mut zone, caves, &recipe.caves);
+    }
+    // The ledges come after all water and all caves, so they move none.
+    bf_worldgen::crags::cut_ledges(&mut zone, caves.as_ref(), &recipe.highlands.crags);
+    if caves.is_some() {
         // The streams cut the ground: no obstacle stands where they let the
         // water in.
         zone.water.settle(&zone.heights);
@@ -1349,6 +1353,8 @@ mod tests {
         let old_caves = Caves::generate(&old, &SmokeParams::default(), &CaveParams::default());
         // The world joins (2026-12-20) come after the caves.
         bf_worldgen::joins::join_cave_water(&mut old, &old_caves, &CaveParams::default());
+        let crags = HighlandsParams::default().crags;
+        bf_worldgen::crags::cut_ledges(&mut old, Some(&old_caves), &crags);
         let old_params = ObstacleParams {
             keep_out: old_caves
                 .mouths()

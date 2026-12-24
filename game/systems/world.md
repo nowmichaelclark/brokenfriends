@@ -23,6 +23,18 @@ This file is part of what the build is now (`game/README.md`). It tells how this
      basin becomes a lake, and some shallow basins keep their hollow and
      become ponds. Large riverbeds get water (S-162, `rivers.rs`). See
      "`BfWater`" below.
+- **Rock layers** (`crags.rs`, 2026-12-24). Steep slopes get cliffs and
+  ledges: `cut_ledges` turns the height into steps of 10 to 34 m. Some
+  layers are hard and some soft, and a ledge can end. It runs after the
+  caves and their streams (`make_world`) and keeps away from water, from
+  mouths and from caves with a thin roof. So no lake, river, stream, fall or
+  cave moves. The obstacles, the scatter and the rocks come after it. Values:
+  `HighlandsParams::crags` (`strength` 0 turns it off). The dial `rugged`
+  moves `share`.
+- **The ground colours** (`Zone::ground_colours_in`) have the big shape of the
+  ground baked in: a gully is darker and an edge is lighter (`shape_light`).
+  Steep rock has thin layers. The rock beside a fall is dark and wet
+  (`wet_falls`). All of it is in the colour map, so it costs no frame time.
 - **The recipe core** (S-218, `recipe.rs`, `plan/recipe.md`). It is in
   `bf-worldgen`. The game uses it since S-219 (see "One recipe" below). `Draw` gives
   a number for a name (`hash(zone seed, name)`, our own FNV-1a).

@@ -310,6 +310,9 @@ impl Zone {
     /// grid of 20 m within 200 m of the centre. Of two flat places, the
     /// nearer one wins.
     pub fn start_point(&self) -> (f32, f32) {
+        if let Some(start) = self.start {
+            return start;
+        }
         let h = |x: f32, z: f32| self.heights.sample_world(x, z);
         let mut best = (f32::MAX, 0.0, 0.0);
         for iz in -10..=10 {
@@ -1121,6 +1124,7 @@ mod tests {
         Zone {
             seed: 3,
             fine_start: false,
+            start: None,
             heights,
             riverbed: vec![0; size * size],
             lakebed: vec![0; size * size],

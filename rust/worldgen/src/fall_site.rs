@@ -2357,14 +2357,15 @@ fn far_from(set: impl Fn(usize) -> bool + Sync, n: usize, spacing: f32, most: f3
             new.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
                 let lane = &busy[z / TILE * tiles..][..tiles];
                 for t in (0..tiles).filter(|&t| lane[t]) {
-                    for x in t * TILE..((t + 1) * TILE).min(n) {
+                    let cells = row.iter_mut().enumerate();
+                    for (x, cell) in cells.skip(t * TILE).take(TILE) {
                         let k = if step == 1 { x } else { z };
                         if k < R || k + R >= n {
                             continue;
                         }
                         let i = z * n + x;
                         let sum: f32 = (0..=2 * R).map(|q| from[i + q * step - R * step]).sum();
-                        row[x] = sum / (2 * R + 1) as f32;
+                        *cell = sum / (2 * R + 1) as f32;
                     }
                 }
             });

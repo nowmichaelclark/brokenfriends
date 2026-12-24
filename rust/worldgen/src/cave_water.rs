@@ -554,6 +554,13 @@ const N8: [(i32, i32); 8] = [
     (-1, -1),
 ];
 
+/// The rings of the foam under a fall on a dry floor, and how far the foam
+/// lies above the rock.
+const SPLASH_RINGS: u32 = 7;
+const SPLASH_LIFT_M: f32 = 0.35;
+/// The foam is gone where the floor is this far above or below the foot.
+const SPLASH_SLOPE_M: f32 = 1.5;
+
 /// How far down the search for the floor of a cell goes, in metres.
 const FLOOR_SEARCH_M: f32 = 60.0;
 
@@ -1581,6 +1588,54 @@ impl CaveWater {
     }
 }
 
+/// How far each vertex of a sheet moves out, so that the water runs over the
+/// rock that sticks out below the lip and does not go into it. `rock` gives
+/// the rock value at a place of the sheet (down, across) that is moved out
+/// by a distance. The answer has `cols + 1` values for each row.
+fn over_the_rock(rows: usize, cols: usize, rock: impl Fn(f32, f32, f32) -> f32) -> Vec<f32> {
+    const STEP_M: f32 = 0.25;
+    const MOST_M: f32 = 4.0;
+    let w = cols + 1;
+    let mut push = vec![0.0f32; (rows + 1) * w];
+    for r in 1..=rows {
+        for k in 0..w {
+            let s = r as f32 / rows as f32;
+            let a = k as f32 / cols as f32 * 2.0 - 1.0;
+            let above = push[(r - 1) * w + k];
+            push[r * w + k] = (0..=(MOST_M / STEP_M) as i32)
+                .map(|k| k as f32 * STEP_M)
+                .find(|m| rock(s, a, *m) < 0.0)
+                // Falling water does not come back under a bulge at once.
+                // With no way out of the rock it stays behind it.
+                .map_or(above, |m| {
+                    (if m > 0.0 { m + STEP_M } else { 0.0 }).max(above * 0.7)
+                });
+        }
+        // Water holds together: the sheet bends across and does not tear.
+        for _ in 0..3 {
+            let row: Vec<f32> = push[r * w..(r + 1) * w].to_vec();
+            for k in 0..w {
+                let (l, n) = (row[k.saturating_sub(1)], row[(k + 1).min(cols)]);
+                push[r * w + k] = 0.25 * l + 0.5 * row[k] + 0.25 * n;
+            }
+        }
+    }
+    push
+}
+
+/// The cave floor at a point of the splash of a dry fall. `p` is at the
+/// height of the foot. `None` where the floor is far from that height.
+fn splash_floor(caves: &Caves, ground: &HeightMap, p: [f32; 3]) -> Option<f32> {
+    // From the lowest start that is in the air, so a shelf over the foot
+    // does not take the foam.
+    (1..=4).find_map(|k| {
+        let from = p[1] + k as f32 * 0.6;
+        (caves.cave_value([p[0], from, p[2]]) < 0.0)
+            .then(|| caves.floor_below(ground, [p[0], from, p[2]], 5.0))
+            .flatten()
+    })
+}
+
 /// Finds the lowest floor in a chamber on a 4 m grid.
 fn lowest_floor(
     gen: &mut Gen,
@@ -2179,7 +2234,14 @@ impl CaveWaterMesh {
 
     /// Adds a fall: a curved, thick sheet over an edge, or a column down a
     /// sinkhole, with a splash and a skirt of spray at its foot.
-    fn add_fall(&mut self, f: &CaveFall) {
+    /// `rock` gives the rock value of a point (below 0 in the air) and
+    /// `floor` the cave floor near a point at the foot.
+    fn add_fall(
+        &mut self,
+        f: &CaveFall,
+        rock: impl Fn([f32; 3]) -> f32,
+        floor: impl Fn([f32; 3]) -> Option<f32>,
+    ) {
         let lin = srgb_to_linear(f.colour);
         let dark = [lin[0] * 0.55, lin[1] * 0.55, lin[2] * 0.55];
         let glow = f.look.glows();
@@ -2241,20 +2303,27 @@ impl CaveWaterMesh {
             let reach = horiz.clamp(0.3, throw.max(0.3));
             let bow = (half * 0.45).clamp(0.2, 2.0);
             let thick = (0.25 + half * 0.12).min(0.9);
+            // The front of the sheet at a place, moved out by `more`.
+            let at = |s: f32, a: f32, more: f32| -> [f32; 3] {
+                // It spreads and breaks up near the foot.
+                let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
+                let curl = a * a * a * a;
+                let out = 0.2 + more + reach * s.sqrt() + bow * (1.0 - a * a) - curl * bow * 0.8
+                    + rib(a) * thick * (0.5 + s);
+                [
+                    f.top[0] + d[0] * out + side[0] * wide * a,
+                    f.top[1] - h * s,
+                    f.top[2] + d[1] * out + side[1] * wide * a,
+                ]
+            };
+            const COLS: usize = 12;
+            let push = over_the_rock(rows, COLS, |s, a, more| rock(at(s, a, more)));
             for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
-                self.add_grid(rows, 12, |s, a| {
-                    let y = f.top[1] - h * s;
-                    // It spreads and breaks up near the foot.
+                self.add_grid(rows, COLS, |s, a| {
+                    let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
+                    let push = push[r.round() as usize * (COLS + 1) + k.round() as usize];
                     let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
-                    let curl = a * a * a * a;
-                    let out = 0.2 + reach * s.sqrt() + bow * (1.0 - a * a) - curl * bow * 0.8
-                        + rib(a) * thick * (0.5 + s)
-                        - (1.0 - layer) * thick;
-                    let p = [
-                        f.top[0] + d[0] * out + side[0] * wide * a,
-                        y,
-                        f.top[2] + d[1] * out + side[1] * wide * a,
-                    ];
+                    let p = at(s, a, push - (1.0 - layer) * thick);
                     // The normal turns with the bow, so the light rolls
                     // across the sheet.
                     let n = [d[0] - side[0] * a * 0.7, 0.0, d[1] - side[1] * a * 0.7];
@@ -2271,33 +2340,50 @@ impl CaveWaterMesh {
             fx = f.top[0] + d[0] * out;
             fz = f.top[2] + d[1] * out;
         }
-        // The splash: a disc of foam at the foot.
+        // The splash: a disc of foam at the foot. It is flat on a pool. On a
+        // dry floor it follows the rock, or the rock cuts it with hard edges.
         let rad = half * 2.0 + 1.0 + (h * 0.05).min(3.0);
         let y = f.bottom[1] + 0.05;
-        let centre = self.vertex(
-            [fx, y, fz],
-            [0.0, 1.0, 0.0],
-            [lin[0], lin[1], lin[2], rad / 8.0],
-            [rad, flags(0.0, glow, f.sky[1], CAVE_SPLASH_FLAG)],
-            [0.0, 0.0],
-        );
-        let seg = 16usize;
-        let ring = self.positions.len() as u32;
-        for k in 0..seg {
-            let a = k as f32 / seg as f32;
-            let (sn, cs) = crate::detmath::sin_cos(a * std::f32::consts::TAU);
+        let rings = if f.pool.is_some() { 1 } else { SPLASH_RINGS };
+        let seg = if f.pool.is_some() { 16u32 } else { 24 };
+        let mut spot = |r: f32, sn: f32, cs: f32| {
+            let (x, z) = (fx + cs * r * rad, fz + sn * r * rad);
+            // Foam does not lie on a slope: it fades where the floor goes
+            // up or down from the foot.
+            let (at, r) = if f.pool.is_some() {
+                (y, r)
+            } else {
+                floor([x, f.bottom[1], z]).map_or((y, 1.0), |v| {
+                    let off = (v - f.bottom[1]).abs() / SPLASH_SLOPE_M;
+                    (v + SPLASH_LIFT_M, r.max(off.min(1.0)))
+                })
+            };
             self.vertex(
-                [fx + cs * rad, y, fz + sn * rad],
+                [x, at, z],
                 [0.0, 1.0, 0.0],
                 [lin[0], lin[1], lin[2], rad / 8.0],
                 [rad, flags(0.0, glow, f.sky[1], CAVE_SPLASH_FLAG)],
-                [cs, sn],
-            );
+                [cs * r, sn * r],
+            )
+        };
+        let centre = spot(0.0, 0.0, 0.0);
+        for ring in 1..=rings {
+            for k in 0..seg {
+                let a = k as f32 / seg as f32;
+                let (sn, cs) = crate::detmath::sin_cos(a * std::f32::consts::TAU);
+                spot(ring as f32 / rings as f32, sn, cs);
+            }
         }
-        for k in 0..seg as u32 {
-            let n = (k + 1) % seg as u32;
+        for k in 0..seg {
+            let n = (k + 1) % seg;
+            let first = centre + 1;
             self.indices
-                .extend_from_slice(&[centre, ring + n, ring + k]);
+                .extend_from_slice(&[centre, first + n, first + k]);
+            for ring in 1..rings {
+                let (i, o) = (first + (ring - 1) * seg, first + ring * seg);
+                self.indices
+                    .extend_from_slice(&[i + k, o + n, o + k, i + k, i + n, o + n]);
+            }
         }
         // A skirt of spray that rises from the foot and thins out upward.
         let mist_h = (1.5 + h * 0.14).min(9.0);
@@ -2367,7 +2453,11 @@ impl CaveWater {
             out[b.system].add_body(b, &s);
         }
         for f in &self.falls {
-            out[f.system].add_fall(f);
+            out[f.system].add_fall(
+                f,
+                |p| caves.cave_value(p),
+                |p| splash_floor(caves, ground, p),
+            );
         }
         out.retain(|m| !m.positions.is_empty());
         for m in &mut out {
@@ -2381,6 +2471,26 @@ impl CaveWater {
 mod tests {
     use super::*;
     use crate::fingerprint::game_zone;
+
+    #[test]
+    fn a_sheet_runs_over_the_rock_below_its_lip() {
+        // A step of rock, 2 m out, from the middle of the fall to the foot.
+        let rock = |s: f32, _a: f32, more: f32| if s > 0.5 { 2.0 - more } else { -1.0 };
+        let (rows, cols) = (20, 12);
+        let push = over_the_rock(rows, cols, rock);
+        for r in 0..=rows {
+            let s = r as f32 / rows as f32;
+            for k in 0..=cols {
+                let m = push[r * (cols + 1) + k];
+                assert!(rock(s, 0.0, m) < 0.0, "row {r}, column {k}: {m} m");
+            }
+        }
+        // A free fall does not move, and a wall with no way out neither.
+        for value in [-1.0, 1.0] {
+            let push = over_the_rock(rows, cols, |_, _, _| value);
+            assert!(push.iter().all(|m| *m == 0.0));
+        }
+    }
 
     fn water(seed: u32) -> (crate::fingerprint::GameZone, CaveWater) {
         let g = game_zone(seed);

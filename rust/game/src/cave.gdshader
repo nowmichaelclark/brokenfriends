@@ -215,10 +215,12 @@ void fragment() {
 	float own = baked.a;
 	bool crystal = UV.y > 1.5;
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
-	// The bands: a small change of tone for each band of rock.
+	// The bands: a small change of tone for each band of rock. Not on a
+	// floor: there its low bumps cross the bands, and each crossing showed
+	// as a flat patch with a hard edge.
 	float band = floor((world_pos.y + warp) / strata_m);
 	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
-	rock *= 1.0 + s * strata_part * inside * (1.0 - own);
+	rock *= 1.0 + s * strata_part * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
 	// Wet patches.
 	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
 	wet *= 1.0 - own;

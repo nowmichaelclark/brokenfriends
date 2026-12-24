@@ -85,7 +85,9 @@ void vertex() {
 vec3 ripple_normal(vec2 p, vec2 flow, out float pattern) {
 	float t = TIME * ripple_speed;
 	float speed = length(flow);
-	vec2 q = p / ripple_scale_m;
+	// The slow bends keep the tiles from standing in straight rows on a
+	// large lake.
+	vec2 q = (p + 0.9 * vec2(sin(p.y * 0.33), sin(p.x * 0.27 + 1.0))) / ripple_scale_m;
 	vec3 a;
 	if (speed > 0.01) {
 		// A stream: the ripples move with the flow for a short time and
@@ -171,7 +173,7 @@ void fragment() {
 			// flat plate of light.
 			float patches = smoothstep(0.32, 0.72, cloud);
 			vec3 light = COLOR.rgb * (0.12 + body * (0.12 + 0.75 * patches));
-			light += (COLOR.rgb + 0.25) * smoothstep(0.64, 0.8, pattern) * cloud * body * 0.9 * (1.0 - smoothstep(12.0, 40.0, cam_dist));
+			light += (COLOR.rgb + 0.25) * smoothstep(0.64, 0.8, pattern) * patches * body * 0.6 * (1.0 - smoothstep(12.0, 40.0, cam_dist));
 			emission += light * glow_strength * pulse * (1.0 + froth);
 		}
 	} else if (mode < 1.5) {
@@ -204,7 +206,9 @@ void fragment() {
 		float p2 = texture(ripples, vec2(UV2.x * 3.7 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
 		float churn = clamp(p1 * 0.7 + p2 * 0.6 - 0.25, 0.0, 1.0);
 		colour = mix(COLOR.rgb * shallow_lift, foam_colour, 0.8) * lit;
-		alpha = churn * pow(clamp(1.0 - v, 0.0, 1.0), 1.2) * 0.75;
+		// It is thin at the very foot too, so that a floor that is not flat
+		// does not cut it with a hard line.
+		alpha = churn * pow(clamp(1.0 - v, 0.0, 1.0), 1.2) * smoothstep(0.0, 0.3, v) * 0.85;
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * churn * 0.6;
 		}

@@ -2620,6 +2620,16 @@ pub struct ViewResult {
     /// The pixels that show sky through rock (`--bf-look-leak`), if the
     /// test ran.
     pub leak_px: Option<usize>,
+    /// The middle and the least render time of the view, in ms
+    /// (`--bf-look-time`), if the test ran.
+    pub gpu_ms: Option<(f32, f32)>,
+}
+
+/// The middle and the least of some render times.
+pub fn middle_and_least(ms: &[f32]) -> Option<(f32, f32)> {
+    let mut all = ms.to_vec();
+    all.sort_by(f32::total_cmp);
+    Some((*all.get(all.len() / 2)?, *all.first()?))
 }
 
 /// The most leaking pixels of a good picture.
@@ -2711,6 +2721,15 @@ pub fn make_markdown(
             );
         }
     }
+    if results.iter().any(|r| r.gpu_ms.is_some()) {
+        out.push_str("\n| kind | seed | render gpu ms, middle | least |\n|---|---|---|---|\n");
+        for r in results {
+            if let Some((middle, least)) = r.gpu_ms {
+                let (kind, seed) = (&r.view.kind, r.view.seed);
+                let _ = writeln!(out, "| {kind} | {seed} | {middle:.2} | {least:.2} |");
+            }
+        }
+    }
     let mut missing = String::new();
     for (seed, list) in picks {
         for p in list.iter().filter(|p| p.view.is_none()) {
@@ -2742,6 +2761,8 @@ pub fn make_json(picks: &[(i64, Vec<Pick>)], results: &[ViewResult], specs: &[Ki
                 "height": r.size.1,
                 "file": r.file,
                 "leak_px": r.leak_px,
+                "gpu_ms": r.gpu_ms.map(|t| t.0),
+                "gpu_ms_least": r.gpu_ms.map(|t| t.1),
                 "checks": spec.map(|s| check(s, r)).unwrap_or_default(),
             })
         })
@@ -3031,6 +3052,7 @@ mod tests {
             file: "a.png".into(),
             bear_error_m: 0.0,
             leak_px: None,
+            gpu_ms: middle_and_least(&[9.0, 4.0, 5.0]),
         };
         assert!(check(deep, &r).is_empty());
         r.brightness = 140.0;
@@ -3041,6 +3063,7 @@ mod tests {
         assert!(text.contains("seed: 1") && text.contains("must be true:"));
         let md = make_markdown(&k, &[(1, vec![])], &[r.clone()]);
         assert!(md.contains("| deep_chamber | 1 | 140.0 |"));
+        assert!(md.contains("| deep_chamber | 1 | 5.00 | 4.00 |"));
         assert_eq!(
             make_json(&[], &[r], &k)["views"][0]["checks"]
                 .as_array()

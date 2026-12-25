@@ -11,6 +11,8 @@
 #   any of them with --no-cave-water         (no water in the caves: a before view)
 #   any of them with --recipe seeded         (the seeded zones, plan/variety.md)
 #   any of them with --leak                  (a magenta sky; counts sky that shows through rock)
+#   any of them with --time 60               (also measures the render time of each still view,
+#                                             to compare two builds: run them in turns)
 #
 # Yaw 0 looks to -Z, yaw 90 to -X; pitch up is positive; height is above the
 # ground (default 1.5 m). A free view saves DIR/<seed>/free.png.
@@ -23,7 +25,7 @@
 # rust/target/release/libbf_game.so to rust/target/debug/), a screen and ImageMagick.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-seeds="1,7,42"; kinds=""; out=""; gpu=0; at=""; bear=""; mark=""; hide=""; nohaze=""; nocavewater=""; recipe=""; leak=""
+seeds="1,7,42"; kinds=""; out=""; gpu=0; at=""; bear=""; mark=""; hide=""; nohaze=""; nocavewater=""; recipe=""; leak=""; time=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) seeds="$2"; shift 2 ;;
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     --no-cave-water) nocavewater=1; shift ;;
     --recipe) recipe="$2"; shift 2 ;;
     --leak) leak=1; shift ;;
+    --time) time="$2"; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -54,6 +57,7 @@ args=(--bf-test=look-tour "--bf-look-seeds=$seeds" "--bf-look-out=$out")
 [ -n "$nohaze" ] && args+=("--bf-cave-haze=off")
 [ -n "$nocavewater" ] && args+=("--bf-cave-water=off")
 [ -n "$leak" ] && args+=("--bf-look-leak")
+[ -n "$time" ] && args+=("--bf-look-time=$time")
 [ -n "$recipe" ] && args+=("--bf-recipe=$recipe")
 if [ -n "$mark" ]; then
   src="${mark%,*}"; n="${mark##*,}"

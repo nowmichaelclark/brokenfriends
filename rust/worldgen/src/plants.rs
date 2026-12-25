@@ -31,6 +31,10 @@ pub enum Shape {
     Coral,
     /// Coils that unroll, like a young fern.
     Coils,
+    /// Reeds with dark heads. Only on the shores of lakes.
+    Reeds,
+    /// Flat round leaves on the water. Only on lakes.
+    Pads,
     /// A thin stem with a flat cap.
     Parasols,
     /// Round bodies that hold water.
@@ -107,6 +111,12 @@ pub fn of_world(draw: &crate::recipe::Draw, ground: V3) -> [Option<Plant>; 2] {
         full.then(|| plant(second, "plants.seed2")),
         Some(plant(first, "plants.seed1")),
     ]
+}
+
+/// The plants of the lake shores of a world with these plants.
+pub fn of_shores(plants: &[Option<Plant>; 2]) -> [Option<Plant>; 2] {
+    let shore = |shape: Shape| plants[1].map(|p| Plant { shape, ..p });
+    [shore(Shape::Reeds), shore(Shape::Pads)]
 }
 
 struct Maker {
@@ -363,6 +373,56 @@ pub fn plant_mesh(plant: &Plant) -> MeshData {
                 m.tube(&points, &[0.02, wide, wide * 0.6, 0.0], 9, (0.4, 1.1));
             }
         }
+        Shape::Reeds => {
+            for i in 0..4 {
+                let out = around(start + i as f32 * 0.382);
+                let high = m.range(0.5, 0.75);
+                let points = [
+                    scale(out, 0.03),
+                    add(scale(out, 0.07), [0.0, high * 0.6, 0.0]),
+                    add(scale(out, 0.2), [0.0, high, 0.0]),
+                ];
+                let side = [-out[2], 0.0, out[0]];
+                m.leaf(&points, &[0.014, 0.017, 0.0], side, (0.2, 1.0));
+            }
+            for i in 0..2 {
+                let out = around(start + 0.2 + i as f32 * 0.45);
+                let high = m.range(0.68, 0.92);
+                let at = |t: f32| add(scale(out, 0.05 + 0.05 * t), [0.0, high * t, 0.0]);
+                m.tube(&[at(0.0), at(0.74)], &[0.009, 0.008], 3, (0.2, 0.8));
+                let head = [at(0.74), at(0.93), at(1.0)];
+                m.tube(&head, &[0.021, 0.018, 0.0], 3, (0.0, 0.1));
+            }
+        }
+        Shape::Pads => {
+            for i in 0..3 {
+                let out = around(start + i as f32 * 0.36);
+                let wide = [0.27, 0.19, 0.14][i] * m.range(0.85, 1.1);
+                let at = scale(out, [0.05, 0.42, 0.4][i]);
+                let edge = |k: usize| {
+                    // A cut from the edge to the middle, as a water lily has.
+                    let turn = start + 0.03 + 0.94 * k as f32 / 8.0;
+                    add(add(at, scale(around(turn), wide)), [0.0, 0.006, 0.0])
+                };
+                for k in 0..8 {
+                    let colour = m.colour(0.55 + 0.1 * (k % 2) as f32);
+                    m.mesh.push_triangle(at, edge(k + 1), edge(k), colour);
+                }
+            }
+            // One flower.
+            let at = scale(around(start), 0.05);
+            for i in 0..5 {
+                let out = around(start + i as f32 * 0.2);
+                let (side, colour) = ([-out[2], 0.0, out[0]], m.colour(1.6));
+                let mid = add(at, add(scale(out, 0.045), [0.0, 0.04, 0.0]));
+                let to = add(at, add(scale(out, 0.075), [0.0, 0.1, 0.0]));
+                let (a, b) = (add(mid, scale(side, 0.022)), sub(mid, scale(side, 0.022)));
+                m.mesh.push_triangle(at, a, to, colour);
+                m.mesh.push_triangle(at, to, a, colour);
+                m.mesh.push_triangle(at, b, to, colour);
+                m.mesh.push_triangle(at, to, b, colour);
+            }
+        }
         Shape::Barrels => {
             let tall = m.range(1.0, 2.4);
             for i in 0..4 {
@@ -413,6 +473,19 @@ mod tests {
             .filter(|s| ZoneRecipe::seeded(*s, 0, 0, &base).scatter.plants[1].is_some())
             .count();
         assert!((115..165).contains(&alive), "{alive}");
-        assert_eq!(ZoneRecipe::plain(3, &base).scatter.plants, [None; 2]);
+        let plain = ZoneRecipe::plain(3, &base).scatter;
+        assert_eq!((plain.plants, plain.reeds), ([None; 2], [None; 2]));
+        for shape in [Shape::Reeds, Shape::Pads] {
+            let root = [0.1; 3];
+            let tip = [0.9; 3];
+            let mesh = plant_mesh(&Plant {
+                shape,
+                root,
+                tip,
+                seed: 4,
+            });
+            let n = mesh.triangle_count();
+            assert!((30..=90).contains(&n), "{shape:?}: {n} triangles");
+        }
     }
 }

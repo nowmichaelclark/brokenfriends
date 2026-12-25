@@ -620,6 +620,10 @@ impl ZoneRecipe {
         scatter.rock_tones = [ground.rock, ground.band];
         scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
         scatter.plants = crate::plants::of_world(&draw, ground.flat);
+        scatter.reeds = crate::plants::of_shores(&scatter.plants);
+        if scatter.reeds[0].is_some() {
+            scatter.reed.chance = 0.9;
+        }
         let land = crate::stones::Land {
             lava: highlands.lava.flows > 0,
             dunes: highlands.dunes.height_m > 0.0,

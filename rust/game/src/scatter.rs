@@ -62,11 +62,13 @@ const KEEP_EXTRA: f32 = 0.35;
 /// fungus of the caves has it too.
 pub(crate) const PUSH_ASIDE: &str = r"
 uniform vec3 bear_at = vec3(0.0, -10000.0, 0.0);
+// 1: it floats, so all of it moves away.
+uniform float loose = 0.0;
 vec3 push_aside(vec3 at, float high) {
 	vec2 way = at.xz - bear_at.xz;
 	float far = length(way);
 	float near = (1.0 - smoothstep(0.08, 0.6, far)) * step(abs(at.y - bear_at.y - 0.3), 1.0);
-	at.xz += way / max(far, 0.02) * near * 0.32 * clamp(high * 3.0, 0.0, 1.0);
+	at.xz += way / max(far, 0.02) * near * 0.32 * clamp(high * 3.0 + loose, 0.0, 1.0);
 	return at;
 }
 ";
@@ -78,6 +80,8 @@ shader_type spatial;
 render_mode world_vertex_coords, specular_disabled;
 // How far the wind moves a place 1 m over the ground, in metres.
 uniform float wind_m = 0.045;
+// A plant is in the ground at this distance, so none jumps into view.
+uniform float far_m = 100000.0;
 //PUSH
 void vertex() {
 	vec3 foot = MODEL_MATRIX[3].xyz;
@@ -87,6 +91,8 @@ void vertex() {
 	vec2 wind = vec2(sin(TIME * 1.7 + turn), 0.6 * cos(TIME * 1.3 + turn));
 	VERTEX.xz += wind * gust * wind_m * min(high * high, 5.0);
 	VERTEX = push_aside(VERTEX, high);
+	float seen = 1.0 - smoothstep(0.7, 1.0, distance(foot, CAMERA_POSITION_WORLD) / far_m);
+	VERTEX = mix(foot, VERTEX, seen);
 }
 void fragment() {
 	ALBEDO = COLOR.rgb;
@@ -124,6 +130,7 @@ fn instance_colour(class: Class, inst: &Instance, params: &ScatterParams) -> [f3
         Class::Shrub if params.plants[usize::from(inst.variant) % 2].is_some() => [1.0; 3],
         // Dead wood: grey-brown.
         Class::Shrub => [0.33, 0.27, 0.21],
+        Class::Reed => [1.0; 3],
     };
     [
         base[0] * inst.shade,
@@ -279,6 +286,11 @@ pub struct BfScatter {
     #[export]
     #[init(val = 110.0)]
     shrub_range_m: f32,
+
+    /// How far the reeds and the leaves of the lakes are drawn, in metres.
+    #[export]
+    #[init(val = 55.0)]
+    reed_range_m: f32,
 
     /// If this is on, rocks cast shadows (the shadow range of the sun
     /// still limits it).
@@ -526,6 +538,7 @@ impl BfScatter {
             Class::Rock => self.rock_range_m,
             Class::Pebble => self.pebble_range_m,
             Class::Shrub => self.shrub_range_m,
+            Class::Reed => self.reed_range_m,
         };
         own.min(self.view_distance()).max(0.0)
     }
@@ -552,10 +565,12 @@ impl BfScatter {
         let mut material = StandardMaterial3D::new_gd();
         material.set_roughness(1.0);
         material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        let shapes: [Vec<MeshData>; 3] = [
+        let shapes: [Vec<MeshData>; 4] = [
             (0..Class::Rock.variants()).map(rock_mesh).collect(),
             (0..Class::Pebble.variants()).map(pebble_mesh).collect(),
             (0..Class::Shrub.variants()).map(shrub_mesh).collect(),
+            // `grow_plants` makes the reeds.
+            Vec::new(),
         ];
         self.rock_hulls = shapes[0].iter().map(hull_of).collect();
         self.meshes = shapes
@@ -595,7 +610,7 @@ impl BfScatter {
         if self.plants.is_empty() {
             let mut shader = Shader::new_gd();
             shader.set_code(&PLANT_SHADER.replace("//PUSH", PUSH_ASIDE));
-            self.plants = (0..Class::Shrub.variants())
+            self.plants = (0..Class::Shrub.variants() + Class::Reed.variants())
                 .map(|_| {
                     let mut material = ShaderMaterial::new_gd();
                     material.set_shader(&shader);
@@ -613,6 +628,16 @@ impl BfScatter {
             make_mesh(&data, &material.clone().upcast())
         });
         self.meshes[Class::Shrub.index()] = shapes.collect();
+        let shores = self.plants.iter_mut().skip(params.plants.len());
+        let shapes = params.reeds.iter().zip(shores).zip([0.0f32, 1.0]);
+        let shapes = shapes.filter_map(|((plant, material), loose)| {
+            material.set_shader_parameter("wind_m", &WIND_M.0.to_variant());
+            material.set_shader_parameter("loose", &loose.to_variant());
+            material.set_shader_parameter("far_m", &self.reed_range_m.to_variant());
+            let data = bf_worldgen::plants::plant_mesh(plant.as_ref()?);
+            Some(make_mesh(&data, &material.clone().upcast()))
+        });
+        self.meshes[Class::Reed.index()] = shapes.collect();
     }
 
     /// Makes the rock shapes of this world, if they changed.

@@ -40,7 +40,8 @@ pub(super) fn run(
     let half = h.world_size() * 0.5;
 
     let mut jobs = Vec::new();
-    for class in Class::ALL {
+    // The reeds stand in the water, and the leaves float on it.
+    for class in Class::ALL.into_iter().filter(|c| *c != Class::Reed) {
         let chunk = params.chunk_m(class);
         let n = (half / chunk).ceil() as i32;
         for cz in -n..n {

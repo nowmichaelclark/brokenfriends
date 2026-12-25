@@ -346,7 +346,8 @@ fn hash_scatter(zone: &Zone, obstacles: &[Obstacle]) -> u64 {
     let excl = exclusions(zone, obstacles, &params);
     let (sx, sz) = zone.start_point();
     let mut h = Fnv::default();
-    for class in Class::ALL {
+    // The plain worlds have no reeds.
+    for class in [Class::Rock, Class::Pebble, Class::Shrub] {
         let chunk = params.chunk_m(class);
         // The chunk edge nearest to the start point is the corner of the
         // 2 by 2 block.

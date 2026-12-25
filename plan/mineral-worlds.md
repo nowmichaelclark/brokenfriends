@@ -214,6 +214,14 @@ away from the bear, which walks through them (as the fungus of the caves). Loose
 rocks and pebbles have the colours of the cliffs of their world. Plain worlds
 stay as they were.
 
+## The shores (`scatter.rs`, `reeds`)
+
+The lakes and ponds of a living world have belts of reeds, with open shore between
+them. They stand from 0.2 m over the water to 0.8 m under it, and in deeper water,
+to 2.6 m, flat leaves float with a small flower. They have the pigment of the
+plants of the world. The bear pushes them aside. Hot springs, brine, acid, oil and
+rivers have none. They show to 55 m.
+
 ## The loose rocks (`stones.rs`)
 
 Most seeded worlds have two rock shapes of their own, from the way rock breaks and

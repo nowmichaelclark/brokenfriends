@@ -1272,6 +1272,9 @@ pub fn place_with(
             if !roof_is_thick(zone, caves, form.origin[0], form.origin[2], form.reach_m) {
                 continue;
             }
+            if !shows(&form, &style.look, zone) {
+                continue;
+            }
             forms.push(form);
             placed = true;
             break;
@@ -1286,6 +1289,22 @@ pub fn place_with(
         forms,
         misses,
     }
+}
+
+/// True if a part of the form stands at least `SHOWS_M` over the ground. On
+/// uneven ground the whole form can be in the slope.
+fn shows(form: &Form, look: &Look, zone: &Zone) -> bool {
+    const SHOWS_M: f32 = 1.0;
+    const N: i32 = 8;
+    let r = form.reach_m;
+    (-N..=N).any(|iz| {
+        (-N..=N).any(|ix| {
+            let x = form.origin[0] + r * ix as f32 / N as f32;
+            let z = form.origin[2] + r * iz as f32 / N as f32;
+            let y = zone.heights.sample_world(x, z) + SHOWS_M;
+            form.shape(look, [x, y, z], 0.0) < 0.0
+        })
+    })
 }
 
 /// Keeps the near triangles of the zone inside `TRIANGLE_BUDGET`. When the

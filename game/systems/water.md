@@ -180,6 +180,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       (`clock`) keeps the streaks straight.
     - **The effects** are cards that face the camera: mist and splash where
       water lands after a drop of 0.8 m or more (`mist_max`, `splash_max`).
+      The mist is 8 big cards at most, side by side where the most water
+      lands. A bigger drop makes bigger cards (to 9 m each way).
       They shrink away beyond `splash_far_m` and `mist_far_m`.
     - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
       air, foam on dry ground, gaps, no source, no end, tears, rock

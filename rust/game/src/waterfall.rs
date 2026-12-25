@@ -61,7 +61,7 @@ pub struct BfWaterfalls {
 
     /// The most opacity of a mist card, 0 to 1.
     #[export]
-    #[init(val = 0.5)]
+    #[init(val = 0.7)]
     mist_alpha: f32,
 
     /// The splash fades out beyond this camera distance, in metres.

@@ -23,6 +23,18 @@ This file is part of what the build is now (`game/README.md`). It tells how this
      basin becomes a lake, and some shallow basins keep their hollow and
      become ponds. Large riverbeds get water (S-162, `rivers.rs`). See
      "`BfWater`" below.
+- **Rock layers** (`crags.rs`, 2026-12-24). Steep slopes get cliffs and
+  ledges: `cut_ledges` turns the height into steps of 10 to 34 m. Some
+  layers are hard and some soft, and a ledge can end. It runs after the
+  caves and their streams (`make_world`) and keeps away from water, from
+  mouths and from caves with a thin roof. So no lake, river, stream, fall or
+  cave moves. The obstacles, the scatter and the rocks come after it. Values:
+  `HighlandsParams::crags` (`strength` 0 turns it off). The dial `rugged`
+  moves `share`.
+- **The ground colours** (`Zone::ground_colours_in`) have the big shape of the
+  ground baked in: a gully is darker and an edge is lighter (`shape_light`).
+  Steep rock has thin layers. The rock beside a fall is dark and wet
+  (`wet_falls`). All of it is in the colour map, so it costs no frame time.
 - **The recipe core** (S-218, `recipe.rs`, `plan/recipe.md`). It is in
   `bf-worldgen`. The game uses it since S-219 (see "One recipe" below). `Draw` gives
   a number for a name (`hash(zone seed, name)`, our own FNV-1a).
@@ -177,6 +189,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   makes the renderer draw the sky light map again (S-139).
   - **The sun shadows** use 2 cascades to 100 m, a map of 2048 pixels
     (`shadow_map_size`) and hard edges (`soft_shadows = false`).
+  - **The big shadows of the hills** (`sun_map.rs`) come from a map that the
+    worker makes with the zone: one byte for each 2 x 2 m, 0 in the shadow
+    and 255 in the sun. The ground and the rocks read it, so a hill throws a
+    shadow at any distance. The edge gets softer away from the hill. The map
+    starts a little before the shadow of the renderer and covers its teeth.
+    The sun of a zone does not move. If it moves one day, the map must too.
   - **The ambient light** is one flat colour: the mean of the sky top
     and horizon colours. There are no sky reflections. The setting
     `ambient_from_sky = true` gives the light of the sky map back. It

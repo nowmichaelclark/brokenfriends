@@ -32,6 +32,11 @@ uniform float face_shadow_lift_m = 1.0;
 // The same, where the rock has the colour of the ground.
 uniform float cover_shadow_lift_m = 2.0;
 
+// The big shadows of the hills on the ground, as in `terrain_light.gdshader`.
+uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
+uniform float sun_map_m = 2048.0;
+
+varying float sun;
 varying vec3 world_pos;
 varying vec3 world_nrm;
 varying vec3 cover;
@@ -44,6 +49,12 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	cover = to_linear(COLOR.rgb);
+	// The cover has the light of the ground. The rock stands over the ground
+	// and can be in the sun: near the eye the shadow map of the renderer
+	// tells it, and where that map ends (100 m) the rock goes by the ground.
+	float ground_sun = textureLod(sun_map, world_pos.xz / sun_map_m + 0.5, 0.0).r;
+	float away = smoothstep(70.0, 100.0, distance(world_pos, CAMERA_POSITION_WORLD));
+	sun = mix(ground_sun, mix(1.0, ground_sun, away), COLOR.a);
 }
 
 void fragment() {
@@ -70,4 +81,10 @@ void fragment() {
 	// looks away from the sun. There the test moves out from the rock, if
 	// not the foot is a dark band with teeth (seeded seed 38, the dome).
 	LIGHT_VERTEX = VERTEX + face * mix(cover_shadow_lift_m, lift, smoothstep(0.75, 1.0, COLOR.a));
+}
+
+// The same as `diffuse_lambert`, with the big shadows of the hills.
+void light() {
+	float shine = LIGHT_IS_DIRECTIONAL ? min(ATTENUATION, sun) : ATTENUATION;
+	DIFFUSE_LIGHT += clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * shine * LIGHT_COLOR / PI;
 }

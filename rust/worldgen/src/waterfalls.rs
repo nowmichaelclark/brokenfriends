@@ -133,7 +133,7 @@ pub struct Waterfall {
 }
 
 /// A river quad on a fall that is steeper than this is the sheet's.
-const COVER_SLOPE: f32 = 0.6;
+pub(crate) const COVER_SLOPE: f32 = 0.6;
 
 impl Waterfall {
     /// `true` if the falling sheet draws the water at (x, z), where the

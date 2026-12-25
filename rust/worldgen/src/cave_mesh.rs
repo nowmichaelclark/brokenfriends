@@ -635,6 +635,10 @@ fn gour_vertex(
     out.baked.push(baked(input, pos, nrm, 1.0));
 }
 
+/// The most light a crystal takes from the lamps around, stored as
+/// `ChunkMesh::baked`.
+const CRYSTAL_LIT_MAX: f32 = 0.12;
+
 /// Adds the exact faces of the crystals whose middle is in the chunk.
 fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
     for sys in &input.caves.systems {
@@ -651,7 +655,12 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
                     let v = [p[0] - c.foot[0], p[1] - c.foot[1], p[2] - c.foot[2]];
                     let along = (v[0] * c.dir[0] + v[1] * c.dir[1] + v[2] * c.dir[2]) / c.len_m;
                     let k = 0.25 + 0.75 * along.clamp(0.0, 1.0);
+                    // The light of the crystals around, with a soft limit:
+                    // without it a group of big crystals was a white patch.
                     let near = baked(input, p, n, 1.0);
+                    let near = [0, 1, 2].map(|i| near[i] * 0.35 * colour[i].max(0.3));
+                    let top = near[0].max(near[1]).max(near[2]);
+                    let near = near.map(|v| v / (1.0 + top / CRYSTAL_LIT_MAX));
                     let own = glow * k * k * 0.32 / BAKED_LIGHT_MAX;
                     out.indices.push(out.positions.len() as u32);
                     out.positions.push(p);
@@ -662,9 +671,9 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
                     // A hue over 1 tells the shader that this is a crystal.
                     out.uvs.push([0.0, 2.0]);
                     out.baked.push([
-                        near[0] * 0.35 + own * colour[0],
-                        near[1] * 0.35 + own * colour[1],
-                        near[2] * 0.35 + own * colour[2],
+                        near[0] + own * colour[0],
+                        near[1] + own * colour[1],
+                        near[2] + own * colour[2],
                         1.0,
                     ]);
                 }
@@ -875,8 +884,10 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         }
         // On a cliff the ground surface is far under the height of its
         // column. It is in the rock of the cave field: it goes, or the
-        // sunlit cliff shows inside a cave as a pale sheet.
-        if input.caves.cave_value(pos) > FAR_VOXEL_M {
+        // sunlit cliff shows inside a cave as a pale sheet. The far walls
+        // have no rock forms: with them in the test, the floor under each
+        // wide form was a hole that showed the sky.
+        if input.caves.far_value(pos) > FAR_VOXEL_M {
             continue;
         }
         // A coarse vertex can be up to a voxel off the true wall, so the
@@ -1499,6 +1510,54 @@ mod zone_tests {
             ..p
         };
         assert_eq!(mineral([3.0, -20.0, 7.0], 0.0, &off), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_far_walls_have_no_hole() {
+        // An edge with one triangle is the edge of a hole. The mesh may end
+        // only at the sides of its chunk and near the ground.
+        let mut edges_seen = 0;
+        for seed in [1, 404] {
+            let zone = generate(seed, 512, 4.0, &HighlandsParams::default());
+            let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+            let g = &zone.heights;
+            let edge = EdgeMap::new(&caves, g);
+            let rim = RimMap::new(&edge.mask(), g.size, g.spacing, RIM_RING);
+            let params = CaveMeshParams::default();
+            let input = ChunkInput {
+                caves: &caves,
+                ground: g,
+                colours: &[],
+                rim: &rim,
+                edge: &edge,
+                params: &params,
+                water: None,
+            };
+            for key in far_chunks(&caves, 120.0) {
+                let m = build_far_chunk(&input, key, 0.0);
+                let mut edges = std::collections::HashMap::new();
+                for t in m.indices.chunks_exact(3) {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                    }
+                }
+                edges_seen += edges.len();
+                for (&(a, b), &n) in &edges {
+                    if n != 1 {
+                        continue;
+                    }
+                    let inside = [a, b].iter().all(|&i| {
+                        let p = m.positions[i as usize];
+                        let mid = far_chunk_centre(key);
+                        (0..3).all(|k| (p[k] - mid[k]).abs() < FAR_CHUNK_M * 0.5 - FAR_VOXEL_M)
+                            && p[1] < g.sample_world(p[0], p[2]) - 6.0 * FAR_VOXEL_M
+                    });
+                    let p = m.positions[a as usize];
+                    assert!(!inside, "seed {seed}: a hole in the far wall at {p:?}");
+                }
+            }
+        }
+        assert!(edges_seen > 1000, "only {edges_seen} edges");
     }
 
     #[test]

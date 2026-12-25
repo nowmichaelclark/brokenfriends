@@ -42,6 +42,23 @@ zone, `caves::seeded` sets the chances from the wildness and the dials
   lamps. Their light is baked in the vertices (`CUSTOM1`), so it costs no
   real light. The shader value
   `baked_light` sets its strength.
-- **To look at them.** Look tour kinds `cave_lake`, `cave_gours`,
+- **Giant caverns** (2026-12-24, `plan/giant-places.md`). In all zones, also
+  the plain ones:
+  - **The light of a hole.** The bright floor under a drop hole or a sinkhole is
+    a soft lamp (`Skylight` in `cave_light.rs`, `CaveParams::beam_bounce`). It
+    lights the rock up to 130 m away. It has a map of how far it sees in
+    48 × 24 directions, so a pillar throws a soft shadow. This is baked too.
+  - **The glow of the air.** The cave shader adds a soft glow round the three
+    nearest shafts of light (`shaft_air`, `shaft_air_reach` in `BfCaves`).
+  - **The stars.** `Caves::star_chamber` is the widest chamber with no
+    daylight, at least 80 m wide. Its roof has small glowing points in long
+    drifts. The shader draws them (`star_glow`), with a cool light on the floor
+    (`star_light`) and a haze of the same colour (`star_haze`). The seed
+    takes one of four colours (`STAR_COLOURS`).
+  - **Giant pillars.** A cavern of 200 m or more has one for each 120 m of
+    its width (`giant_spacing_m`, `add_giants` in `caves/build.rs`).
+  - **The far walls** show the rock forms that are at least 4 m thick
+    (`FAR_FORM_RADIUS_M`). A thinner form is only in the near mesh.
+- **To look at them.** Look tour kinds `cave_daylight`, `cave_stars`, `cave_lake`, `cave_gours`,
   `cave_crystals`, `cave_sponge`, `cave_canyon` and `cave_ribs`. The
   example `cave_rooms` lists the rooms of a seed.

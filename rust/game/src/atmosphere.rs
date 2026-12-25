@@ -448,8 +448,15 @@ impl BfAtmosphere {
     }
 
     fn sun_elevation_now(&self) -> f32 {
-        let shift = self.looks().map_or(0.0, |l| l.sun_shift_deg);
-        (self.sun_elevation_degrees + shift).clamp(12.0, 80.0)
+        self.sun_angles(self.looks().map_or(0.0, |l| l.sun_shift_deg))
+            .1
+    }
+
+    /// The azimuth and the height of the sun in degrees, for the sun shift
+    /// of a zone. The ground makes its shadow map with it (`sun_map`).
+    pub fn sun_angles(&self, shift_deg: f32) -> (f32, f32) {
+        let up = (self.sun_elevation_degrees + shift_deg).clamp(12.0, 80.0);
+        (self.sun_azimuth_degrees, up)
     }
 
     fn apply_fog(&mut self) {

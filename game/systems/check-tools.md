@@ -24,7 +24,7 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   chamber must be dark; the still kinds must not move. `HIDDEN`: for an
   obstacle or a bear view, the ground hides the subject from every eye
   that the tour tried (8 directions, 4 heights; S-246).
-- **A place (S-245).** `--bf-look-at=seed,x,z,yaw,pitch[,height]` makes
+- **A place (S-245).** `--bf-look-at=seed,x,z,yaw,pitch[,height]` (more places after a `;`) makes
   one picture (`free.png`): yaw 0 looks to -Z, yaw 90 to -X, pitch up is
   positive, the height is above the ground (default 1.5 m).
   `--bf-look-mark=DIR,N` uses mark N of an unzipped playtest (the seed,

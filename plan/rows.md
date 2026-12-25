@@ -217,9 +217,9 @@ Where: Mikey's laptop.
 
 **Fix: the faults that stay from the nature wave** (PR #74). The night of 2026-12-23 fixed the big ones: the cave layout is steady (98% of the rooms stay after a small change of the ground), no flat blocks beside falls, no walls in lake floors, no square colour edges in the water, soft banks, round walls round high pools, deep water where a river comes into a lake, a smoke wall that covers the water, no teeth at the foot of rocks. Take the rest from the top; each one with its cause.
 
-- Water (audit of 50 plain and 50 seeded zones, 2026-12-23): ragged edges (`water_shore_jag`, 346 places plain, 385 seeded; seeded 12 at (548, 605)); a wide river 6 to 8 m over its lake (plain 22 (399, -274)); a side stream that ends on the face of another fall (plain 3 (138, 539)); a fall 5 m under the bank of its pool (plain 1 (229, 201)); small steps (`water_step`); seeps that float to 1 m (`fall_float`); a few lake floor walls of 9 to 30 m (`lake_floor_wall`).
+- Water (audit of 50 plain and 50 seeded zones, 2026-12-23): ragged edges (`water_shore_jag`, 346 places plain, 385 seeded; seeded 12 at (548, 605)); a wide river 6 to 8 m over its lake (plain 22 (399, -274)); a side stream that ends on the face of another fall (plain 3 (138, 539)); a fall 5 m under the bank of its pool (plain 1 (229, 201)); small steps (`water_step`); seeps that float to 1 m (`fall_float`); a few lake floor walls of 9 to 30 m (`lake_floor_wall`); a pool that is wider than the fall below it, so its water stands at the edge of the cliff beside the lip like the brim of a hat (plain 5 at (-257, -477): the ground there is 0.2 m under the water and has no rim).
 - Banks: ribs stay on cliffs over 6 m (`bank_ribs`), and sharp crests where a wall between two waters has no room (`rim_crest`, 40% fewer since `round_rims`).
-- Shadows: the edge of a hill shadow has teeth of about 1 m (seeded seed 3, camera 60 m south of (317, -719)). Two tries on 2026-12-24 did not change them: rounder hill crests (radius 6 m), and no lift of the shadow test in `terrain_light.gdshader`. Next idea: the light almost follows the slope there, so a few centimetres of a 1 m triangle become a long tooth [unverified]. A softer shadow filter costs GPU time: measure it on the laptop first.
+- Shadows: done on 2026-12-24 (`sun_map.rs`): soft hill shadows at any distance, no teeth. Left: the small plants and the obstacles past 100 m do not read the map.
 - Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
 - Water in caves: a stream ends in a straight cut (`cave_stream`, seeded seed 404 at (198, 102, -348)); two waters meet in a line with steps of 1 m (plain seed 401 near (88, 164, 45)).
 - Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
@@ -232,6 +232,8 @@ Where: Claude Code. Model: Opus 5.5, high.
 ## S-263
 
 **Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
+
+**State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. Left: the rest of the list above.
 
 Where: Claude Code. Model: Opus 5.5, high.
 

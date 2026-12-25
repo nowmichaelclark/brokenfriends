@@ -31,7 +31,7 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
-use bf_worldgen::caves::{sees_mouth, Tour, TOUR_REACH_M};
+use bf_worldgen::caves::{sees_mouth, Caves, Tour, TOUR_REACH_M};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -162,6 +162,52 @@ pub fn pick_families(seed: u32) -> [RockFamily; 3] {
         *slot = left.remove(i);
     }
     out
+}
+
+/// The colours of the stars of a cavern (sRGB): blue, teal, violet, green.
+const STAR_COLOURS: [[f32; 3]; 4] = [
+    [0.35, 0.68, 0.98],
+    [0.28, 0.85, 0.82],
+    [0.66, 0.50, 0.98],
+    [0.45, 0.88, 0.50],
+];
+
+/// A shaft of light for the cave shader: `[x, radius, z, strength]`, and
+/// the heights of its floor and of its top.
+type ShaftAir = ([f32; 4], [f32; 2]);
+
+/// The three shafts nearest to `cam`. Each one fades to nothing at the
+/// distance of the fourth, so a change of place in the list does not show.
+fn nearest_shafts(caves: &Caves, cam: [f32; 3], strength: f32, reach: f32) -> [ShaftAir; 3] {
+    const FAR_M: f32 = 400.0;
+    let mut near = [(FAR_M, None); 4];
+    for b in caves.beams.iter().filter(|b| b.top[1] - b.floor_y >= 4.0) {
+        let y = cam[1].clamp(b.floor_y, b.top[1]);
+        let d = (cam[0] - b.top[0])
+            .hypot(cam[2] - b.top[2])
+            .hypot(cam[1] - y);
+        if d < near[3].0 {
+            near[3] = (d, Some(b));
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+    }
+    let end = near[3].0;
+    [0, 1, 2].map(|i| {
+        let (d, Some(b)) = near[i] else {
+            return ([0.0, 1.0, 0.0, 0.0], [0.0, 0.0]);
+        };
+        let t = ((end - d) / (end * 0.3)).clamp(0.0, 1.0);
+        let r = b.radius_m + (b.top[1] - b.floor_y) * caves.params.beam_spread * 0.5;
+        (
+            [
+                b.top[0],
+                r * reach,
+                b.top[2],
+                strength * t * t * (3.0 - 2.0 * t),
+            ],
+            [b.floor_y, b.top[1]],
+        )
+    })
 }
 
 /// Gives where the cave haze starts and where it is full, in metres, for
@@ -520,6 +566,35 @@ pub struct BfCaves {
     #[init(val = 0.05)]
     beam_strength: f32,
 
+    /// How strong the smoky air glows round a shaft of light, in the
+    /// middle of it (0: no glow). The haze of the caves shows it, so the
+    /// forms in front of a shaft are dark shapes.
+    #[export]
+    #[init(val = 0.05)]
+    shaft_air: f32,
+
+    /// The glow of the air reaches this many times the radius of the
+    /// light on the floor (half of it is left there).
+    #[export]
+    #[init(val = 1.2)]
+    shaft_air_reach: f32,
+
+    /// The strength of the cool light in the cavern with the glowing
+    /// points on its roof (0: only the points glow).
+    #[export]
+    #[init(val = 0.5)]
+    star_light: f32,
+
+    /// The haze of that cavern: this part of the colour of the points.
+    #[export]
+    #[init(val = 0.05)]
+    star_haze: f32,
+
+    /// How strong the points on that roof glow (0: no points).
+    #[export]
+    #[init(val = 2.4)]
+    star_glow: f32,
+
     /// The colour of the shafts of light (sRGB).
     #[export]
     #[init(val = Color::from_rgb(1.0, 0.86, 0.62))]
@@ -672,6 +747,11 @@ pub struct BfCaves {
     /// How much the camera is in a cave now (0 to 1, smooth). The haze
     /// of the cave shader follows it.
     cam_in_cave: f32,
+    /// The cavern with the stars: its middle, its half size (0: none) and
+    /// the colour of the stars (linear).
+    star_zone: (Vector3, Vector3, [f32; 3]),
+    /// How much the camera is in that cavern now (0 to 1, smooth).
+    cam_in_stars: f32,
     /// The far chunks of the zone.
     far: BTreeMap<ChunkKey, Chunk>,
     /// The sky visibility at the bear that the fur shader gets (smooth).
@@ -836,6 +916,7 @@ impl BfCaves {
         };
         self.params = Arc::new(self.mesh_params());
         self.set_families(world.caves.seed);
+        self.set_stars(&world.caves);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
         }
@@ -950,7 +1031,10 @@ impl BfCaves {
             Some(l) if scatter > 0.001 => {
                 let z = l.get_global_transform().basis.col_c();
                 let c = l.get_color().srgb_to_linear();
-                let k = l.get_param(godot::classes::light_3d::Param::ENERGY) * scatter;
+                // The renderer counts the energy of a sun `PI` times.
+                let k = l.get_param(godot::classes::light_3d::Param::ENERGY)
+                    * scatter
+                    * std::f32::consts::PI;
                 (z, Vector3::new(c.r * k, c.g * k, c.b * k))
             }
             _ => (Vector3::UP, Vector3::ZERO),
@@ -1161,6 +1245,34 @@ impl BfCaves {
         world.caves.tour(&world.ground, TOUR_REACH_M)
     }
 
+    /// Gives the shader the three shafts of light nearest to the camera,
+    /// for the glow of the air around them. The third fades out before
+    /// another takes its place.
+    fn light_the_air(&mut self, caves: &Caves, cam: [f32; 3]) {
+        if self.cam_in_cave <= 0.0 || self.shaft_air <= 0.0 {
+            return;
+        }
+        let shafts = nearest_shafts(
+            caves,
+            cam,
+            self.shaft_air.max(0.0),
+            self.shaft_air_reach.max(0.1),
+        );
+        let mut air = PackedVector4Array::new();
+        let mut high = PackedVector2Array::new();
+        for (a, y) in shafts {
+            air.push(Vector4::new(a[0], a[1], a[2], a[3]));
+            high.push(Vector2::new(y[0], y[1]));
+        }
+        let c = srgb_to_linear([self.beam_colour.r, self.beam_colour.g, self.beam_colour.b]);
+        let colour = Vector3::new(c[0], c[1], c[2]).to_variant();
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("shaft_air", &air.to_variant());
+            m.set_shader_parameter("shaft_y", &high.to_variant());
+            m.set_shader_parameter("shaft_colour", &colour);
+        }
+    }
+
     /// The distances where the cave haze starts and where it is full
     /// now: they grow with the width of the chamber of the camera.
     fn haze_now(&self) -> (f32, f32) {
@@ -1187,6 +1299,80 @@ impl BfCaves {
                 m.set_shader_parameter(*name, &Vector3::new(c[0], c[1], c[2]).to_variant());
             }
         }
+    }
+
+    /// Gives the materials the cavern with the stars on its roof, and a
+    /// seeded colour for them.
+    fn set_stars(&mut self, caves: &Caves) {
+        let (at, size) = caves
+            .star_chamber()
+            .map_or((Vector3::ZERO, Vector3::ZERO), |r| {
+                let c = &caves.systems[r.system].nodes[r.node];
+                let high = c.half_height_m.max(1.0);
+                (
+                    Vector3::new(c.pos[0], c.pos[1], c.pos[2]),
+                    Vector3::new(c.radius_m, high * 1.3, c.radius_m),
+                )
+            });
+        let pick = STAR_COLOURS[(caves.seed as usize / 3) % STAR_COLOURS.len()];
+        let c = srgb_to_linear(pick);
+        self.star_zone = (at, size, c);
+        self.cam_in_stars = 0.0;
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("star_at", &at.to_variant());
+            m.set_shader_parameter("star_size", &size.to_variant());
+            m.set_shader_parameter("star_colour", &Vector3::new(c[0], c[1], c[2]).to_variant());
+            m.set_shader_parameter("star_light", &self.star_light.max(0.0).to_variant());
+            m.set_shader_parameter("star_glow", &self.star_glow.max(0.0).to_variant());
+            m.set_shader_parameter("star_haze", &self.star_haze.max(0.0).to_variant());
+        }
+        self.give_haze_colour();
+    }
+
+    /// The colour of the cave haze now (linear): in the cavern with the
+    /// stars it has their colour, so its far end and the dark ways out of
+    /// it look as one.
+    fn haze_colour_now(&self) -> Vector3 {
+        let f = self.cave_fog_colour;
+        let c = srgb_to_linear([f.r, f.g, f.b]);
+        let s = self.star_zone.2.map(|v| v * self.star_haze.max(0.0));
+        let c = [0, 1, 2].map(|i| c[i] + (s[i] - c[i]) * self.cam_in_stars);
+        Vector3::new(c[0], c[1], c[2])
+    }
+
+    fn give_haze_colour(&mut self) {
+        let c = self.haze_colour_now().to_variant();
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("cave_fog_colour", &c);
+        }
+        if let Some(mut m) = self
+            .backstop
+            .as_ref()
+            .and_then(|b| b.get_mesh())
+            .and_then(|m| m.surface_get_material(0))
+            .and_then(|m| m.try_cast::<ShaderMaterial>().ok())
+        {
+            m.set_shader_parameter("colour", &c);
+        }
+    }
+
+    /// Follows the camera into the cavern with the stars and out of it.
+    fn follow_stars(&mut self, cam: Vector3, delta: f32) {
+        let (at, size, _) = self.star_zone;
+        if size.x <= 0.0 {
+            return;
+        }
+        let p = (cam - at) / size;
+        let target = (1.0 - (p.length() - 0.8) / 0.35).clamp(0.0, 1.0);
+        if target == self.cam_in_stars {
+            return;
+        }
+        let k = 1.0 - (-delta * 3.0).exp();
+        self.cam_in_stars += (target - self.cam_in_stars) * k;
+        if (target - self.cam_in_stars).abs() < 2e-3 {
+            self.cam_in_stars = target;
+        }
+        self.give_haze_colour();
     }
 
     fn mesh_params(&self) -> CaveMeshParams {
@@ -1617,7 +1803,7 @@ impl BfCaves {
             };
             Vector3::new(f(c.r), f(c.g), f(c.b)).to_variant()
         };
-        material.set_shader_parameter("cave_fog_colour", &linear(self.cave_fog_colour));
+        material.set_shader_parameter("cave_fog_colour", &self.haze_colour_now().to_variant());
         material.set_shader_parameter("haze_start_m", &self.haze_now().0.to_variant());
         material.set_shader_parameter("haze_end_m", &self.haze_end_now().to_variant());
         material.set_shader_parameter(
@@ -2023,6 +2209,8 @@ impl BfCaves {
             self.far_material()
                 .set_shader_parameter("camera_in_cave", &v);
         }
+        self.light_the_air(&world.caves, c);
+        self.follow_stars(cam, delta);
         let width = if world.caves.in_cave(&world.ground, c) {
             world.caves.chamber_at(c).map_or(0.0, |r| {
                 world.caves.systems[r.system].nodes[r.node].radius_m * 2.0

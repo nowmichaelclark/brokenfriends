@@ -262,6 +262,10 @@ impl BfRocks {
                 }
                 _ => Vec::new(),
             };
+            if let (Some((map, side_m)), Some(m)) = (t.sun_texture(), &mut self.material) {
+                m.set_shader_parameter("sun_map", &map.to_variant());
+                m.set_shader_parameter("sun_map_m", &side_m.to_variant());
+            }
             (
                 rocks.as_ref().clone(),
                 portals,

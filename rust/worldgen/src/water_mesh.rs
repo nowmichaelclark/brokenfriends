@@ -19,6 +19,7 @@
 //! there are tiles (4 for a zone of 2 km with tiles of 1024 m; each tile has a second draw call for its opaque quads).
 
 use crate::water::{Water, WaterBody, WaterKind};
+use crate::waterfalls::COVER_SLOPE;
 use crate::HeightMap;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -618,6 +619,23 @@ fn triangles_of(
     for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
         curtain[s as usize] = f;
     }
+    // But it draws only steep water. A flat triangle at its border is the
+    // pool at the foot or the river at the lip, which can be wider than the
+    // sheet: without it the water had square notches beside the fall.
+    let under = |t: &[usize; 3]| {
+        if !t.iter().any(|&j| curtain[j]) {
+            return false;
+        }
+        let wet = || t.iter().filter(|&&j| owner[j] != 0);
+        let (lo, hi) = wet().fold((f32::MAX, f32::MIN), |a, &j| {
+            (a.0.min(level[j]), a.1.max(level[j]))
+        });
+        // Not across the seam of two waters: `Water::at` reads one of them.
+        let two = wet()
+            .zip(wet().skip(1))
+            .any(|(&a, &b)| owner[a] != owner[b]);
+        two || wet().all(|&j| curtain[j]) || hi - lo > COVER_SLOPE * water.spacing
+    };
     // Two dry corners across from each other: the cut goes between the other
     // two (`Water::at` does the same).
     let halves = |c: [usize; 4]| {
@@ -665,7 +683,7 @@ fn triangles_of(
                             let c = [i, i + 1, i + size, i + size + 1];
                             let f = is_river(i);
                             for t in halves(c) {
-                                if t.iter().all(|&j| !curtain[j]) {
+                                if !under(&t) {
                                     out.push(t.map(|j| at(j, f)));
                                 }
                             }
@@ -708,7 +726,7 @@ fn triangles_of(
                     continue;
                 }
                 for t in halves(c) {
-                    if t.iter().any(|&j| curtain[j]) {
+                    if under(&t) {
                         continue;
                     }
                     let wet: Vec<usize> = t.iter().copied().filter(|&j| owner[j] != 0).collect();

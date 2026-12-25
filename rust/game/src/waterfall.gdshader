@@ -46,7 +46,7 @@ uniform float far_lift = 0.008;
 // A glowing fall: how much brighter than the light it is.
 uniform float glow_gain = 1.25;
 uniform float mist_far_m = 250.0;
-uniform float mist_alpha = 0.5;
+uniform float mist_alpha = 0.7;
 uniform float splash_far_m = 160.0;
 // 1.0 shows the effect, 0.0 hides it (the cuts of the GPU budget).
 uniform float mist_on = 1.0;
@@ -145,12 +145,12 @@ varying float phase;
 
 void vertex() {
 	vec3 centre = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	corner = UV;
+	corner = sign(UV);
 	glow_fx = UV2.x >= 5.0 ? 1.0 : 0.0;
 	kind = UV2.x - glow_fx * 10.0;
 	seed = UV2.y;
 	tint = COLOR.rgb;
-	float size = COLOR.a;
+	float size = abs(UV.x);
 	float dist = distance(centre, CAMERA_POSITION_WORLD);
 	vec3 world = centre;
 	vec2 s = vec2(size);
@@ -169,10 +169,10 @@ void vertex() {
 	} else {
 		// Mist: a soft card that rises and spreads.
 		phase = fract(TIME * 0.09 + seed);
-		world += vec3(sin(seed * 40.0 + TIME * 0.3) * size * 0.25, phase * size * 0.7, cos(seed * 40.0 + TIME * 0.3) * size * 0.25);
+		world += vec3(sin(seed * 40.0 + TIME * 0.3) * size * 0.25, phase * size, cos(seed * 40.0 + TIME * 0.3) * size * 0.25);
 		fade = sin(phase * 3.14159) * mist_alpha * mist_on
 			* smoothstep(mist_far_m, mist_far_m * 0.6, dist)
-			* smoothstep(size * 0.4, size * 1.4, dist);
+			* smoothstep(size * 1.0, size * 3.0, dist);
 		s = vec2(size * (0.8 + 0.5 * phase));
 	}
 	vec3 view = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
@@ -193,13 +193,13 @@ void fragment() {
 		float cut = 0.35 + 0.35 * phase;
 		alpha = smoothstep(cut, cut + 0.22, n.r * 0.55 + n.a * 0.45 + round_off * 0.25) * round_off * 0.9 * fade;
 	} else {
-		alpha = round_off * round_off * (0.35 + 0.9 * n.r) * fade;
+		alpha = round_off * (0.35 + 0.9 * n.r) * fade;
 	}
 	if (alpha < 0.01) {
 		discard;
 	}
 	vec3 light = ambient_light + sun_light * (0.5 + 0.3 * sun_dir.y);
-	vec3 col = mix(foam_colour, tint, kind > 2.5 ? 0.15 : 0.35) * light * 0.75;
+	vec3 col = mix(foam_colour, tint, kind > 2.5 ? 0.15 : 0.2) * light * (kind > 2.5 ? 0.75 : 0.95);
 	if (glow_fx > 0.5) {
 		col = mix(foam_colour, tint, 0.6) * max(light, vec3(1.0)) * glow_gain * 0.75;
 	}

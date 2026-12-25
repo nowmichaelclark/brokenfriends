@@ -1570,10 +1570,13 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             path_a: path,
             path_b: path,
             mat: Mat::Wall,
+            far: false,
         });
     }
     let rock = |form: Form, noise: f32, rough: f32, lip: f32, mat: Mat| {
         let reach = DEEP_M + params.rock_smooth_m + noise + rough;
+        // The sponge is the walls of its room, also from far away.
+        let far = matches!(form, Form::Sponge(_));
         Shape {
             form,
             noise_m: noise,
@@ -1590,6 +1593,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             path_a: f32::INFINITY,
             path_b: f32::INFINITY,
             mat,
+            far,
         }
     };
     for b in &e.mounds {
@@ -1715,6 +1719,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 path_a: path,
                 path_b: path,
                 mat: Mat::Wall,
+                far: false,
             };
             around(&mut s, mid, add(mid, ex, l), half.max(w) + 1.5 * half);
             out.push(s);
@@ -1758,6 +1763,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 path_a: f32::INFINITY,
                 path_b: f32::INFINITY,
                 mat: Mat::Wall,
+                far: false,
             };
             around(&mut s, a, b, ra.max(rb));
             out.push(s);

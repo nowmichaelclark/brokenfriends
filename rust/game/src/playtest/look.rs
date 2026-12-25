@@ -230,6 +230,20 @@ pub fn kinds() -> Vec<KindSpec> {
             None,
         ),
         spec(
+            "cave_daylight",
+            "Daylight in a cavern",
+            "The widest hole in a roof, seen across the room: the light falls on the floor under it, and the forms in front are dark shapes.",
+            true,
+            None,
+        ),
+        spec(
+            "cave_stars",
+            "Cavern with stars",
+            "The widest dark cavern from its floor: small glowing points in drifts over the whole roof, a cool light on the floor.",
+            true,
+            None,
+        ),
+        spec(
             "cave_ledge",
             "Cliff in a chamber",
             "The highest cliff between a shelf and a lower floor (a place for an inner waterfall), seen from the low side.",
@@ -392,6 +406,13 @@ pub fn kinds() -> Vec<KindSpec> {
         ));
     }
     out.push(spec(
+        "mountain",
+        "Mountain side",
+        "The highest steep side of a mountain, away from water: ledges and rock layers in long lines, no single spike, no stack of discs.",
+        true,
+        None,
+    ));
+    out.push(spec(
         "wide",
         "Wide view",
         "Ground, smog and far fog look right to the horizon. No holes, no popping blocks, no sky in the ground.",
@@ -502,6 +523,8 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "drop_landing" => drop_view(world, DropView::Landing),
                 "drop_up" => drop_view(world, DropView::Up),
                 "cavern" => cavern_view(world),
+                "cave_daylight" => daylight_view(world),
+                "cave_stars" => stars_view(world),
                 "cave_ledge" => ledge_view(world),
                 "cave_bridge" => rock_view(world, RockView::Bridge),
                 "cave_stair" => rock_view(world, RockView::Stair),
@@ -521,6 +544,7 @@ pub fn select_views(world: &LookWorld, seed: i64, front_at: &dyn Fn(f32) -> f32)
                 "bear_near" => bear_view(world, seed, 2.2, 1.0),
                 "bear_far" => bear_view(world, seed, 30.0, 3.0),
                 "wide" => wide_view(world),
+                "mountain" => mountain_view(world),
                 id if id.starts_with("falls_") => {
                     let mut w = id.split('_').skip(1);
                     let k = w.next().and_then(|k| k.parse().ok()).unwrap_or(0);
@@ -1673,6 +1697,81 @@ fn cavern_view(world: &LookWorld) -> Result<Raw, String> {
     Err("no eye with air in the widest chamber".to_string())
 }
 
+/// The light under the widest hole in a roof, from the far side of the room.
+fn daylight_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let g = &world.zone.heights;
+    let Some(b) = caves
+        .beams
+        .iter()
+        .filter(|b| b.top[1] - b.floor_y > 12.0)
+        .max_by(|a, b| a.radius_m.total_cmp(&b.radius_m))
+    else {
+        return Err("the zone has no hole over a room".to_string());
+    };
+    let high = b.top[1] - b.floor_y;
+    let base = [b.top[0], b.floor_y + 1.8, b.top[2]];
+    let (d, far) = open_direction(world, caves, base);
+    let back = (far * 0.85).min(high * 1.4 + 15.0);
+    let at = [base[0] + d[0] * back, base[1] + 2.0, base[2] + d[1] * back];
+    let floor = caves.floor_below(g, at, 60.0).unwrap_or(b.floor_y);
+    raw(
+        format!(
+            "the light of a hole {:.0} m wide, {high:.0} m over the floor, from {back:.0} m",
+            b.radius_m * 2.0
+        ),
+        [at[0], floor + 1.8, at[2]],
+        [b.top[0], b.floor_y + high * 0.35, b.top[2]],
+    )
+}
+
+/// The cavern with the stars, from its floor.
+fn stars_view(world: &LookWorld) -> Result<Raw, String> {
+    let Some(caves) = world.caves else {
+        return Err("the zone has no caves".to_string());
+    };
+    let Some(r) = caves.star_chamber() else {
+        return Err("the zone has no wide dark chamber".to_string());
+    };
+    let g = &world.zone.heights;
+    let c = &caves.systems[r.system].nodes[r.node];
+    let mut best: Option<([f32; 3], [f32; 2], f32)> = None;
+    for d in DIRS8 {
+        for part in [0.75, 0.55, 0.35] {
+            let at = [
+                c.pos[0] + d[0] * c.radius_m * part,
+                c.pos[1],
+                c.pos[2] + d[1] * c.radius_m * part,
+            ];
+            let Some(floor) = caves.floor_below(g, at, 200.0) else {
+                continue;
+            };
+            let eye = [at[0], floor + 2.5, at[2]];
+            let far = caves
+                .ray_hit(g, eye, [-d[0], 0.12, -d[1]], 400.0)
+                .unwrap_or(400.0);
+            if best.is_none_or(|b| far > b.2) {
+                best = Some((eye, [-d[0], -d[1]], far));
+            }
+        }
+    }
+    let Some((eye, d, far)) = best else {
+        return Err("no eye with air in the chamber of the stars".to_string());
+    };
+    raw(
+        format!(
+            "the stars of chamber {} of cave system {}, {:.0} m wide, looking {far:.0} m",
+            r.node,
+            r.system,
+            c.radius_m * 2.0
+        ),
+        eye,
+        [eye[0] + d[0] * 50.0, eye[1] + 14.0, eye[2] + d[1] * 50.0],
+    )
+}
+
 /// A view of the highest ledge hook from the low side.
 fn ledge_view(world: &LookWorld) -> Result<Raw, String> {
     let Some(caves) = world.caves else {
@@ -2236,20 +2335,66 @@ fn wide_view(world: &LookWorld) -> Result<Raw, String> {
     )
 }
 
+/// The highest steep mountain side in the zone, from its foot.
+fn mountain_view(world: &LookWorld) -> Result<Raw, String> {
+    let zone = world.zone;
+    let mut best: Option<(f32, [f32; 3], [f32; 3])> = None;
+    for iz in -22..=22 {
+        for ix in -22..=22 {
+            let (x, z) = (ix as f32 * 28.0, iz as f32 * 28.0);
+            if zone.ground_at(x, z).water > 0.0 {
+                continue;
+            }
+            let h = ground(zone, x, z);
+            for d in DIRS8 {
+                let up = |m: f32| ground(zone, x + d[0] * m, z + d[1] * m);
+                let rise = up(95.0) - up(30.0);
+                if best.as_ref().is_some_and(|b| rise <= b.0) || up(12.0) > h + 8.0 {
+                    continue;
+                }
+                let eye = [x, h + 4.0, z];
+                let target = [x + d[0] * 70.0, up(70.0), z + d[1] * 70.0];
+                let near = [x + d[0] * 45.0, up(45.0) + 1.0, z + d[1] * 45.0];
+                if sees(zone, eye, near) {
+                    best = Some((rise, eye, target));
+                }
+            }
+        }
+    }
+    let (rise, eye, target) = best.ok_or("no mountain side in view")?;
+    raw(
+        format!(
+            "a mountain side that rises {rise:.0} m in 65 m, from ({:.0}, {:.0})",
+            eye[0], eye[2]
+        ),
+        eye,
+        target,
+    )
+}
+
 // ----- Free views (S-245) -----------------------------------------------
 
 /// The id of the kind of a free view.
 pub const FREE_KIND: &str = "free";
 
 /// The kind of a free view: a place from the command line or a mark.
-pub fn free_spec() -> KindSpec {
+pub fn free_spec(i: usize) -> KindSpec {
     spec(
-        FREE_KIND,
+        &free_kind(i),
         "Free view",
         "The place of a mark or a bug. Read the picture against `plan/looks.md`, \"All kinds\".",
         false,
         None,
     )
+}
+
+/// The name of free view `i`: `free`, `free2`, `free3`.
+pub fn free_kind(i: usize) -> String {
+    if i == 0 {
+        FREE_KIND.to_string()
+    } else {
+        format!("{FREE_KIND}{}", i + 1)
+    }
 }
 
 /// The height of the eye of a free view.
@@ -2310,18 +2455,22 @@ fn numbers(text: &str, what: &str) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-/// Reads `seed,x,z,yaw,pitch[,height]` (the height above the ground,
-/// default 1.5 m).
+/// Reads `seed,x,z,yaw,pitch[,height[,1]]` (the height above the ground,
+/// default 1.5 m; with a 1 at the end, the height in the world, for an eye
+/// in a cave).
 pub fn parse_look_at(text: &str) -> Result<FreeView, String> {
     let n = numbers(text, "--bf-look-at")?;
-    if n.len() != 5 && n.len() != 6 {
-        return Err("--bf-look-at needs seed,x,z,yaw,pitch[,height]".to_string());
+    if !(5..=7).contains(&n.len()) {
+        return Err("--bf-look-at needs seed,x,z,yaw,pitch[,height[,1]]".to_string());
     }
     Ok(FreeView {
         seed: n[0] as i64,
         x: n[1],
         z: n[2],
-        height: EyeHeight::AboveGround(n.get(5).copied().unwrap_or(1.5)),
+        height: match (n.get(5), n.get(6)) {
+            (Some(&y), Some(&w)) if w > 0.0 => EyeHeight::At(y),
+            (h, _) => EyeHeight::AboveGround(h.copied().unwrap_or(1.5)),
+        },
         yaw_deg: n[3],
         pitch_deg: n[4],
         bear: None,
@@ -2380,7 +2529,7 @@ pub fn mark_view(events: &str, frames: &str, n: u32) -> Result<FreeView, String>
 }
 
 /// The camera view of a free view in its zone.
-pub fn free_look_view(zone: &Zone, f: &FreeView) -> LookView {
+pub fn free_look_view(zone: &Zone, f: &FreeView, i: usize) -> LookView {
     let eye_y = match f.height {
         EyeHeight::AboveGround(h) => ground(zone, f.x, f.z) + h,
         EyeHeight::At(y) => y,
@@ -2403,7 +2552,7 @@ pub fn free_look_view(zone: &Zone, f: &FreeView) -> LookView {
         let _ = write!(place, ", bear at ({:.1}, {:.1}, {:.1})", b[0], b[1], b[2]);
     }
     LookView {
-        kind: FREE_KIND.to_string(),
+        kind: free_kind(i),
         seed: f.seed,
         place,
         eye,
@@ -2677,10 +2826,12 @@ mod tests {
         // kinds of the cave rework, 3 rock forms of the cave shape pass, the many-mouth
         // view, 4 cave water kinds, 6 special cave rooms, 11 obstacles, the wall, 1 swimming
         // bear, 2 bears, 1 wide view, the lip and the foot of a fall, 4 far mouths and 3
-        // sinkhole views (look_mouths.rs), 3 views of each kind of rock form.
+        // sinkhole views (look_mouths.rs), 3 views of each kind of rock form, the light and
+        // the stars of a giant cavern, 1 mountain side.
         assert_eq!(
             k.len(),
-            9 + 4
+            3 + 9
+                + 4
                 + 1
                 + 5
                 + 3
@@ -2729,6 +2880,8 @@ mod tests {
                             | "drop_landing"
                             | "drop_up"
                             | "cavern"
+                            | "cave_daylight"
+                            | "cave_stars"
                             | "cave_ledge"
                             | "cave_bridge"
                             | "cave_stair"
@@ -2956,7 +3109,7 @@ mod tests {
         let b = build(7);
         let mut f = f;
         f.bear = Some(([-255.0, 201.0], None));
-        let v = free_look_view(&b.zone, &f);
+        let v = free_look_view(&b.zone, &f, 0);
         let g = ground(&b.zone, -256.0, 201.0);
         assert!((v.eye[1] - g - 1.5).abs() < 1e-3);
         assert!(v.target[0] < v.eye[0], "yaw 90 looks to -X");

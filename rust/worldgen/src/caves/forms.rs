@@ -776,11 +776,15 @@ fn add_rooms(sys: &mut CaveSystem, rng: &mut Rng, p: &CaveParams) {
             .then(a.cmp(&b))
     });
     let mut used: Vec<usize> = Vec::new();
+    // Who finds the cave behind a waterfall finds crystals in it, if a room
+    // has the size for them.
+    let hidden = sys.mouths.iter().any(|m| m.behind_fall);
+    let crystals_part = if hidden { 1.0 } else { f.crystal_chance };
     let plan = [
         (RoomKind::Sponge, f.sponge_chance),
         (RoomKind::Lake, f.lake_chance),
         (RoomKind::Gours, f.gour_chance),
-        (RoomKind::Crystals, f.crystal_chance),
+        (RoomKind::Crystals, crystals_part),
     ];
     for (kind, chance) in plan {
         if !rng.chance(chance) {

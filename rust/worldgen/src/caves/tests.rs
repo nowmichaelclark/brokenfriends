@@ -1235,3 +1235,38 @@ fn the_crystals_of_each_mineral_are_whole() {
         }
     }
 }
+
+/// A seeded zone has a cave behind a waterfall. Its floor is over the pool, it
+/// has crystals or no room for them, and the other caves do not change.
+#[test]
+fn a_cave_is_hidden_behind_a_waterfall() {
+    use crate::recipe::{Base, ZoneRecipe};
+    let r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    assert!(r.caves.veils_max > 0);
+    let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+    let with = Caves::generate(&zone, &r.smoke, &r.caves);
+    let mut without = r.caves.clone();
+    without.veils_max = 0;
+    let without = Caves::generate(&zone, &r.smoke, &without);
+    let n = without.systems.len();
+    assert_eq!(with.systems.len(), n + 1);
+    assert!(without.mouths().all(|m| !m.behind_fall));
+    for (a, b) in with.systems.iter().zip(&without.systems) {
+        assert_eq!(a.key, b.key);
+    }
+    let sys = &with.systems[n];
+    let m = &sys.mouths[0];
+    assert!(m.behind_fall);
+    let near = |m: &Mouth| {
+        let falls = zone.water.falls.iter().flat_map(|f| &f.course.pts);
+        falls
+            .map(|c| (c.x - m.pos[0]).hypot(c.z - m.pos[2]))
+            .fold(f32::MAX, f32::min)
+    };
+    assert!(near(m) < 3.0, "{}", near(m));
+    // The pool in front of it is lower than its floor.
+    let (x, z) = (m.pos[0] - m.facing[0] * 10.0, m.pos[2] - m.facing[1] * 10.0);
+    let pool = zone.water.at(&zone.heights, x, z).expect("a pool").level;
+    let floor = sys.cuts[0].back[1];
+    assert!((0.1..1.0).contains(&(floor - pool)), "{floor} {pool}");
+}

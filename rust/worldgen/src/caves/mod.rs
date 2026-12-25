@@ -387,6 +387,9 @@ pub struct CaveParams {
     /// How much a hillside site with a river below it is preferred for a
     /// mouth: its order key is divided by `1 + weight`. 0 turns it off.
     pub spring_site_weight: f32,
+    /// The most caves with their mouth behind a waterfall. Each is one more
+    /// cave system, so the others do not change. 0 in the plain zone.
+    pub veils_max: usize,
     /// How much a steep hillside site (a cliff) is preferred, at the
     /// steepest slope (`hill_slope_max`). 0 turns it off.
     pub cliff_site_weight: f32,
@@ -588,6 +591,7 @@ impl Default for CaveParams {
             slab_width_part: 1.5,
             slab_thick_part: 0.6,
             spring_site_weight: 3.0,
+            veils_max: 0,
             cliff_site_weight: 0.5,
             sink_site_weight: 1.0,
             spring_reach_m: 200.0,
@@ -708,6 +712,8 @@ pub struct Mouth {
     /// The rock above the cave can be thinner than `roof_min_m` in
     /// this horizontal distance from `pos`.
     pub exempt_radius_m: f32,
+    /// The mouth is behind the curtain of a waterfall.
+    pub behind_fall: bool,
 }
 
 /// The kind of a rock form in the cave air.
@@ -1265,6 +1271,7 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
     f.sponge_chance = part(0.9 * strange);
     f.rib_chance = part(0.6 * strange);
     f.crystal_glow = part(1.2 * strange);
+    p.veils_max = 1 + (draw.unit("caves.veils") < 0.35) as usize;
     p
 }
 

@@ -556,6 +556,76 @@ struct Site {
     /// The order of the site: the seeded key, divided by the preference
     /// of the world joins (a river below, a steep face). Lower first.
     rank: f64,
+    /// A mouth behind a waterfall: its largest radius, and the height that
+    /// counts as its ground (the cliff is too steep to read it).
+    veil: Option<(f32, f32)>,
+}
+
+/// The curtain is at least this wide and this high for a cave behind it, in
+/// metres.
+const VEIL_WIDE_M: f32 = 7.0;
+const VEIL_HIGH_M: f32 = 11.0;
+/// The water in front of the cave is nearly level for this far, in metres.
+const VEIL_POOL_M: f32 = 12.0;
+/// The site of a cave behind a fall is this far over the pool (its floor falls
+/// about 0.3 m on the way to the face): the water
+/// stays out, and the bear can climb in.
+const VEIL_FLOOR_M: f32 = 0.55;
+
+/// The places for a mouth behind the curtain of a waterfall, the best falls
+/// first. The mouth is in the cliff at the foot of the fall, just over the
+/// pool.
+fn veil_sites(ctx: &Ctx) -> Vec<Site> {
+    let mut sites = Vec::new();
+    for f in ctx.land.water.falls.iter().filter(|f| !f.thick) {
+        let pts = &f.course.pts;
+        // The foot of the cliff: up from the end, the first place where the
+        // ground climbs VEIL_HIGH_M in as many metres.
+        let Some(i) = (0..pts.len()).rev().find(|&i| {
+            let c = &pts[i];
+            let up = |m: f32| ctx.land.at(c.x - c.dir[0] * m, c.z - c.dir[1] * m);
+            up(VEIL_HIGH_M) - c.water > VEIL_HIGH_M && up(3.0) - c.water > 2.0
+        }) else {
+            continue;
+        };
+        let c = &pts[i];
+        let wide = 2.0 * c.half;
+        if wide < VEIL_WIDE_M {
+            continue;
+        }
+        // The pool: a step of a cascade has none.
+        let pool = pts[i..].iter().take(VEIL_POOL_M as usize * 2);
+        let level = pool.map(|q| q.water).fold(f32::MAX, f32::min);
+        if c.water - level > 2.0 || pts.len() - i < VEIL_POOL_M as usize {
+            continue;
+        }
+        let r = (0.36 * wide).min(4.2);
+        let uphill = [-c.dir[0], -c.dir[1]];
+        // Up the cliff to the height of the floor (`find_cut` puts the floor
+        // 0.45 radii under the site).
+        let want = level + VEIL_FLOOR_M + 0.45 * r;
+        let Some(s) = (0..40)
+            .map(|k| k as f32 * 0.25)
+            .find(|s| ctx.land.at(c.x + uphill[0] * s, c.z + uphill[1] * s) >= want)
+        else {
+            continue;
+        };
+        let (x, z) = (c.x + uphill[0] * s, c.z + uphill[1] * s);
+        if !ctx.safe_at(x, z, 10.0) {
+            continue;
+        }
+        let key = hash2(f.number as i32, 77, ctx.seed ^ 0x0517_E5EE);
+        sites.push(Site {
+            x,
+            z,
+            uphill,
+            key,
+            rank: -f64::from(f.height_m.min(60.0) + wide),
+            veil: Some((r, want)),
+        });
+    }
+    sites.sort_by(|a, b| a.rank.total_cmp(&b.rank).then(a.key.cmp(&b.key)));
+    sites
 }
 
 /// The preference of a hillside site (world joins, 2026-12-20): a river
@@ -612,6 +682,7 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
                 uphill: up,
                 key,
                 rank,
+                veil: None,
             });
         }
     }
@@ -701,6 +772,42 @@ pub(crate) fn build(
             }
         }
     }
+    // The caves behind the falls come last: the other systems stay as they are.
+    if p.veils_max > 0 {
+        let mut sites = veil_sites(&ctx);
+        let veils = sites.len();
+        // Such a cave can have another way out on an open hillside.
+        sites.extend(find_sites(&ctx));
+        let mut used = vec![false; sites.len()];
+        let mut left = p.veils_max;
+        for i in 0..veils {
+            let s = &sites[i];
+            if left == 0 {
+                break;
+            }
+            if !ctx.mouth_free(s.x, s.z, 0.0, 30.0) {
+                continue;
+            }
+            let index = systems.len();
+            let (saved, saved_mouths) = (ctx.placed.len(), ctx.all_mouths.len());
+            // Some seeds of the system fit under the river, others do not.
+            for t in 0..6 {
+                let mut srng = Rng::new(ctx.seed ^ s.key ^ t, 1000);
+                let attempt = want * 16 + i;
+                let made = build_system(&mut ctx, &sites, &mut used, i, index, attempt, &mut srng);
+                if let Some((system, f, h)) = made {
+                    ctx.mouths.push([s.x, s.z]);
+                    faults += f;
+                    systems.push(system);
+                    hooks.extend(h);
+                    left -= 1;
+                    break;
+                }
+                ctx.placed.truncate(saved);
+                ctx.all_mouths.truncate(saved_mouths);
+            }
+        }
+    }
     let ways: Vec<_> = systems.iter().flat_map(|s| ways_of(&s.edges)).collect();
     for s in &mut systems {
         free_the_ways(p, &mut s.rocks, &ways);
@@ -768,7 +875,11 @@ fn find_cut(ctx: &Ctx, site: &Site, r0: f32, y_c: f32) -> Option<(MouthCut, f32)
 fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let p = ctx.p;
     let k = p.smooth_m;
-    let ground = ctx.land.at(site.x, site.z);
+    let ground = match site.veil {
+        // `want` was for the largest radius.
+        Some((most, want)) => want - 0.45 * (most - r0),
+        None => ctx.land.at(site.x, site.z),
+    };
     let up = site.uphill;
     let y_c = ground + 0.35 * r0;
     let found = find_cut(ctx, site, r0, y_c);
@@ -878,10 +989,15 @@ fn add_entry(
         node: mouth_node,
         facing: site.uphill,
         exempt_radius_m: exempt,
+        behind_fall: site.veil.is_some(),
     });
     ctx.all_mouths.push([site.x, site.z, r0]);
     // Water from the cave can leave over the lip and down the slope.
     let up = site.uphill;
+    if site.veil.is_some() {
+        // The fall is the water of this mouth.
+        return entry;
+    }
     d.hooks.push(HookDraft {
         kind: HookKind::Spring,
         system: index,
@@ -910,9 +1026,11 @@ fn build_system(
 
     // 1 and 2: the mouth and the entrance.
     let r0 = ctx.mouth_radius(rng);
-    if ctx.land.wet(site.x, site.z, r0) {
-        return None;
-    }
+    let r0 = match site.veil {
+        Some((most, _)) => r0.clamp(2.2, most),
+        None if ctx.land.wet(site.x, site.z, r0) => return None,
+        None => r0,
+    };
     let dug = dig_entry(ctx, site, r0)?;
     let (inner, ground) = (dug.inner, dug.ground);
     let entry = add_entry(ctx, &mut d, site, r0, dug, index);
@@ -1103,6 +1221,8 @@ fn build_system(
     // The first mouth is made; the weights give the rest. A try that
     // finds no free site is tried again, a few times.
     let extra = rng.fork(500).pick(&p.entrance_weights) as u32;
+    // In behind the waterfall, and out on the other side of the hill.
+    let extra = extra.max(site.veil.is_some() as u32);
     let mut made = 0;
     for i in 0..extra as i32 * 3 {
         if made >= extra {
@@ -1690,6 +1810,7 @@ fn add_shaft(
         node: high,
         facing: [0.0, 0.0],
         exempt_radius_m: ctx.tube_top(rs) + 2.0,
+        behind_fall: false,
     });
     ctx.all_mouths.push([x, z, rs]);
     d.hooks.push(HookDraft {

@@ -26,7 +26,7 @@ const BANKS_PER_LAKE: usize = 96;
 /// The way in a cave has a point each this many metres.
 const WAY_STEP_M: f32 = 3.0;
 
-fn norm(v: [f32; 2]) -> [f32; 2] {
+pub(super) fn norm(v: [f32; 2]) -> [f32; 2] {
     let l = v[0].hypot(v[1]);
     if l < 1e-6 {
         [0.0, 0.0]
@@ -275,13 +275,17 @@ impl<'a> From<&'a CaveWorld> for CaveView<'a> {
 }
 
 /// Finds the shortest way from a hillside mouth to its nearest chamber.
-/// The mouth is inside `radius` from the centre.
-pub fn cave_way(view: CaveView, w: &Water, radius: f32) -> Option<CaveWay> {
+/// The mouth is inside `radius` from the centre. `behind_fall` asks for a
+/// mouth behind a waterfall, or for any other mouth.
+pub fn cave_way(view: CaveView, w: &Water, radius: f32, behind_fall: bool) -> Option<CaveWay> {
     let (caves, ground) = (view.caves, view.ground);
     let mut best: Option<CaveWay> = None;
     for (si, sys) in caves.systems.iter().enumerate() {
         for (mi, m) in sys.mouths.iter().enumerate() {
-            if m.kind != MouthKind::Hillside || !inside([m.pos[0], m.pos[2]], radius) {
+            if m.kind != MouthKind::Hillside
+                || m.behind_fall != behind_fall
+                || !inside([m.pos[0], m.pos[2]], radius)
+            {
                 continue;
             }
             // A path limit of 0 gives the nearest chamber, not the widest.
@@ -396,7 +400,7 @@ mod tests {
             ground: h,
             mask: &mask,
         };
-        let way = cave_way(view, w, RADIUS).expect("a way into a cave");
+        let way = cave_way(view, w, RADIUS, false).expect("a way into a cave");
         assert!(way.length_m > 20.0, "{way:?}");
         for p in way.points.windows(2) {
             let d = (p[0][0] - p[1][0]).hypot(p[0][2] - p[1][2]);

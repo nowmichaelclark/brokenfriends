@@ -134,6 +134,11 @@ pub fn default_recipe_seeded(args: &[String]) -> bool {
         .any(|a| a.starts_with("--bf-test=") || a.starts_with("--bf-autoplay"))
 }
 
+/// The pool in front of a mouth behind a waterfall is calm: this far to the
+/// sides of the mouth, and this far out, in metres.
+const CALM_SIDE_M: f32 = 2.5;
+const CALM_OUT_M: f32 = 35.0;
+
 /// Makes the zone, the caves and the obstacles from one recipe (S-219).
 /// All values come from the recipe: nothing here calls `XParams::default()`.
 /// `pad_cells` is the band and the ring of the cave mouths, in samples.
@@ -1085,9 +1090,29 @@ impl BfTerrain {
             if surface.level > y + 3.0 && world.caves.in_cave(&zone.heights, [x, y + 0.2, z]) {
                 return None;
             }
+            let mut surface = surface;
+            if self.before_hidden_mouth(x, y, z) {
+                surface.flow = [0.0; 2];
+            }
             return Some(surface);
         }
         self.water_at(x, z)
+    }
+
+    /// `true` on the way over the pool to a mouth behind a waterfall. The rock
+    /// over the mouth throws the water forward, so the pool is calm there: no
+    /// current, and no push of the curtain. Without this, the bear never got in.
+    fn before_hidden_mouth(&self, x: f32, y: f32, z: f32) -> bool {
+        let mut mouths = self.cave_world.iter().flat_map(|w| w.caves.mouths());
+        mouths.any(|m| {
+            let (dx, dz) = (x - m.pos[0], z - m.pos[2]);
+            let out = -(dx * m.facing[0] + dz * m.facing[1]);
+            let side = (dx * m.facing[1] - dz * m.facing[0]).abs();
+            m.behind_fall
+                && (y - m.pos[1]).abs() < 2.0 * m.radius_m
+                && side < m.radius_m + CALM_SIDE_M
+                && (-10.0..CALM_OUT_M).contains(&out)
+        })
     }
 
     /// Gives the push of a waterfall at a place (S-165), if the place is
@@ -1100,6 +1125,9 @@ impl BfTerrain {
     ) -> Option<bf_worldgen::waterfalls::FallPush> {
         let zone = self.zone.as_ref()?;
         if zone.water.falls.is_empty() {
+            return None;
+        }
+        if self.before_hidden_mouth(x, y, z) {
             return None;
         }
         zone.water.fall_push_at(x, y, z)

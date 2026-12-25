@@ -74,21 +74,15 @@ fn instance_matrix(inst: &Instance) -> Mat3 {
         * Mat3::from_diagonal(Vec3::from_array(inst.scale))
 }
 
-/// Gives the colour of a prop (red, green, blue). It is the ground
-/// colour of rust or ash rock, made light or dark by the shade.
-fn instance_colour(class: Class, inst: &Instance) -> [f32; 3] {
-    let mix = |a: [f32; 3], b: [f32; 3]| {
-        [
-            a[0] + (b[0] - a[0]) * inst.tone,
-            a[1] + (b[1] - a[1]) * inst.tone,
-            a[2] + (b[2] - a[2]) * inst.tone,
-        ]
-    };
+/// Gives the colour of a prop (red, green, blue). It is the colour of rust or
+/// ash rock, made light or dark by the shade.
+fn instance_colour(class: Class, inst: &Instance, params: &ScatterParams) -> [f32; 3] {
+    let mix = |[a, b]: [[f32; 3]; 2]| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * inst.tone);
     let base = match class {
-        // The same bands as the ground rock (`Zone::ground_colours`).
-        Class::Rock => mix([0.50, 0.31, 0.20], [0.50, 0.42, 0.36]),
-        // Pebbles are paler than the rock, like the dust on them.
-        Class::Pebble => mix([0.62, 0.50, 0.38], [0.66, 0.60, 0.52]),
+        Class::Rock => mix(params.rock_tones),
+        Class::Pebble => mix(params.pebble_tones),
+        // A plant has its colours in its mesh.
+        Class::Shrub if params.plants[usize::from(inst.variant) % 2].is_some() => [1.0; 3],
         // Dead wood: grey-brown.
         Class::Shrub => [0.33, 0.27, 0.21],
     };
@@ -102,7 +96,13 @@ fn instance_colour(class: Class, inst: &Instance) -> [f32; 3] {
 /// Writes one prop in the buffer of a MultiMesh: 12 numbers for the
 /// transform (3 rows of 4, the origin is the last column) and 4 for the
 /// colour. `centre` is the place of the node of the chunk.
-fn pack_instance(class: Class, inst: &Instance, centre: Vec3, out: &mut Vec<f32>) {
+fn pack_instance(
+    class: Class,
+    inst: &Instance,
+    params: &ScatterParams,
+    centre: Vec3,
+    out: &mut Vec<f32>,
+) {
     let m = instance_matrix(inst);
     let o = Vec3::from_array(inst.pos) - centre;
     out.extend_from_slice(&[
@@ -110,7 +110,7 @@ fn pack_instance(class: Class, inst: &Instance, centre: Vec3, out: &mut Vec<f32>
         m.x_axis.y, m.y_axis.y, m.z_axis.y, o.y, //
         m.x_axis.z, m.y_axis.z, m.z_axis.z, o.z,
     ]);
-    let c = instance_colour(class, inst);
+    let c = instance_colour(class, inst, params);
     out.extend_from_slice(&[c[0], c[1], c[2], 1.0]);
 }
 
@@ -291,6 +291,8 @@ pub struct BfScatter {
     meshes: Vec<Vec<Gd<ArrayMesh>>>,
     /// The corners of the collision hull of each rock shape.
     rock_hulls: Vec<Vec<Vec3>>,
+    /// The plants that the shrub meshes show now.
+    grown: [Option<bf_worldgen::plants::Plant>; 2],
     material: Option<Gd<StandardMaterial3D>>,
     pool: Vec<BodySlot>,
     assigned: HashMap<RockKey, usize>,
@@ -332,6 +334,7 @@ impl INode3D for BfScatter {
         if self.built_params.as_ref() != Some(&params) {
             // A setting changed (the Inspector or the dev menu).
             self.clear_all();
+            self.grow_plants(&params);
             self.built_params = Some(params);
         }
         let Some((x, z)) = self.camera_xz() else {
@@ -389,6 +392,7 @@ impl BfScatter {
                     }));
             }
         }
+        self.grow_plants(&params);
         self.built_params = Some(params);
         self.zone_ready = true;
     }
@@ -526,6 +530,25 @@ impl BfScatter {
         self.material = Some(material);
     }
 
+    /// Makes the meshes of the plants of this world, if they changed.
+    fn grow_plants(&mut self, params: &ScatterParams) {
+        let Some(material) = &self.material else {
+            return;
+        };
+        if self.grown == params.plants {
+            return;
+        }
+        self.grown = params.plants;
+        let shapes = params.plants.iter().zip(0u8..).map(|(plant, variant)| {
+            let data = match plant {
+                Some(plant) => bf_worldgen::plants::plant_mesh(plant),
+                None => shrub_mesh(variant),
+            };
+            make_mesh(&data, material)
+        });
+        self.meshes[Class::Shrub.index()] = shapes.collect();
+    }
+
     /// Looks for chunks to make and chunks to free.
     fn refresh(&mut self, x: f32, z: f32) {
         let Some(params) = self.built_params.clone() else {
@@ -626,7 +649,7 @@ impl BfScatter {
             let (mut y_lo, mut y_hi) = (f32::INFINITY, f32::NEG_INFINITY);
             let mut n = 0;
             for inst in instances.iter().filter(|i| i.variant == variant) {
-                pack_instance(class, inst, centre, &mut buffer);
+                pack_instance(class, inst, &params, centre, &mut buffer);
                 y_lo = y_lo.min(inst.pos[1]);
                 y_hi = y_hi.max(inst.pos[1] + inst.scale[1] * 1.3 + 0.3);
                 n += 1;
@@ -901,7 +924,13 @@ mod tests {
     #[test]
     fn a_prop_is_packed_as_rows_with_the_origin_last() {
         let mut out = Vec::new();
-        pack_instance(Class::Rock, &inst(), Vec3::new(100.0, 0.0, -50.0), &mut out);
+        pack_instance(
+            Class::Rock,
+            &inst(),
+            &ScatterParams::default(),
+            Vec3::new(100.0, 0.0, -50.0),
+            &mut out,
+        );
         assert_eq!(out.len(), 16);
         // No turn: the basis is the scale. The origin is relative to the chunk.
         assert_eq!(&out[0..4], &[2.0, 0.0, 0.0, 10.0]);
@@ -931,7 +960,7 @@ mod tests {
             shade: 0.5,
             ..inst()
         };
-        let c = instance_colour(Class::Rock, &ash);
+        let c = instance_colour(Class::Rock, &ash, &ScatterParams::default());
         assert!((c[0] - 0.25).abs() < 1e-5 && (c[1] - 0.21).abs() < 1e-5);
     }
 

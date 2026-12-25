@@ -614,6 +614,15 @@ impl ZoneRecipe {
         crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
+        // Loose rock has the colours of the cliff that it fell from.
+        let ground = &looks.ground;
+        let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| 0.65 * a[k] + 0.35 * b[k]);
+        scatter.rock_tones = [ground.rock, ground.band];
+        scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
+        scatter.plants = crate::plants::of_world(&draw, ground.flat);
+        if scatter.plants[1].is_some() {
+            scatter.shrub.chance = (scatter.shrub.chance * 1.5).min(0.6);
+        }
         caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {

@@ -105,6 +105,11 @@ pub struct ScatterParams {
     /// turns it on (`plan/variety.md`). Off, the plain zones keep their
     /// props.
     pub drop_bad_fit: bool,
+    /// The two colours of the loose rocks, and of the pebbles: rust and ash.
+    pub rock_tones: [[f32; 3]; 2],
+    pub pebble_tones: [[f32; 3]; 2],
+    /// The plant that stands in place of each variant of the dead shrub.
+    pub plants: [Option<crate::plants::Plant>; 2],
 }
 
 impl Default for ScatterParams {
@@ -134,6 +139,11 @@ impl Default for ScatterParams {
             density: 1.0,
             clear_start_m: 6.0,
             drop_bad_fit: false,
+            // The same bands as the ground rock (`Zone::ground_colours`).
+            rock_tones: [[0.50, 0.31, 0.20], [0.50, 0.42, 0.36]],
+            // Pebbles are paler than the rock, like the dust on them.
+            pebble_tones: [[0.62, 0.50, 0.38], [0.66, 0.60, 0.52]],
+            plants: [None; 2],
         }
     }
 }

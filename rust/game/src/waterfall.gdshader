@@ -47,6 +47,10 @@ uniform float far_lift = 0.008;
 uniform float glow_gain = 1.25;
 uniform float mist_far_m = 250.0;
 uniform float mist_alpha = 0.7;
+// How far a mist card rises, in parts of its size, and the size of the
+// pattern of the mist, in metres.
+uniform float mist_rise = 0.35;
+uniform float mist_cloud_m = 9.0;
 uniform float splash_far_m = 160.0;
 // 1.0 shows the effect, 0.0 hides it (the cuts of the GPU budget).
 uniform float mist_on = 1.0;
@@ -142,6 +146,8 @@ varying vec3 tint;
 varying float fade;
 varying float glow_fx;
 varying float phase;
+// Where the cloud of mist has this part of its pattern, in metres.
+varying vec2 cloud_at;
 
 void vertex() {
 	vec3 centre = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -167,33 +173,44 @@ void vertex() {
 			* smoothstep(size * 0.3, size * 1.2, dist);
 		s = size * vec2(0.55 + 0.75 * phase, 0.75 + 0.45 * phase);
 	} else {
-		// Mist: a soft card that rises and spreads.
+		// Mist: a soft card that rises a little and spreads to the sides. It
+		// stays low, so the cards of a fall lie over each other.
 		phase = fract(TIME * 0.09 + seed);
-		world += vec3(sin(seed * 40.0 + TIME * 0.3) * size * 0.25, phase * size, cos(seed * 40.0 + TIME * 0.3) * size * 0.25);
+		world += vec3(sin(seed * 40.0 + TIME * 0.3) * size * 0.25, phase * size * mist_rise, cos(seed * 40.0 + TIME * 0.3) * size * 0.25);
 		fade = sin(phase * 3.14159) * mist_alpha * mist_on
 			* smoothstep(mist_far_m, mist_far_m * 0.6, dist)
 			* smoothstep(size * 1.0, size * 3.0, dist);
-		s = vec2(size * (0.8 + 0.5 * phase));
+		s = size * vec2(1.3 + 0.7 * phase, 0.75 + 0.45 * phase);
 	}
 	vec3 view = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 	view.xy += corner * (fade > 0.002 ? s : vec2(0.0));
 	// A little toward the camera, so the ground does not cut the card.
 	view *= 1.0 - min(size * 0.3, dist * 0.3) / max(dist, 0.1);
 	VERTEX = view;
+	// The pattern belongs to the place and not to the card. So two cards that
+	// lie over each other show one cloud.
+	vec3 at = (INV_VIEW_MATRIX * vec4(view, 1.0)).xyz;
+	cloud_at = vec2(at.x * 0.8 + at.z * 0.6, at.y - TIME * 0.7);
 }
 
 void fragment() {
-	vec4 n = texture(noise, corner * (kind > 2.5 ? 0.42 : 0.3) + vec2(seed * 5.0, seed * 3.0 + phase * 0.15));
-	// The noise bends the outline: a card is never a round dot.
-	float r = length(corner) + (n.g - 0.5) * 1.1;
-	float round_off = (1.0 - smoothstep(0.15, 0.85, r)) * (1.0 - smoothstep(0.7, 1.0, length(corner)));
 	float alpha;
 	if (kind > 2.5) {
+		vec4 n = texture(noise, corner * 0.42 + vec2(seed * 5.0, seed * 3.0 + phase * 0.15));
+		// The noise bends the outline: a card is never a round dot.
+		float r = length(corner) + (n.g - 0.5) * 1.1;
+		float round_off = (1.0 - smoothstep(0.15, 0.85, r)) * (1.0 - smoothstep(0.7, 1.0, length(corner)));
 		// The burst breaks into drops as it spreads.
 		float cut = 0.35 + 0.35 * phase;
 		alpha = smoothstep(cut, cut + 0.22, n.r * 0.55 + n.a * 0.45 + round_off * 0.25) * round_off * 0.9 * fade;
 	} else {
-		alpha = round_off * (0.35 + 0.9 * n.r) * fade;
+		// Two sizes of puffs. Thin at the outline: the noise eats it first.
+		vec4 big = texture(noise, cloud_at / mist_cloud_m * 0.45);
+		vec4 small = texture(noise, cloud_at / mist_cloud_m + big.rg * 0.25);
+		float body = max(1.0 - dot(corner, corner), 0.0);
+		float puff = big.g * 0.45 + small.r * 0.55;
+		float thin = 1.0 - 0.6 * smoothstep(-0.4, 0.9, corner.y);
+		alpha = body * sqrt(body) * smoothstep(0.62 - 0.5 * body, 1.12 - 0.5 * body, puff) * thin * fade;
 	}
 	if (alpha < 0.01) {
 		discard;

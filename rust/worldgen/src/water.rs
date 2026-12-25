@@ -728,6 +728,82 @@ pub(crate) fn look_values(look: Look, key: u32, seed: u32) -> LookValues {
     }
 }
 
+/// Water less deep than this does not show (the shader fades it out).
+const FILM_M: f32 = 0.12;
+/// A film of water is a fault this far from the shore, in samples.
+const FILM_FAR: u32 = 8;
+
+/// Digs out the wide, flat shelves of the lakes and the ponds. Over a shelf
+/// the water is a film of some centimetres that does not show: the lake
+/// looked like dry ground with a shore line (seeded 62 at (-426, 811)). The
+/// ground now goes down slowly from the shore.
+pub(crate) fn deepen_shelves(water: &Water, heights: &mut HeightMap) {
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    // Few lakes have such a shelf: a sample of it has the same water on all
+    // four sides.
+    let far = FILM_FAR as usize;
+    let mut films = vec![0u32; water.bodies.len()];
+    for z in (far..n - far).step_by(3) {
+        for x in (far..n - far).step_by(3) {
+            let i = z * n + x;
+            let id = water.owner[i];
+            if id != 0
+                && water.bodies[id as usize - 1].kind != WaterKind::River
+                && water.bodies[id as usize - 1].level - heights.data[i] < FILM_M
+                && [i - far, i + far, i - far * n, i + far * n]
+                    .iter()
+                    .all(|&j| water.owner[j] == id)
+            {
+                films[id as usize - 1] += 1;
+            }
+        }
+    }
+    for (b, _) in water.bodies.iter().zip(&films).filter(|(_, &f)| f > 0) {
+        let id = b.number as u16 + 1;
+        // The distance to the shore, in steps over the sides.
+        let mut wet = Vec::new();
+        for z in b.min.1 as usize..=b.max.1 as usize {
+            for x in b.min.0 as usize..=b.max.0 as usize {
+                if water.owner[z * n + x] == id {
+                    wet.push(z * n + x);
+                }
+            }
+        }
+        let mut dist: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+        let around = |i: usize| [i.wrapping_sub(1), i + 1, i.wrapping_sub(n), i + n];
+        let mut front: Vec<usize> = Vec::new();
+        for &i in &wet {
+            if around(i).iter().any(|&j| water.owner.get(j) != Some(&id)) {
+                dist.insert(i, 0);
+                front.push(i);
+            }
+        }
+        let mut step = 0;
+        while !front.is_empty() {
+            step += 1;
+            let mut next = Vec::new();
+            for &i in &front {
+                for j in around(i) {
+                    if water.owner.get(j) == Some(&id) && !dist.contains_key(&j) {
+                        dist.insert(j, step);
+                        next.push(j);
+                    }
+                }
+            }
+            front = next;
+        }
+        for i in wet {
+            let d = (dist.get(&i).copied().unwrap_or(0) as f32 - 2.0).max(0.0) * water.spacing;
+            // A slope of 5%, and a hollow of half a metre in the middle.
+            let deep = (0.05 * d).min(0.5);
+            heights.data[i] = heights.data[i].min(b.level - deep);
+        }
+    }
+}
+
 /// Selects the look of a body from weights. The weights change with
 /// the kind and the size of the body (`demo-2.md`, "Look kinds").
 fn pick_look(f: &Found, spacing: f32, key: u32, seed: u32) -> Look {
@@ -1756,6 +1832,25 @@ mod zone_tests {
             }
             let (sx, sz) = zone.start_point();
             println!("  start ({sx}, {sz})");
+        }
+    }
+
+    #[test]
+    fn a_wide_flat_shelf_gets_deeper_and_a_steep_pond_stays() {
+        let (water, steep) = crate::water_mesh::tests::pond();
+        let mut h = steep.clone();
+        crate::water::deepen_shelves(&water, &mut h);
+        assert_eq!(h, steep, "a deep pond does not change");
+        for (y, &o) in h.data.iter_mut().zip(&water.owner) {
+            if o != 0 {
+                *y = 0.95;
+            }
+        }
+        let film = h.clone();
+        crate::water::deepen_shelves(&water, &mut h);
+        assert!(h.sample_world(0.0, 0.0) < 0.75, "the middle is deeper");
+        for (i, &o) in water.owner.iter().enumerate() {
+            assert!(o != 0 || h.data[i] == film.data[i], "dry ground stays");
         }
     }
 }

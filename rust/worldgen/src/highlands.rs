@@ -812,6 +812,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.falls,
         &params.water,
     );
+    crate::water::deepen_shelves(&water, &mut heights);
 
     Zone {
         seed,

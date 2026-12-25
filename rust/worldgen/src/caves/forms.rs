@@ -61,38 +61,167 @@ pub struct FormParams {
     /// prisms of selenite.
     pub mineral: Option<MineralCrystal>,
     /// The water of a mineral world (`mineral_water.rs`).
-    pub water: Option<crate::cave_water::CaveLookWeights>,
+    pub water: Option<crate::cave_water::CaveTable>,
     /// The water of the terraces of hot springs, if the zone can have them
     /// (`terraces.rs`).
     pub terraces: Option<crate::water::Look>,
 }
 
-/// The shape that a mineral grows in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Habit {
-    /// A long six-sided prism with a slanted end (selenite, quartz).
-    #[default]
+/// The shape that a mineral grows in: a ring of sides with a point on it. The
+/// numbers are parts of the radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Habit {
+    /// The number of the sides.
+    pub sides: u8,
+    /// How wide the ring is along its two axes.
+    pub flat: (f32, f32),
+    /// How high the point is over the ring.
+    pub point: f32,
+    /// How far the point is from the axis: a slanted end.
+    pub slant: f32,
+    pub build: Build,
+    /// How long a crystal is and how thick, next to a prism of selenite.
+    pub long: f32,
+    pub thick: f32,
+}
+
+/// What is under the point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build {
+    /// Long sides.
     Prism,
-    /// A cube (rock salt).
-    Cube,
-    /// Two high pyramids, foot to foot (sulphur).
+    /// Sides as high as the crystal is wide, and a flat end.
+    Block,
+    /// A second point: the crystal is two pyramids, foot to foot.
     Pyramids,
-    /// Two low pyramids, foot to foot (diamond).
-    Octahedron,
-    /// A short thick six-sided prism (olivine, dioptase).
-    Stub,
 }
 
 impl Habit {
-    /// How long a crystal is and how thick, next to a prism of selenite.
-    fn size(self) -> (f32, f32) {
-        match self {
-            Habit::Prism => (1.0, 1.0),
-            Habit::Cube => (0.5, 6.0),
-            Habit::Pyramids => (0.7, 3.6),
-            Habit::Octahedron => (0.42, 5.2),
-            Habit::Stub => (0.62, 2.6),
-        }
+    /// A long six-sided prism with a slanted end (selenite, quartz). Not a
+    /// regular six-side: two faces are wider (as selenite).
+    pub const PRISM: Self = Self {
+        sides: 6,
+        flat: (1.12, 0.9),
+        point: 1.3,
+        slant: 0.25,
+        build: Build::Prism,
+        long: 1.0,
+        thick: 1.0,
+    };
+    /// A short thick six-sided prism (olivine, dioptase).
+    pub const STUB: Self = Self {
+        point: 0.55,
+        long: 0.62,
+        thick: 2.6,
+        ..Self::PRISM
+    };
+    /// A cube (rock salt).
+    pub const CUBE: Self = Self {
+        sides: 4,
+        flat: (1.0, 1.0),
+        point: 0.0,
+        slant: 0.0,
+        build: Build::Block,
+        long: 0.5,
+        thick: 6.0,
+    };
+    /// Two high pyramids, foot to foot (sulphur).
+    pub const PYRAMIDS: Self = Self {
+        point: 1.9,
+        build: Build::Pyramids,
+        long: 0.7,
+        thick: 3.6,
+        ..Self::CUBE
+    };
+    /// Two low pyramids, foot to foot (diamond, spinel).
+    pub const OCTAHEDRON: Self = Self {
+        point: 1.0,
+        long: 0.42,
+        thick: 5.2,
+        ..Self::PYRAMIDS
+    };
+    /// Two steep pyramids with six sides (dog tooth calcite).
+    pub const DOG_TOOTH: Self = Self {
+        sides: 6,
+        point: 2.6,
+        long: 0.9,
+        thick: 2.4,
+        ..Self::PYRAMIDS
+    };
+    /// Two pyramids with three sides: a leaning block (calcite, ruby).
+    pub const RHOMB: Self = Self {
+        sides: 3,
+        flat: (1.1, 1.1),
+        point: 0.95,
+        long: 0.5,
+        thick: 5.0,
+        ..Self::PYRAMIDS
+    };
+    /// A thin prism (natrolite, stibnite).
+    pub const NEEDLE: Self = Self {
+        point: 1.8,
+        slant: 0.0,
+        long: 1.0,
+        thick: 0.6,
+        ..Self::PRISM
+    };
+    /// A thick plate on its edge (barite).
+    pub const TABLET: Self = Self {
+        sides: 6,
+        flat: (1.45, 0.55),
+        point: 0.35,
+        slant: 0.0,
+        long: 0.55,
+        thick: 3.6,
+        ..Self::PRISM
+    };
+    /// A prism with three sides (tourmaline).
+    pub const THREE_SIDES: Self = Self {
+        sides: 3,
+        flat: (1.15, 1.15),
+        point: 0.45,
+        slant: 0.0,
+        long: 0.9,
+        thick: 1.7,
+        ..Self::PRISM
+    };
+    /// A square prism with a pyramid on it (zircon, rutile).
+    pub const SQUARE_PRISM: Self = Self {
+        sides: 4,
+        flat: (1.0, 1.0),
+        point: 1.0,
+        slant: 0.0,
+        long: 0.75,
+        thick: 2.0,
+        ..Self::PRISM
+    };
+
+    /// All shapes.
+    pub const ALL: [Self; 11] = [
+        Self::PRISM,
+        Self::CUBE,
+        Self::PYRAMIDS,
+        Self::OCTAHEDRON,
+        Self::STUB,
+        Self::DOG_TOOTH,
+        Self::RHOMB,
+        Self::NEEDLE,
+        Self::TABLET,
+        Self::THREE_SIDES,
+        Self::SQUARE_PRISM,
+    ];
+}
+
+impl Habit {
+    /// A number of its own for each shape, for the checksum.
+    fn number(&self) -> f32 {
+        Self::ALL.iter().position(|h| h == self).unwrap_or(99) as f32
+    }
+}
+
+impl Default for Habit {
+    fn default() -> Self {
+        Self::PRISM
     }
 }
 
@@ -109,17 +238,17 @@ pub struct MineralCrystal {
 pub fn mineral_crystal(ground_name: &str) -> Option<MineralCrystal> {
     let (habit, colours) = match ground_name {
         // Rock salt: clear, and pink from iron.
-        "salt pan" => (Habit::Cube, [[0.74, 0.72, 0.70], [0.78, 0.42, 0.36]]),
-        "teal salt" => (Habit::Cube, [[0.62, 0.74, 0.72], [0.20, 0.52, 0.56]]),
-        "sulphur" => (Habit::Pyramids, [[0.80, 0.62, 0.05], [0.72, 0.42, 0.03]]),
+        "salt pan" => (Habit::CUBE, [[0.74, 0.72, 0.70], [0.78, 0.42, 0.36]]),
+        "teal salt" => (Habit::CUBE, [[0.62, 0.74, 0.72], [0.20, 0.52, 0.56]]),
+        "sulphur" => (Habit::PYRAMIDS, [[0.80, 0.62, 0.05], [0.72, 0.42, 0.03]]),
         // Amethyst and citrine: quartz with iron.
-        "rainbow strata" => (Habit::Prism, [[0.42, 0.20, 0.66], [0.74, 0.46, 0.14]]),
+        "rainbow strata" => (Habit::PRISM, [[0.42, 0.20, 0.66], [0.74, 0.46, 0.14]]),
         // Dioptase and blue vitriol.
-        "copper" => (Habit::Stub, [[0.03, 0.46, 0.27], [0.06, 0.26, 0.68]]),
-        "olivine" => (Habit::Stub, [[0.34, 0.52, 0.08], [0.20, 0.38, 0.06]]),
-        "graphite" => (Habit::Octahedron, [[0.70, 0.76, 0.82], [0.46, 0.62, 0.80]]),
+        "copper" => (Habit::STUB, [[0.03, 0.46, 0.27], [0.06, 0.26, 0.68]]),
+        "olivine" => (Habit::STUB, [[0.34, 0.52, 0.08], [0.20, 0.38, 0.06]]),
+        "graphite" => (Habit::OCTAHEDRON, [[0.70, 0.76, 0.82], [0.46, 0.62, 0.80]]),
         // Kunzite, the lilac kind of a lithium mineral.
-        "violet" => (Habit::Prism, [[0.72, 0.44, 0.70], [0.46, 0.26, 0.68]]),
+        "violet" => (Habit::PRISM, [[0.72, 0.44, 0.70], [0.46, 0.26, 0.68]]),
         _ => return None,
     };
     Some(MineralCrystal { habit, colours })
@@ -128,7 +257,7 @@ pub fn mineral_crystal(ground_name: &str) -> Option<MineralCrystal> {
 impl FormParams {
     /// The shape of the crystals.
     fn habit(&self) -> Habit {
-        self.mineral.map_or(Habit::Prism, |m| m.habit)
+        self.mineral.map_or(Habit::PRISM, |m| m.habit)
     }
 }
 
@@ -320,7 +449,7 @@ impl CaveExtra {
         for c in &self.crystals {
             all(&c.foot);
             all(&c.dir);
-            all(&[c.len_m, c.radius_m, c.turn, c.habit as u8 as f32]);
+            all(&[c.len_m, c.radius_m, c.turn, c.habit.number()]);
         }
         for g in &self.sponges {
             all(&g.shift);
@@ -977,7 +1106,7 @@ pub(super) fn settle(caves: &mut super::Caves) -> bool {
                     let longer = Crystal {
                         foot: add(c.foot, c.dir, -more),
                         // A cube goes into the rock as it is.
-                        len_m: if c.habit == Habit::Cube {
+                        len_m: if c.habit.build == Build::Block {
                             c.len_m
                         } else {
                             c.len_m + more
@@ -1037,7 +1166,7 @@ fn cluster(
 ) {
     // The least and the most length, and the part in the rock.
     let (least, most, back_m) = size_m;
-    let (long, thick) = habit.size();
+    let (long, thick) = (habit.long, habit.thick);
     let s = unit(if dir[1].abs() > 0.9 {
         cross(dir, [1.0, 0.0, 0.0])
     } else {
@@ -1058,7 +1187,7 @@ fn cluster(
         let l = long * rng.range(least, most) * if first { 1.0 } else { 0.62 };
         let r = (l * rng.range(0.07, 0.1) * thick).clamp(0.28, 1.15 * thick);
         // A cube is not longer than it is wide.
-        let l = if habit == Habit::Cube {
+        let l = if habit.build == Build::Block {
             l.min(1.3 * r)
         } else {
             l
@@ -1884,12 +2013,7 @@ impl Crystal {
 
     /// The height of the upper pyramid.
     fn pyramid_m(&self) -> f32 {
-        let high = if self.habit == Habit::Pyramids {
-            1.9
-        } else {
-            1.0
-        };
-        (self.radius_m * high).min(self.len_m * 0.7)
+        (self.radius_m * self.habit.point).min(self.len_m * 0.7)
     }
 
     /// The round body of the crystal in the field: how thick it is at its
@@ -1897,11 +2021,26 @@ impl Crystal {
     /// its round end is, from the foot.
     pub(super) fn body(&self) -> ([f32; 2], f32) {
         let r = self.radius_m;
-        match self.habit {
-            Habit::Prism | Habit::Stub => ([0.93, 0.85], self.len_m - r),
-            Habit::Cube => ([0.7, 0.7], self.len_m - 0.7 * r),
-            Habit::Pyramids => ([0.4, 0.6], self.len_m - self.pyramid_m()),
-            Habit::Octahedron => ([0.4, 0.55], self.len_m - self.pyramid_m()),
+        let h = &self.habit;
+        // The circle in the ring of the sides, next to the one in a cube.
+        let round = h.flat.0.min(h.flat.1).max(0.5 * h.flat.0)
+            * crate::detmath::sin_cos(PI / f32::from(h.sides)).1
+            / 0.707;
+        match h.build {
+            // Six sides are nearly round.
+            Build::Prism if h.sides == 6 && h.flat.1 > 0.8 => ([0.93, 0.85], self.len_m - r),
+            Build::Prism => {
+                let wide = 0.7 * round;
+                ([wide, 0.9 * wide], self.len_m - r * (0.5 * h.point + wide))
+            }
+            Build::Block => ([0.7, 0.7], self.len_m - 0.7 * r),
+            Build::Pyramids => {
+                let wide = if h.point > 1.5 { 0.6 } else { 0.55 };
+                (
+                    [0.4 * round.min(1.0), wide * round.min(1.0)],
+                    self.len_m - self.pyramid_m(),
+                )
+            }
         }
     }
 
@@ -1915,11 +2054,7 @@ impl Crystal {
             cross(d, [0.0, 1.0, 0.0])
         });
         let u = cross(d, s);
-        // Not a regular six-side: two faces are wider (as selenite).
-        let (sides, flat) = match self.habit {
-            Habit::Prism | Habit::Stub => (6, (1.12, 0.9)),
-            _ => (4, (1.0, 1.0)),
-        };
+        let (sides, flat) = (self.habit.sides as usize, self.habit.flat);
         let ring = |along: f32, r: f32| -> Vec<[f32; 3]> {
             (0..sides)
                 .map(|k| {
@@ -1932,22 +2067,19 @@ impl Crystal {
                 .collect()
         };
         let r = self.radius_m;
-        let (low, high, tip) = match self.habit {
-            Habit::Prism | Habit::Stub => {
-                let cap = if self.habit == Habit::Stub { 0.55 } else { 1.3 };
-                (
-                    ring(0.0, r * 1.05),
-                    ring(self.len_m - cap * r, r * 0.95),
-                    // The point is a slanted edge, not the tip of a pencil.
-                    add(add(self.foot, d, self.len_m), s, 0.25 * r),
-                )
-            }
-            Habit::Cube => (
+        let (low, high, tip) = match self.habit.build {
+            Build::Prism => (
+                ring(0.0, r * 1.05),
+                ring(self.len_m - self.habit.point * r, r * 0.95),
+                // The point is a slanted edge, not the tip of a pencil.
+                add(add(self.foot, d, self.len_m), s, self.habit.slant * r),
+            ),
+            Build::Block => (
                 ring(0.0, r),
                 ring(self.len_m, r),
                 add(self.foot, d, self.len_m),
             ),
-            Habit::Pyramids | Habit::Octahedron => {
+            Build::Pyramids => {
                 let high = self.pyramid_m();
                 let foot = (1.0 - (self.len_m - high) / high).max(0.4);
                 (

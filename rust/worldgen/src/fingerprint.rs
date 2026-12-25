@@ -162,7 +162,7 @@ fn hash_water(w: &Water) -> u64 {
     for b in &w.bodies {
         h.u32(b.number);
         h.u32(b.kind as u32);
-        h.u32(b.look as u32);
+        h.u32(b.look.number());
         h.f32s(&[b.level, b.spill, b.area_m2, b.max_depth_m, b.fill_part]);
         h.f32s(&[
             b.clarity_m,

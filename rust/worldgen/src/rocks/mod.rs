@@ -401,14 +401,18 @@ impl RockStyle {
     /// style with all kinds.
     pub fn for_recipe(recipe: &ZoneRecipe) -> Self {
         let plain = recipe.mode == Mode::Plain;
-        Self::for_world(
+        let mut style = Self::for_world(
             recipe.zone_seed(),
             recipe.dials.wild,
             recipe.dials.get(Dial::Strange),
             plain,
             &recipe.looks.ground,
             recipe.looks.palette_name(),
-        )
+        );
+        if let Some(own) = &recipe.looks.mineral {
+            style.weights[DICE_KINDS..].copy_from_slice(&own.rock_forms());
+        }
+        style
     }
 
     /// The style from a seed, a wildness (0 to 1), a strangeness (-1 to 1)

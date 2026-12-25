@@ -36,7 +36,7 @@ mod tests;
 mod walk;
 
 pub use field::{Block, Fill};
-pub use forms::{CaveExtra, FormParams, Mat, RoomKind};
+pub use forms::{CaveExtra, FormParams, Habit, Mat, MineralCrystal, RoomKind};
 pub use landing::{mouths_by_distance, sees_mouth, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
@@ -1270,11 +1270,21 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
 
 /// A mineral world has the crystals of its mineral, and more often a room
 /// for them.
-pub fn with_mineral(params: &mut CaveParams, ground_name: &str) {
+pub fn with_mineral(
+    params: &mut CaveParams,
+    ground_name: &str,
+    own: Option<&crate::chemistry::Chemistry>,
+) {
     let f = &mut params.forms;
     f.mineral = forms::mineral_crystal(ground_name);
     f.water = crate::mineral_water::mineral_cave_water(ground_name);
     f.terraces = crate::terraces::terrace_look(ground_name);
+    if let Some(own) = own {
+        f.mineral = Some(own.crystal());
+        f.water = Some(own.cave_water());
+        f.terraces = f.terraces.map(|_| own.terrace());
+        f.crystal_glow = f.crystal_glow.max(own.glow);
+    }
     if f.mineral.is_some() {
         f.crystal_chance = f.crystal_chance.max(0.85);
     }

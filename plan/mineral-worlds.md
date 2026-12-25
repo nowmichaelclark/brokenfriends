@@ -129,6 +129,28 @@ the lakes, and it is a little higher in the middle, so rivers go round it. The
 dunes are up to 9 m high, and small ripples cover them. A world with dunes has
 no crater.
 
+## The invented minerals (`chemistry.rs`)
+
+Mikey, 2026-12-25: "Invent minerals too". Three in four mineral worlds now have
+a mineral that the seed invents. The others keep one of the eight kinds that
+were written by hand, and seeded 8, 48, 66 and 139 are among these.
+
+1. The family of ground colours gives the place: a dry sea, a volcano, the top
+   of an ore, rock of the mantle, granite, old river sand, or a carbon planet.
+2. The place gives the partners that can be there, such as chloride in a dry sea
+   and sulphide at a volcano.
+3. The seed takes one partner and two of 15 metals.
+4. The metal gives the colour of the crystals, the rock layers and the water: an
+   ion of cobalt is pink, nickel is green, vanadium is blue.
+5. The partner gives the shape of the crystals (11 shapes), how pale they are,
+   and how much of the mineral is in the water and in the hollows. It also gives
+   the chimneys and the blades.
+
+The dust of the mineral colours the ground and the haze. The dev menu shows the
+name, such as "cobalt chloride". The colours of the ions come from a table (see
+the sources). The colours of the sulphides and the shapes are general knowledge
+of minerals [unverified].
+
 ## Sources
 
 - Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
@@ -157,6 +179,8 @@ no crater.
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),
   [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
+- Metals: [Wikipedia, Color of chemicals](https://en.wikipedia.org/wiki/Color_of_chemicals)
+  (the ions of titanium to copper, and some salts).
 - Dunes: [Wikipedia, Dune](https://en.wikipedia.org/wiki/Dune) (the soft and
   the steep side, White Sands), [ASU](https://marsed.asu.edu/mep/dunes) (Mars).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].

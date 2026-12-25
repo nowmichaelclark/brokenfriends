@@ -11,6 +11,7 @@ pub mod cave_shore;
 pub mod cave_water;
 pub mod caves;
 pub mod channel;
+pub mod chemistry;
 pub mod crags;
 pub mod craters;
 pub mod detmath;

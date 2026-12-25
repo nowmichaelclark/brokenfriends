@@ -482,6 +482,8 @@ pub const PALETTES: &[Palette] = &[
 pub struct LookParams {
     /// The index of the family in `PALETTES`.
     pub palette: usize,
+    /// The mineral that the seed invented for this world, if it did.
+    pub mineral: Option<crate::chemistry::Chemistry>,
     /// The ground colours, after the tint of the zone.
     pub ground: GroundPalette,
     /// The colour of the smog and the horizon.
@@ -499,6 +501,7 @@ impl Default for LookParams {
         let p = &PALETTES[0];
         Self {
             palette: 0,
+            mineral: None,
             ground: p.ground,
             haze: p.haze,
             sky_top: p.sky_top,
@@ -588,31 +591,33 @@ pub fn seeded(base: &LookParams, dials: &Dials, draw: &Draw) -> LookParams {
     let v = |i: usize, b: f32| value(&KNOBS[i], b, dials, draw);
     let index = draw.pick("looks.palette", &palette_weights(dials));
     let p = &PALETTES[index];
+    let mineral = crate::chemistry::Chemistry::invent(p.name, draw);
+    let (ground, haze, sky_top) = match &mineral {
+        Some(own) => own.colours(p, draw),
+        None => (p.ground, p.haze, p.sky_top),
+    };
     let warmth = v(2, 0.0);
     let brightness = v(3, 1.0);
     let t = |c: Rgb| tint(c, warmth, brightness);
     // Thick smog makes the sky overhead darker.
     let dark = 1.0 - 0.15 * dials.get(Dial::Smog).max(0.0);
-    let sky_top = [
-        p.sky_top[0] * dark,
-        p.sky_top[1] * dark,
-        p.sky_top[2] * dark,
-    ];
+    let sky_top = [sky_top[0] * dark, sky_top[1] * dark, sky_top[2] * dark];
     LookParams {
         palette: index,
+        mineral,
         ground: GroundPalette {
-            flat: t(p.ground.flat),
-            flat2: t(p.ground.flat2),
-            rock: t(p.ground.rock),
-            band: t(p.ground.band),
-            sand: t(p.ground.sand),
-            lake: t(p.ground.lake),
-            seams: p.ground.seams.map(t),
-            seam_part: p.ground.seam_part,
-            high: (t(p.ground.high.0), p.ground.high.1),
-            low: (t(p.ground.low.0), p.ground.low.1),
+            flat: t(ground.flat),
+            flat2: t(ground.flat2),
+            rock: t(ground.rock),
+            band: t(ground.band),
+            sand: t(ground.sand),
+            lake: t(ground.lake),
+            seams: ground.seams.map(t),
+            seam_part: ground.seam_part,
+            high: (t(ground.high.0), ground.high.1),
+            low: (t(ground.low.0), ground.low.1),
         },
-        haze: t(p.haze),
+        haze: t(haze),
         sky_top: t(sky_top),
         fog_scale: v(0, base.fog_scale),
         sun_shift_deg: v(1, base.sun_shift_deg),

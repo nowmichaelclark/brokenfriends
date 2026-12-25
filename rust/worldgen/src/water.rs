@@ -176,6 +176,10 @@ pub enum Look {
     CopperBlue,
     /// Thin black oil: dark as tar, but the bear swims in it as in water.
     DarkOil,
+    /// Clear water with a metal in it, in its colour (`chemistry.rs`).
+    Solution([u8; 3]),
+    /// The same, with fine grains that make it cloudy.
+    Cloud([u8; 3]),
 }
 
 /// All looks of the plain world, in the order of the weight tables.
@@ -206,6 +210,23 @@ impl Look {
             Look::CraterBlue => "crater_blue",
             Look::CopperBlue => "copper_blue",
             Look::DarkOil => "dark_oil",
+            Look::Solution(_) => "solution",
+            Look::Cloud(_) => "cloud",
+        }
+    }
+
+    /// A number of its own for each look, for the checksums.
+    pub(crate) fn number(self) -> u32 {
+        let rgb = |c: [u8; 3]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
+        match self {
+            Look::PinkBrine => 8,
+            Look::AcidYellow => 9,
+            Look::CraterBlue => 10,
+            Look::CopperBlue => 11,
+            Look::DarkOil => 12,
+            Look::Solution(c) => 0x0100_0000 + rgb(c),
+            Look::Cloud(c) => 0x0200_0000 + rgb(c),
+            plain => LOOKS.iter().position(|l| *l == plain).unwrap_or(0) as u32,
         }
     }
 
@@ -228,12 +249,13 @@ impl Look {
             Look::Glow => 0.05,
             Look::PinkBrine => 0.15,
             Look::AcidYellow | Look::CraterBlue | Look::DarkOil => 0.1,
-            Look::CopperBlue => 0.0,
+            Look::CopperBlue | Look::Solution(_) => 0.0,
+            Look::Cloud(_) => 0.1,
         }
     }
 
     /// The deep colour (sRGB, 0 to 1).
-    fn colour(self) -> [f32; 3] {
+    pub(crate) fn colour(self) -> [f32; 3] {
         match self {
             Look::ClearSpring => [0.10, 0.36, 0.40],
             Look::SiltyBrown => [0.36, 0.27, 0.15],
@@ -248,6 +270,7 @@ impl Look {
             Look::CraterBlue => [0.30, 0.66, 0.66],
             Look::CopperBlue => [0.05, 0.34, 0.60],
             Look::DarkOil => [0.075, 0.055, 0.04],
+            Look::Solution(c) | Look::Cloud(c) => c.map(|v| f32::from(v) / 255.0),
         }
     }
 
@@ -268,6 +291,8 @@ impl Look {
             Look::CraterBlue => (0.4, 1.0),
             Look::CopperBlue => (1.5, 3.5),
             Look::DarkOil => (0.3, 0.6),
+            Look::Solution(_) => (1.2, 3.2),
+            Look::Cloud(_) => (0.4, 1.0),
         }
     }
 
@@ -1286,7 +1311,7 @@ impl Water {
             eat(b.kind as u32);
             eat(b.level.to_bits());
             eat(b.wet_samples);
-            eat(b.look as u32);
+            eat(b.look.number());
             eat(b.clarity_m.to_bits());
             eat(b.density.to_bits());
         }

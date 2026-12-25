@@ -604,9 +604,12 @@ impl ZoneRecipe {
         scatter::fix(&mut scatter);
         smoke::fix(&mut smoke);
         looks::fix(&mut looks);
-        highlands.water.mineral = mineral_water(looks.palette_name());
+        highlands.water.mineral = match &looks.mineral {
+            Some(own) => Some(own.water()),
+            None => mineral_water(looks.palette_name()),
+        };
         crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
-        caves::with_mineral(&mut caves, looks.palette_name());
+        caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {
             version: RECIPE_VERSION,
@@ -662,6 +665,9 @@ impl ZoneRecipe {
                 .collect();
             s += ": ";
             s += &parts.join(", ");
+        }
+        if let Some(own) = &self.looks.mineral {
+            s += &format!(", {}", own.name());
         }
         s
     }

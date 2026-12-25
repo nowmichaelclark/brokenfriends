@@ -191,10 +191,14 @@ pub enum CaveLook {
     Copper,
     /// Thin black oil.
     Oil,
+    /// Clear water with a metal in it, in its colour (`chemistry.rs`).
+    Solution([u8; 3]),
 }
 
 /// The weights of the looks, in the order of `CAVE_LOOKS`.
 pub type CaveLookWeights = [f32; 12];
+/// The looks of a mineral world, each with its weight.
+pub type CaveTable = [(CaveLook, f32); 13];
 
 pub const CAVE_LOOKS: [CaveLook; 12] = [
     CaveLook::Clear,
@@ -226,6 +230,15 @@ impl CaveLook {
             CaveLook::Brine => "brine",
             CaveLook::Copper => "copper",
             CaveLook::Oil => "oil",
+            CaveLook::Solution(_) => "solution",
+        }
+    }
+
+    /// A number of its own for each look, for the checksums.
+    fn number(self) -> u32 {
+        match self {
+            CaveLook::Solution(c) => 0x0100_0000 + u32::from_be_bytes([0, c[0], c[1], c[2]]),
+            fixed => CAVE_LOOKS.iter().position(|l| *l == fixed).unwrap_or(0) as u32,
         }
     }
 
@@ -248,6 +261,7 @@ impl CaveLook {
             CaveLook::Brine => [0.62, 0.26, 0.33],
             CaveLook::Copper => [0.05, 0.30, 0.56],
             CaveLook::Oil => [0.06, 0.045, 0.035],
+            CaveLook::Solution(c) => c.map(|v| f32::from(v) / 255.0),
         }
     }
 
@@ -266,6 +280,7 @@ impl CaveLook {
             CaveLook::Brine => (0.6, 1.6),
             CaveLook::Copper => (1.5, 3.5),
             CaveLook::Oil => (0.3, 0.6),
+            CaveLook::Solution(_) => (1.2, 3.2),
         }
     }
 
@@ -289,8 +304,21 @@ impl CaveLook {
 
     /// Picks a look for a system of a mood, or from the table of a mineral
     /// world.
-    fn pick(rng: &mut Rng, mood: Mood, mineral: Option<&CaveLookWeights>) -> CaveLook {
-        CAVE_LOOKS[rng.pick(mineral.unwrap_or(&Self::weights(mood)))]
+    fn pick(rng: &mut Rng, mood: Mood, mineral: Option<&CaveTable>) -> CaveLook {
+        match mineral {
+            Some(table) => table[rng.pick(&table.map(|t| t.1))].0,
+            None => CAVE_LOOKS[rng.pick(&Self::weights(mood))],
+        }
+    }
+
+    /// The table of a mineral world from the weights of the fixed looks. The
+    /// last entry is free for one more look.
+    pub fn table(more: Option<(CaveLook, f32)>, weights: &CaveLookWeights) -> CaveTable {
+        let mut out = [more.unwrap_or((CaveLook::Clear, 0.0)); 13];
+        for (t, (look, w)) in out.iter_mut().zip(CAVE_LOOKS.iter().zip(weights)) {
+            *t = (*look, *w);
+        }
+        out
     }
 
     /// The weights of the looks for a system of each mood.
@@ -1603,7 +1631,7 @@ impl CaveWater {
         };
         for b in &self.bodies {
             put(b.kind as u32);
-            put(b.look as u32);
+            put(b.look.number());
             for (c, w) in &b.cells {
                 put(c.0 as u32);
                 put(c.1 as u32);

@@ -1200,13 +1200,11 @@ fn a_wide_cavern_has_giant_pillars() {
 #[test]
 fn the_crystals_of_each_mineral_are_whole() {
     use super::forms::{mineral_crystal, Crystal, Habit};
-    let mut habits = vec![Habit::Prism];
     for p in crate::looks::PALETTES {
         let own = mineral_crystal(p.name);
         assert_eq!(own.is_some(), p.ground.seam_part > 0.0, "{}", p.name);
-        habits.extend(own.map(|m| m.habit));
     }
-    for habit in habits {
+    for habit in Habit::ALL {
         let c = Crystal {
             foot: [3.0, -2.0, 1.0],
             dir: [0.0, 1.0, 0.0],

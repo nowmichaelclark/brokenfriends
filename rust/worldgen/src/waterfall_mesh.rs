@@ -76,6 +76,10 @@ pub struct FallParams {
     /// The sheet lies this far over the rock and over the river.
     pub film_m: f32,
     pub over_river_m: f32,
+    /// The most water over the bed of a stream that is no river, in metres.
+    /// No body of water is there, so the bear stands on the bed: deeper
+    /// water goes over its head.
+    pub stream_depth_m: f32,
     /// How uneven the water is across the lip, 0 to 1.
     pub uneven: f32,
     /// The friction of the rock: the part of the speed squared that is
@@ -100,6 +104,7 @@ impl Default for FallParams {
             lead_m: 5.0,
             film_m: 0.09,
             over_river_m: 0.035,
+            stream_depth_m: 0.14,
             uneven: 0.7,
             friction: 0.10,
             foam_reach: 1.5,
@@ -418,7 +423,8 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
                 _ => at.water.min(ground + 0.3),
             }
         } else {
-            at.water.min(ground + if river { 0.3 } else { 0.4 })
+            at.water
+                .min(ground + if river { 0.3 } else { p.stream_depth_m })
         };
         (
             rock.max(level),

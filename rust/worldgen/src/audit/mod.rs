@@ -358,6 +358,17 @@ pub const RULES: &[RuleSpec] = &[
         seed_worst: 1.0,
     },
     RuleSpec {
+        id: "fall_over_head",
+        what: "Waterfalls: how far the water runs down a gentle slope higher than the \
+               bear over the ground (the bear walks under it)",
+        unit: "m",
+        limit: 8.0,
+        gate_count: 0,
+        gate_worst: 8.0,
+        seed_count: 0,
+        seed_worst: 8.0,
+    },
+    RuleSpec {
         id: "ground_spike",
         what: "The ground at a sample over the higher of two neighbours across from each other: a wall one sample thick, or a spike",
         unit: "m",

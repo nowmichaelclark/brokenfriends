@@ -148,6 +148,39 @@ struct Rules {
     torn: Acc,
     buried: Acc,
     hole: Acc,
+    over_head: Acc,
+}
+
+/// The bear is 0.40 m tall. Water higher than this over the ground goes
+/// over its head.
+const HEAD_M: f32 = 0.35;
+
+/// The longest way, in metres, on which the sheet runs down a gentle slope
+/// over the head of the bear, with no body of water under it. A real leap
+/// over a ledge is short.
+fn over_head(r: &mut Rules, zone: &crate::highlands::Zone, f: &Waterfall, s: &Sheet) {
+    let cols = s.columns;
+    for j in [cols / 4, cols / 2, 3 * cols / 4] {
+        let (mut run, mut best, mut at) = (0.0f32, 0.0f32, s.positions[j]);
+        for row in 1..s.rows.len() {
+            let (a, b) = (
+                s.positions[(row - 1) * cols + j],
+                s.positions[row * cols + j],
+            );
+            let along = (b[0] - a[0]).hypot(b[2] - a[2]);
+            let on_water = level_at(&zone.water, b[0], b[2]).is_some_and(|l| b[1] - l < 0.25);
+            let over = b[1] - zone.heights.sample_world(b[0], b[2]) > HEAD_M;
+            if over && !on_water && a[1] - b[1] < along * 0.7 {
+                run += along;
+                if run > best {
+                    (best, at) = (run, b);
+                }
+            } else {
+                run = 0.0;
+            }
+        }
+        r.over_head.see(best, || place(f, at[0], at[2], at[1]));
+    }
 }
 
 fn check(r: &mut Rules, g: &GameZone, zone: &crate::highlands::Zone, f: &Waterfall, s: &Sheet) {
@@ -302,6 +335,7 @@ pub(super) fn run(
         torn: Acc::new("fall_torn"),
         buried: Acc::new("fall_buried"),
         hole: Acc::new("fall_hole"),
+        over_head: Acc::new("fall_over_head"),
     };
     let water = &zone.water;
     let sheer = sheer(zone);
@@ -312,6 +346,7 @@ pub(super) fn run(
             drawn += 1;
             check(&mut r, g, zone, f, &s);
             check_holes(&mut r, water, f, &s);
+            over_head(&mut r, zone, f, &s);
         }
     }
     let rivers = water
@@ -324,7 +359,17 @@ pub(super) fn run(
         format!("{} ({drawn} drawn) on {rivers} rivers", water.falls.len()),
     ));
     [
-        r.float, r.dry_foam, r.gap, r.unfed, r.no_end, r.torn, r.buried, r.hole, sheer, spike,
+        r.float,
+        r.dry_foam,
+        r.gap,
+        r.unfed,
+        r.no_end,
+        r.torn,
+        r.buried,
+        r.hole,
+        r.over_head,
+        sheer,
+        spike,
     ]
     .into_iter()
     .map(Acc::finish)

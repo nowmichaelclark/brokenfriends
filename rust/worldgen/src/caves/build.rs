@@ -26,13 +26,13 @@
 
 use super::{
     CaveEdge, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind, HookKind, Mouth,
-    MouthCut, MouthKind, NodeKind, RockKind, VoidKind,
+    MouthCut, MouthFront, MouthKind, NodeKind, RockKind, VoidKind,
 };
 use crate::detmath::sin_cos;
 use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01, hash2};
-use crate::water::Water;
+use crate::water::{Water, WaterKind};
 
 /// The roof gets this much more rock than `roof_min_m`, for the
 /// pits of the obstacles and for rounding.
@@ -556,9 +556,11 @@ struct Site {
     /// The order of the site: the seeded key, divided by the preference
     /// of the world joins (a river below, a steep face). Lower first.
     rank: f64,
-    /// A mouth behind a waterfall: its largest radius, and the height that
-    /// counts as its ground (the cliff is too steep to read it).
-    veil: Option<(f32, f32)>,
+    /// A mouth over water, behind a waterfall or on a lake: its largest
+    /// radius, and the height that counts as its ground (the cliff is too
+    /// steep to read it).
+    over: Option<(f32, f32)>,
+    front: MouthFront,
 }
 
 /// The curtain is at least this wide and this high for a cave behind it, in
@@ -621,11 +623,103 @@ fn veil_sites(ctx: &Ctx) -> Vec<Site> {
             uphill,
             key,
             rank: -f64::from(f.height_m.min(60.0) + wide),
-            veil: Some((r, want)),
+            over: Some((r, want)),
+            front: MouthFront::Fall,
         });
     }
     sites.sort_by(|a, b| a.rank.total_cmp(&b.rank).then(a.key.cmp(&b.key)));
     sites
+}
+
+/// The cliff over a grotto climbs this far in as many metres, and so does the
+/// shore GROTTO_SIDE_M to its left and right: only a bear that swims finds it.
+const GROTTO_HIGH_M: f32 = 10.0;
+const GROTTO_SIDE_M: f32 = 9.0;
+/// The lake in front of it goes at least this far.
+const GROTTO_LAKE_M: f32 = 30.0;
+/// The samples of a lake that the search reads.
+const GROTTO_STEP_M: f32 = 3.0;
+const GROTTO_TRIES: usize = 6;
+/// The radius of its arch as a part of the height of the cliff 16 m in, and
+/// the largest radius.
+const GROTTO_ARCH_PART: f32 = 0.38;
+const GROTTO_RADIUS_MAX_M: f32 = 7.5;
+
+/// The places for a mouth in a cliff on the shore of a lake, just over the
+/// water. The steepest shores come first.
+fn grotto_sites(ctx: &Ctx) -> Vec<Site> {
+    let (water, land) = (ctx.land.water, &ctx.land);
+    let lakes = water.bodies.iter().filter(|b| b.kind == WaterKind::Lake);
+    let mut sites = Vec::new();
+    for b in lakes {
+        let own = |x: f32, z: f32| water.body_at(x, z).is_some_and(|o| o.number == b.number);
+        let step = GROTTO_STEP_M as usize;
+        for iz in (b.min.1..=b.max.1).step_by(step) {
+            for ix in (b.min.0..=b.max.0).step_by(step) {
+                let (x, z) = water.world(ix, iz);
+                if !own(x, z) || !ctx.safe_at(x, z, 10.0) {
+                    continue;
+                }
+                let (up, _) = land.uphill(x, z);
+                // From here to the foot of the cliff.
+                let Some(s) = (1..=12)
+                    .map(|k| k as f32 * 0.5)
+                    .find(|s| !own(x + up[0] * s, z + up[1] * s))
+                else {
+                    continue;
+                };
+                let (fx, fz) = (x + up[0] * s, z + up[1] * s);
+                let side = [-up[1] * GROTTO_SIDE_M, up[0] * GROTTO_SIDE_M];
+                let climb = |t: f32| {
+                    let (x, z) = (fx + side[0] * t, fz + side[1] * t);
+                    let at = |m: f32| land.at(x + up[0] * m, z + up[1] * m) - b.level;
+                    at(GROTTO_HIGH_M).min(at(GROTTO_HIGH_M * 0.5) * 2.0)
+                };
+                let low = climb(0.0).min(climb(-1.0)).min(climb(1.0));
+                let open = (1..=6).all(|k| {
+                    let d = k as f32 * GROTTO_LAKE_M / 6.0;
+                    own(fx - up[0] * d, fz - up[1] * d)
+                });
+                let deep = b.level - land.at(fx - up[0] * 6.0, fz - up[1] * 6.0);
+                if low < GROTTO_HIGH_M || !open || deep < 0.5 {
+                    continue;
+                }
+                let key = hash2(ix as i32, iz as i32, ctx.seed ^ 0x0517_E5EF);
+                // A high cliff has a great arch, which shows from far over the
+                // lake.
+                let high = land.at(fx + up[0] * 16.0, fz + up[1] * 16.0) - b.level;
+                let part = 0.6 + 0.4 * (key % 1000) as f32 / 1000.0;
+                let r = (high * GROTTO_ARCH_PART).min(GROTTO_RADIUS_MAX_M) * part;
+                let r = r.max(2.4);
+                // The floor of a wide mouth falls more on the way to the face.
+                let want = b.level + VEIL_FLOOR_M + 0.02 * r + 0.45 * r;
+                let Some(s) = (0..24)
+                    .map(|k| k as f32 * 0.25)
+                    .find(|s| land.at(fx + up[0] * s, fz + up[1] * s) >= want)
+                else {
+                    continue;
+                };
+                sites.push(Site {
+                    x: fx + up[0] * s,
+                    z: fz + up[1] * s,
+                    uphill: up,
+                    key,
+                    rank: -f64::from(low),
+                    over: Some((r, want)),
+                    front: MouthFront::Lake,
+                });
+            }
+        }
+    }
+    sites.sort_by(|a, b| a.rank.total_cmp(&b.rank).then(a.key.cmp(&b.key)));
+    // One try for each stretch of shore.
+    let mut kept: Vec<Site> = Vec::new();
+    for s in sites {
+        if kept.len() < GROTTO_TRIES && kept.iter().all(|k| dist2([k.x, k.z], [s.x, s.z]) > 40.0) {
+            kept.push(s);
+        }
+    }
+    kept
 }
 
 /// The preference of a hillside site (world joins, 2026-12-20): a river
@@ -682,7 +776,8 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
                 uphill: up,
                 key,
                 rank,
-                veil: None,
+                over: None,
+                front: MouthFront::Ground,
             });
         }
     }
@@ -772,14 +867,19 @@ pub(crate) fn build(
             }
         }
     }
-    // The caves behind the falls come last: the other systems stay as they are.
-    if p.veils_max > 0 {
-        let mut sites = veil_sites(&ctx);
+    // The caves behind the falls and in the shores come last: the other
+    // systems stay as they are.
+    for front in [MouthFront::Fall, MouthFront::Lake] {
+        let (most, mut sites) = match front {
+            MouthFront::Fall if p.veils_max > 0 => (p.veils_max, veil_sites(&ctx)),
+            MouthFront::Lake if p.grottos_max > 0 => (p.grottos_max, grotto_sites(&ctx)),
+            _ => continue,
+        };
         let veils = sites.len();
         // Such a cave can have another way out on an open hillside.
         sites.extend(find_sites(&ctx));
         let mut used = vec![false; sites.len()];
-        let mut left = p.veils_max;
+        let mut left = most;
         for i in 0..veils {
             let s = &sites[i];
             if left == 0 {
@@ -875,7 +975,7 @@ fn find_cut(ctx: &Ctx, site: &Site, r0: f32, y_c: f32) -> Option<(MouthCut, f32)
 fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
     let p = ctx.p;
     let k = p.smooth_m;
-    let ground = match site.veil {
+    let ground = match site.over {
         // `want` was for the largest radius.
         Some((most, want)) => want - 0.45 * (most - r0),
         None => ctx.land.at(site.x, site.z),
@@ -989,13 +1089,13 @@ fn add_entry(
         node: mouth_node,
         facing: site.uphill,
         exempt_radius_m: exempt,
-        behind_fall: site.veil.is_some(),
+        front: site.front,
     });
     ctx.all_mouths.push([site.x, site.z, r0]);
     // Water from the cave can leave over the lip and down the slope.
     let up = site.uphill;
-    if site.veil.is_some() {
-        // The fall is the water of this mouth.
+    if site.over.is_some() {
+        // This mouth has its water already.
         return entry;
     }
     d.hooks.push(HookDraft {
@@ -1026,7 +1126,9 @@ fn build_system(
 
     // 1 and 2: the mouth and the entrance.
     let r0 = ctx.mouth_radius(rng);
-    let r0 = match site.veil {
+    let r0 = match site.over {
+        // The arch over a lake is as large as its cliff can hold.
+        Some((most, _)) if site.front == MouthFront::Lake => most,
         Some((most, _)) => r0.clamp(2.2, most),
         None if ctx.land.wet(site.x, site.z, r0) => return None,
         None => r0,
@@ -1222,7 +1324,7 @@ fn build_system(
     // finds no free site is tried again, a few times.
     let extra = rng.fork(500).pick(&p.entrance_weights) as u32;
     // In behind the waterfall, and out on the other side of the hill.
-    let extra = extra.max(site.veil.is_some() as u32);
+    let extra = extra.max(site.over.is_some() as u32);
     let mut made = 0;
     for i in 0..extra as i32 * 3 {
         if made >= extra {
@@ -1810,7 +1912,7 @@ fn add_shaft(
         node: high,
         facing: [0.0, 0.0],
         exempt_radius_m: ctx.tube_top(rs) + 2.0,
-        behind_fall: false,
+        front: MouthFront::Ground,
     });
     ctx.all_mouths.push([x, z, rs]);
     d.hooks.push(HookDraft {

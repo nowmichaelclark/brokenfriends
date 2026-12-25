@@ -412,12 +412,16 @@ void fragment() {
 	// The same depth fog and height fog as the environment.
 	// The smog has daylight in it only up to the mouth. For an eye outside,
 	// the way inside the hill (from `sky`) adds no light: with it, a throat
-	// was a pale disc.
+	// was a pale disc. The smog before the mouth counts less there too, as an
+	// eye sees a dark hole: with all of it, a mouth 20 m away was as pale as
+	// the cliff around it. Far away it counts in full.
 	float way_in_m = -sky_falloff_m * log(max(sky, 0.1)) * (1.0 - camera_in_cave);
-	float smog_fog = 1.0 - exp(min(0.0, -max(dist - way_in_m, 0.0) * smog_fog_density));
+	float lit_way = clamp(1.0 - way_in_m / max(dist, 1.0), 0.0, 1.0);
+	float smog_fog = 1.0 - exp(min(0.0, -dist * lit_way * smog_fog_density));
 	if (abs(smog_height_density) >= 0.0001) {
 		smog_fog = max(smog_fog, 1.0 - exp(min(0.0, (world_pos.y - smog_height) * smog_height_density)));
 	}
+	smog_fog *= lit_way;
 	// From inside a cave, a lit patch far away (under a hole, at a
 	// mouth) gets at least the cave haze, so it does not float in it.
 	float fog = mix(cave_fog, max(smog_fog, cave_fog), near_sky);

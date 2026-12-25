@@ -1241,7 +1241,8 @@ fn the_crystals_of_each_mineral_are_whole() {
 #[test]
 fn a_cave_is_hidden_behind_a_waterfall() {
     use crate::recipe::{Base, ZoneRecipe};
-    let r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    let mut r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    r.caves.grottos_max = 0;
     assert!(r.caves.veils_max > 0);
     let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
     let with = Caves::generate(&zone, &r.smoke, &r.caves);
@@ -1250,13 +1251,13 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     let without = Caves::generate(&zone, &r.smoke, &without);
     let n = without.systems.len();
     assert_eq!(with.systems.len(), n + 1);
-    assert!(without.mouths().all(|m| !m.behind_fall));
+    assert!(without.mouths().all(|m| m.front == MouthFront::Ground));
     for (a, b) in with.systems.iter().zip(&without.systems) {
         assert_eq!(a.key, b.key);
     }
     let sys = &with.systems[n];
     let m = &sys.mouths[0];
-    assert!(m.behind_fall);
+    assert_eq!(m.front, MouthFront::Fall);
     let near = |m: &Mouth| {
         let falls = zone.water.falls.iter().flat_map(|f| &f.course.pts);
         falls
@@ -1269,4 +1270,25 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     let pool = zone.water.at(&zone.heights, x, z).expect("a pool").level;
     let floor = sys.cuts[0].back[1];
     assert!((0.1..1.0).contains(&(floor - pool)), "{floor} {pool}");
+}
+
+/// A seeded zone has a cave in the shore of a lake: its floor is just over the
+/// water, and a bear must swim to it.
+#[test]
+fn a_cave_opens_over_a_lake() {
+    use crate::recipe::{Base, ZoneRecipe};
+    let r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    assert_eq!(r.caves.grottos_max, 1);
+    let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+    let caves = Caves::generate(&zone, &r.smoke, &r.caves);
+    let sys = caves.systems.last().expect("a system");
+    let m = &sys.mouths[0];
+    assert_eq!(m.front, MouthFront::Lake);
+    let floor = sys.cuts[0].back[1];
+    for d in [10.0, 16.0, 24.0] {
+        let (x, z) = (m.pos[0] - m.facing[0] * d, m.pos[2] - m.facing[1] * d);
+        let level = zone.water.at(&zone.heights, x, z).expect("the lake").level;
+        assert!((0.1..1.0).contains(&(floor - level)), "{floor} {level}");
+        assert!(level - zone.heights.sample_world(x, z) > 0.4);
+    }
 }

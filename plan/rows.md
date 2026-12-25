@@ -223,6 +223,7 @@ Where: Mikey's laptop.
 - Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
 - Water in caves: a stream ends in a straight cut (`cave_stream`, seeded seed 404 at (198, 102, -348)); two waters meet in a line with steps of 1 m (plain seed 401 near (88, 164, 45)).
 - Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
+- The bear: it climbs down into the edge of a rock deep in a cave, falls 0.74 m through it and is put back (plain seed 42, wander, at (27.3, -204.3, 335.5)); do it with the climbing.
 - The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).
 - Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
@@ -233,7 +234,7 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 **Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
 
-**State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. **2026-12-25:** mineral worlds, with chimneys, blades, own water and crystals, terraces of hot springs, salt flats and impact craters (`mineral-worlds.md`, with ideas for later). Left: the rest of the list above.
+**State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. **2026-12-25:** mineral worlds, with chimneys, blades, own water and crystals, terraces of hot springs, salt flats, impact craters, sand dunes and minerals that the seed invents (`mineral-worlds.md`, with ideas for later); caves behind waterfalls and over lakes (`demo-2.md`, "Waterfalls"). Left: the rest of the list above.
 
 Where: Claude Code. Model: Opus 5.5, high.
 

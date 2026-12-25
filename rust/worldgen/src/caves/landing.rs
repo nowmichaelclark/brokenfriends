@@ -185,7 +185,7 @@ mod tests {
             node: 0,
             facing,
             exempt_radius_m: 4.0,
-            behind_fall: false,
+            front: Default::default(),
         }
     }
 

@@ -25,7 +25,7 @@
 //!   along it and small ones beside it.
 
 use super::field::{Form, Owner, Shape, DEEP_M, FAR_M};
-use super::{CaveNode, CaveParams, CaveSystem, EdgeKind, NodeKind, RockKind};
+use super::{CaveNode, CaveParams, CaveSystem, EdgeKind, MouthFront, NodeKind, RockKind};
 use crate::detmath::sin_cos;
 use crate::noise::{gradient_noise, hash01};
 use std::f32::consts::{PI, TAU};
@@ -776,9 +776,9 @@ fn add_rooms(sys: &mut CaveSystem, rng: &mut Rng, p: &CaveParams) {
             .then(a.cmp(&b))
     });
     let mut used: Vec<usize> = Vec::new();
-    // Who finds the cave behind a waterfall finds crystals in it, if a room
+    // Who finds the cave behind a waterfall or over a lake finds crystals in it, if a room
     // has the size for them.
-    let hidden = sys.mouths.iter().any(|m| m.behind_fall);
+    let hidden = sys.mouths.iter().any(|m| m.front != MouthFront::Ground);
     let crystals_part = if hidden { 1.0 } else { f.crystal_chance };
     let plan = [
         (RoomKind::Sponge, f.sponge_chance),

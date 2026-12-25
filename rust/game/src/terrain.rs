@@ -7,7 +7,7 @@
 use crate::cave_mesh::CaveWorld;
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
-use bf_worldgen::caves::Caves;
+use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
@@ -1108,7 +1108,7 @@ impl BfTerrain {
             let (dx, dz) = (x - m.pos[0], z - m.pos[2]);
             let out = -(dx * m.facing[0] + dz * m.facing[1]);
             let side = (dx * m.facing[1] - dz * m.facing[0]).abs();
-            m.behind_fall
+            m.front == MouthFront::Fall
                 && (y - m.pos[1]).abs() < 2.0 * m.radius_m
                 && side < m.radius_m + CALM_SIDE_M
                 && (-10.0..CALM_OUT_M).contains(&out)

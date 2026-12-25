@@ -125,11 +125,14 @@ that the build rows must keep.
 - Thick water falls as a few ropes, slowly, with no mist.
 - A cave can be behind the curtain (2026-12-25, Mikey: "the mouth of a cave is
   behind a waterfall for instance"). Most seeded worlds with a fall at least 7 m
-  wide and 11 m high have one, some have two. It is one more cave system, and
-  the others stay the same (`veil_sites` in `caves/build.rs`). Its floor is just
+  wide and 11 m high have one, some have two. It is one more cave system
+  (`veil_sites` in `caves/build.rs`). Its floor is just
   over the pool, and the pool is calm in front of it, so the bear can swim in.
-  It has a second way out if one fits, and crystals if a room fits them. The bot tests the way in and out (the
-  task `veil` of the tour).
+  It has a second way out if one fits, and crystals if a room fits them. The
+  bot tests the way in and out (the task `veil` of the tour).
+- A cave can open in a cliff on the shore of a lake (2026-12-25, `grotto_sites`),
+  where the shore is steep on both sides: the bear swims to it. Its arch is up
+  to 15 m wide. About seven in ten seeded worlds try to make one (task `grotto`).
 
 ### Swimming (S-163)
 

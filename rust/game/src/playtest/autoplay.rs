@@ -12,6 +12,7 @@ use super::autoplay_places as places;
 use super::camera::CameraCounts;
 use super::physics_check::{Spot, SpotKind};
 use bf_worldgen::cave_mesh::CaveWorld;
+use bf_worldgen::caves::MouthFront;
 use bf_worldgen::water::Water;
 use bf_worldgen::HeightMap;
 use serde::Serialize;
@@ -294,6 +295,8 @@ pub enum TaskKind {
     Fall,
     /// Go through a waterfall into the cave behind it, and out again.
     Veil,
+    /// Swim to the cave in the shore of a lake, go in, and out again.
+    Grotto,
     /// A part of a wander run: a teleport and random input.
     Wander(u32),
     /// The same in a chamber of a cave (S-171).
@@ -315,6 +318,7 @@ impl TaskKind {
             TaskKind::Cave => "cave".into(),
             TaskKind::Fall => "fall".into(),
             TaskKind::Veil => "veil".into(),
+            TaskKind::Grotto => "grotto".into(),
             TaskKind::Wander(i) => format!("wander_{}", i + 1),
             TaskKind::WanderCave(i) => format!("wander_cave_{}", i + 1),
             TaskKind::WanderClimb(i) => format!("wander_climb_{}", i + 1),
@@ -333,6 +337,7 @@ pub fn tour_tasks() -> Vec<TaskKind> {
         TaskKind::Cave,
         TaskKind::Fall,
         TaskKind::Veil,
+        TaskKind::Grotto,
     ]);
     v
 }
@@ -890,7 +895,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             match ctx
                 .caves
                 .zip(ctx.water)
-                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M, false))
+                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M, MouthFront::Ground))
             {
                 Some(way) => {
                     let mouth = way.points[0];
@@ -916,11 +921,13 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 None => task.note = "no way into a cave".into(),
             }
         }
-        TaskKind::Veil => match ctx
-            .caves
-            .zip(ctx.water)
-            .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M, true))
-        {
+        TaskKind::Veil | TaskKind::Grotto => match ctx.caves.zip(ctx.water).and_then(|(c, w)| {
+            let front = match kind {
+                TaskKind::Veil => MouthFront::Fall,
+                _ => MouthFront::Lake,
+            };
+            places::cave_way(c.into(), w, SAFE_RADIUS_M, front)
+        }) {
             Some(way) => {
                 let (a, b) = (way.points[0], way.points[2.min(way.points.len() - 1)]);
                 let into = places::norm([b[0] - a[0], b[2] - a[2]]);
@@ -961,7 +968,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 task.expect.events = vec!["cave_enter", "cave_leave"];
                 task.expect.arrive = true;
             }
-            None => task.note = "no cave behind a fall".into(),
+            None => task.note = "no such cave".into(),
         },
         TaskKind::Fall => match ctx
             .water
@@ -1076,6 +1083,8 @@ fn kind_salt(kind: TaskKind) -> u64 {
         TaskKind::Cave => 7,
         TaskKind::Fall => 8,
         TaskKind::Veil => 9,
+        // The obstacles have the numbers from 10.
+        TaskKind::Grotto => 900,
         TaskKind::Wander(i) => 1000 + u64::from(i),
         TaskKind::WanderCave(i) => 5000 + u64::from(i),
         TaskKind::WanderClimb(i) => 9000 + u64::from(i),
@@ -2029,7 +2038,7 @@ mod tests {
     #[test]
     fn the_tour_has_all_tasks() {
         let tasks = tour_tasks();
-        assert_eq!(tasks.len(), 9 + bf_worldgen::obstacles::KIND_COUNT);
+        assert_eq!(tasks.len(), 10 + bf_worldgen::obstacles::KIND_COUNT);
         let h = wall_zone();
         let o = ObstacleInfo {
             kind: "gust".into(),
@@ -2052,7 +2061,14 @@ mod tests {
                 // The wall zone has no drop that a bear can walk to.
                 continue;
             }
-            if matches!(kind, TaskKind::Swim | TaskKind::Cave | TaskKind::Fall) {
+            if matches!(
+                kind,
+                TaskKind::Swim
+                    | TaskKind::Cave
+                    | TaskKind::Fall
+                    | TaskKind::Veil
+                    | TaskKind::Grotto
+            ) {
                 // No water and no cave here: the note says so.
                 assert!(task.legs.is_empty() && task.note.starts_with("no "));
                 continue;

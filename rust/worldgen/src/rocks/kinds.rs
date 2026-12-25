@@ -139,6 +139,8 @@ pub(crate) fn build(kind: Kind, cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         Kind::Ribs => ribs(cx, r),
         Kind::Helix => helix(cx, r),
         Kind::Knot => knot(cx, r),
+        Kind::Chimneys => chimneys(cx, r),
+        Kind::Blades => blades(cx, r),
         _ => None,
     }
 }
@@ -1105,6 +1107,190 @@ fn helix(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
             joints: 0.0,
         },
         feet: vec![[0.0, 0.0]],
+        ..Draft::default()
+    })
+}
+
+/// The chimneys of a hot spring at the floor of a sea that dried. Real ones
+/// of white carbonate are up to 60 m high, with pinnacles that grow out of
+/// their walls like fingers, and flat ledges (flanges) where the water ran
+/// out (the Lost City field, Kelley 2005).
+fn chimneys(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
+    let k = cx.style.size_scale.min(1.7);
+    let area = r.range(6.0, 10.0) * k;
+    let s = site(cx.zone, cx.x, cx.z, area);
+    if s.slope > 0.55 {
+        return None;
+    }
+    let y = s.centre;
+    let turn = dir(r.range(0.0, TAU));
+    let big = r.range(12.0, 22.0) * k;
+    let (mut parts, mut feet) = (Vec::new(), Vec::new());
+    let mut spots: Vec<[f32; 3]> = Vec::new();
+    let mut top: f32 = 0.0;
+    for i in 0..r.int(3, 6) {
+        // The first one is the giant, the others stand round it.
+        let h = if i == 0 {
+            big
+        } else {
+            big * r.range(0.22, 0.6)
+        };
+        let r0 = (h * r.range(0.13, 0.19)).clamp(1.1, 3.6);
+        let (px, pz) = if i == 0 {
+            (0.0, 0.0)
+        } else {
+            let d = dir(r.range(0.0, TAU));
+            let far = area * r.range(0.45, 0.85);
+            (d[0] * far, d[1] * far)
+        };
+        // They grow into each other, or the bear can go between them.
+        if spots.iter().any(|q| {
+            let gap = super::flat(q[0] - px, q[1] - pz) - q[2] - r0;
+            (-0.4..1.2).contains(&gap)
+        }) {
+            continue;
+        }
+        spots.push([px, pz, r0]);
+        feet.push([px, pz]);
+        let g = cx.g(turn, y, px, pz);
+        let r1 = (r0 * r.range(0.22, 0.36)).max(0.55);
+        parts.push(Part::Cone {
+            c: [px, g - SKIRT_M, pz],
+            h: h + SKIRT_M,
+            r0,
+            r1,
+        });
+        top = top.max(g + h);
+        // The fingers: they start on the wall and go straight up.
+        let wall = |t: f32| r0 + (r1 - r0) * t;
+        for _ in 0..r.int(2, 5) {
+            let t = r.range(0.05, 0.7);
+            let d = dir(r.range(0.0, TAU));
+            let tall = h * r.range(0.16, 0.34);
+            let wide = (tall * r.range(0.12, 0.2)).clamp(0.5, 1.4);
+            let from = wall(t) + wide * 0.35;
+            parts.push(Part::Cone {
+                c: [px + d[0] * from, g + h * t - wide * 1.5, pz + d[1] * from],
+                h: tall + wide * 1.5,
+                r0: wide,
+                r1: wide * 0.55,
+            });
+            top = top.max(g + h * t + tall);
+        }
+        // The flanges: flat ledges that the bear can stand on.
+        for _ in 0..r.int(1, 4) {
+            let t = r.range(0.12, 0.8);
+            let d = dir(r.range(0.0, TAU));
+            let wide = r.range(1.0, 1.7) * k.sqrt();
+            parts.push(Part::Column {
+                c: [
+                    px + d[0] * wall(t) * 0.8,
+                    g + h * t - 0.7,
+                    pz + d[1] * wall(t) * 0.8,
+                ],
+                rx: wide,
+                rz: wide * 0.8,
+                h: 0.7,
+                taper: -0.35,
+                square: 0.0,
+            });
+        }
+    }
+    Some(Draft {
+        y,
+        turn,
+        parts,
+        blend: 0.7,
+        fillet: 1.2,
+        reach: area + 2.5,
+        top,
+        size: 5.0,
+        thin: 0.5,
+        fabric: Fabric {
+            warp: 0.8,
+            rough: 0.9,
+            flute: 0.35,
+            strata: 0.0,
+            joints: 0.0,
+        },
+        feet,
+        ..Draft::default()
+    })
+}
+
+/// Rows of tall thin blades, all in one direction. The sun cuts them out of a
+/// solid that goes into the air: snow penitentes in the Andes are to 5 m
+/// high, and the methane blades of Pluto are hundreds of metres high (Moores
+/// 2017). Here they are of sulphur or salt. All of a world point along the way
+/// of the sun, from east to west.
+fn blades(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
+    let k = cx.style.size_scale.min(1.6);
+    let half = [r.range(9.0, 14.0) * k, r.range(6.0, 9.5) * k];
+    let s = site(cx.zone, cx.x, cx.z, half[0]);
+    if s.slope > 0.5 {
+        return None;
+    }
+    let y = s.centre;
+    // East to west, with a small part from the wind of the world.
+    let turn = {
+        let w = cx.style.look.wind_dir;
+        let l = super::flat(1.0, 0.25 * w[1]).max(1e-3);
+        [1.0 / l, 0.25 * w[1] / l]
+    };
+    let high = r.range(7.0, 12.5) * k;
+    let lane = r.range(1.9, 2.6);
+    let (mut parts, mut feet) = (Vec::new(), Vec::new());
+    let mut top: f32 = 0.0;
+    let mut pz = -half[1];
+    while pz < half[1] {
+        let across = pz / half[1];
+        let long = half[0] * (1.0 - 0.6 * across * across);
+        let mut px = -long + r.range(0.0, 3.0);
+        while px < long {
+            let edge = 1.0 - 0.55 * super::flat(px / half[0], across).min(1.0);
+            let h = high * edge * r.range(0.6, 1.15);
+            let rx = h * r.range(0.3, 0.48);
+            let rz = (h * 0.11).clamp(0.75, 1.3);
+            let (x, z) = (px + rx, pz + r.range(-0.35, 0.35));
+            let g = cx.g(turn, y, x, z);
+            // They all lean to the noon sun.
+            parts.push(Part::Shape(Shape::Needle {
+                c: [x, g - SKIRT_M, z],
+                rx,
+                rz,
+                h: h + SKIRT_M,
+                t: [1.0, 0.0],
+                lean: [0.0, -0.2 * h],
+                flutes: 2.0,
+            }));
+            feet.push([x, z]);
+            top = top.max(g + h);
+            // Blades of a row touch, or leave a gate for the bear.
+            px += rx * 1.5 + if r.f() < 0.3 { lane } else { 0.0 };
+        }
+        pz += lane + high * 0.26;
+    }
+    if parts.len() < 6 {
+        return None;
+    }
+    Some(Draft {
+        y,
+        turn,
+        parts,
+        blend: 0.3,
+        fillet: 0.8,
+        reach: super::flat(half[0], half[1]) + 1.5,
+        top,
+        size: 6.0,
+        thin: 0.45,
+        fabric: Fabric {
+            warp: 0.15,
+            rough: 0.12,
+            flute: 0.0,
+            strata: 0.0,
+            joints: 0.0,
+        },
+        feet,
         ..Draft::default()
     })
 }

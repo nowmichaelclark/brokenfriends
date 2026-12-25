@@ -23,7 +23,8 @@
 //! removed, so no rock floats.
 
 use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
-use super::{Form, Palette, Under, SKIRT_M};
+use super::strata::TABLE_N;
+use super::{Form, Kind, Palette, Under, SKIRT_M};
 use crate::caves::noise3::noise3;
 use crate::heightmap::HeightMap;
 use fast_surface_nets::ndshape::RuntimeShape;
@@ -228,6 +229,8 @@ pub struct Paint<'a> {
     palette: &'a Palette,
     ground: &'a Ground<'a>,
     voxel_m: f32,
+    /// The place in the table of the layers for a form with no layers.
+    one: f32,
 }
 
 impl<'a> Paint<'a> {
@@ -238,12 +241,23 @@ impl<'a> Paint<'a> {
         ground: &'a Ground<'a>,
         voxel_m: f32,
     ) -> Self {
+        // A form that a mineral built has the colour of the palest layer.
+        let one = if matches!(form.kind, Kind::Chimneys | Kind::Blades) {
+            let light = |i: &usize| palette.layer_at(&look.strata, *i).iter().sum::<f32>();
+            let i = (0..TABLE_N)
+                .max_by(|a, b| light(a).total_cmp(&light(b)))
+                .unwrap_or(0);
+            (i as f32 + 0.5) / TABLE_N as f32
+        } else {
+            (form.seed % 97) as f32 / 97.0
+        };
         Self {
             form,
             look,
             palette,
             ground,
             voxel_m,
+            one,
         }
     }
 
@@ -319,7 +333,7 @@ impl<'a> Paint<'a> {
                     // Rock with no layers (granite) has one tone with
                     // wide soft patches.
                     let wide = noise3(p[0] / 9.0, p[1] / 9.0, p[2] / 9.0, form.seed ^ 0x61);
-                    (form.seed % 97) as f32 / 97.0 + 0.012 * wide
+                    self.one + 0.012 * wide
                 },
                 (shade * 0.5).clamp(0.0, 1.0),
             ],

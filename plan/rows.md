@@ -233,7 +233,7 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 **Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
 
-**State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. Left: the rest of the list above.
+**State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. **2026-12-25:** mineral worlds, with chimneys and blades (`mineral-worlds.md`, with ideas for later). Left: the rest of the list above.
 
 Where: Claude Code. Model: Opus 5.5, high.
 

@@ -100,13 +100,33 @@ pub enum Kind {
     Ribs,
     Helix,
     Knot,
+    Chimneys,
+    Blades,
 }
 
 /// The number of kinds.
-pub const KINDS: usize = 25;
+pub const KINDS: usize = 27;
 /// The kinds of the first build. The plain recipe has only these, so the
 /// plain zones of the tests and the bot keep their mix.
 const FIRST_KINDS: usize = 11;
+/// The kinds up to the knots. The kinds after them belong to the chemistry
+/// of a world ([`mineral_kinds`]).
+const DICE_KINDS: usize = 25;
+
+/// How much of the chimneys and of the blades a world has, by the name of its
+/// ground colours. Chimneys grow where water runs through rock with olivine
+/// or at the floor of a sea that dried. Blades grow where a solid goes into the
+/// air, as sulphur and salt frost do.
+fn mineral_kinds(ground_name: &str) -> [f32; KINDS - DICE_KINDS] {
+    match ground_name {
+        "olivine" => [1.6, 0.0],
+        "salt pan" => [1.2, 0.8],
+        "copper" => [0.8, 0.0],
+        "sulphur" => [0.5, 1.6],
+        "teal salt" => [0.6, 0.6],
+        _ => [0.0; KINDS - DICE_KINDS],
+    }
+}
 
 impl Kind {
     pub const ALL: [Kind; KINDS] = [
@@ -135,6 +155,8 @@ impl Kind {
         Kind::Ribs,
         Kind::Helix,
         Kind::Knot,
+        Kind::Chimneys,
+        Kind::Blades,
     ];
 
     pub fn name(self) -> &'static str {
@@ -164,6 +186,8 @@ impl Kind {
             Kind::Ribs => "ribs",
             Kind::Helix => "helix spire",
             Kind::Knot => "knot",
+            Kind::Chimneys => "chimneys",
+            Kind::Blades => "blades",
         }
     }
 
@@ -194,6 +218,8 @@ impl Kind {
             | Kind::Knot
             | Kind::Helix
             | Kind::Arch
+            | Kind::Chimneys
+            | Kind::Blades
             | Kind::Bridge => 2,
             Kind::Hoodoos | Kind::Spire => 3,
             Kind::Shelf | Kind::Ledges => 4,
@@ -255,6 +281,9 @@ pub struct Palette {
     pub hard: [f32; 3],
     /// The colour of the dust on the tops.
     pub dust: [f32; 3],
+    /// The minerals of some layers, and the part of the layers with one.
+    pub seams: [[f32; 3]; 3],
+    pub seam_part: f32,
 }
 
 impl Palette {
@@ -277,6 +306,8 @@ impl Palette {
             soft: ground.rock,
             hard,
             dust,
+            seams: ground.seams,
+            seam_part: ground.seam_part,
         }
     }
 
@@ -290,9 +321,14 @@ impl Palette {
     /// The colour of one sample of the table.
     pub fn layer_at(&self, strata: &Strata, i: usize) -> [f32; 3] {
         let (soft, tone) = (strata.soft[i], strata.tone[i]);
+        let at = strata.mineral[i] / self.seam_part.max(1e-3);
+        let own = (at < 1.0).then(|| self.seams[(at * 2.999) as usize]);
         let mut c = [0.0; 3];
         for (k, c) in c.iter_mut().enumerate() {
-            let base = self.hard[k] + (self.soft[k] - self.hard[k]) * soft;
+            let mut base = self.hard[k] + (self.soft[k] - self.hard[k]) * soft;
+            if let Some(own) = own {
+                base += (own[k] - base) * 0.8;
+            }
             *c = (base * (1.0 + 0.16 * tone)).clamp(0.0, 1.0);
         }
         c
@@ -433,7 +469,7 @@ impl RockStyle {
             // The second set of kinds, from its own dice: columns,
             // amphitheatre, fins, yardangs, stone forest, dome, dyke,
             // concretions, stone circle, gyroid, lattice, ribs, helix, knot.
-            let more: [f32; KINDS - FIRST_KINDS] = match temper {
+            let more: [f32; DICE_KINDS - FIRST_KINDS] = match temper {
                 Temper::Plain => [
                     0.2, 0.0, 0.0, 0.3, 0.0, 0.3, 0.3, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                 ],
@@ -459,11 +495,19 @@ impl RockStyle {
                 weights[FIRST_KINDS + i] = b * f * odd;
             }
             // One or two kinds are the mark of the world.
-            let live: Vec<usize> = (0..KINDS).filter(|i| weights[*i] > 0.0).collect();
+            let live: Vec<usize> = (0..DICE_KINDS).filter(|i| weights[*i] > 0.0).collect();
             for _ in 0..2 {
                 if !live.is_empty() {
                     weights[live[d.int(0, live.len() as u32 - 1) as usize]] *= 2.5;
                 }
+            }
+        }
+        if !plain {
+            for (w, m) in weights[DICE_KINDS..]
+                .iter_mut()
+                .zip(mineral_kinds(ground_name))
+            {
+                *w = m;
             }
         }
         // At least two kinds.

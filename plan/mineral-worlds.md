@@ -121,9 +121,10 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 ## The sand dunes (`dunes.rs`)
 
 A wind that blows one way piles sand up in ridges across it. The side to the
-wind is long and soft. The far side is as steep as loose sand can lie, about 33
-degrees [unverified]. The low parts of a ridge go faster, so its crest bends
-into horns [unverified]. White dunes of gypsum come out of dry salt lakes, and
+wind is long and soft. The far side is as steep as loose sand can lie, 30 to
+35 degrees. A small dune goes faster than a large one, so the low parts of a ridge
+run ahead and its crest bends into horns
+([Wikipedia](https://en.wikipedia.org/wiki/Barchan)). White dunes of gypsum come out of dry salt lakes, and
 Mars has dark dunes. So the sand has the colours of the rock of the world.
 
 Our highlands have little flat ground. A world with dunes gets a plain, 230 to
@@ -191,8 +192,8 @@ these worlds each steep wall shows its beds: a tile of layers in
 ## The sky (`sky_bodies.rs`)
 
 A big moon of a giant planet turns the same face to it. So the giant stands
-still over one place of the land: Jupiter is about 20 degrees wide from Io
-[unverified], 40 times our moon. One seeded world in three has a giant with
+still over one place of the land: Jupiter is about 19 degrees wide from Io (from
+its radius and the orbit), nearly 40 times our moon. One seeded world in three has a giant with
 bands, 15 to 32 degrees wide, and half of these have a ring. Four in ten have
 one to three small moons, and the others have an empty sky. The sun of the world
 lights them, so the phase is right: a thin crescent near the sun, nearly full
@@ -206,7 +207,8 @@ Seven in ten seeded worlds have living plants in place of one or both of the dea
 shrubs. The seed picks from eight shapes (stalks, fans, tufts, rosettes, coral,
 coils, parasols, barrels) and one pigment for all plants of the world: green
 chlorophyll, purple retinal, orange carotene, red, black, wax or pale. A plant
-under a dim red star may be black, to take all of the light [unverified]. They
+under a dim red star may be black, to take all of the light
+([Physics World](https://physicsworld.com/a/plants-like-we-have-never-seen/)). They
 are up to three times as high as a shrub. They sway in the wind, and they bend
 away from the bear, which walks through them (as the fungus of the caves). Loose
 rocks and pebbles have the colours of the cliffs of their world. Plain worlds

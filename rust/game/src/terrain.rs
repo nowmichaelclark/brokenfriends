@@ -8,15 +8,20 @@ use crate::cave_mesh::CaveWorld;
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
 use bf_worldgen::caves::Caves;
+use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
 use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
 use bf_worldgen::rocks::Rocks;
 use bf_worldgen::smoke::SmokeParams;
 use bf_worldgen::Zone;
+use godot::classes::base_material_3d::{CullMode, ShadingMode};
+use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::image::Format;
+use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    Camera3D, ClassDb, Image, ImageTexture, InputEvent, InputEventKey, Node3D, Shader,
+    ArrayMesh, Camera3D, ClassDb, Image, ImageTexture, InputEvent, InputEventKey, MeshInstance3D,
+    Node3D, Shader, StandardMaterial3D,
 };
 use godot::global::Key;
 use godot::prelude::*;
@@ -105,6 +110,8 @@ struct Generated {
     rocks: Arc<Rocks>,
     /// How much of the sun each part of the ground sees, and its size.
     sun: (Vec<u8>, usize),
+    /// The simple copy of the ground that throws shadows on other things.
+    shade: Vec<ShadePiece>,
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -222,8 +229,10 @@ pub struct BfTerrain {
     #[init(val = 48)]
     mesh_size: i32,
 
-    /// If this is on, the terrain casts sun shadows on itself and on the
-    /// bear. This is a cost: the shadow map draws the terrain again.
+    /// If this is on, the ground casts sun shadows on the bear and on other
+    /// things. A simple copy of the ground does it (`set_shade`): to draw the
+    /// terrain again was half of the time of a frame. The shadows of the hills
+    /// on the ground come from `sun_map`.
     #[export]
     #[init(val = true)]
     casts_shadows: bool,
@@ -367,6 +376,8 @@ pub struct BfTerrain {
     /// scatter keeps out of them).
     rocks: Option<Arc<Rocks>>,
 
+    /// See `set_shade`.
+    shade: Option<Gd<Node3D>>,
     /// See `sun_texture`.
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// The colours of the ground map (`BfRocks` colours the feet of the
@@ -503,6 +514,8 @@ impl BfTerrain {
                 Arc::new(CaveWorld::new(c, ground, colours.clone()))
             });
             cave_seconds += cave_start.elapsed().as_secs_f32();
+            let edge = caves.as_ref().map(|w| w.edge.bytes.as_slice());
+            let shade = ground_shade(&zone.heights, edge);
             let seconds = start.elapsed().as_secs_f32();
             // If the game stopped, nobody receives the zone. That is not an error.
             let _ = sender.send(Generated {
@@ -515,6 +528,7 @@ impl BfTerrain {
                 recipe,
                 rocks,
                 sun,
+                shade,
             });
         });
         self.pending = Some(receiver);
@@ -580,8 +594,8 @@ impl BfTerrain {
             // The number of rings for the draw distance depends on it.
             self.apply_draw_distance(node.clone());
         }
-        // GeometryInstance3D.ShadowCastingSetting: 0 is off, 1 is on.
-        let cast = i32::from(self.casts_shadows);
+        // GeometryInstance3D.ShadowCastingSetting: 0 is off.
+        let cast = 0;
         if node.get("cast_shadows").try_to::<i32>().ok() != Some(cast) {
             node.set("cast_shadows", &cast.to_variant());
         }
@@ -921,6 +935,44 @@ impl BfTerrain {
         }
     }
 
+    /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
+    fn set_shade(&mut self, pieces: &[ShadePiece]) {
+        if let Some(mut old) = self.shade.take() {
+            old.queue_free();
+        }
+        if !self.casts_shadows {
+            return;
+        }
+        let mut material = StandardMaterial3D::new_gd();
+        material.set_shading_mode(ShadingMode::UNSHADED);
+        material.set_cull_mode(CullMode::DISABLED);
+        let mut all = Node3D::new_alloc();
+        all.set_name("GroundShade");
+        for p in pieces.iter().filter(|p| !p.indices.is_empty()) {
+            let places: PackedVector3Array = p
+                .positions
+                .iter()
+                .map(|v| Vector3::new(v[0], v[1], v[2]))
+                .collect();
+            let mut arrays = VarArray::new();
+            arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+            arrays.set(ArrayType::VERTEX.ord() as usize, &places.to_variant());
+            arrays.set(
+                ArrayType::INDEX.ord() as usize,
+                &PackedInt32Array::from(p.indices.as_slice()).to_variant(),
+            );
+            let mut mesh = ArrayMesh::new_gd();
+            mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+            mesh.surface_set_material(0, &material);
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_mesh(&mesh);
+            node.set_cast_shadows_setting(ShadowCastingSetting::SHADOWS_ONLY);
+            all.add_child(&node);
+        }
+        self.base_mut().add_child(&all);
+        self.shade = Some(all);
+    }
+
     /// Makes the recipe of the next zone from the base and the mode.
     fn make_recipe(&self, seed: u32) -> ZoneRecipe {
         let base = self.recipe_base();
@@ -1174,6 +1226,7 @@ impl BfTerrain {
             recipe,
             rocks,
             sun,
+            shade,
         } = generated;
         self.rocks = Some(rocks);
         let colours = Arc::new(colours);
@@ -1277,6 +1330,7 @@ impl BfTerrain {
         );
 
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
+        self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;
         godot_print!(

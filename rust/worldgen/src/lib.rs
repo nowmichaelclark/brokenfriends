@@ -18,6 +18,7 @@ pub mod erosion_filter;
 pub mod fall_shape;
 pub mod fall_site;
 pub mod fingerprint;
+pub mod ground_shade;
 pub mod heightmap;
 pub mod highlands;
 pub mod joins;

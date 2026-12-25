@@ -79,6 +79,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Exports for speed:** `light_shader`, `grain_strength`,
     `mesh_size` (48, the most detailed ring of Terrain3D) and
     `casts_shadows` (on). `apply_look()` gives a change to Terrain3D.
+  - **Shadows of the ground.** Terrain3D casts no shadow itself. A simple
+    copy of the ground (cells of 4 m, `bf-worldgen`, `ground_shade.rs`)
+    throws the shadows on the bear, the plants and the caves. `sun_map.rs`
+    makes the shadows of the hills on the ground and the rocks.
 - **`BfSmokeEdge`** is the wall of smoke around the zone (R14, R16,
   `rust/game/src/smoke_edge.rs`). The seed and the time set its shape
   (`bf-worldgen`, `smoke.rs`).

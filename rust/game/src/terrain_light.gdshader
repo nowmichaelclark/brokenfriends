@@ -58,6 +58,11 @@ uniform float sun_map_m = 2048.0;
 uniform float salt_cells = 0.0;
 uniform sampler2D salt_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float salt_map_m = 16.0;
+// The ripples on the sand of the dunes (`dunes.rs`): the way of the wind
+// (zero: no dunes), the tile and its side in metres.
+uniform vec2 ripple_wind = vec2(0.0);
+uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float ripple_map_m = 8.0;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -191,13 +196,23 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	LIGHT_VERTEX = VERTEX + face * lift_m;
+	// The sand of a dune takes up to 0.35 from the alpha.
+	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
+	if (ripple_wind != vec2(0.0)) {
+		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);
+		vec2 at = vec2(dot(v_vertex.xz, ripple_wind), dot(v_vertex.xz, across));
+		vec3 r = texture(ripple_map, at / ripple_map_m).rgb * 2.0 - 1.0;
+		colour.rgb *= 1.0 + r.r * sand;
+		vec2 lean = (ripple_wind * r.g + across * r.b) * sand;
+		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+	}
 	if (salt_cells != 0.0) {
 		vec3 up = VIEW_MATRIX[1].xyz;
 		float white = min(colour.r, min(colour.g, colour.b));
-		float part = salt_cells * smoothstep(0.5, 0.78, white) * smoothstep(0.88, 0.96, dot(n, up));
+		float part = salt_cells * (1.0 - sand) * smoothstep(0.5, 0.78, white) * smoothstep(0.88, 0.96, dot(n, up));
 		vec3 cell = texture(salt_map, v_vertex.xz / salt_map_m).rgb * 2.0 - 1.0;
 		colour.rgb *= 1.0 + cell.r * part;
-		NORMAL = normalize(n - (VIEW_MATRIX[0].xyz * cell.g + VIEW_MATRIX[2].xyz * cell.b) * part);
+		NORMAL = normalize(NORMAL - (VIEW_MATRIX[0].xyz * cell.g + VIEW_MATRIX[2].xyz * cell.b) * part);
 	}
 	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
 }

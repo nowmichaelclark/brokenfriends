@@ -436,6 +436,7 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
     let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
     crate::joins::join_cave_water(&mut zone, &caves, &recipe.caves);
     crate::crags::cut_ledges(&mut zone, Some(&caves), &recipe.highlands.crags);
+    crate::dunes::lay_dunes(&mut zone, Some(&caves), &recipe.highlands.dunes);
     // The streams cut the ground: no obstacle stands where they let the
     // water in.
     zone.water.settle(&zone.heights);

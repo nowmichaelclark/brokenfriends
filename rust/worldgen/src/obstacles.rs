@@ -1130,6 +1130,8 @@ mod tests {
             lakebed: vec![0; size * size],
             water: Default::default(),
             craters: Vec::new(),
+            sand_plain: None,
+            dunes: Vec::new(),
         }
     }
 

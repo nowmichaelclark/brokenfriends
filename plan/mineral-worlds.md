@@ -115,6 +115,20 @@ The shapes are general knowledge of minerals [unverified]. Crystals of 11 m are
 real: the gypsum in the cave of Naica (Mexico) grew in warm, still water for
 hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 
+## The sand dunes (`dunes.rs`)
+
+A wind that blows one way piles sand up in ridges across it. The side to the
+wind is long and soft. The far side is as steep as loose sand can lie, about 33
+degrees [unverified]. The low parts of a ridge go faster, so its crest bends
+into horns [unverified]. White dunes of gypsum come out of dry salt lakes, and
+Mars has dark dunes. So the sand has the colours of the rock of the world.
+
+Our highlands have little flat ground. A world with dunes gets a plain, 230 to
+340 m in radius, before the erosion and the drainage. It lies over the level of
+the lakes, and it is a little higher in the middle, so rivers go round it. The
+dunes are up to 9 m high, and small ripples cover them. A world with dunes has
+no crater.
+
 ## Sources
 
 - Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
@@ -143,4 +157,6 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),
   [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
+- Dunes: [Wikipedia, Dune](https://en.wikipedia.org/wiki/Dune) (the soft and
+  the steep side, White Sands), [ASU](https://marsed.asu.edu/mep/dunes) (Mars).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].

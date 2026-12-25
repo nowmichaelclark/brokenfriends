@@ -100,6 +100,8 @@ pub struct HighlandsParams {
     pub fine_start: bool,
     /// The impact craters (`craters.rs`). The plain zones have none.
     pub craters: crate::craters::CraterParams,
+    /// The sand dunes (`dunes.rs`). The plain zones have none.
+    pub dunes: crate::dunes::DuneParams,
 }
 
 impl Default for HighlandsParams {
@@ -143,6 +145,7 @@ impl Default for HighlandsParams {
             crags: CragParams::default(),
             fine_start: false,
             craters: Default::default(),
+            dunes: Default::default(),
         }
     }
 }
@@ -168,6 +171,11 @@ pub struct Zone {
     pub water: Water,
     /// The impact craters, the largest first (`craters.rs`).
     pub craters: Vec<crate::craters::Crater>,
+    /// The plain that the dunes lie on (`dunes.rs`).
+    pub sand_plain: Option<crate::dunes::SandPlain>,
+    /// How deep the sand of the dunes is, for each sample: 255 is half a metre
+    /// and more. Empty in a zone with no dunes (`dunes.rs`).
+    pub dunes: Vec<u8>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -323,6 +331,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut base = HeightMap::from_fn(size, spacing, |x, z| {
         base_height(world(x), world(z), seed, params)
     });
+    let sand_plain = crate::dunes::sand_plain(&base, seed, &params.dunes);
+    if let Some(plain) = &sand_plain {
+        crate::dunes::stamp(&mut base, plain);
+    }
     let craters = crate::craters::craters(&base, seed, &params.craters);
     crate::craters::stamp(&mut base, &craters);
     let base = base;
@@ -823,6 +835,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         lakebed,
         water,
         craters,
+        sand_plain,
+        dunes: Vec::new(),
     }
 }
 
@@ -1000,6 +1014,18 @@ impl Zone {
         }
     }
 
+    /// How much sand of a dune lies at a world position, 0 to 1.
+    pub fn dune_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.dunes.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.dunes[index(wz) * size + index(wx)]) / 255.0
+    }
+
     /// Gives the ground types at a world position (the nearest sample).
     pub fn ground_at(&self, wx: f32, wz: f32) -> Ground {
         let half = self.heights.size as f32 * 0.5;
@@ -1101,6 +1127,10 @@ impl Zone {
                     let down = step(low1, low0) * (1.0 - 0.9 * g.rock);
                     c = mix(c, palette.high.0, palette.high.1 * up);
                     c = mix(c, palette.low.0, palette.low.1 * down);
+                }
+                if let Some(deep) = self.dunes.get(z * size + x) {
+                    let own = mix(dust, sand, 0.25);
+                    c = mix(c, own, 0.85 * f32::from(*deep) / 255.0);
                 }
                 c = mix(c, lake, g.lake * (1.0 - g.rock));
                 c = mix(c, sand, g.sand);

@@ -158,6 +158,7 @@ fn make_world(
     }
     // The ledges come after all water and all caves, so they move none.
     bf_worldgen::crags::cut_ledges(&mut zone, caves.as_ref(), &recipe.highlands.crags);
+    bf_worldgen::dunes::lay_dunes(&mut zone, caves.as_ref(), &recipe.highlands.dunes);
     if caves.is_some() {
         // The streams cut the ground: no obstacle stands where they let the
         // water in.
@@ -963,6 +964,32 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the ripples of the sand to the light terrain shader, if the world
+    /// has dunes. `wind` is the way of the wind.
+    fn set_ripples(terrain: &Gd<Node3D>, wind: Option<[f32; 2]>) {
+        use bf_worldgen::dunes::{ripples, RIPPLE_TILE_M, RIPPLE_TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        let Some([x, z]) = wind else {
+            give("ripple_wind", Vector2::ZERO.to_variant());
+            return;
+        };
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = PackedByteArray::from(TILE.get_or_init(ripples).as_slice());
+        let n = RIPPLE_TILE_PX as i32;
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("ripple_map", map.to_variant());
+            give("ripple_map_m", RIPPLE_TILE_M.to_variant());
+            give("ripple_wind", Vector2::new(x, z).to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1304,6 +1331,7 @@ impl BfTerrain {
         }
         let heights = Image::create_from_data(size, size, false, Format::RF, &bytes);
 
+        let wind_of_dunes = (!zone.dunes.is_empty()).then(|| bf_worldgen::dunes::wind(zone.seed));
         // The colour image: red, green, blue. Alpha is the edge value of the
         // cave mouths (`bf_worldgen::caves::mouths`): the light shader cuts
         // the ground where it is under one half.
@@ -1316,7 +1344,14 @@ impl BfTerrain {
             .zip(colours.iter())
             .enumerate()
         {
-            dst.copy_from_slice(&[c[0], c[1], c[2], edge.map_or(255, |e| e[i])]);
+            // The sand of the dunes takes up to 90 from it: the shader draws
+            // ripples there. No dune comes near a mouth.
+            let sand = zone
+                .dunes
+                .get(i)
+                .map_or(0, |d| (u16::from(*d) * 90 / 255) as u8);
+            let edge = edge.map_or(255, |e| e[i]).min(255 - sand);
+            dst.copy_from_slice(&[c[0], c[1], c[2], edge]);
         }
         let colour_map = Image::create_from_data(size, size, false, Format::RGBA8, &bytes);
         let (Some(heights), Some(colour_map)) = (heights, colour_map) else {
@@ -1359,6 +1394,7 @@ impl BfTerrain {
 
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
+        Self::set_ripples(&terrain, wind_of_dunes);
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

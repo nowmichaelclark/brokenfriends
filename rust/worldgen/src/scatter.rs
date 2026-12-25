@@ -391,6 +391,8 @@ pub fn chunk_instances(
                     (0.1 + 1.7 * clump) * (1.0 - ground.rock)
                 }
             };
+            // Sand buries the stones, and little grows on a dune.
+            let factor = factor * (1.0 - 0.92 * zone.dune_at(x, z));
             if chance_roll >= chance * factor.min(MAX_FACTOR) {
                 continue;
             }

@@ -605,6 +605,7 @@ impl ZoneRecipe {
         smoke::fix(&mut smoke);
         looks::fix(&mut looks);
         highlands.water.mineral = mineral_water(looks.palette_name());
+        crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
         caves::with_mineral(&mut caves, looks.palette_name());
 
         Self {

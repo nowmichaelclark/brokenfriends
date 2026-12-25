@@ -15,6 +15,7 @@ pub mod crags;
 pub mod craters;
 pub mod detmath;
 pub mod drainage;
+pub mod dunes;
 pub mod erosion_filter;
 pub mod fall_shape;
 pub mod fall_site;

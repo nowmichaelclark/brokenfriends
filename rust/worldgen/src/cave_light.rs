@@ -240,6 +240,18 @@ pub fn crystal_look(caves: &Caves, system: usize, c: &Crystal) -> ([f32; 3], f32
         [0.22, 0.72, 0.60]
     };
     let strange = caves.params.forms.crystal_glow.clamp(0.0, 1.0);
+    if let Some(m) = caves.params.forms.mineral {
+        // The next crystals of a group have nearly the same colour.
+        let at = (c.foot[0] / 14.0, (c.foot[2] + c.foot[1]) / 14.0);
+        let t = 0.5 + 0.9 * crate::noise::gradient_noise(at.0, at.1, caves.seed ^ 57).value;
+        let own = crate::noise::hash01((c.turn * 1000.0) as i32, 17, caves.seed) - 0.5;
+        let t = (t + 0.3 * own).clamp(0.0, 1.0);
+        let [a, b] = m.colours;
+        return (
+            [0, 1, 2].map(|i| (a[i] + (b[i] - a[i]) * t) * (1.0 + 0.16 * own)),
+            0.25 + 0.75 * strange,
+        );
+    }
     let clear = [0.60, 0.61, 0.60];
     let own = crate::noise::hash01((c.turn * 1000.0) as i32, 17, caves.seed) * 0.16 + 0.9;
     let part = 0.25 + 0.75 * strange;

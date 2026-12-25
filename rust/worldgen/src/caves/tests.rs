@@ -1193,3 +1193,47 @@ fn a_wide_cavern_has_giant_pillars() {
     assert!(wide >= 4, "only {wide} wide caverns");
     assert!(with * 10 >= wide * 7, "{with} of {wide} caverns have one");
 }
+
+/// Each mineral world has its own crystals. The faces of each shape look
+/// outward, they close (but for the foot), and the axis of the body that the
+/// field has is inside them.
+#[test]
+fn the_crystals_of_each_mineral_are_whole() {
+    use super::forms::{mineral_crystal, Crystal, Habit};
+    let mut habits = vec![Habit::Prism];
+    for p in crate::looks::PALETTES {
+        let own = mineral_crystal(p.name);
+        assert_eq!(own.is_some(), p.ground.seam_part > 0.0, "{}", p.name);
+        habits.extend(own.map(|m| m.habit));
+    }
+    for habit in habits {
+        let c = Crystal {
+            foot: [3.0, -2.0, 1.0],
+            dir: [0.0, 1.0, 0.0],
+            len_m: 9.0,
+            radius_m: 2.0,
+            turn: 0.7,
+            habit,
+        };
+        let mut edges = std::collections::BTreeMap::new();
+        let key = |p: [f32; 3]| p.map(|v| (v * 1000.0).round() as i32);
+        let (round, end) = c.body();
+        for (t, n) in c.faces() {
+            for k in 0..3 {
+                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+            }
+            // Points on the axis of the body are behind the face.
+            for q in 0..=8 {
+                let at = [c.foot[0], c.foot[1] + end * q as f32 / 8.0, c.foot[2]];
+                let behind = (0..3).map(|k| (t[0][k] - at[k]) * n[k]).sum::<f32>();
+                assert!(behind > 0.25 * round[1], "{habit:?}: a face looks inward");
+            }
+        }
+        let foot = (c.foot[1] * 1000.0) as i32;
+        for ((a, b), n) in edges {
+            let open = a[1] == foot && b[1] == foot;
+            assert_eq!(n, if open { 1 } else { 2 }, "{habit:?} {a:?} {b:?}");
+        }
+    }
+}

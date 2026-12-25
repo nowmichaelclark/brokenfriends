@@ -57,6 +57,74 @@ pub struct FormParams {
     /// How much the crystals have a colour and a light of their own (0:
     /// clear selenite, 1: they glow).
     pub crystal_glow: f32,
+    /// The crystals of a mineral world (`mineral_crystal`). `None`: long
+    /// prisms of selenite.
+    pub mineral: Option<MineralCrystal>,
+}
+
+/// The shape that a mineral grows in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Habit {
+    /// A long six-sided prism with a slanted end (selenite, quartz).
+    #[default]
+    Prism,
+    /// A cube (rock salt).
+    Cube,
+    /// Two high pyramids, foot to foot (sulphur).
+    Pyramids,
+    /// Two low pyramids, foot to foot (diamond).
+    Octahedron,
+    /// A short thick six-sided prism (olivine, dioptase).
+    Stub,
+}
+
+impl Habit {
+    /// How long a crystal is and how thick, next to a prism of selenite.
+    fn size(self) -> (f32, f32) {
+        match self {
+            Habit::Prism => (1.0, 1.0),
+            Habit::Cube => (0.5, 6.0),
+            Habit::Pyramids => (0.7, 3.6),
+            Habit::Octahedron => (0.42, 5.2),
+            Habit::Stub => (0.62, 2.6),
+        }
+    }
+}
+
+/// The crystals of the mineral of a world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MineralCrystal {
+    pub habit: Habit,
+    /// Two colours (linear). Each crystal is between them.
+    pub colours: [[f32; 3]; 2],
+}
+
+/// The crystals of a world, by the name of its ground colours
+/// (`plan/mineral-worlds.md`).
+pub fn mineral_crystal(ground_name: &str) -> Option<MineralCrystal> {
+    let (habit, colours) = match ground_name {
+        // Rock salt: clear, and pink from iron.
+        "salt pan" => (Habit::Cube, [[0.74, 0.72, 0.70], [0.78, 0.42, 0.36]]),
+        "teal salt" => (Habit::Cube, [[0.62, 0.74, 0.72], [0.20, 0.52, 0.56]]),
+        "sulphur" => (Habit::Pyramids, [[0.80, 0.62, 0.05], [0.72, 0.42, 0.03]]),
+        // Amethyst and citrine: quartz with iron.
+        "rainbow strata" => (Habit::Prism, [[0.42, 0.20, 0.66], [0.74, 0.46, 0.14]]),
+        // Dioptase and blue vitriol.
+        "copper" => (Habit::Stub, [[0.03, 0.46, 0.27], [0.06, 0.26, 0.68]]),
+        "olivine" => (Habit::Stub, [[0.34, 0.52, 0.08], [0.20, 0.38, 0.06]]),
+        "graphite" => (Habit::Octahedron, [[0.70, 0.76, 0.82], [0.46, 0.62, 0.80]]),
+        // Kunzite, the lilac kind of a lithium mineral.
+        "violet" => (Habit::Prism, [[0.72, 0.44, 0.70], [0.46, 0.26, 0.68]]),
+        _ => return None,
+    };
+    Some(MineralCrystal { habit, colours })
+}
+
+impl FormParams {
+    /// The shape of the crystals.
+    fn habit(&self) -> Habit {
+        self.mineral.map_or(Habit::Prism, |m| m.habit)
+    }
 }
 
 impl Default for FormParams {
@@ -73,6 +141,7 @@ impl Default for FormParams {
             sponge_chance: 0.0,
             rib_chance: 0.0,
             crystal_glow: 0.0,
+            mineral: None,
         }
     }
 }
@@ -182,7 +251,7 @@ pub struct Ball {
     pub hy: f32,
 }
 
-/// A six-sided crystal with a pointed end.
+/// A crystal. The most are six-sided with a pointed end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Crystal {
     /// The foot, in the rock.
@@ -192,6 +261,7 @@ pub struct Crystal {
     pub radius_m: f32,
     /// The turn round its axis.
     pub turn: f32,
+    pub habit: Habit,
 }
 
 /// The special forms of one cave system.
@@ -243,7 +313,7 @@ impl CaveExtra {
         for c in &self.crystals {
             all(&c.foot);
             all(&c.dir);
-            all(&[c.len_m, c.radius_m, c.turn]);
+            all(&[c.len_m, c.radius_m, c.turn, c.habit as u8 as f32]);
         }
         for g in &self.sponges {
             all(&g.shift);
@@ -741,8 +811,8 @@ fn lake(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> bool 
             [ix, top - 0.6, iz],
             [0.0, 1.0, 0.0],
             6,
-            (6.5, 11.0),
-            1.8,
+            (6.5, 11.0, 1.8),
+            p.forms.habit(),
         );
     } else {
         let roof = roof_at(&c, ix, iz);
@@ -899,7 +969,12 @@ pub(super) fn settle(caves: &mut super::Caves) -> bool {
                     let more = k as f32;
                     let longer = Crystal {
                         foot: add(c.foot, c.dir, -more),
-                        len_m: c.len_m + more,
+                        // A cube goes into the rock as it is.
+                        len_m: if c.habit == Habit::Cube {
+                            c.len_m
+                        } else {
+                            c.len_m + more
+                        },
                         ..*c
                     };
                     longer.foot_ring().into_iter().all(deep).then_some(longer)
@@ -950,9 +1025,12 @@ fn cluster(
     foot: [f32; 3],
     dir: [f32; 3],
     count: usize,
-    len_m: (f32, f32),
-    back_m: f32,
+    size_m: (f32, f32, f32),
+    habit: Habit,
 ) {
+    // The least and the most length, and the part in the rock.
+    let (least, most, back_m) = size_m;
+    let (long, thick) = habit.size();
     let s = unit(if dir[1].abs() > 0.9 {
         cross(dir, [1.0, 0.0, 0.0])
     } else {
@@ -970,8 +1048,14 @@ fn cluster(
             rng.range(0.35, 0.95)
         };
         let d = unit(add(add(dir, s, co * spread), u, sn * spread));
-        let l = rng.range(len_m.0, len_m.1) * if first { 1.0 } else { 0.62 };
-        let r = (l * rng.range(0.07, 0.1)).clamp(0.28, 1.15);
+        let l = long * rng.range(least, most) * if first { 1.0 } else { 0.62 };
+        let r = (l * rng.range(0.07, 0.1) * thick).clamp(0.28, 1.15 * thick);
+        // A cube is not longer than it is wide.
+        let l = if habit == Habit::Cube {
+            l.min(1.3 * r)
+        } else {
+            l
+        };
         let side = if first { 0.0 } else { r * 1.2 };
         let at = add(add(foot, s, co * side), u, sn * side);
         e.crystals.push(Crystal {
@@ -980,6 +1064,7 @@ fn cluster(
             len_m: l + back_m,
             radius_m: r,
             turn: rng.range(0.0, TAU),
+            habit,
         });
     }
 }
@@ -1000,6 +1085,7 @@ fn crystals(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> b
     flat_floor(sys, ci, p);
     let e = &mut sys.extra;
     let want = ((c.radius_m * c.radius_m * PI / 260.0) as usize).clamp(6, 15);
+    let habit = p.forms.habit();
     let mut made = 0;
     for _ in 0..want * 6 {
         if made >= want {
@@ -1037,7 +1123,7 @@ fn crystals(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> b
             continue;
         }
         let n = 3 + (rng.f() * 4.0) as usize;
-        cluster(e, rng, foot, dir, n, l, back);
+        cluster(e, rng, foot, dir, n, (l.0, l.1, back), habit);
         made += 1;
     }
     if made < 3 {
@@ -1645,15 +1731,17 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
         }
     }
     for c in &e.crystals {
-        let b = add(c.foot, c.dir, c.len_m - c.radius_m);
+        // The round body is inside the faces.
+        let (round, end) = c.body();
+        let b = add(c.foot, c.dir, end);
         let ab = sub(b, c.foot);
         let mut s = rock(
             Form::Tube {
                 a: c.foot,
                 ab,
                 inv_len2: 1.0 / dot(ab, ab).max(1e-6),
-                ra: c.radius_m * 0.93,
-                rb: c.radius_m * 0.85,
+                ra: c.radius_m * round[0],
+                rb: c.radius_m * round[1],
             },
             0.0,
             0.0,
@@ -1787,6 +1875,29 @@ impl Crystal {
             .collect()
     }
 
+    /// The height of the upper pyramid.
+    fn pyramid_m(&self) -> f32 {
+        let high = if self.habit == Habit::Pyramids {
+            1.9
+        } else {
+            1.0
+        };
+        (self.radius_m * high).min(self.len_m * 0.7)
+    }
+
+    /// The round body of the crystal in the field: how thick it is at its
+    /// foot and at its end (parts of the radius), and where the middle of
+    /// its round end is, from the foot.
+    pub(super) fn body(&self) -> ([f32; 2], f32) {
+        let r = self.radius_m;
+        match self.habit {
+            Habit::Prism | Habit::Stub => ([0.93, 0.85], self.len_m - r),
+            Habit::Cube => ([0.7, 0.7], self.len_m - 0.7 * r),
+            Habit::Pyramids => ([0.4, 0.6], self.len_m - self.pyramid_m()),
+            Habit::Octahedron => ([0.4, 0.55], self.len_m - self.pyramid_m()),
+        }
+    }
+
     /// The faces of the crystal: triangles with flat normals, clockwise
     /// seen from the air. The foot has no face (it is in the rock).
     pub fn faces(&self) -> Vec<([[f32; 3]; 3], [f32; 3])> {
@@ -1798,11 +1909,15 @@ impl Crystal {
         });
         let u = cross(d, s);
         // Not a regular six-side: two faces are wider (as selenite).
+        let (sides, flat) = match self.habit {
+            Habit::Prism | Habit::Stub => (6, (1.12, 0.9)),
+            _ => (4, (1.0, 1.0)),
+        };
         let ring = |along: f32, r: f32| -> Vec<[f32; 3]> {
-            (0..6)
+            (0..sides)
                 .map(|k| {
-                    let (sn, co) = sin_cos(TAU * k as f32 / 6.0);
-                    let (x, y) = (co * r * 1.12, sn * r * 0.9);
+                    let (sn, co) = sin_cos(TAU * k as f32 / sides as f32);
+                    let (x, y) = (co * r * flat.0, sn * r * flat.1);
                     let (st, ct) = sin_cos(self.turn);
                     let (x, y) = (x * ct - y * st, x * st + y * ct);
                     add(add(add(self.foot, d, along), s, x), u, y)
@@ -1810,10 +1925,31 @@ impl Crystal {
                 .collect()
         };
         let r = self.radius_m;
-        let low = ring(0.0, r * 1.05);
-        let high = ring(self.len_m - 1.3 * r, r * 0.95);
-        // The point is a slanted edge, not the tip of a pencil.
-        let tip = add(add(self.foot, d, self.len_m), s, 0.25 * r);
+        let (low, high, tip) = match self.habit {
+            Habit::Prism | Habit::Stub => {
+                let cap = if self.habit == Habit::Stub { 0.55 } else { 1.3 };
+                (
+                    ring(0.0, r * 1.05),
+                    ring(self.len_m - cap * r, r * 0.95),
+                    // The point is a slanted edge, not the tip of a pencil.
+                    add(add(self.foot, d, self.len_m), s, 0.25 * r),
+                )
+            }
+            Habit::Cube => (
+                ring(0.0, r),
+                ring(self.len_m, r),
+                add(self.foot, d, self.len_m),
+            ),
+            Habit::Pyramids | Habit::Octahedron => {
+                let high = self.pyramid_m();
+                let foot = (1.0 - (self.len_m - high) / high).max(0.4);
+                (
+                    ring(0.0, r * foot),
+                    ring(self.len_m - high, r),
+                    add(self.foot, d, self.len_m),
+                )
+            }
+        };
         let mut out = Vec::new();
         let axis = add(self.foot, d, self.len_m * 0.5);
         let mut tri = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
@@ -1831,8 +1967,8 @@ impl Crystal {
                 out.push(([a, b, c], n));
             }
         };
-        for k in 0..6 {
-            let m = (k + 1) % 6;
+        for k in 0..sides {
+            let m = (k + 1) % sides;
             tri(low[k], low[m], high[m]);
             tri(low[k], high[m], high[k]);
             tri(high[k], high[m], tip);

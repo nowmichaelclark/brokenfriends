@@ -1268,6 +1268,16 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
     p
 }
 
+/// A mineral world has the crystals of its mineral, and more often a room
+/// for them.
+pub fn with_mineral(params: &mut CaveParams, ground_name: &str) {
+    let f = &mut params.forms;
+    f.mineral = forms::mineral_crystal(ground_name);
+    if f.mineral.is_some() {
+        f.crystal_chance = f.crystal_chance.max(0.85);
+    }
+}
+
 /// Repairs the rules between the values of the caves, in a fixed
 /// order. It runs after `seeded`. None yet.
 pub fn fix(_params: &mut CaveParams) {}

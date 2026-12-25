@@ -38,6 +38,9 @@ zone, `caves::seeded` sets the chances from the wildness and the dials
 - **`settle`** runs when the field is ready. It makes the feet of crystals
   longer and the terraces smaller until their edges are in the rock. A form
   that cannot do this is left out. Audit rule: `cave_form_edge`.
+- **Mineral worlds** (`mineral_crystal`). The crystals have the shape and
+  the colours of the world's mineral, and the walls show its beds
+  (`seam_part` in `cave.gdshader`, `plan/mineral-worlds.md`).
 - **Light** (`cave_light.rs`). Glowing water and glowing crystals are
   lamps. Their light is baked in the vertices (`CUSTOM1`), so it costs no
   real light. The shader value

@@ -92,6 +92,8 @@ pub struct WaterParams {
     pub river_min_cells: u32,
     /// The shape of the river channels (`channel.rs`).
     pub channel: crate::channel::ChannelParams,
+    /// The looks of a mineral world (`mineral_water.rs`).
+    pub mineral: Option<crate::mineral_water::MineralWater>,
 }
 
 impl Default for WaterParams {
@@ -124,6 +126,7 @@ impl Default for WaterParams {
             flow_max_mps: 3.5,
             river_min_cells: 6,
             channel: crate::channel::ChannelParams::default(),
+            mineral: None,
         }
     }
 }
@@ -162,9 +165,20 @@ pub enum Look {
     /// Water that glows by itself, as if it is full of bioluminescent
     /// life (Mikey, 2026-12-19: "some that look more bioluminescent").
     Glow,
+    /// The looks from here on come only in mineral worlds
+    /// (`mineral_water.rs`). Brine, pink from the small things in it.
+    PinkBrine,
+    /// Hot acid with much iron.
+    AcidYellow,
+    /// Milky turquoise, as in the crater of a volcano.
+    CraterBlue,
+    /// Clear blue water on copper ore.
+    CopperBlue,
+    /// Thin black oil: dark as tar, but the bear swims in it as in water.
+    DarkOil,
 }
 
-/// All looks, in the order of the weight tables.
+/// All looks of the plain world, in the order of the weight tables.
 pub const LOOKS: [Look; 8] = [
     Look::ClearSpring,
     Look::SiltyBrown,
@@ -187,6 +201,11 @@ impl Look {
             Look::GreyMud => "grey_mud",
             Look::BlackTar => "black_tar",
             Look::Glow => "glow",
+            Look::PinkBrine => "pink_brine",
+            Look::AcidYellow => "acid_yellow",
+            Look::CraterBlue => "crater_blue",
+            Look::CopperBlue => "copper_blue",
+            Look::DarkOil => "dark_oil",
         }
     }
 
@@ -207,6 +226,9 @@ impl Look {
             Look::GreyMud => 0.6,
             Look::BlackTar => 0.85,
             Look::Glow => 0.05,
+            Look::PinkBrine => 0.15,
+            Look::AcidYellow | Look::CraterBlue | Look::DarkOil => 0.1,
+            Look::CopperBlue => 0.0,
         }
     }
 
@@ -221,6 +243,11 @@ impl Look {
             Look::GreyMud => [0.40, 0.37, 0.33],
             Look::BlackTar => [0.06, 0.05, 0.045],
             Look::Glow => [0.12, 0.78, 0.66],
+            Look::PinkBrine => [0.74, 0.34, 0.40],
+            Look::AcidYellow => [0.62, 0.64, 0.14],
+            Look::CraterBlue => [0.30, 0.66, 0.66],
+            Look::CopperBlue => [0.05, 0.34, 0.60],
+            Look::DarkOil => [0.075, 0.055, 0.04],
         }
     }
 
@@ -236,6 +263,11 @@ impl Look {
             Look::GreyMud => (0.2, 0.3),
             Look::BlackTar => (0.2, 0.2),
             Look::Glow => (1.0, 2.5),
+            Look::PinkBrine => (0.5, 1.4),
+            Look::AcidYellow => (0.5, 1.2),
+            Look::CraterBlue => (0.4, 1.0),
+            Look::CopperBlue => (1.5, 3.5),
+            Look::DarkOil => (0.3, 0.6),
         }
     }
 
@@ -245,6 +277,8 @@ impl Look {
             Look::GreyMud => (1.3, 1.6),
             Look::BlackTar => (1.15, 1.35),
             Look::MilkyAlkaline => (1.05, 1.15),
+            // Strong brine carries a body high.
+            Look::PinkBrine => (1.15, 1.22),
             _ => (1.0, 1.05),
         }
     }

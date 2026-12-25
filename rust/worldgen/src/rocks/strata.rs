@@ -41,6 +41,8 @@ pub struct Strata {
     pub soft: Vec<f32>,
     /// The tone of each sample (-1 dark to 1 light).
     pub tone: Vec<f32>,
+    /// A number for the mineral of the layer of each sample (0 to 1).
+    pub mineral: Vec<f32>,
     /// The sums of `soft` from the start (`TABLE_N + 1` values).
     sums: Vec<f32>,
 }
@@ -66,6 +68,7 @@ impl Strata {
         }
         let mut soft = Vec::with_capacity(TABLE_N);
         let mut tone = Vec::with_capacity(TABLE_N);
+        let mut mineral = Vec::with_capacity(TABLE_N);
         let (mut i, mut end) = (0usize, layers[0].0);
         for n in 0..TABLE_N {
             let y = (n as f32 + 0.5) / TABLE_N as f32 * total;
@@ -78,6 +81,7 @@ impl Strata {
             let from_foot = y - (end - t);
             let line = if from_foot < 0.1 { -0.8 } else { 0.0 };
             soft.push(s);
+            mineral.push(crate::water::rand(seed ^ i as u32, 0x5EA4, 1));
             tone.push((v * 0.7 + line + r.range(-0.12, 0.12)).clamp(-1.0, 1.0));
         }
         let mut sums = vec![0.0; TABLE_N + 1];
@@ -101,6 +105,7 @@ impl Strata {
             period_m: total,
             soft,
             tone,
+            mineral,
             sums,
         }
     }

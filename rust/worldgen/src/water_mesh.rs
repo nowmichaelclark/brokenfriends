@@ -1428,13 +1428,13 @@ fn tile_of(water: &Water, p: &MeshParams, wx: f32, wz: f32) -> (i32, i32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::water::{Look, WaterKind};
 
     /// A flat zone of 64 samples at 0 m with a round pond of radius 10 m
     /// at level 1 m.
-    fn pond() -> (Water, HeightMap) {
+    pub(crate) fn pond() -> (Water, HeightMap) {
         let size = 64;
         let heights = HeightMap::from_fn(size, 1.0, |x, z| {
             let d = ((x as f32 - 32.0).powi(2) + (z as f32 - 32.0).powi(2)).sqrt();

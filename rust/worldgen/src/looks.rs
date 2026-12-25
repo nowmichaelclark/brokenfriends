@@ -10,7 +10,8 @@
 //! flat ground, the steep rock, the bands in the rock, the dry beds, and
 //! the haze and the sky that go with them ("derive, do not roll again",
 //! `recipe.md`). The seed picks one family from a weight table. `wet`
-//! makes green families more likely. `strange` opens the odd families.
+//! makes green families more likely. `strange` makes the mineral
+//! worlds more likely.
 
 use crate::recipe::{biased_weight, value, Dial, Dials, Draw, Knob};
 
@@ -32,6 +33,80 @@ pub struct GroundPalette {
     pub sand: Rgb,
     /// A dry lake bed.
     pub lake: Rgb,
+    /// The minerals that colour some layers of the rock, each for one kind
+    /// of layer (`Minerals`).
+    pub seams: [Rgb; 3],
+    /// The part of the layers with a mineral, 0 (none) to 1.
+    pub seam_part: f32,
+    /// What lies on the highest and in the lowest ground (a frost, a crust of
+    /// salt, black sand), and how much of it, 0 (none) to 1.
+    pub high: (Rgb, f32),
+    pub low: (Rgb, f32),
+}
+
+/// The minerals in the layers of the bare ground.
+pub struct Minerals {
+    /// The sums from the first bed up to each bed: how many beds have a
+    /// mineral, and their colours.
+    sums: Vec<[f32; 4]>,
+}
+
+impl Minerals {
+    /// How many beds there are before they repeat.
+    const BEDS: usize = 256;
+
+    /// `None` for a zone with no minerals in its layers.
+    pub fn new(ground: &GroundPalette, seed: u32) -> Option<Self> {
+        if ground.seam_part <= 0.0 {
+            return None;
+        }
+        let mut sums = vec![[0.0f32; 4]];
+        let mut k = 0u32;
+        while sums.len() <= Self::BEDS {
+            let r = |salt: u32| crate::water::rand(seed ^ k.wrapping_mul(7919), 0x5EA3, salt);
+            let own = r(1) < ground.seam_part;
+            let c = ground.seams[(r(2) * 2.999) as usize];
+            // A layer is 1 to 5 beds thick; most are thin.
+            for _ in 0..1 + (r(3) * r(3) * 4.99) as usize {
+                let mut s = sums[sums.len() - 1];
+                if own {
+                    s = [s[0] + 1.0, s[1] + c[0], s[2] + c[1], s[3] + c[2]];
+                }
+                sums.push(s);
+            }
+            k += 1;
+        }
+        sums.truncate(Self::BEDS + 1);
+        Some(Self { sums })
+    }
+
+    /// The sums up to a place in the first turn of the table.
+    fn up_to(&self, u: f32) -> [f32; 4] {
+        let i = (u as usize).min(Self::BEDS - 1);
+        let t = u - i as f32;
+        std::array::from_fn(|k| self.sums[i][k] + (self.sums[i + 1][k] - self.sums[i][k]) * t)
+    }
+
+    /// The mean mineral over `wide` beds round the place `u` (in beds), and
+    /// the part of them that has one. A steep sample of the ground covers more
+    /// than one bed: without the mean, the edge of a layer had teeth.
+    pub fn at(&self, u: f32, wide: f32) -> (Rgb, f32) {
+        let n = Self::BEDS as f32;
+        let wide = wide.clamp(0.05, 0.25 * n);
+        let from = (u - 0.5 * wide).rem_euclid(n).min(n - 1e-3);
+        let to = from + wide;
+        let mut s = self.up_to(to.min(n));
+        if to > n {
+            let more = self.up_to(to - n);
+            s = std::array::from_fn(|k| s[k] + more[k]);
+        }
+        let first = self.up_to(from);
+        let d: [f32; 4] = std::array::from_fn(|k| s[k] - first[k]);
+        if d[0] <= 1e-4 {
+            return ([0.0; 3], 0.0);
+        }
+        ([d[1] / d[0], d[2] / d[0], d[3] / d[0]], d[0] / wide)
+    }
 }
 
 /// One family of colours.
@@ -59,6 +134,28 @@ const fn g(flat: Rgb, flat2: Rgb, rock: Rgb, band: Rgb, sand: Rgb, lake: Rgb) ->
         band,
         sand,
         lake,
+        seams: [[0.0; 3]; 3],
+        seam_part: 0.0,
+        high: ([0.0; 3], 0.0),
+        low: ([0.0; 3], 0.0),
+    }
+}
+
+/// The same colours, with something on the highest and in the lowest ground.
+const fn ends(ground: GroundPalette, high: (Rgb, f32), low: (Rgb, f32)) -> GroundPalette {
+    GroundPalette {
+        high,
+        low,
+        ..ground
+    }
+}
+
+/// The same colours, with minerals in this part of the layers.
+const fn seams(ground: GroundPalette, part: f32, seams: [Rgb; 3]) -> GroundPalette {
+    GroundPalette {
+        seams,
+        seam_part: part,
+        ..ground
     }
 }
 
@@ -180,50 +277,202 @@ pub const PALETTES: &[Palette] = &[
     },
     Palette {
         name: "violet",
-        ground: g(
-            [0.46, 0.34, 0.52],
-            [0.58, 0.46, 0.60],
-            [0.30, 0.20, 0.36],
-            [0.62, 0.50, 0.56],
-            [0.78, 0.68, 0.76],
-            [0.84, 0.78, 0.86],
+        ground: seams(
+            g(
+                [0.46, 0.34, 0.52],
+                [0.58, 0.46, 0.60],
+                [0.30, 0.20, 0.36],
+                [0.62, 0.50, 0.56],
+                [0.78, 0.68, 0.76],
+                [0.84, 0.78, 0.86],
+            ),
+            0.4,
+            [[0.8, 0.66, 0.84], [0.16, 0.12, 0.18], [0.52, 0.26, 0.5]],
         ),
         haze: [0.66, 0.52, 0.70],
         sky_top: [0.42, 0.34, 0.52],
-        weight: 0.0,
+        weight: 0.25,
         strange_weight: 2.0,
         wet_bias: 0.0,
     },
     Palette {
         name: "teal salt",
-        ground: g(
-            [0.30, 0.52, 0.50],
-            [0.56, 0.70, 0.66],
-            [0.20, 0.34, 0.36],
-            [0.78, 0.82, 0.78],
-            [0.86, 0.90, 0.86],
-            [0.92, 0.94, 0.92],
+        // Salt in the hollows.
+        ground: ends(
+            seams(
+                g(
+                    [0.30, 0.52, 0.50],
+                    [0.56, 0.70, 0.66],
+                    [0.20, 0.34, 0.36],
+                    [0.78, 0.82, 0.78],
+                    [0.86, 0.90, 0.86],
+                    [0.92, 0.94, 0.92],
+                ),
+                0.35,
+                [[0.9, 0.93, 0.9], [0.14, 0.42, 0.46], [0.66, 0.44, 0.3]],
+            ),
+            ([0.0; 3], 0.0),
+            ([0.93, 0.95, 0.92], 0.75),
         ),
         haze: [0.56, 0.72, 0.70],
         sky_top: [0.38, 0.56, 0.58],
-        weight: 0.0,
+        weight: 0.3,
         strange_weight: 2.0,
         wet_bias: 0.5,
     },
     Palette {
         name: "sulphur",
-        ground: g(
-            [0.78, 0.70, 0.26],
-            [0.86, 0.80, 0.44],
-            [0.42, 0.30, 0.18],
-            [0.30, 0.28, 0.24],
-            [0.88, 0.84, 0.60],
-            [0.92, 0.90, 0.74],
+        // White sulphur dioxide frost on the heights, as on Io.
+        ground: ends(
+            seams(
+                g(
+                    [0.78, 0.70, 0.26],
+                    [0.86, 0.80, 0.44],
+                    [0.42, 0.30, 0.18],
+                    [0.30, 0.28, 0.24],
+                    [0.88, 0.84, 0.60],
+                    [0.92, 0.90, 0.74],
+                ),
+                0.45,
+                [[0.74, 0.3, 0.12], [0.92, 0.91, 0.82], [0.13, 0.12, 0.11]],
+            ),
+            ([0.93, 0.92, 0.84], 0.9),
+            ([0.66, 0.38, 0.17], 0.5),
         ),
         haze: [0.80, 0.74, 0.40],
         sky_top: [0.58, 0.56, 0.36],
-        weight: 0.0,
+        weight: 0.35,
         strange_weight: 2.0,
+        wet_bias: 0.0,
+    },
+    // The mineral worlds (2026-12-25, `plan/mineral-worlds.md`): each has the
+    // colours of one real kind of chemistry.
+    Palette {
+        name: "rainbow strata",
+        // Sandstone and mudstone: haematite red, goethite yellow, chlorite.
+        ground: seams(
+            g(
+                [0.68, 0.48, 0.34],
+                [0.78, 0.64, 0.46],
+                [0.56, 0.27, 0.19],
+                [0.70, 0.46, 0.32],
+                [0.80, 0.68, 0.52],
+                [0.86, 0.78, 0.66],
+            ),
+            0.62,
+            [[0.80, 0.62, 0.28], [0.44, 0.52, 0.42], [0.86, 0.78, 0.68]],
+        ),
+        haze: [0.78, 0.62, 0.48],
+        sky_top: [0.56, 0.52, 0.48],
+        weight: 1.0,
+        strange_weight: 0.6,
+        wet_bias: 0.0,
+    },
+    Palette {
+        name: "salt pan",
+        // A sea that dried: rock salt, potash salt and grey clay.
+        // The last water left the whitest salt in the hollows.
+        ground: ends(
+            seams(
+                g(
+                    [0.86, 0.80, 0.74],
+                    [0.86, 0.71, 0.67],
+                    [0.66, 0.46, 0.40],
+                    [0.82, 0.74, 0.70],
+                    [0.92, 0.88, 0.84],
+                    [0.96, 0.94, 0.92],
+                ),
+                0.55,
+                [[0.94, 0.92, 0.89], [0.78, 0.40, 0.27], [0.50, 0.53, 0.50]],
+            ),
+            ([0.0; 3], 0.0),
+            ([0.95, 0.94, 0.92], 0.9),
+        ),
+        haze: [0.86, 0.74, 0.70],
+        sky_top: [0.64, 0.62, 0.66],
+        weight: 0.7,
+        strange_weight: 1.0,
+        wet_bias: -0.6,
+    },
+    Palette {
+        name: "copper",
+        // The weathered top of a copper ore: malachite, azurite and an
+        // iron cap.
+        // The iron cap lies on top; copper salts dry in the hollows.
+        ground: ends(
+            seams(
+                g(
+                    [0.52, 0.54, 0.38],
+                    [0.62, 0.55, 0.38],
+                    [0.44, 0.27, 0.17],
+                    [0.34, 0.50, 0.42],
+                    [0.66, 0.70, 0.58],
+                    [0.60, 0.76, 0.70],
+                ),
+                0.5,
+                [[0.14, 0.50, 0.37], [0.14, 0.30, 0.58], [0.34, 0.66, 0.64]],
+            ),
+            ([0.55, 0.31, 0.17], 0.6),
+            ([0.42, 0.68, 0.62], 0.55),
+        ),
+        haze: [0.60, 0.68, 0.58],
+        sky_top: [0.42, 0.54, 0.54],
+        weight: 0.4,
+        strange_weight: 1.6,
+        wet_bias: 0.3,
+    },
+    Palette {
+        name: "olivine",
+        // Rock of the mantle: olivine sand, dark serpentine, white
+        // magnesite and black chromite.
+        // The rain washes the heavy black sand into the hollows.
+        ground: ends(
+            seams(
+                g(
+                    [0.50, 0.54, 0.26],
+                    [0.62, 0.64, 0.38],
+                    [0.20, 0.29, 0.21],
+                    [0.36, 0.44, 0.30],
+                    [0.66, 0.70, 0.44],
+                    [0.76, 0.79, 0.62],
+                ),
+                0.4,
+                [[0.86, 0.87, 0.80], [0.10, 0.11, 0.10], [0.44, 0.60, 0.34]],
+            ),
+            ([0.0; 3], 0.0),
+            ([0.20, 0.21, 0.19], 0.55),
+        ),
+        haze: [0.68, 0.70, 0.50],
+        sky_top: [0.50, 0.56, 0.48],
+        weight: 0.4,
+        strange_weight: 1.6,
+        wet_bias: 0.2,
+    },
+    Palette {
+        name: "graphite",
+        // A carbon planet: graphite, silicon carbide and pale seams with
+        // diamond, under an air of brown tar smoke.
+        // Metal frost on the heights, as on Venus, and tar in the hollows.
+        ground: ends(
+            seams(
+                g(
+                    [0.27, 0.27, 0.30],
+                    [0.36, 0.35, 0.37],
+                    [0.13, 0.13, 0.16],
+                    [0.24, 0.27, 0.32],
+                    [0.46, 0.44, 0.43],
+                    [0.54, 0.52, 0.52],
+                ),
+                0.38,
+                [[0.22, 0.42, 0.44], [0.76, 0.81, 0.86], [0.30, 0.22, 0.16]],
+            ),
+            ([0.62, 0.64, 0.68], 0.65),
+            ([0.11, 0.09, 0.08], 0.7),
+        ),
+        haze: [0.52, 0.45, 0.38],
+        sky_top: [0.34, 0.30, 0.30],
+        weight: 0.3,
+        strange_weight: 1.6,
         wet_bias: 0.0,
     },
 ];
@@ -358,6 +607,10 @@ pub fn seeded(base: &LookParams, dials: &Dials, draw: &Draw) -> LookParams {
             band: t(p.ground.band),
             sand: t(p.ground.sand),
             lake: t(p.ground.lake),
+            seams: p.ground.seams.map(t),
+            seam_part: p.ground.seam_part,
+            high: (t(p.ground.high.0), p.ground.high.1),
+            low: (t(p.ground.low.0), p.ground.low.1),
         },
         haze: t(p.haze),
         sky_top: t(sky_top),
@@ -386,6 +639,27 @@ mod tests {
         assert_eq!(seeded(&base, &Dials::plain(), &Draw::new(1, 0)), base);
         assert!(base.is_plain());
         assert_eq!(base.palette_name(), "ochre desert");
+    }
+
+    #[test]
+    fn a_wide_look_at_the_minerals_gives_their_mean() {
+        let p = PALETTES.iter().find(|p| p.name == "copper").unwrap();
+        let m = Minerals::new(&p.ground, 5).unwrap();
+        assert!(Minerals::new(&PALETTES[0].ground, 5).is_none());
+        let mut parts = Vec::new();
+        for i in 0..2560 {
+            let u = i as f32 * 0.1;
+            let (c, part) = m.at(u, 0.05);
+            assert!((0.0..=1.001).contains(&part));
+            assert!(part == 0.0 || c.iter().all(|v| (0.0..=1.0).contains(v)));
+            // It repeats, also below zero.
+            assert!((m.at(u - 256.0, 0.05).1 - part).abs() < 0.02);
+            parts.push(part);
+        }
+        let mean = parts.iter().sum::<f32>() / parts.len() as f32;
+        assert!((0.25..0.8).contains(&mean), "{mean}");
+        let (_, wide) = m.at(40.0, 64.0);
+        assert!((0.1..0.95).contains(&wide));
     }
 
     #[test]
@@ -435,6 +709,8 @@ mod tests {
             let r = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &crate::recipe::Base::default());
             let l = &r.looks;
             let g = &l.ground;
+            assert!((0.0..=1.0).contains(&g.seam_part));
+            assert!(g.seams.iter().flatten().all(|x| (0.0..=1.0).contains(x)));
             for c in [
                 g.flat, g.flat2, g.rock, g.band, g.sand, g.lake, l.haze, l.sky_top,
             ] {

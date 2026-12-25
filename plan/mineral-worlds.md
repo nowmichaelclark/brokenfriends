@@ -1,0 +1,109 @@
+# Mineral worlds: the science and what we took from it
+
+Mikey, 2026-12-25: "What would alien worlds look like with different
+minerals, formations, etc? Follow the science so that it still feels natural
+to our universe." Our worlds are hot and full of smog, so frozen worlds do not
+fit. Each world here has one real kind of chemistry. The chemistry gives the
+ground, the layers of the rock, the smog and the rock forms together.
+
+## The worlds (`PALETTES` in `looks.rs`)
+
+| Name | What it is | Colours in the layers |
+|---|---|---|
+| rainbow strata | sandstone and mudstone with iron in them | haematite red, goethite yellow, chlorite green, pale sand |
+| salt pan | a sea that dried | white rock salt, orange potash salt, grey clay |
+| copper | the weathered top of a copper ore | green malachite, blue azurite, turquoise chrysocolla, rust |
+| olivine | rock from the mantle | white magnesite, black chromite, green olivine; the rock is dark serpentine |
+| graphite | a planet with more carbon than oxygen | silicon carbide, pale seams with diamond, brown tar |
+| sulphur | the plains of Io | orange sulphur, white frost, black lava |
+| teal salt, violet | salts of an old lake; lithium mica with manganese | white, teal and rust; lilac, black and purple |
+
+A plain world and the old natural families have no minerals in their layers.
+About one seeded world in four is now a mineral world.
+
+## Heights and hollows
+
+A mineral also collects where the air or the water puts it. On Venus the
+mountains shine in radar, maybe from a frost of metal that settles from the
+hot air on the cooler heights. So the highest ground of some mineral worlds has a pale or shining cover. Water that dries
+leaves salt in the lowest hollows, and heavy tar and black sand collect there.
+The cover comes in patches (`ends` in `looks.rs`).
+
+## The water (`mineral_water.rs`)
+
+| World | Lakes and ponds | Rivers |
+|---|---|---|
+| salt pan | pink brine, milky, clear | clear, milky, pink |
+| teal salt | milky, pink, turquoise | clear, milky, turquoise |
+| sulphur | turquoise acid, yellow acid | yellow, rust, turquoise |
+| copper | blue, rust, clear | rust, blue, clear |
+| olivine | clear, pale turquoise | clear, turquoise |
+| graphite | black oil, clear; small ones are tar | black oil, clear |
+| rainbow strata | rust, clear, silty | rust, silty, clear |
+| violet | turquoise, clear | clear, turquoise |
+
+Small living things with red and orange pigments make strong brine pink. The
+lake in the crater of Kawah Ijen (Java) is turquoise acid beside yellow
+sulphur. A lake that dries leaves rings of its mineral on the shore: white
+salt, yellow sulphur, blue-green copper salts, tar. The rest is general
+knowledge of mines and springs [unverified]. Tar is thick and tires the bear,
+so only pools under 400 m² are tar. The rest is thin black oil.
+
+## The rock forms (`kinds.rs`)
+
+- **Chimneys.** Hot water that ran through olivine rock builds white carbonate
+  towers at the floor of the sea: to 60 m high, with pinnacles that grow out of
+  the walls and flat ledges (flanges) of 1 to 1.5 m. Ours stand where the sea
+  is gone. They come in olivine, salt, copper, sulphur and teal salt worlds.
+- **Blades.** The sun cuts rows of thin blades out of a solid that goes into the
+  air. In the snow of the Andes they are to 5 m high, on Pluto (methane)
+  hundreds of metres. They stand in lines from east to west and lean to the
+  noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
+
+## The caves (`caves/forms.rs`, `cave.gdshader`)
+
+The walls of the salt mine of Realmonte (Sicily) have rings and stripes of light
+and dark salt, from summers and winters when a sea dried. So the walls of a cave show the minerals of
+the world in wavy beds, and its rocks have the colours of the cliffs. Each
+mineral grows in its own shape:
+
+| World | Crystal | Shape |
+|---|---|---|
+| salt pan, teal salt | rock salt | cubes that grow into each other |
+| sulphur | sulphur | two high pyramids, foot to foot |
+| rainbow strata | amethyst and citrine (quartz) | six-sided prisms |
+| violet | kunzite (a lithium mineral) | long prisms |
+| copper | dioptase, blue vitriol | short thick prisms |
+| olivine | peridot | short thick prisms |
+| graphite | diamond | octahedra |
+
+The shapes are general knowledge of minerals [unverified]. Crystals of 11 m are
+real: the gypsum in the cave of Naica (Mexico) grew in warm, still water for
+hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
+
+## Sources
+
+- Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
+  lake: [NASA](https://science.nasa.gov/earth/earth-observatory/acid-lake-in-java-84305/).
+- Salt mine: [Amusing Planet](https://www.amusingplanet.com/2015/11/the-realmonte-salt-mine-in-sicily.html).
+  Crystal cave: [National Geographic](https://www.nationalgeographic.com/science/article/giant-crystal-cave-mexico-mystery-solved).
+- Io: [JPL PIA00715](https://www.jpl.nasa.gov/images/pia00715-full-disk-views-of-io-natural-and-enhanced-color/)
+  (red and yellow plains, white sulphur dioxide frost, dark flows).
+- Rainbow rock: [NASA Earth Observatory](https://science.nasa.gov/earth/earth-observatory/red-rocks-and-rainbow-ridges-148234)
+  (iron oxide makes the red, other oxides the brown, yellow and green). The
+  names of the minerals are [unverified].
+- Metal frost: [Science Daily, 2014](https://www.sciencedaily.com/releases/2014/10/141020133912.htm)
+  (radar gets brighter from 2.4 to 4.5 km, dark again over 4.7 km; "a heavy
+  metal compound" is one explanation, not proved).
+- Chimneys: [Kelley 2005, Oceanography](https://tos.org/oceanography/assets/docs/18-3_kelley.pdf).
+- Blades: [Wikipedia, Penitente](https://en.wikipedia.org/wiki/Penitente_(snow_formation)).
+  The paper on Pluto is [Moores 2017](https://arxiv.org/pdf/1707.06670) (not read).
+  The blades of sulphur and salt are our guess [unverified].
+- Carbon planets: [Scientific American](https://www.scientificamerican.com/article/carbon-planets-turn-earths-chemistry-on-its-head/)
+  (a crust of graphite, diamond below). Silicon carbide at the surface is
+  [unverified].
+- Copper, olivine and salt: general knowledge of ores and rocks [unverified].
+
+## Ideas for later
+
+- Terraces of travertine where a spring runs down a slope.

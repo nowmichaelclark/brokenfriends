@@ -41,12 +41,13 @@ in which directions it goes. A palette says how it looks.
 3. **Extraordinary worlds get `strange` in zone 0.** Above a wildness
    of 0.65, `strange` grows to 1 (smooth step). Before, only later
    zones could be strange.
-4. **A palette for each world.** `looks.rs` has 10 families of
+4. **A palette for each world.** `looks.rs` has 15 families of
    colours. Each family sets the flat ground, the steep rock, the rock
    bands, the dry beds, the haze and the sky. Seven are natural (ochre
    desert, grey basalt, red canyon, green moss, chalk, ash plain, dry
-   grass). Three open only with `strange` (violet, teal salt,
-   sulphur). `wet` makes green moss and dry grass more likely and the
+   grass). Eight are mineral worlds (`mineral-worlds.md`), with minerals in
+   the layers of the rock: about one world in four, more with
+   `strange`. `wet` makes green moss and dry grass more likely and the
    deserts less likely. Each world gets a small tint of its own
    (warmth and brightness).
 5. **Derive, do not roll again.** The haze and the sky come from the

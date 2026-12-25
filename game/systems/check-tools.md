@@ -30,6 +30,10 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   `--bf-look-mark=DIR,N` uses mark N of an unzipped playtest (the seed,
   the camera and the bear; a mark keeps the camera direction since
   S-245). `--bf-look-bear=x,z` puts the bear there.
+- **Render time.** `tools/look-tour.sh --time 60` (`--bf-look-time=60`) draws
+  each view 60 times more and gives the middle and the least render time. Run
+  two builds in turns, and compare the least time of each view. One run can be
+  15% off on a cloud machine.
 - **Parts off.** `--bf-look-hide=fog,dust,Water` turns parts off for the
   run: `fog`, `sky`, `ambient`, `sun`, `dust`, or a node name.
 

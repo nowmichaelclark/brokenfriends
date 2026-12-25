@@ -17,6 +17,7 @@
 use crate::caves::{self, CaveParams};
 use crate::highlands::{self, HighlandsParams};
 use crate::looks::{self, LookParams};
+use crate::mineral_water::mineral_water;
 use crate::noise::{hash01, hash2};
 use crate::obstacles::{self, ObstacleParams};
 use crate::scatter::{self, ScatterParams};
@@ -603,6 +604,8 @@ impl ZoneRecipe {
         scatter::fix(&mut scatter);
         smoke::fix(&mut smoke);
         looks::fix(&mut looks);
+        highlands.water.mineral = mineral_water(looks.palette_name());
+        caves::with_mineral(&mut caves, looks.palette_name());
 
         Self {
             version: RECIPE_VERSION,

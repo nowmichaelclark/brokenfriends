@@ -790,6 +790,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
     );
 
+    if let Some(mineral) = &params.water.mineral {
+        mineral.fill(&mut water, seed);
+    }
+
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
     crate::fall_site::build_sites(
         &mut heights,
@@ -1028,6 +1032,14 @@ impl Zone {
         let layers: Vec<f32> = (0..4096)
             .map(|i| gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value)
             .collect();
+        // Some layers have a mineral of their own.
+        let minerals = crate::looks::Minerals::new(palette, seed);
+        // The height where the lowest and the highest ground start.
+        let ends = (palette.high.1 + palette.low.1 > 0.0).then(|| {
+            let mut some: Vec<f32> = self.heights.data.iter().step_by(61).copied().collect();
+            some.sort_unstable_by(f32::total_cmp);
+            [0.04, 0.2, 0.8, 0.95].map(|q| some[((some.len() - 1) as f32 * q) as usize])
+        });
         // The slow noises, one value for 4 x 4 samples: they change over 20 m
         // and more.
         const SLOW: usize = 4;
@@ -1051,17 +1063,39 @@ impl Zone {
             for (x, px) in row.iter_mut().enumerate() {
                 let g = self.ground_at_sample(x, z);
                 let patches = patches[x];
+                let bare = g.rock * (1.0 - g.sand);
+                // Thin layers in the steep rock, in the lie of the ledges.
+                let u = (self.heights.data[z * size + x] + lies[x] * 9.0) / 2.3 * 16.0;
                 let mut c = mix(ochre, dust, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
                 c = mix(c, mix(rust, ash, g.ash), g.rock);
+                if let (Some(m), true) = (&minerals, bare > 0.0) {
+                    let h = |x: usize, z: usize| {
+                        self.heights.data[z.min(size - 1) * size + x.min(size - 1)]
+                    };
+                    let rise = (h(x + 1, z) - h(x.saturating_sub(1), z))
+                        .abs()
+                        .max((h(x, z + 1) - h(x, z.saturating_sub(1))).abs());
+                    let (own, part) = m.at(u / 16.0, 0.3 + 0.6 * rise / 2.3);
+                    c = mix(c, own, 0.85 * bare * part);
+                }
+                if let Some([low0, low1, high0, high1]) = ends {
+                    // Patches at the edge, and little on the steep rock.
+                    let h = self.heights.data[z * size + x];
+                    let step = |a: f32, b: f32| {
+                        let t = ((h - a) / (b - a).abs().max(0.1) * (b - a).signum()
+                            + patches * 0.9)
+                            .clamp(0.0, 1.0);
+                        t * t * (3.0 - 2.0 * t)
+                    };
+                    let up = step(high0, high1) * (1.0 - 0.75 * g.rock);
+                    let down = step(low1, low0) * (1.0 - 0.9 * g.rock);
+                    c = mix(c, palette.high.0, palette.high.1 * up);
+                    c = mix(c, palette.low.0, palette.low.1 * down);
+                }
                 c = mix(c, lake, g.lake * (1.0 - g.rock));
                 c = mix(c, sand, g.sand);
-                // Thin layers in the steep rock, in the lie of the ledges.
-                let bare = g.rock * (1.0 - g.sand);
                 let mut tone = light[x];
                 if bare > 0.0 {
-                    let h = self.heights.data[z * size + x];
-                    let lie = lies[x];
-                    let u = (h + lie * 9.0) / 2.3 * 16.0;
                     let layer = layers[(u as i32).rem_euclid(4096) as usize];
                     tone *= 1.0 + layer * 0.22 * bare;
                 }
@@ -1070,6 +1104,9 @@ impl Zone {
             }
         });
         self.water.damp_shores(&self.heights, &mut out);
+        if palette.seam_part > 0.0 {
+            crate::mineral_water::paint_crusts(&self.water, &self.heights, self.seed, &mut out);
+        }
         self.wet_falls(&mut out);
         out
     }

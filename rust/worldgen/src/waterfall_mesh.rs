@@ -76,6 +76,10 @@ pub struct FallParams {
     /// The sheet lies this far over the rock and over the river.
     pub film_m: f32,
     pub over_river_m: f32,
+    /// The most water over the bed of a stream that is no river, in metres.
+    /// No body of water is there, so the bear stands on the bed: deeper
+    /// water goes over its head.
+    pub stream_depth_m: f32,
     /// How uneven the water is across the lip, 0 to 1.
     pub uneven: f32,
     /// The friction of the rock: the part of the speed squared that is
@@ -100,6 +104,7 @@ impl Default for FallParams {
             lead_m: 5.0,
             film_m: 0.09,
             over_river_m: 0.035,
+            stream_depth_m: 0.14,
             uneven: 0.7,
             friction: 0.10,
             foam_reach: 1.5,
@@ -418,7 +423,8 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
                 _ => at.water.min(ground + 0.3),
             }
         } else {
-            at.water.min(ground + if river { 0.3 } else { 0.4 })
+            at.water
+                .min(ground + if river { 0.3 } else { p.stream_depth_m })
         };
         (
             rock.max(level),
@@ -1118,17 +1124,20 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap,
             let at = place((k as f32 + rand(id, nth, 5)) / cards as f32);
             let (dx, dz) = (at[0] - f.top()[0], at[2] - f.top()[2]);
             let place = |size: f32| {
-                let out = size * 0.45 / dx.hypot(dz).max(0.1);
-                [at[0] + dx * out, at[1] + size * 0.25, at[2] + dz * out]
+                let out = size * 0.6 / dx.hypot(dz).max(0.1);
+                [at[0] + dx * out, at[1] + size * 0.2, at[2] + dz * out]
             };
             let size = size * (0.75 + 0.5 * rand(id, nth, 6));
-            // The soft edge of a card can go into the rock.
+            // A card is wider than high, and its soft edge can go into the rock.
             // It stays a cloud in a narrow gorge too.
             let l = dx.hypot(dz).max(0.1);
             let free = room(heights, place(size), [dx / l, dz / l], size);
-            let size = (free * 1.15).clamp(size * 0.6, size);
+            let size = (free * 0.9).clamp(size * 0.55, size);
+            // The seed is also the start of the life of a card. The lives of
+            // the cards follow each other, so the cloud never goes away.
+            let life = (rand(id, 0, 7) + nth as f32 * 0.618).fract();
             t.effects
-                .card(place(size), tint, size, KIND_MIST + glow, rand(id, nth, 7));
+                .card(place(size), tint, size, KIND_MIST + glow, life);
             t.mist += 1;
         }
         let size = (0.25 + 0.16 * i.drop_m.sqrt() * (0.7 + 0.3 * q)).min(1.6);

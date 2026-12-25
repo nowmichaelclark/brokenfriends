@@ -182,10 +182,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
       water lands after a drop of 0.8 m or more (`mist_max`, `splash_max`).
       The mist is 8 big cards at most, side by side where the most water
       lands. A bigger drop makes bigger cards (to 9 m each way).
+      The pattern of the mist belongs to the place (`mist_cloud_m`), so the
+      cards of a fall show one cloud.
       They shrink away beyond `splash_far_m` and `mist_far_m`.
-    - **The checks.** Eight rules `fall_*` in `audit/falls.rs`: water in the
+    - **The checks.** Nine rules `fall_*` in `audit/falls.rs`: water in the
       air, foam on dry ground, gaps, no source, no end, tears, rock
-      through the water, holes. `ground_sheer` counts slabs of ground
+      through the water, holes, water over the head of the bear.
+      `ground_sheer` counts slabs of ground
       and `ground_spike` thin walls. `lake_floor_wall` and
       `bank_ribs` look at the lakes beside the falls: `soft_banks`
       (`fall_site.rs`) gives a high bank a smooth foot. `rim_crest`

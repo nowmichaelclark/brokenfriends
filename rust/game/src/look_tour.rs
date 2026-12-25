@@ -27,6 +27,11 @@
 //! `--bf-look-leak` draws the views with a flat magenta sky and no fog, and
 //! counts the pixels that show it through rock (`crate::playtest::leak`).
 //! The leaks are yellow in the picture.
+//!
+//! `--bf-look-time=60` also measures each view: after the pictures the same
+//! view is drawn that many times more, and the report gives the middle and
+//! the least render time. The camera stands still, so two builds draw the
+//! same picture and their times can be compared.
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::bear::BEAR_GROUP;
@@ -35,8 +40,8 @@ use crate::overlay::OVERLAY_GROUP;
 use crate::playtest::leak;
 use crate::playtest::look::{
     burst_change, caption, check, free_kind, free_look_view, free_spec, kinds, make_json,
-    make_markdown, mark_view, mean_luma, parse_look_at, parse_look_bear, select_views, FreeView,
-    KindSpec, LookView, LookWorld, Pick, ViewResult,
+    make_markdown, mark_view, mean_luma, middle_and_least, parse_look_at, parse_look_bear,
+    select_views, FreeView, KindSpec, LookView, LookWorld, Pick, ViewResult,
 };
 use crate::recorder::RECORDER_GROUP;
 use crate::smoke_edge::SMOKE_GROUP;
@@ -46,7 +51,7 @@ use godot::classes::environment::BgMode;
 use godot::classes::image::{Format, Interpolation};
 use godot::classes::{
     Camera3D, CanvasItem, CanvasLayer, DirectionalLight3D, GpuParticles3D, INode, Image, Node3D,
-    Os, Time, WorldEnvironment,
+    Os, RenderingServer, Time, WorldEnvironment,
 };
 use godot::prelude::*;
 use std::cell::RefCell;
@@ -64,6 +69,8 @@ enum Phase {
     Settle { left: f32, waited: f32 },
     /// Save the burst.
     Shoot,
+    /// Draw the view again and measure it (`--bf-look-time`).
+    Time,
 }
 
 struct Active {
@@ -91,6 +98,10 @@ struct Active {
     leak: bool,
     /// The leaking pixels of the view that runs now.
     leak_px: Option<usize>,
+    /// The frames to measure at each view (0: none).
+    time_frames: usize,
+    /// The render times of the view that runs now, in ms.
+    times: Vec<f32>,
 }
 
 /// The Look tour test.
@@ -413,6 +424,15 @@ impl BfLookTour {
             .as_slice()
             .iter()
             .any(|a| *a == "--bf-look-leak");
+        let time_frames = arg_value("time")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        if time_frames > 0 {
+            if let Some(v) = self.base().get_viewport() {
+                RenderingServer::singleton()
+                    .viewport_set_measure_render_time(v.get_viewport_rid(), true);
+            }
+        }
         let mut hide = hide;
         if leak {
             hide.extend(
@@ -466,6 +486,8 @@ impl BfLookTour {
             free,
             leak,
             leak_px: None,
+            time_frames,
+            times: Vec::new(),
         });
     }
 
@@ -492,6 +514,7 @@ impl BfLookTour {
             MakeZone(i64),
             Select,
             Shoot,
+            Time,
         }
         let mut next = Next::Nothing;
         {
@@ -522,6 +545,7 @@ impl BfLookTour {
                     }
                 }
                 Phase::Shoot => next = Next::Shoot,
+                Phase::Time => next = Next::Time,
             }
         }
         match next {
@@ -535,6 +559,14 @@ impl BfLookTour {
             }
             Next::Shoot => {
                 if self.shoot() {
+                    match &mut self.active {
+                        Some(a) if a.time_frames > 0 => a.phase = Phase::Time,
+                        _ => self.next_view(settle),
+                    }
+                }
+            }
+            Next::Time => {
+                if self.time() {
                     self.next_view(settle);
                 }
             }
@@ -762,6 +794,7 @@ impl BfLookTour {
             file: format!("{}/{}.png", view.seed, view.kind),
             bear_error_m,
             leak_px: a.leak_px.take(),
+            gpu_ms: None,
         };
         let spec = a.spec_list.iter().find(|s| s.id == view.kind).cloned();
         if let Some(spec) = &spec {
@@ -780,6 +813,29 @@ impl BfLookTour {
         }
         a.results.push(result);
         a.frames.clear();
+        true
+    }
+
+    /// Measures one more frame of the view. Gives true when it has them all.
+    fn time(&mut self) -> bool {
+        // The time that the renderer gives is of a frame before this one,
+        // so the first ones still belong to the burst.
+        const SKIP: usize = 5;
+        let ms = self.base().get_viewport().map_or(0.0, |v| {
+            RenderingServer::singleton().viewport_get_measured_render_time_gpu(v.get_viewport_rid())
+                as f32
+        });
+        let Some(a) = &mut self.active else {
+            return false;
+        };
+        a.times.push(ms);
+        if a.times.len() < a.time_frames + SKIP {
+            return false;
+        }
+        let times = std::mem::take(&mut a.times);
+        if let Some(r) = a.results.last_mut() {
+            r.gpu_ms = middle_and_least(&times[SKIP..]);
+        }
         true
     }
 

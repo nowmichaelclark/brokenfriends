@@ -659,10 +659,11 @@ pub fn river_draws(water: &Water, x: f32, z: f32, reach: i32) -> bool {
 }
 
 /// How far the edge of the sheet goes on past its width into the bank, for
-/// each side and row, and `true` if it meets the ground there. Free water
-/// has no bank. The reach changes slowly along the sheet, so one row never
-/// sticks out alone.
-fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, bool)>; 2] {
+/// each side and row, and how much the edge shows there: 1 where it meets the
+/// ground. Free water has no bank. Both change slowly along the sheet, so one
+/// row never sticks out alone: rows that met the ground between rows that did
+/// not showed as loose white tiles beside the fall.
+fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, f32)>; 2] {
     const STEPS: usize = 7;
     [(-1.0f32, 0), (1.0, runs.len() - 1)].map(|(side, j)| {
         let need: Vec<Option<f32>> = ks
@@ -682,18 +683,24 @@ fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, bool)>
         let mut reach: Vec<f32> = need.iter().map(|n| n.unwrap_or(0.0)).collect();
         let far = |a: usize, b: usize| {
             let arc = (ks[b] - ks[a]) as f32 * STEP_M;
-            0.8 * arc.hypot(runs[j][ks[a]].y - runs[j][ks[b]].y)
+            arc.hypot(runs[j][ks[a]].y - runs[j][ks[b]].y)
         };
-        for r in 1..reach.len() {
-            reach[r] = reach[r].min(reach[r - 1] + far(r - 1, r));
-        }
-        for r in (1..reach.len()).rev() {
-            reach[r - 1] = reach[r - 1].min(reach[r] + far(r - 1, r));
-        }
-        need.iter()
-            .zip(reach)
-            .map(|(n, m)| (m, n.is_some_and(|n| m > n - 0.1)))
-            .collect()
+        let slow = |v: &mut [f32], rise: f32| {
+            for r in 1..v.len() {
+                v[r] = v[r].min(v[r - 1] + rise * far(r - 1, r));
+            }
+            for r in (1..v.len()).rev() {
+                v[r - 1] = v[r - 1].min(v[r] + rise * far(r - 1, r));
+            }
+        };
+        slow(&mut reach, 0.8);
+        let mut shows: Vec<f32> = need
+            .iter()
+            .zip(&reach)
+            .map(|(n, m)| f32::from(u8::from(n.is_some_and(|n| *m > n - 0.1))))
+            .collect();
+        slow(&mut shows, 0.7);
+        reach.into_iter().zip(shows).collect()
     })
 }
 
@@ -803,9 +810,9 @@ pub fn sheet_of(
             let mut edge = f32::from(j > 0 && j < columns - 1);
             // The side of water on rock goes on into the bank.
             if edge == 0.0 {
-                let (more, meets) = banks[usize::from(j > 0)][r];
+                let (more, shows) = banks[usize::from(j > 0)][r];
                 n += u.signum() * more;
-                edge = f32::from(u8::from(meets));
+                edge = shows;
             }
             let ([x, z], _) = c.place(s, n);
             if r == 0 || (r == last && f.feature.of_river()) {
@@ -1267,6 +1274,31 @@ mod tests {
                 f.number
             );
         }
+    }
+
+    #[test]
+    fn the_side_of_a_sheet_has_no_loose_tiles() {
+        let z = zone(5);
+        let p = FallParams::default();
+        let mut seen = 0;
+        for f in &z.water.falls {
+            let Some(s) = sheet_of(f, &z.water, &z.heights, &p) else {
+                continue;
+            };
+            let last = s.rows.len() - 1;
+            for r in 2..last {
+                // The inner column: the steps of the edge follow its water.
+                for (j, k) in [(0, 1), (s.columns - 1, s.columns - 2)] {
+                    let (a, b) = ((r - 1) * s.columns, r * s.columns);
+                    let arc = (s.rows[r] - s.rows[r - 1])
+                        .hypot(s.positions[a + k][1] - s.positions[b + k][1]);
+                    let jump = (s.edge[a + j] - s.edge[b + j]).abs();
+                    assert!(jump <= 0.7 * arc + 0.35, "{jump} in {arc} m");
+                    seen += usize::from(s.edge[b + j] > 0.5);
+                }
+            }
+        }
+        assert!(seen > 50, "only {seen} rows meet the bank");
     }
 
     #[test]

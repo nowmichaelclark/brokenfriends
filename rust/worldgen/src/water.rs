@@ -373,6 +373,9 @@ pub struct Water {
     pub bodies: Vec<WaterBody>,
     /// The terraces of hot springs (`terraces.rs`). Their pools are ponds.
     pub terraces: Vec<crate::terraces::Terrace>,
+    /// The cones of the lava flows (x, y, z): smoke stands over them
+    /// (`lava.rs`).
+    pub vents: Vec<[f32; 3]>,
     /// For each sample: 0 if dry, else the index of the body plus 1.
     /// It is empty if the zone has no water.
     pub owner: Vec<u16>,

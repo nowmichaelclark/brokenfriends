@@ -165,7 +165,7 @@ Lava runs down the way of the water. Its sides cool first and stand up as banks,
 and the hot rock runs between them. The skin cools to a black crust that cracks,
 and the largest cracks glow. At the end the flow spreads to a thick toe, where
 fresh rock breaks out [unverified]. Ours start at a cone 3 m high, run 70 to
-360 m and are up to 30 m wide. They keep away from water, caves and the start.
+360 m and are up to 30 m wide. White smoke stands over the cone. They keep away from water, caves and the start.
 Dark rock has them most: about one seeded world in ten, and never one with
 dunes. The bear can walk on them (`game/assumed.md`).
 

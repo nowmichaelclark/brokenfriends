@@ -314,6 +314,7 @@ pub fn lay_lava(zone: &mut Zone, caves: Option<&Caves>, p: &LavaParams) {
         let y = zone.heights.sample_world(vent[0], vent[1]);
         lava.vents.push([vent[0], y, vent[1]]);
     }
+    zone.water.vents.clone_from(&lava.vents);
     zone.lava = lava;
 }
 

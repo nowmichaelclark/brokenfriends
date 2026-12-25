@@ -1195,6 +1195,32 @@ fn add_steam(t: &mut TileFalls, terrace: &crate::terraces::Terrace, water: &Wate
     }
 }
 
+/// The clouds of smoke over one cone, and how far they stand over each other,
+/// in metres.
+const SMOKE_CARDS: u32 = 9;
+const SMOKE_STEP_M: f32 = 2.6;
+
+/// Adds the smoke over the cone of a lava flow: a column that leans, gets wider
+/// and loses the light of the lava with the height.
+fn add_smoke(t: &mut TileFalls, vent: [f32; 3], id: u32) {
+    let (lean_z, lean_x) = crate::detmath::sin_cos(rand(id, 0, 51) * std::f32::consts::TAU);
+    for k in 0..SMOKE_CARDS {
+        let part = k as f32 / (SMOKE_CARDS - 1) as f32;
+        let up = 0.6 + SMOKE_STEP_M * k as f32;
+        let size = 1.6 + 5.2 * part;
+        let lit = (1.0 - 4.0 * part).max(0.0);
+        let tint = [0.20 + 0.75 * lit, 0.19 + 0.20 * lit, 0.185];
+        let life = (rand(id, 0, 52) + k as f32 * 0.618).fract();
+        let lean = 0.45 * up;
+        let at = [
+            vent[0] + lean_x * lean + rand(id, k, 53) - 0.5,
+            vent[1] + up,
+            vent[2] + lean_z * lean + rand(id, k, 54) - 0.5,
+        ];
+        t.effects.card(at, tint, size, KIND_MIST, life);
+    }
+}
+
 /// Makes the meshes of all falls, one for each tile that has a fall.
 pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<TileFalls> {
     let corner = water.size as f32 * 0.5 * water.spacing;
@@ -1224,6 +1250,15 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
             ..TileFalls::default()
         });
         add_steam(t, terrace, water);
+    }
+    for (k, vent) in water.vents.iter().enumerate() {
+        let tile = [vent[0], vent[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        add_smoke(t, *vent, k as u32);
     }
     let mut out: Vec<TileFalls> = tiles.into_values().collect();
     for t in &mut out {

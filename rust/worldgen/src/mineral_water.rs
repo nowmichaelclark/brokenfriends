@@ -5,6 +5,7 @@
 //! blue. This part gives the lakes, the ponds and the rivers of such a world
 //! new looks, and their shores a crust of the mineral.
 
+use crate::cave_water::CaveLookWeights;
 use crate::heightmap::HeightMap;
 use crate::looks::Rgb;
 use crate::noise::gradient_noise;
@@ -66,6 +67,23 @@ pub fn mineral_water(ground_name: &str) -> Option<MineralWater> {
         _ => return None,
     };
     Some(MineralWater { still, river })
+}
+
+/// The water in the caves of a world.
+pub fn mineral_cave_water(ground_name: &str) -> Option<CaveLookWeights> {
+    //  clear turq milky rust silty mud sulph glowG glowB brine copper oil
+    let weights = match ground_name {
+        "salt pan" => [0.8, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 2.0, 0.0, 0.0],
+        "teal salt" => [0.8, 1.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2, 0.6, 0.0, 0.0],
+        "sulphur" => [0.3, 1.5, 0.3, 0.4, 0.0, 0.1, 1.8, 0.2, 0.0, 0.0, 0.0, 0.0],
+        "copper" => [0.6, 0.4, 0.0, 0.6, 0.0, 0.0, 0.0, 0.1, 0.2, 0.0, 2.0, 0.0],
+        "olivine" => [1.5, 1.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+        "graphite" => [0.7, 0.0, 0.0, 0.0, 0.1, 0.1, 0.0, 0.0, 0.3, 0.0, 0.0, 2.0],
+        "rainbow strata" => [1.0, 0.4, 0.0, 1.5, 0.6, 0.0, 0.0, 0.2, 0.2, 0.0, 0.0, 0.0],
+        "violet" => [1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.2, 0.0, 0.0],
+        _ => return None,
+    };
+    Some(weights)
 }
 
 impl MineralWater {
@@ -197,6 +215,7 @@ mod tests {
         for p in crate::looks::PALETTES {
             let own = mineral_water(p.name);
             assert_eq!(own.is_some(), p.ground.seam_part > 0.0, "{}", p.name);
+            assert_eq!(own.is_some(), mineral_cave_water(p.name).is_some());
         }
     }
 

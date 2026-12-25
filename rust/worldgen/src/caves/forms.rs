@@ -60,6 +60,8 @@ pub struct FormParams {
     /// The crystals of a mineral world (`mineral_crystal`). `None`: long
     /// prisms of selenite.
     pub mineral: Option<MineralCrystal>,
+    /// The water of a mineral world (`mineral_water.rs`).
+    pub water: Option<crate::cave_water::CaveLookWeights>,
 }
 
 /// The shape that a mineral grows in.
@@ -142,6 +144,7 @@ impl Default for FormParams {
             rib_chance: 0.0,
             crystal_glow: 0.0,
             mineral: None,
+            water: None,
         }
     }
 }

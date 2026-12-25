@@ -184,9 +184,19 @@ pub enum CaveLook {
     GlowGreen,
     /// Glowing blue (bioluminescent).
     GlowBlue,
+    /// Strong brine, pink from the small things in it. This look and the next
+    /// ones come only in mineral worlds (`mineral_water.rs`).
+    Brine,
+    /// Blue water on copper ore.
+    Copper,
+    /// Thin black oil.
+    Oil,
 }
 
-pub const CAVE_LOOKS: [CaveLook; 9] = [
+/// The weights of the looks, in the order of `CAVE_LOOKS`.
+pub type CaveLookWeights = [f32; 12];
+
+pub const CAVE_LOOKS: [CaveLook; 12] = [
     CaveLook::Clear,
     CaveLook::Turquoise,
     CaveLook::Milky,
@@ -196,6 +206,9 @@ pub const CAVE_LOOKS: [CaveLook; 9] = [
     CaveLook::Sulphur,
     CaveLook::GlowGreen,
     CaveLook::GlowBlue,
+    CaveLook::Brine,
+    CaveLook::Copper,
+    CaveLook::Oil,
 ];
 
 impl CaveLook {
@@ -210,6 +223,9 @@ impl CaveLook {
             CaveLook::Sulphur => "sulphur",
             CaveLook::GlowGreen => "glow_green",
             CaveLook::GlowBlue => "glow_blue",
+            CaveLook::Brine => "brine",
+            CaveLook::Copper => "copper",
+            CaveLook::Oil => "oil",
         }
     }
 
@@ -229,6 +245,9 @@ impl CaveLook {
             CaveLook::Sulphur => [0.58, 0.60, 0.24],
             CaveLook::GlowGreen => [0.12, 0.80, 0.55],
             CaveLook::GlowBlue => [0.18, 0.45, 1.0],
+            CaveLook::Brine => [0.62, 0.26, 0.33],
+            CaveLook::Copper => [0.05, 0.30, 0.56],
+            CaveLook::Oil => [0.06, 0.045, 0.035],
         }
     }
 
@@ -244,6 +263,9 @@ impl CaveLook {
             CaveLook::Sulphur => (0.4, 1.0),
             CaveLook::GlowGreen => (1.0, 3.0),
             CaveLook::GlowBlue => (1.0, 3.0),
+            CaveLook::Brine => (0.6, 1.6),
+            CaveLook::Copper => (1.5, 3.5),
+            CaveLook::Oil => (0.3, 0.6),
         }
     }
 
@@ -251,7 +273,7 @@ impl CaveLook {
         match self {
             CaveLook::Mud => 0.6,
             CaveLook::Rust | CaveLook::Silty => 0.15,
-            CaveLook::Milky | CaveLook::Sulphur => 0.1,
+            CaveLook::Milky | CaveLook::Sulphur | CaveLook::Brine | CaveLook::Oil => 0.1,
             _ => 0.0,
         }
     }
@@ -260,19 +282,28 @@ impl CaveLook {
         match self {
             CaveLook::Mud => 1.4,
             CaveLook::Milky => 1.08,
+            CaveLook::Brine => 1.18,
             _ => 1.02,
         }
     }
 
+    /// Picks a look for a system of a mood, or from the table of a mineral
+    /// world.
+    fn pick(rng: &mut Rng, mood: Mood, mineral: Option<&CaveLookWeights>) -> CaveLook {
+        CAVE_LOOKS[rng.pick(mineral.unwrap_or(&Self::weights(mood)))]
+    }
+
     /// The weights of the looks for a system of each mood.
-    fn weights(mood: Mood) -> [f32; 9] {
+    fn weights(mood: Mood) -> CaveLookWeights {
+        let mut out = [0.0; 12];
         //        clear turq milky rust silty mud  sulph glowG glowB
-        match mood {
+        out[..9].copy_from_slice(&match mood {
             Mood::Dry => [1.0, 0.6, 0.5, 0.8, 1.0, 0.8, 0.4, 0.3, 0.2],
             Mood::Damp => [1.0, 1.0, 0.6, 0.6, 0.7, 0.4, 0.4, 0.5, 0.4],
             Mood::Wet => [1.0, 1.2, 0.6, 0.5, 0.5, 0.2, 0.4, 0.7, 0.6],
             Mood::Flooded => [0.8, 1.2, 0.5, 0.3, 0.3, 0.1, 0.3, 1.1, 1.0],
-        }
+        });
+        out
     }
 }
 
@@ -1062,11 +1093,12 @@ impl CaveWater {
             ..Default::default()
         };
 
+        let mineral = caves.params.forms.water.as_ref();
         for (si, sys) in caves.systems.iter().enumerate() {
             let mood = system_moods[si];
             let ch = mood.chances();
             let mut rng = Rng::new(caves.seed ^ sys.key, 100);
-            let look = CAVE_LOOKS[rng.pick(&CaveLook::weights(mood))];
+            let look = CaveLook::pick(&mut rng, mood, mineral);
 
             // Falls first: their feet are pool starts.
             let mut starts: Vec<Start> = Vec::new();
@@ -1102,7 +1134,7 @@ impl CaveWater {
                 let fall_look = if rng.chance(0.75) {
                     look
                 } else {
-                    CAVE_LOOKS[rng.pick(&CaveLook::weights(mood))]
+                    CaveLook::pick(&mut rng, mood, mineral)
                 };
                 let fall_look = if fall_look == CaveLook::Mud {
                     CaveLook::Silty
@@ -1155,7 +1187,7 @@ impl CaveWater {
                 let stream_look = if rng.chance(0.8) {
                     look
                 } else {
-                    CAVE_LOOKS[rng.pick(&CaveLook::weights(mood))]
+                    CaveLook::pick(&mut rng, mood, mineral)
                 };
                 let stream_look = if stream_look == CaveLook::Mud {
                     CaveLook::Silty
@@ -1279,6 +1311,7 @@ impl CaveWater {
                 let mut r = Rng::new(caves.seed ^ sys.key, 900);
                 let glow = caves.params.forms.crystal_glow;
                 let pool_look = match r.pick(&[1.0, 0.8, 0.5, 0.2 + glow, 0.2 + glow]) {
+                    _ if mineral.is_some() => CaveLook::pick(&mut r, mood, mineral),
                     0 => CaveLook::Turquoise,
                     1 => CaveLook::Clear,
                     2 if plan.gour.is_some() => CaveLook::Milky,
@@ -1302,7 +1335,7 @@ impl CaveWater {
                 let pool_look = if rng.chance(0.7) {
                     look
                 } else {
-                    CAVE_LOOKS[rng.pick(&CaveLook::weights(mood))]
+                    CaveLook::pick(&mut rng, mood, mineral)
                 };
                 let Some((wet, lvl)) = gen.pool(s, mood, &mut rng) else {
                     continue;

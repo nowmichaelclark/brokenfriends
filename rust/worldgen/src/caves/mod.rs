@@ -1273,6 +1273,7 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
 pub fn with_mineral(params: &mut CaveParams, ground_name: &str) {
     let f = &mut params.forms;
     f.mineral = forms::mineral_crystal(ground_name);
+    f.water = crate::mineral_water::mineral_cave_water(ground_name);
     if f.mineral.is_some() {
         f.crystal_chance = f.crystal_chance.max(0.85);
     }

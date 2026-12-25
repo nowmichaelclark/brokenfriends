@@ -42,6 +42,9 @@ The cover comes in patches (`ends` in `looks.rs`).
 | rainbow strata | rust, clear, silty | rust, silty, clear |
 | violet | turquoise, clear | clear, turquoise |
 
+The caves have the same water (`mineral_cave_water`): pink pools under a salt
+world, black oil under a graphite world.
+
 Small living things with red and orange pigments make strong brine pink. The
 lake in the crater of Kawah Ijen (Java) is turquoise acid beside yellow
 sulphur. A lake that dries leaves rings of its mineral on the shore: white

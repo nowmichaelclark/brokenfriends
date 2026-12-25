@@ -165,9 +165,21 @@ Lava runs down the way of the water. Its sides cool first and stand up as banks,
 and the hot rock runs between them. The skin cools to a black crust that cracks,
 and the largest cracks glow. At the end the flow spreads to a thick toe, where
 fresh rock breaks out [unverified]. Ours start at a cone 3 m high, run 70 to
-360 m and are up to 30 m wide. White smoke stands over the cone. They keep away from water, caves and the start.
-Dark rock has them most: about one seeded world in ten, and never one with
+360 m and are up to 30 m wide. White smoke stands over the
+cone. They keep away from water, caves and the start. Dark rock has them most: about one seeded world in ten, and never one with
 dunes. The bear can walk on them (`game/assumed.md`).
+
+## The slot canyons (`slots.rs`)
+
+A flood finds a crack in soft layered rock. The sand in it saws the crack down,
+so the way gets deep long before it gets wide. The water swirls: the walls wave,
+the way winds, and round rooms open where it turned [unverified]. Ours go through
+a ridge from side to side, so the bear walks in at one end and out at the other.
+They are 55 to 190 m long, up to 38 m deep, and 3 to 5 m wide at the floor. One
+seeded world in five has them, red rock most of all, and none with lava. In
+these worlds each steep wall shows its beds: a tile of layers in
+`terrain_light.gdshader`, by the height. The bot walks through one (the task
+`slot` of the tour).
 
 ## Sources
 

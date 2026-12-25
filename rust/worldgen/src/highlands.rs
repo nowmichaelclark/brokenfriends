@@ -106,6 +106,8 @@ pub struct HighlandsParams {
     pub lava: crate::lava::LavaParams,
     /// The round holes with a lake (`holes.rs`). The plain zones have none.
     pub holes: crate::holes::HoleParams,
+    /// The slot canyons (`slots.rs`). The plain zones have none.
+    pub slots: crate::slots::SlotParams,
 }
 
 impl Default for HighlandsParams {
@@ -152,6 +154,7 @@ impl Default for HighlandsParams {
             dunes: Default::default(),
             lava: Default::default(),
             holes: Default::default(),
+            slots: Default::default(),
         }
     }
 }
@@ -186,6 +189,8 @@ pub struct Zone {
     pub lava: crate::lava::Lava,
     /// The round holes with a lake (`holes.rs`).
     pub holes: Vec<crate::holes::Hole>,
+    /// The slot canyons (`slots.rs`).
+    pub slots: Vec<crate::slots::Slot>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -857,6 +862,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         dunes: Vec::new(),
         lava: Default::default(),
         holes,
+        slots: Vec::new(),
     }
 }
 

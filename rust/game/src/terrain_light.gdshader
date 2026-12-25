@@ -71,9 +71,15 @@ uniform sampler2D lava_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float lava_map_m = 12.0;
 uniform vec3 lava_colour = vec3(1.0, 0.17, 0.015);
 uniform float lava_light : hint_range(0.0, 8.0) = 2.2;
+// The layers in the steep walls of a world with slot canyons (`slots.rs`):
+// the height of the tile in metres (0: none).
+uniform float wall_map_m = 0.0;
+uniform sampler2D wall_map : hint_default_white, filter_linear_mipmap, repeat_enable;
 group_uniforms;
 
 varying vec3 v_vertex;
+// The height in the beds of the rock: they lean, and the lean changes.
+varying float v_bed;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -175,6 +181,11 @@ void vertex() {
 		w_normal = normalize(vec3(h - u, _vertex_spacing, h - v));
 	}
 
+	v_bed = 0.0;
+	if (wall_map_m > 0.0) {
+		vec3 p = v_vertex;
+		v_bed = p.y + 1.5 * sin(p.x * 0.071 + 1.3 * sin(p.z * 0.043)) + 0.8 * sin(p.z * 0.19 + p.x * 0.05);
+	}
 	VERTEX = (VIEW_MATRIX * vec4(v_vertex, 1.0)).xyz;
 	NORMAL = mat3(VIEW_MATRIX) * w_normal;
 }
@@ -213,6 +224,18 @@ void fragment() {
 		colour.rgb *= 1.0 + r.r * sand;
 		vec2 lean = (ripple_wind * r.g + across * r.b) * sand;
 		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+	}
+	if (wall_map_m > 0.0) {
+		// The colour map has one colour for each metre of the plan, and a wall
+		// goes up 4 m in that.
+		float steep = 1.0 - smoothstep(0.42, 0.72, dot(n, VIEW_MATRIX[1].xyz));
+		float at = v_bed / wall_map_m;
+		float wide = fwidth(at) * 512.0;
+		if (steep > 0.0) {
+			vec3 bed = textureLod(wall_map, vec2(0.5, at), log2(max(wide, 1.0))).rgb * 2.0;
+			colour.rgb *= mix(vec3(1.0), bed, steep);
+			grain = mix(grain, 1.0, steep * 0.6);
+		}
 	}
 	if (lava_world_m > 0.0) {
 		float heat = texture(lava_heat, v_vertex.xz / lava_world_m + 0.5).r;

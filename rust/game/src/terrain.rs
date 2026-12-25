@@ -164,6 +164,7 @@ fn make_world(
     // The ledges come after all water and all caves, so they move none.
     bf_worldgen::crags::cut_ledges(&mut zone, caves.as_ref(), &recipe.highlands.crags);
     bf_worldgen::dunes::lay_dunes(&mut zone, caves.as_ref(), &recipe.highlands.dunes);
+    bf_worldgen::slots::cut_slots(&mut zone, caves.as_ref(), &recipe.highlands.slots);
     bf_worldgen::lava::lay_lava(&mut zone, caves.as_ref(), &recipe.highlands.lava);
     if caves.is_some() {
         // The streams cut the ground: no obstacle stands where they let the
@@ -1031,6 +1032,31 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the layers of the steep walls to the light terrain shader, if the
+    /// world has slot canyons.
+    fn set_wall_layers(terrain: &Gd<Node3D>, seed: u32, on: bool) {
+        use bf_worldgen::slots::{wall_layers, LAYERS_M, LAYERS_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `wall_map_m` is 0 in a world with none.
+        give("wall_map_m", 0.0.to_variant());
+        if !on {
+            return;
+        }
+        let bytes = PackedByteArray::from(wall_layers(seed).as_slice());
+        let n = LAYERS_PX as i32;
+        if let Some(mut image) = Image::create_from_data(1, n, false, Format::RGB8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("wall_map", map.to_variant());
+            give("wall_map_m", LAYERS_M.to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1460,6 +1486,7 @@ impl BfTerrain {
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
         Self::set_ripples(&terrain, wind_of_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
+        Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

@@ -394,6 +394,10 @@ pub fn chunk_instances(
             // Sand buries the stones, and little grows on a dune.
             // Nothing lies or grows on young lava.
             let factor = factor * (1.0 - 0.92 * zone.dune_at(x, z)) * (1.0 - zone.lava_at(x, z));
+            // No boulder closes a slot canyon.
+            if class == Class::Rock && zone.slots.iter().any(|s| s.floor_near(x, z, 1.5)) {
+                continue;
+            }
             if chance_roll >= chance * factor.min(MAX_FACTOR) {
                 continue;
             }

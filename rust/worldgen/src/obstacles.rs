@@ -1134,6 +1134,7 @@ mod tests {
             dunes: Vec::new(),
             lava: Default::default(),
             holes: Vec::new(),
+            slots: Vec::new(),
         }
     }
 

@@ -1008,6 +1008,12 @@ impl KeepOut {
                 stamp(p[0], p[2], f.width_m * 0.5 + 14.0);
             }
         }
+        // The slot canyons, with their walls.
+        for s in &zone.slots {
+            for (q, half) in s.path.iter().zip(&s.half_m).step_by(2) {
+                stamp(q[0], q[2], half + 9.0);
+            }
+        }
         // The start point and the obstacles.
         for e in exclusions(zone, obstacles, &ScatterParams::default()) {
             stamp(e.x, e.z, e.radius.max(4.0) + 6.0);

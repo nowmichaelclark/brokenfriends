@@ -1133,6 +1133,7 @@ mod tests {
             sand_plain: None,
             dunes: Vec::new(),
             lava: Default::default(),
+            holes: Vec::new(),
         }
     }
 

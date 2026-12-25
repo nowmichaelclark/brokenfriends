@@ -24,6 +24,7 @@ pub mod fingerprint;
 pub mod ground_shade;
 pub mod heightmap;
 pub mod highlands;
+pub mod holes;
 pub mod joins;
 pub mod lava;
 pub mod looks;

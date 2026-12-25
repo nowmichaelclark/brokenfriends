@@ -151,6 +151,14 @@ name, such as "cobalt chloride". The colours of the ions come from a table (see
 the sources). The colours of the sulphides and the shapes are general knowledge
 of minerals [unverified].
 
+## The round holes (`holes.rs`)
+
+Water dissolves limestone, gypsum and salt. A cave grows until its roof falls
+in, and a round hole with steep walls stays, with a lake at its foot: a cenote.
+Ours are 50 to 90 m wide and 20 to 40 m deep, and a ledge winds down to the
+water. One to three stand in half of the worlds of chalk, moss and salt, and in
+fewer of the others. These worlds have no craters.
+
 ## The lava flows (`lava.rs`)
 
 Lava runs down the way of the water. Its sides cool first and stand up as banks,
@@ -191,6 +199,7 @@ dunes. The bear can walk on them (`game/assumed.md`).
   [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
 - Metals: [Wikipedia, Color of chemicals](https://en.wikipedia.org/wiki/Color_of_chemicals)
   (the ions of titanium to copper, and some salts).
+- Holes: [Wikipedia, Cenote](https://en.wikipedia.org/wiki/Cenote).
 - Lava: USGS, [a crack that glows](https://www.usgs.gov/media/images/view-surface-inflating-pahoehoe-flow),
   [banks of a channel](https://www.usgs.gov/media/images/sluggish-p-hoehoe-briefly-surges-over-levees-well-establ).
 - Dunes: [Wikipedia, Dune](https://en.wikipedia.org/wiki/Dune) (the soft and

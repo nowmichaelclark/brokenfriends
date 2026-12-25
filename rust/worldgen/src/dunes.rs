@@ -141,14 +141,14 @@ impl SandPlain {
 }
 
 /// The cell of the coarse map of the lakes, in metres.
-const LAKE_CELL_M: f32 = 32.0;
+pub(crate) const LAKE_CELL_M: f32 = 32.0;
 /// The plain lies at least this much over the water that would stand there, in
 /// metres.
 const DRY_M: f32 = 10.0;
 
 /// How high water can stand in each coarse cell before it runs out of the zone
 /// (the ground itself where none stands), and the number of cells of a side.
-fn brims(base: &HeightMap) -> (Vec<f32>, usize) {
+pub(crate) fn brims(base: &HeightMap) -> (Vec<f32>, usize) {
     use std::cmp::Reverse;
     let n = ((base.world_size() / LAKE_CELL_M) as usize).max(3);
     let half = base.world_size() * 0.5;

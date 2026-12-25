@@ -104,6 +104,8 @@ pub struct HighlandsParams {
     pub dunes: crate::dunes::DuneParams,
     /// The lava flows (`lava.rs`). The plain zones have none.
     pub lava: crate::lava::LavaParams,
+    /// The round holes with a lake (`holes.rs`). The plain zones have none.
+    pub holes: crate::holes::HoleParams,
 }
 
 impl Default for HighlandsParams {
@@ -149,6 +151,7 @@ impl Default for HighlandsParams {
             craters: Default::default(),
             dunes: Default::default(),
             lava: Default::default(),
+            holes: Default::default(),
         }
     }
 }
@@ -181,6 +184,8 @@ pub struct Zone {
     pub dunes: Vec<u8>,
     /// The lava flows (`lava.rs`).
     pub lava: crate::lava::Lava,
+    /// The round holes with a lake (`holes.rs`).
+    pub holes: Vec<crate::holes::Hole>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -378,7 +383,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         h + e.height * length + detail.value * params.detail_height_m
     });
 
-    let eroded = remove_spikes(eroded, params.max_bend_m);
+    let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    let holes = crate::holes::holes(&eroded, seed, &params.holes);
+    crate::holes::cut(&mut eroded, &holes);
+    let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
     let step = params.drainage_step.max(1);
@@ -387,6 +395,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let coarse: Vec<f32> = (0..csize * csize)
         .map(|i| eroded.get(((i % csize) * step) as isize, ((i / csize) * step) as isize))
         .collect();
+    // The lakes in the round holes stand low.
+    let mut own = params.clone();
+    own.water.low_lakes = crate::holes::cells(&holes, csize, cell_m);
+    let params = &own;
     let PartialFill {
         mut fill,
         lake,
@@ -830,6 +842,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
     );
     crate::water::deepen_shelves(&water, &mut heights);
+    crate::holes::cut_ways(&mut heights, &water, &holes);
 
     Zone {
         seed,
@@ -843,6 +856,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         sand_plain,
         dunes: Vec::new(),
         lava: Default::default(),
+        holes,
     }
 }
 

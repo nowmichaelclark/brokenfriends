@@ -609,6 +609,7 @@ impl ZoneRecipe {
             None => mineral_water(looks.palette_name()),
         };
         crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 

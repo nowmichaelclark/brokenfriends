@@ -10,6 +10,7 @@ use crate::heightmap::HeightMap;
 use crate::looks::Rgb;
 use crate::noise::gradient_noise;
 use crate::water::{look_values, rand, Look, Water, WaterKind};
+use crate::waterfalls::THICK_VISCOSITY;
 
 /// The largest tar pool, in square metres. Larger water, and a river, is thin
 /// oil.
@@ -119,6 +120,13 @@ impl MineralWater {
             b.viscosity = look.viscosity();
             b.density = v.density;
         }
+        // The falls were found before: they take the water of their river.
+        for f in &mut water.falls {
+            let b = &water.bodies[f.body as usize];
+            f.colour = b.deep_colour;
+            f.glow = b.look.glows();
+            f.thick = b.viscosity >= THICK_VISCOSITY;
+        }
     }
 }
 
@@ -216,6 +224,21 @@ mod tests {
             let own = mineral_water(p.name);
             assert_eq!(own.is_some(), p.ground.seam_part > 0.0, "{}", p.name);
             assert_eq!(own.is_some(), mineral_cave_water(p.name).is_some());
+        }
+    }
+
+    #[test]
+    fn a_fall_has_the_colour_of_its_river() {
+        for name in ["salt pan", "graphite"] {
+            let mut p = crate::highlands::HighlandsParams::default();
+            p.water.mineral = mineral_water(name);
+            let zone = crate::highlands::generate(8, 2048, 1.0, &p);
+            assert!(zone.water.falls.len() > 3);
+            for f in &zone.water.falls {
+                let b = &zone.water.bodies[f.body as usize];
+                assert_eq!(f.colour, b.deep_colour, "fall {} in {name}", f.number);
+                assert_eq!(f.thick, b.viscosity >= THICK_VISCOSITY);
+            }
         }
     }
 

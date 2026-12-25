@@ -98,6 +98,8 @@ pub struct HighlandsParams {
     /// first grid has no flat place. The seeded recipe turns it on
     /// (`plan/variety.md`). Off, the plain zones keep their start.
     pub fine_start: bool,
+    /// The impact craters (`craters.rs`). The plain zones have none.
+    pub craters: crate::craters::CraterParams,
 }
 
 impl Default for HighlandsParams {
@@ -140,6 +142,7 @@ impl Default for HighlandsParams {
             bed_spike_ring_m: 6.0,
             crags: CragParams::default(),
             fine_start: false,
+            craters: Default::default(),
         }
     }
 }
@@ -163,6 +166,8 @@ pub struct Zone {
     pub lakebed: Vec<u8>,
     /// The lakes and ponds (S-160).
     pub water: Water,
+    /// The impact craters, the largest first (`craters.rs`).
+    pub craters: Vec<crate::craters::Crater>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -315,9 +320,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let world = |i: usize| (i as f32 - half) * spacing;
 
     // Steps 1 and 2: the base terrain.
-    let base = HeightMap::from_fn(size, spacing, |x, z| {
+    let mut base = HeightMap::from_fn(size, spacing, |x, z| {
         base_height(world(x), world(z), seed, params)
     });
+    let craters = crate::craters::craters(&base, seed, &params.craters);
+    crate::craters::stamp(&mut base, &craters);
+    let base = base;
     let (lo, hi) = base.min_max();
     let mid = (lo + hi) * 0.5;
     let half_range = ((hi - lo) * 0.5).max(1e-3);
@@ -813,6 +821,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         riverbed,
         lakebed,
         water,
+        craters,
     }
 }
 
@@ -1271,6 +1280,9 @@ pub const KNOBS: &[Knob] = &[
     },
 ];
 
+/// The part of the seeded zones with impact craters.
+const CRATER_CHANCE: f32 = 0.3;
+
 /// Makes the `HighlandsParams` of a zone from the base, the dials and the
 /// draws. The water part (`params.water`) is the job of `water::seeded`.
 pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsParams {
@@ -1285,6 +1297,9 @@ pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsPa
     p.shallow_basin_m = v(6, base.shallow_basin_m);
     p.crags.share = v(7, base.crags.share);
     p.fine_start = base.fine_start || dials.wobble > 0.0;
+    if dials.wobble > 0.0 {
+        p.craters.chance = p.craters.chance.max(CRATER_CHANCE);
+    }
     p
 }
 

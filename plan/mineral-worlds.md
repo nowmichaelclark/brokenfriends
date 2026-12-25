@@ -84,6 +84,16 @@ same kind of net, with cells of some metres and furrows in place of ridges. Ours
 is in the white frost of the sulphur worlds. That sulphur dioxide frost cracks
 like this is our guess [unverified].
 
+## The impact craters (`craters.rs`)
+
+A stone from space digs a round bowl. New, it is about 1/5 as deep as it is
+wide, and its rim stands about 4% of the width over the plain. The thrown rock
+gets thin with the cube of the distance. Rain makes a crater flatter: Lonar
+(India) is 1.7 km wide and 230 to 245 m deep. Ours are 150 to 380 m wide and
+about 15% as deep, in about 30% of the seeded zones, one to three in a zone.
+They are in the ground before the erosion and the rivers, so most of them hold
+a round lake, and a rim in a larger lake is a ring of islands.
+
 ## The caves (`caves/forms.rs`, `cave.gdshader`)
 
 The walls of the salt mine of Realmonte (Sicily) have rings and stripes of light
@@ -131,4 +141,6 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
   (rims, slopes). The living mats are general knowledge [unverified].
 - Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
+- Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),
+  [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].

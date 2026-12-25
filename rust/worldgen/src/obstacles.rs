@@ -1129,6 +1129,7 @@ mod tests {
             riverbed: vec![0; size * size],
             lakebed: vec![0; size * size],
             water: Default::default(),
+            craters: Vec::new(),
         }
     }
 

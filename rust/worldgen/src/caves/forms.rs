@@ -62,6 +62,9 @@ pub struct FormParams {
     pub mineral: Option<MineralCrystal>,
     /// The water of a mineral world (`mineral_water.rs`).
     pub water: Option<crate::cave_water::CaveLookWeights>,
+    /// The water of the terraces of hot springs, if the zone can have them
+    /// (`terraces.rs`).
+    pub terraces: Option<crate::water::Look>,
 }
 
 /// The shape that a mineral grows in.
@@ -145,6 +148,7 @@ impl Default for FormParams {
             crystal_glow: 0.0,
             mineral: None,
             water: None,
+            terraces: None,
         }
     }
 }

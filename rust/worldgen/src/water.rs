@@ -342,6 +342,8 @@ pub struct Water {
     pub spacing: f32,
     /// The bodies, in the order of their numbers.
     pub bodies: Vec<WaterBody>,
+    /// The terraces of hot springs (`terraces.rs`). Their pools are ponds.
+    pub terraces: Vec<crate::terraces::Terrace>,
     /// For each sample: 0 if dry, else the index of the body plus 1.
     /// It is empty if the zone has no water.
     pub owner: Vec<u16>,

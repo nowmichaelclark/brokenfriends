@@ -63,6 +63,17 @@ so only pools under 400 m² are tar. The rest is thin black oil.
   hundreds of metres. They stand in lines from east to west and lean to the
   noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
 
+## The terraces (`terraces.rs`)
+
+Hot water that comes up through limestone loses gas and gets less able to hold
+its mineral. The mineral falls out, most of it where the water runs fast: over
+the rim of a pool. So the rim grows, stays level, and a slope turns into stairs
+of pools. Gentle slopes get the largest pools. Ours are on slopes of 4 to 12
+degrees, one to three in a zone: pale stone, pools of 0.3 to 0.75 m, orange
+streaks of living mats. Copper, salt, sulphur, olivine and teal salt worlds have
+them. That salt and copper water builds the same stairs is our guess
+[unverified].
+
 ## The caves (`caves/forms.rs`, `cave.gdshader`)
 
 The walls of the salt mine of Realmonte (Sicily) have rings and stripes of light
@@ -105,8 +116,7 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 - Carbon planets: [Scientific American](https://www.scientificamerican.com/article/carbon-planets-turn-earths-chemistry-on-its-head/)
   (a crust of graphite, diamond below). Silicon carbide at the surface is
   [unverified].
+- Terraces: [USGS](https://www.usgs.gov/center-news/outlier-yellowstones-thermal-areas-travertine-mammoth-hot-springs)
+  (gas, pools), [Hammer 2010](https://sseh.uchicago.edu/doc/Hammer_et_al_2010.pdf)
+  (rims, slopes). The living mats are general knowledge [unverified].
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].
-
-## Ideas for later
-
-- Terraces of travertine where a spring runs down a slope.

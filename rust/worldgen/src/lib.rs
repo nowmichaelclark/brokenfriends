@@ -33,6 +33,7 @@ pub mod rocks;
 pub mod scatter;
 pub mod smoke;
 pub mod sun_map;
+pub mod terraces;
 pub mod water;
 pub mod water_mesh;
 pub mod waterfall_mesh;

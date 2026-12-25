@@ -879,6 +879,13 @@ fn is_headless() -> bool {
 
 /// Makes a mesh from the data of a shape.
 fn make_mesh(data: &MeshData, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh> {
+    let mut mesh = plain_mesh(data);
+    mesh.surface_set_material(0, &material.clone().upcast::<Material>());
+    mesh
+}
+
+/// Makes the mesh of a prop with no material.
+pub(crate) fn plain_mesh(data: &MeshData) -> Gd<ArrayMesh> {
     let positions: PackedVector3Array = data
         .positions
         .iter()
@@ -901,7 +908,6 @@ fn make_mesh(data: &MeshData, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh
     arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
     let mut mesh = ArrayMesh::new_gd();
     mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    mesh.surface_set_material(0, &material.clone().upcast::<Material>());
     mesh
 }
 

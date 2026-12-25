@@ -292,7 +292,10 @@ pub fn chunk_instances(
     cz: i32,
 ) -> Vec<Instance> {
     let cp = params.class(class);
-    let chance = cp.chance * params.density.max(0.0);
+    // Living plants stand closer together than dead shrubs.
+    let alive = class == Class::Shrub && params.plants[1].is_some();
+    let closer = if alive { 1.5 } else { 1.0 };
+    let chance = cp.chance * params.density.max(0.0) * closer;
     let mut out = Vec::new();
     if chance <= 0.0 {
         return out;

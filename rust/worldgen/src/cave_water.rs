@@ -485,6 +485,8 @@ pub struct CaveWater {
     pub falls: Vec<CaveFall>,
     /// The light of the glowing water (and of the crystals) on the rock.
     pub lamps: Lamps,
+    /// The glowing fungus (`groves.rs`). It keeps away from the water.
+    pub groves: Vec<crate::groves::Grove>,
     /// How often each step made water or gave up (for the report).
     pub stats: BTreeMap<&'static str, u32>,
     /// The wet cells: (cell) -> (body, index in its `cells`).
@@ -1423,6 +1425,7 @@ impl CaveWater {
         }
         out.rebuild_index();
         out.find_strips(caves, ground);
+        out.groves = crate::groves::groves(caves, ground, &out, caves.params.groves_max);
         out.lamps = Lamps::new(caves, ground, &out);
         out
     }

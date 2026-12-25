@@ -211,6 +211,16 @@ are up to three times as high as a shrub, and the bear walks through them. Loose
 rocks and pebbles have the colours of the cliffs of their world. Plain worlds
 stay as they were.
 
+## The groves of fungus (`groves.rs`)
+
+Some real fungi glow blue-green in the dark: foxfire
+([Wikipedia](https://en.wikipedia.org/wiki/Foxfire)). Most seeded worlds have one
+to three groves of giant fungus, each in a dark chamber of another cave system:
+two kinds of shape, one colour of light for each world, and up to 150 of them.
+They stand on dry level floor, and the bear walks through them. Their light on
+the rock is baked like the light of the glowing water, so only the fungus itself
+is drawn, to 150 m. Plain worlds have none.
+
 ## Sources
 
 - Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid

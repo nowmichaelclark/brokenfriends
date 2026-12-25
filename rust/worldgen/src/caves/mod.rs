@@ -393,6 +393,8 @@ pub struct CaveParams {
     /// The most caves with their mouth in a cliff over a lake, made the same
     /// way.
     pub grottos_max: usize,
+    /// The most groves of glowing fungus (`groves.rs`).
+    pub groves_max: usize,
     /// How much a steep hillside site (a cliff) is preferred, at the
     /// steepest slope (`hill_slope_max`). 0 turns it off.
     pub cliff_site_weight: f32,
@@ -596,6 +598,7 @@ impl Default for CaveParams {
             spring_site_weight: 3.0,
             veils_max: 0,
             grottos_max: 0,
+            groves_max: 0,
             cliff_site_weight: 0.5,
             sink_site_weight: 1.0,
             spring_reach_m: 200.0,
@@ -1288,6 +1291,7 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
     f.crystal_glow = part(1.2 * strange);
     p.veils_max = 1 + (draw.unit("caves.veils") < 0.35) as usize;
     p.grottos_max = (draw.unit("caves.grottos") < 0.7) as usize;
+    p.groves_max = (3.7 * draw.unit("caves.groves")) as usize;
     p
 }
 

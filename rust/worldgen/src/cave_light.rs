@@ -163,6 +163,9 @@ impl Lamps {
                 });
             }
         }
+        for lamp in crate::groves::lamps(&water.groves) {
+            out.push(lamp);
+        }
         for sys in &caves.systems {
             for c in &sys.extra.crystals {
                 let glow = crystal_look(caves, sys.index, c).1;

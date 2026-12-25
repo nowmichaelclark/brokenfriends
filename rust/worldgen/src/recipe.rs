@@ -620,9 +620,6 @@ impl ZoneRecipe {
         scatter.rock_tones = [ground.rock, ground.band];
         scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
         scatter.plants = crate::plants::of_world(&draw, ground.flat);
-        if scatter.plants[1].is_some() {
-            scatter.shrub.chance = (scatter.shrub.chance * 1.5).min(0.6);
-        }
         caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {
@@ -1067,6 +1064,7 @@ mod tests {
                 forms: base.caves.forms.clone(),
                 veils_max: base.caves.veils_max,
                 grottos_max: base.caves.grottos_max,
+                groves_max: base.caves.groves_max,
                 ..r.caves.clone()
             };
             assert_eq!(caves, base.caves);

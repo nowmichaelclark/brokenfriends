@@ -47,6 +47,10 @@ use std::collections::BTreeMap;
 /// The kinds of effect cards (`UV2.x` of the effects surface).
 pub const KIND_MIST: f32 = 2.0;
 pub const KIND_SPLASH: f32 = 3.0;
+/// A part of a dust devil or of a geyser: the kind plus up to 0.45 for its place
+/// in the column, from the ground to the top.
+pub const KIND_DEVIL: f32 = 4.0;
+pub const KIND_GEYSER: f32 = 4.5;
 /// `UV2.x` of a card has this added for a glowing fall.
 pub const GLOW_KIND_FLAG: f32 = 10.0;
 /// The flags in `CUSTOM0.w`.
@@ -1192,6 +1196,26 @@ fn add_steam(t: &mut TileFalls, terrace: &crate::terraces::Terrace, water: &Wate
         let life = (r(44) + k as f32 * 0.618).fract();
         let place = [to[0], level + size * 0.35, to[1]];
         t.effects.card(place, [1.0; 3], size, KIND_MIST, life);
+        // The highest pool throws its water up from time to time.
+        if k == 0 {
+            let high = GEYSER_M.0 + (GEYSER_M.1 - GEYSER_M.0) * r(45);
+            let from = [at[0], *level, at[1]];
+            add_column(t, from, high, [1.0; 3], KIND_GEYSER, r(46));
+        }
+    }
+}
+
+/// The cards of a dust devil and of a geyser.
+const COLUMN_CARDS: u32 = 12;
+/// How high a geyser throws its water, in metres, from and to.
+const GEYSER_M: (f32, f32) = (7.0, 15.0);
+
+/// Adds a column of cards. The shader moves them all with one seed: `size` of a
+/// card at the top gives the height of the column.
+fn add_column(t: &mut TileFalls, at: [f32; 3], high: f32, tint: [f32; 3], kind: f32, seed: f32) {
+    for k in 0..COLUMN_CARDS {
+        let part = k as f32 / COLUMN_CARDS as f32;
+        t.effects.card(at, tint, high, kind + 0.45 * part, seed);
     }
 }
 
@@ -1260,11 +1284,28 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
         });
         add_smoke(t, *vent, k as u32);
     }
+    for (k, d) in water.devils.iter().enumerate() {
+        let tile = [d[0], d[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        let seed = rand(k as u32, 0, 61);
+        add_column(
+            t,
+            [d[0], d[1], d[2]],
+            d[3],
+            water.dust.map(linear),
+            KIND_DEVIL,
+            seed,
+        );
+    }
     let mut out: Vec<TileFalls> = tiles.into_values().collect();
     for t in &mut out {
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
-        for (s, grow) in [(&t.curtain, 0.5f32), (&t.effects, 16.0)] {
+        for (s, grow) in [(&t.curtain, 0.5f32), (&t.effects, 34.0)] {
             for v in &s.positions {
                 for k in 0..3 {
                     lo[k] = lo[k].min(v[k] - grow);

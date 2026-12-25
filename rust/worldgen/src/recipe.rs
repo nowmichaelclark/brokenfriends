@@ -609,6 +609,8 @@ impl ZoneRecipe {
             None => mineral_water(looks.palette_name()),
         };
         crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        let ground = &looks.ground;
+        highlands.dunes.dust = [0, 1, 2].map(|k| 0.5 * (ground.flat2[k] + ground.sand[k]));
         crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);

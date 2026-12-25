@@ -376,6 +376,10 @@ pub struct Water {
     /// The cones of the lava flows (x, y, z): smoke stands over them
     /// (`lava.rs`).
     pub vents: Vec<[f32; 3]>,
+    /// Where a dust devil can dance (x, y, z), and how high it is (`dunes.rs`).
+    pub devils: Vec<[f32; 4]>,
+    /// The colour of its dust.
+    pub dust: [f32; 3],
     /// For each sample: 0 if dry, else the index of the body plus 1.
     /// It is empty if the zone has no water.
     pub owner: Vec<u16>,

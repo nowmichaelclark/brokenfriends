@@ -74,6 +74,9 @@ streaks of living mats. Copper, salt, sulphur, olivine and teal salt worlds have
 them. That salt and copper water builds the same stairs is our guess
 [unverified].
 
+The highest pool of each terrace is a geyser: it throws its water 7 to 15 m up for
+9 s, each 47 s. It is a picture only, and it does not push the bear.
+
 ## The salt flats and the frost (`salt_cells.rs`)
 
 Salt water stands just under the crust of a salt flat. It dries at the top, gets
@@ -128,6 +131,10 @@ Our highlands have little flat ground. A world with dunes gets a plain, 230 to
 the lakes, and it is a little higher in the middle, so rivers go round it. The
 dunes are up to 9 m high, and small ripples cover them. A world with dunes has
 no crater.
+
+Hot sand sends up dust devils. Up to four of them stand over the dunes, 22 to 52 m
+high, in the colour of the sand. Each lives half a minute, walks a little, and
+comes back at another place. They do not touch the bear.
 
 ## The invented minerals (`chemistry.rs`)
 

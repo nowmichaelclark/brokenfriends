@@ -30,6 +30,8 @@ pub struct DuneParams {
     pub share: f32,
     /// The radius of the plain, in metres: least and most.
     pub plain_m: (f32, f32),
+    /// The colour of the dust in the air over them.
+    pub dust: [f32; 3],
 }
 
 impl Default for DuneParams {
@@ -38,6 +40,7 @@ impl Default for DuneParams {
             height_m: 0.0,
             share: 0.6,
             plain_m: (230.0, 340.0),
+            dust: [0.72, 0.60, 0.46],
         }
     }
 }
@@ -435,6 +438,42 @@ pub fn lay_dunes(zone: &mut Zone, caves: Option<&Caves>, p: &DuneParams) {
         zone.heights.data[z * size..(z + 1) * size].copy_from_slice(&new);
         zone.dunes.extend_from_slice(&deep);
     }
+    zone.water.devils = devils(zone);
+    zone.water.dust = p.dust;
+}
+
+/// The most dust devils, and how far they are apart, in metres.
+const DEVILS: usize = 4;
+const DEVILS_APART_M: f32 = 110.0;
+
+/// The places where the hot sand sends up a dust devil: `x`, `y`, `z` and its
+/// height in metres.
+fn devils(zone: &Zone) -> Vec<[f32; 4]> {
+    let mut out: Vec<[f32; 4]> = Vec::new();
+    let half = zone.heights.world_size() * 0.5;
+    for i in 0..1500 {
+        let r = |salt: i32| hash01(i, salt, zone.seed ^ 0xDE71);
+        let [x, z] = [1, 2].map(|k| (r(k) * 2.0 - 1.0) * half * 0.6);
+        let on = |dx: f32, dz: f32| zone.dune_at(x + dx, z + dz) > 0.4;
+        let sand = [
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (-20.0, 0.0),
+            (0.0, 20.0),
+            (0.0, -20.0),
+        ];
+        let clear = |d: &[f32; 4]| (d[0] - x).hypot(d[2] - z) > DEVILS_APART_M;
+        if sand.iter().filter(|q| on(q.0, q.1)).count() < 4 || !out.iter().all(clear) {
+            continue;
+        }
+        let ground = |q: &(f32, f32)| zone.heights.sample_world(x + q.0, z + q.1);
+        let y = sand.iter().map(ground).sum::<f32>() / sand.len() as f32;
+        out.push([x, y, z, 22.0 + 30.0 * r(3)]);
+        if out.len() == DEVILS {
+            break;
+        }
+    }
+    out
 }
 
 /// The ripples on the sand: the side of the tile in metres and in pixels, and
@@ -492,6 +531,21 @@ mod tests {
 
     /// The sand is soft up the wind and as steep as loose sand down the wind,
     /// and never steeper.
+    #[test]
+    fn dust_devils_stand_on_the_sand() {
+        let mut p = crate::highlands::HighlandsParams::default();
+        p.dunes.height_m = 6.0;
+        let mut zone = crate::highlands::generate(21, 1024, 2.0, &p);
+        lay_dunes(&mut zone, None, &p.dunes);
+        assert!(!zone.water.devils.is_empty());
+        for d in &zone.water.devils {
+            assert!((zone.heights.sample_world(d[0], d[2]) - d[1]).abs() < 9.0);
+            assert!((22.0..=52.0).contains(&d[3]));
+        }
+        let first = zone.water.devils.clone();
+        assert_eq!(first, devils(&zone));
+    }
+
     #[test]
     fn a_dune_has_a_soft_and_a_steep_side() {
         for seed in [1, 2, 3] {

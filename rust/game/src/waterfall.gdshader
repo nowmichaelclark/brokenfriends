@@ -148,6 +148,8 @@ varying float glow_fx;
 varying float phase;
 // Where the cloud of mist has this part of its pattern, in metres.
 varying vec2 cloud_at;
+// How far a dust devil turned, in metres.
+varying float spin;
 
 void vertex() {
 	vec3 centre = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -160,7 +162,40 @@ void vertex() {
 	float dist = distance(centre, CAMERA_POSITION_WORLD);
 	vec3 world = centre;
 	vec2 s = vec2(size);
-	if (kind > 2.5) {
+	spin = 0.0;
+	if (kind > 3.5) {
+		// A column: a dust devil (from 4) or a geyser (from 4.5). `size` is its
+		// height, and `up` the place of the card in it.
+		bool geyser = kind > 4.475;
+		float up = (kind - (geyser ? 4.5 : 4.0)) / 0.45;
+		float turns = TIME / (geyser ? 47.0 : 53.0) + seed;
+		float now = fract(turns);
+		if (geyser) {
+			// It blows for 9 s: up fast, and slowly down again.
+			float blow = smoothstep(0.0, 0.03, now) * (1.0 - smoothstep(0.08, 0.19, now));
+			float rise = fract(up + TIME * 0.55);
+			world.y += size * blow * (1.0 - (1.0 - rise) * (1.0 - rise));
+			world.xz += size * 0.05 * rise * vec2(sin(up * 71.0), cos(up * 53.0));
+			fade = blow * smoothstep(0.0, 0.08, rise) * (1.0 - rise * rise) * 1.6;
+			s = size * vec2(0.05 + 0.20 * rise, 0.14 + 0.06 * rise);
+		} else {
+			// It stands for half a minute, walks, and comes back at another place.
+			float life = smoothstep(0.0, 0.08, now) * (1.0 - smoothstep(0.5, 0.62, now));
+			float where = floor(turns) * 2.4 + seed * 40.0;
+			vec2 walk = 11.0 * vec2(cos(where), sin(where)) + 12.0 * (now - 0.3) * vec2(sin(where * 1.7), cos(where * 1.7));
+			float h = size * up;
+			walk += 0.05 * h * vec2(sin(TIME * 0.9 - h * 0.22), cos(TIME * 0.7 - h * 0.19));
+			walk += 0.35 * vec2(cos(TIME * 5.0 - h), sin(TIME * 5.0 - h));
+			world.xz += walk;
+			world.y += h;
+			// A skirt of sand at the foot, a thin neck, and a wide top.
+			float wide = up < 0.01 ? 0.13 : 0.04 + 0.12 * up * up;
+			fade = life * (0.95 - 0.55 * up);
+			s = size * vec2(wide, up < 0.01 ? 0.05 : 0.075);
+			spin = TIME * 9.0 + h;
+		}
+		fade *= mist_on * smoothstep(mist_far_m, mist_far_m * 0.7, dist) * smoothstep(1.0, 5.0, dist);
+	} else if (kind > 2.5) {
 		// Splash: a burst of spray that jumps from the landing, spreads and
 		// falls back.
 		float rate = 1.0 + 0.7 * fract(seed * 13.7);
@@ -185,17 +220,17 @@ void vertex() {
 	vec3 view = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 	view.xy += corner * (fade > 0.002 ? s : vec2(0.0));
 	// A little toward the camera, so the ground does not cut the card.
-	view *= 1.0 - min(size * 0.3, dist * 0.3) / max(dist, 0.1);
+	view *= 1.0 - min(min(size, 6.0) * 0.3, dist * 0.3) / max(dist, 0.1);
 	VERTEX = view;
 	// The pattern belongs to the place and not to the card. So two cards that
 	// lie over each other show one cloud.
 	vec3 at = (INV_VIEW_MATRIX * vec4(view, 1.0)).xyz;
-	cloud_at = vec2(at.x * 0.8 + at.z * 0.6, at.y - TIME * 0.7);
+	cloud_at = vec2(at.x * 0.8 + at.z * 0.6 + spin, at.y - TIME * (kind > 4.475 ? 5.0 : 0.7));
 }
 
 void fragment() {
 	float alpha;
-	if (kind > 2.5) {
+	if (kind > 2.5 && kind < 3.5) {
 		vec4 n = texture(noise, corner * 0.42 + vec2(seed * 5.0, seed * 3.0 + phase * 0.15));
 		// The noise bends the outline: a card is never a round dot.
 		float r = length(corner) + (n.g - 0.5) * 1.1;
@@ -203,6 +238,11 @@ void fragment() {
 		// The burst breaks into drops as it spreads.
 		float cut = 0.35 + 0.35 * phase;
 		alpha = smoothstep(cut, cut + 0.22, n.r * 0.55 + n.a * 0.45 + round_off * 0.25) * round_off * 0.9 * fade;
+	} else if (kind > 3.5) {
+		// A column: small puffs, and thick in the middle.
+		vec4 n = texture(noise, cloud_at * 0.22);
+		float body = max(1.0 - dot(corner, corner), 0.0);
+		alpha = clamp(body * 1.7 - (kind > 4.475 ? 1.5 : 0.9) * (1.0 - n.r * 0.5 - n.g * 0.5), 0.0, 1.0) * fade;
 	} else {
 		// Two sizes of puffs. Thin at the outline: the noise eats it first.
 		vec4 big = texture(noise, cloud_at / mist_cloud_m * 0.45);
@@ -216,7 +256,11 @@ void fragment() {
 		discard;
 	}
 	vec3 light = ambient_light + sun_light * (0.5 + 0.3 * sun_dir.y);
-	vec3 col = mix(foam_colour, tint, kind > 2.5 ? 0.15 : 0.2) * light * (kind > 2.5 ? 0.75 : 0.95);
+	bool drops = kind > 2.5 && kind < 3.5;
+	vec3 col = mix(foam_colour, tint, drops ? 0.15 : 0.2) * light * (drops ? 0.75 : 0.95);
+	if (kind > 3.5 && kind < 4.475) {
+		col = tint * light;
+	}
 	if (glow_fx > 0.5) {
 		col = mix(foam_colour, tint, 0.6) * max(light, vec3(1.0)) * glow_gain * 0.75;
 	}

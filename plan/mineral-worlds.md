@@ -207,7 +207,8 @@ shrubs. The seed picks from eight shapes (stalks, fans, tufts, rosettes, coral,
 coils, parasols, barrels) and one pigment for all plants of the world: green
 chlorophyll, purple retinal, orange carotene, red, black, wax or pale. A plant
 under a dim red star may be black, to take all of the light [unverified]. They
-are up to three times as high as a shrub, and the bear walks through them. Loose
+are up to three times as high as a shrub. They sway in the wind, and they bend
+away from the bear, which walks through them (as the fungus of the caves). Loose
 rocks and pebbles have the colours of the cliffs of their world. Plain worlds
 stay as they were.
 

@@ -38,7 +38,7 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{
     ArrayMesh, CollisionShape3D, ConvexPolygonShape3D, DisplayServer, INode3D, Material, MultiMesh,
-    MultiMeshInstance3D, Node3D, StandardMaterial3D, StaticBody3D,
+    MultiMeshInstance3D, Node3D, Shader, ShaderMaterial, StandardMaterial3D, StaticBody3D,
 };
 use godot::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -57,6 +57,45 @@ const AABB_MARGIN_M: f32 = 4.0;
 /// Chunks stay a little longer than their range, so a chunk at the
 /// edge does not go and come all the time. In chunk sizes.
 const KEEP_EXTRA: f32 = 0.35;
+
+/// The way that a plant bends: from the bear at `bear_at` (its feet). The
+/// fungus of the caves has it too.
+pub(crate) const PUSH_ASIDE: &str = r"
+uniform vec3 bear_at = vec3(0.0, -10000.0, 0.0);
+vec3 push_aside(vec3 at, float high) {
+	vec2 way = at.xz - bear_at.xz;
+	float far = length(way);
+	float near = (1.0 - smoothstep(0.08, 0.6, far)) * step(abs(at.y - bear_at.y - 0.3), 1.0);
+	at.xz += way / max(far, 0.02) * near * 0.32 * clamp(high * 3.0, 0.0, 1.0);
+	return at;
+}
+";
+
+/// The plants and the dead shrubs: the colours of the mesh, a slow wind, and
+/// the bear that pushes them aside.
+const PLANT_SHADER: &str = r"
+shader_type spatial;
+render_mode world_vertex_coords, specular_disabled;
+// How far the wind moves a place 1 m over the ground, in metres.
+uniform float wind_m = 0.045;
+//PUSH
+void vertex() {
+	vec3 foot = MODEL_MATRIX[3].xyz;
+	float high = max(VERTEX.y - foot.y, 0.0);
+	float gust = 0.6 + 0.4 * sin(TIME * 0.31 + foot.x * 0.03 + foot.z * 0.02);
+	float turn = foot.x * 1.3 + foot.z * 0.9;
+	vec2 wind = vec2(sin(TIME * 1.7 + turn), 0.6 * cos(TIME * 1.3 + turn));
+	VERTEX.xz += wind * gust * wind_m * min(high * high, 5.0);
+	VERTEX = push_aside(VERTEX, high);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 1.0;
+}
+";
+
+/// The wind on a living plant and on dead wood (`wind_m`).
+const WIND_M: (f32, f32) = (0.045, 0.012);
 
 /// The time between two looks for new chunks, in seconds.
 const REFRESH_SECONDS: f64 = 0.1;
@@ -294,6 +333,9 @@ pub struct BfScatter {
     /// The plants that the shrub meshes show now.
     grown: [Option<bf_worldgen::plants::Plant>; 2],
     material: Option<Gd<StandardMaterial3D>>,
+    /// One for each variant of the shrub.
+    plants: Vec<Gd<ShaderMaterial>>,
+    bear: Option<Gd<Node3D>>,
     pool: Vec<BodySlot>,
     assigned: HashMap<RockKey, usize>,
     since_refresh: f64,
@@ -337,6 +379,7 @@ impl INode3D for BfScatter {
             self.grow_plants(&params);
             self.built_params = Some(params);
         }
+        self.tell_bear();
         let Some((x, z)) = self.camera_xz() else {
             return;
         };
@@ -523,28 +566,55 @@ impl BfScatter {
             .iter()
             .map(|list| {
                 list.iter()
-                    .map(|data| make_mesh(data, &material))
+                    .map(|data| make_mesh(data, &material.clone().upcast()))
                     .collect::<Vec<_>>()
             })
             .collect();
         self.material = Some(material);
     }
 
-    /// Makes the meshes of the plants of this world, if they changed.
-    fn grow_plants(&mut self, params: &ScatterParams) {
-        let Some(material) = &self.material else {
+    /// Tells the plants where the bear is.
+    fn tell_bear(&mut self) {
+        if self.bear.as_ref().is_none_or(|b| !b.is_instance_valid()) {
+            let tree = self.base().get_tree();
+            self.bear = tree
+                .get_first_node_in_group(crate::bear::BEAR_GROUP)
+                .and_then(|n| n.try_cast().ok());
+        }
+        let Some(bear) = &self.bear else {
             return;
         };
-        if self.grown == params.plants {
+        let at = bear.get_global_position().to_variant();
+        for material in &mut self.plants {
+            material.set_shader_parameter("bear_at", &at);
+        }
+    }
+
+    /// Makes the meshes of the plants of this world, if they changed.
+    fn grow_plants(&mut self, params: &ScatterParams) {
+        if self.grown == params.plants && !self.plants.is_empty() {
             return;
         }
         self.grown = params.plants;
-        let shapes = params.plants.iter().zip(0u8..).map(|(plant, variant)| {
-            let data = match plant {
-                Some(plant) => bf_worldgen::plants::plant_mesh(plant),
-                None => shrub_mesh(variant),
+        if self.plants.is_empty() {
+            let mut shader = Shader::new_gd();
+            shader.set_code(&PLANT_SHADER.replace("//PUSH", PUSH_ASIDE));
+            self.plants = (0..Class::Shrub.variants())
+                .map(|_| {
+                    let mut material = ShaderMaterial::new_gd();
+                    material.set_shader(&shader);
+                    material
+                })
+                .collect();
+        }
+        let shapes = params.plants.iter().zip(&mut self.plants).zip(0u8..);
+        let shapes = shapes.map(|((plant, material), variant)| {
+            let (data, wind) = match plant {
+                Some(plant) => (bf_worldgen::plants::plant_mesh(plant), WIND_M.0),
+                None => (shrub_mesh(variant), WIND_M.1),
             };
-            make_mesh(&data, material)
+            material.set_shader_parameter("wind_m", &wind.to_variant());
+            make_mesh(&data, &material.clone().upcast())
         });
         self.meshes[Class::Shrub.index()] = shapes.collect();
     }
@@ -878,9 +948,9 @@ fn is_headless() -> bool {
 }
 
 /// Makes a mesh from the data of a shape.
-fn make_mesh(data: &MeshData, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh> {
+fn make_mesh(data: &MeshData, material: &Gd<Material>) -> Gd<ArrayMesh> {
     let mut mesh = plain_mesh(data);
-    mesh.surface_set_material(0, &material.clone().upcast::<Material>());
+    mesh.surface_set_material(0, material);
     mesh
 }
 

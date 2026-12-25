@@ -27,14 +27,16 @@ const CAVE_WATER_SHADER: &str = include_str!("cave_water.gdshader");
 /// distance. A slow wave of light goes over the grove.
 const FUNGUS_SHADER: &str = r"
 shader_type spatial;
-render_mode unshaded, fog_disabled, shadows_disabled;
+render_mode unshaded, fog_disabled, shadows_disabled, world_vertex_coords;
 uniform vec3 cave_fog_colour = vec3(0.016, 0.013, 0.011);
 uniform float haze_start_m = 18.0;
 uniform float haze_end_m = 130.0;
 uniform float haze_on = 1.0;
 varying float wave;
+//PUSH
 void vertex() {
 	vec3 at = MODEL_MATRIX[3].xyz;
+	VERTEX = push_aside(VERTEX, max(VERTEX.y - at.y, 0.0));
 	wave = 0.85 + 0.15 * sin(TIME * 0.7 + at.x * 0.35 + at.z * 0.5);
 }
 void fragment() {
@@ -202,6 +204,10 @@ impl BfCaveWater {
             return;
         };
         let cave = caves.bind_mut().cave_material();
+        let tree = self.base().get_tree();
+        let bear = tree.get_first_node_in_group(crate::bear::BEAR_GROUP);
+        let at = bear.and_then(|n| n.try_cast::<Node3D>().ok());
+        let at = at.map(|b| b.get_global_position());
         let mut water = self.material();
         for name in SHARED {
             water.set_shader_parameter(name, &cave.get_shader_parameter(name));
@@ -210,6 +216,9 @@ impl BfCaveWater {
             for name in FUNGUS_SHARED {
                 fungus.set_shader_parameter(name, &cave.get_shader_parameter(name));
             }
+            if let Some(at) = at {
+                fungus.set_shader_parameter("bear_at", &at.to_variant());
+            }
         }
     }
 
@@ -217,7 +226,7 @@ impl BfCaveWater {
     fn grow(&mut self, grove: &Grove) {
         let material = self.fungus.get_or_insert_with(|| {
             let mut shader = Shader::new_gd();
-            shader.set_code(FUNGUS_SHADER);
+            shader.set_code(&FUNGUS_SHADER.replace("//PUSH", crate::scatter::PUSH_ASIDE));
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
             material

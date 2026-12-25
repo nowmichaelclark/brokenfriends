@@ -958,12 +958,14 @@ impl KeepOut {
                 Some(cz as usize * n + cx as usize)
             }
         };
-        // The water and the riverbeds.
+        // The water, the riverbeds, and the lava: a flow goes round a rock or
+        // over it, so none stands in it.
         let size = h.size;
         for z in 0..size {
             for x in 0..size {
                 let i = z * size + x;
-                let wet = !zone.water.owner.is_empty() && zone.water.owner[i] != 0;
+                let wet = !zone.water.owner.is_empty() && zone.water.owner[i] != 0
+                    || zone.lava.cover.get(i).is_some_and(|c| *c > 40);
                 let bed = zone.riverbed[i] > 96;
                 if wet || bed {
                     let (wx, wz) = (

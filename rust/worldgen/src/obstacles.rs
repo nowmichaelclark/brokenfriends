@@ -1132,6 +1132,7 @@ mod tests {
             craters: Vec::new(),
             sand_plain: None,
             dunes: Vec::new(),
+            lava: Default::default(),
         }
     }
 

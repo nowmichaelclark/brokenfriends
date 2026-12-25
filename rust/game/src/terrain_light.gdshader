@@ -63,6 +63,14 @@ uniform float salt_map_m = 16.0;
 uniform vec2 ripple_wind = vec2(0.0);
 uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float ripple_map_m = 8.0;
+// The lava flows (`lava.rs`): the map of their heat, as wide as the zone,
+// `lava_world_m` metres (0: no lava). The tile has the cracks of the crust.
+uniform float lava_world_m = 0.0;
+uniform sampler2D lava_heat : hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform sampler2D lava_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float lava_map_m = 12.0;
+uniform vec3 lava_colour = vec3(1.0, 0.17, 0.015);
+uniform float lava_light : hint_range(0.0, 8.0) = 2.2;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -205,6 +213,29 @@ void fragment() {
 		colour.rgb *= 1.0 + r.r * sand;
 		vec2 lean = (ripple_wind * r.g + across * r.b) * sand;
 		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+	}
+	if (lava_world_m > 0.0) {
+		float heat = texture(lava_heat, v_vertex.xz / lava_world_m + 0.5).r;
+		vec2 at = v_vertex.xz / lava_map_m;
+		vec2 at_dx = dFdx(at);
+		vec2 at_dy = dFdy(at);
+		if (heat > 0.004) {
+			// Under 0.1 is a crust with no light.
+			float on = smoothstep(0.0, 0.1, heat);
+			heat = clamp((heat - 0.1) / 0.9, 0.0, 1.0);
+			vec4 crust = textureGrad(lava_map, at, at_dx, at_dy);
+			vec2 lean = (crust.gb * 2.0 - 1.0) * on;
+			NORMAL = normalize(NORMAL - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+			colour.rgb *= mix(1.0, 0.5 + crust.a, on);
+			// Where it is hot the cracks are wide and yellow, and where it is
+			// cool only the middle of the big ones is still dull red.
+			float open = smoothstep(1.0 - 0.95 * heat, 1.15 - 0.6 * heat, crust.r);
+			float slow = 0.85 + 0.15 * sin(TIME * 0.6 + v_vertex.x * 0.35 + v_vertex.z * 0.23);
+			vec3 hot = lava_colour * (0.35 + heat * slow) + vec3(0.0, 0.28, 0.03) * open * heat * heat;
+			// A melt with no crust, in the pit of the cone.
+			open = max(open, smoothstep(0.88, 1.0, heat));
+			EMISSION = hot * open * lava_light + lava_colour * 0.05 * heat * heat;
+		}
 	}
 	if (salt_cells != 0.0) {
 		vec3 up = VIEW_MATRIX[1].xyz;

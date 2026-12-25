@@ -151,6 +151,16 @@ name, such as "cobalt chloride". The colours of the ions come from a table (see
 the sources). The colours of the sulphides and the shapes are general knowledge
 of minerals [unverified].
 
+## The lava flows (`lava.rs`)
+
+Lava runs down the way of the water. Its sides cool first and stand up as banks,
+and the hot rock runs between them. The skin cools to a black crust that cracks,
+and the largest cracks glow. At the end the flow spreads to a thick toe, where
+fresh rock breaks out [unverified]. Ours start at a cone 3 m high, run 70 to
+360 m and are up to 30 m wide. They keep away from water, caves and the start.
+Dark rock has them most: about one seeded world in ten, and never one with
+dunes. The bear can walk on them (`game/assumed.md`).
+
 ## Sources
 
 - Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
@@ -181,6 +191,8 @@ of minerals [unverified].
   [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
 - Metals: [Wikipedia, Color of chemicals](https://en.wikipedia.org/wiki/Color_of_chemicals)
   (the ions of titanium to copper, and some salts).
+- Lava: USGS, [a crack that glows](https://www.usgs.gov/media/images/view-surface-inflating-pahoehoe-flow),
+  [banks of a channel](https://www.usgs.gov/media/images/sluggish-p-hoehoe-briefly-surges-over-levees-well-establ).
 - Dunes: [Wikipedia, Dune](https://en.wikipedia.org/wiki/Dune) (the soft and
   the steep side, White Sands), [ASU](https://marsed.asu.edu/mep/dunes) (Mars).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].

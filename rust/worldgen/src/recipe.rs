@@ -609,6 +609,7 @@ impl ZoneRecipe {
             None => mineral_water(looks.palette_name()),
         };
         crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {
@@ -1048,9 +1049,11 @@ mod tests {
         for seed in [1, 7, 42] {
             let r = ZoneRecipe::seeded(seed, 0, 0, &base);
             // The caves of a seeded zone differ from the base only in the
-            // chances of the special forms.
+            // chances of the special forms and in the caves over water.
             let caves = CaveParams {
                 forms: base.caves.forms.clone(),
+                veils_max: base.caves.veils_max,
+                grottos_max: base.caves.grottos_max,
                 ..r.caves.clone()
             };
             assert_eq!(caves, base.caves);

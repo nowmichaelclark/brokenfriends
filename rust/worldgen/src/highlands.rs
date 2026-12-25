@@ -102,6 +102,8 @@ pub struct HighlandsParams {
     pub craters: crate::craters::CraterParams,
     /// The sand dunes (`dunes.rs`). The plain zones have none.
     pub dunes: crate::dunes::DuneParams,
+    /// The lava flows (`lava.rs`). The plain zones have none.
+    pub lava: crate::lava::LavaParams,
 }
 
 impl Default for HighlandsParams {
@@ -146,6 +148,7 @@ impl Default for HighlandsParams {
             fine_start: false,
             craters: Default::default(),
             dunes: Default::default(),
+            lava: Default::default(),
         }
     }
 }
@@ -176,6 +179,8 @@ pub struct Zone {
     /// How deep the sand of the dunes is, for each sample: 255 is half a metre
     /// and more. Empty in a zone with no dunes (`dunes.rs`).
     pub dunes: Vec<u8>,
+    /// The lava flows (`lava.rs`).
+    pub lava: crate::lava::Lava,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -837,6 +842,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         craters,
         sand_plain,
         dunes: Vec::new(),
+        lava: Default::default(),
     }
 }
 
@@ -1026,6 +1032,18 @@ impl Zone {
         f32::from(self.dunes[index(wz) * size + index(wx)]) / 255.0
     }
 
+    /// How much of a world position is under lava, 0 to 1.
+    pub fn lava_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.lava.cover.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.lava.cover[index(wz) * size + index(wx)]) / 255.0
+    }
+
     /// Gives the ground types at a world position (the nearest sample).
     pub fn ground_at(&self, wx: f32, wz: f32) -> Ground {
         let half = self.heights.size as f32 * 0.5;
@@ -1134,6 +1152,13 @@ impl Zone {
                 }
                 c = mix(c, lake, g.lake * (1.0 - g.rock));
                 c = mix(c, sand, g.sand);
+                if let Some(on) = self.lava.cover.get(z * size + x).filter(|v| **v > 0) {
+                    // Young basalt, with a skin like dull silver here and
+                    // there, and rust where it is older.
+                    let own = mix([0.16, 0.145, 0.14], [0.27, 0.25, 0.25], patches.max(0.0));
+                    let own = mix(own, rust, 0.12);
+                    c = mix(c, own, f32::from(*on) / 255.0);
+                }
                 let mut tone = light[x];
                 if bare > 0.0 {
                     let layer = layers[(u as i32).rem_euclid(4096) as usize];

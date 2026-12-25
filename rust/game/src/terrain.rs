@@ -164,6 +164,7 @@ fn make_world(
     // The ledges come after all water and all caves, so they move none.
     bf_worldgen::crags::cut_ledges(&mut zone, caves.as_ref(), &recipe.highlands.crags);
     bf_worldgen::dunes::lay_dunes(&mut zone, caves.as_ref(), &recipe.highlands.dunes);
+    bf_worldgen::lava::lay_lava(&mut zone, caves.as_ref(), &recipe.highlands.lava);
     if caves.is_some() {
         // The streams cut the ground: no obstacle stands where they let the
         // water in.
@@ -995,6 +996,41 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the cracks of the lava to the light terrain shader, if the world
+    /// has lava.
+    fn set_lava(terrain: &Gd<Node3D>, lava: &bf_worldgen::lava::Lava, size: usize, world_m: f32) {
+        use bf_worldgen::lava::{tile, TILE_M, TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `lava_world_m` is 0 in a world with no lava.
+        let (cells, bytes) = lava.heat_map(size);
+        let bytes = PackedByteArray::from(bytes.as_slice());
+        let image = (cells > 0).then(|| {
+            Image::create_from_data(cells as i32, cells as i32, false, Format::R8, &bytes)
+        });
+        let Some(mut image) = image.flatten() else {
+            give("lava_world_m", 0.0.to_variant());
+            return;
+        };
+        image.generate_mipmaps();
+        let map = ImageTexture::create_from_image(&image);
+        give("lava_heat", map.to_variant());
+        give("lava_world_m", world_m.to_variant());
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = PackedByteArray::from(TILE.get_or_init(tile).as_slice());
+        let n = TILE_PX as i32;
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("lava_map", map.to_variant());
+            give("lava_map_m", TILE_M.to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1423,6 +1459,7 @@ impl BfTerrain {
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
         Self::set_ripples(&terrain, wind_of_dunes);
+        Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

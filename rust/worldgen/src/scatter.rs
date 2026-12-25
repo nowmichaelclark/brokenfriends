@@ -392,7 +392,8 @@ pub fn chunk_instances(
                 }
             };
             // Sand buries the stones, and little grows on a dune.
-            let factor = factor * (1.0 - 0.92 * zone.dune_at(x, z));
+            // Nothing lies or grows on young lava.
+            let factor = factor * (1.0 - 0.92 * zone.dune_at(x, z)) * (1.0 - zone.lava_at(x, z));
             if chance_roll >= chance * factor.min(MAX_FACTOR) {
                 continue;
             }

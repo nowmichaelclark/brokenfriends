@@ -107,7 +107,9 @@ void vertex() {
 
 void fragment() {
     vec2 uv1 = v_uv + vec2(TIME * scroll, -TIME * scroll * 1.7);
-    vec2 uv2 = v_uv * 1.9 + vec2(-TIME * scroll * 0.7, -TIME * scroll * 2.3);
+    // Both patterns go a whole number of times round the wall (48 and 91), if
+    // not there is a straight seam in the east.
+    vec2 uv2 = v_uv * (91.0 / 48.0) + vec2(-TIME * scroll * 0.7, -TIME * scroll * 2.3);
     float n = texture(puffs, uv1).r * 0.6 + texture(puffs, uv2).r * 0.4;
     // Where the wall bends out of view it comes apart in puffs. Without this,
     // it ended in a hard, straight edge like a panel.

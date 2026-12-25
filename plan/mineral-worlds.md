@@ -212,6 +212,14 @@ away from the bear, which walks through them (as the fungus of the caves). Loose
 rocks and pebbles have the colours of the cliffs of their world. Plain worlds
 stay as they were.
 
+## The loose rocks (`stones.rs`)
+
+Most seeded worlds have two rock shapes of their own, from the way rock breaks and
+wears: stumps of basalt columns, shards and bombs near lava, stones cut by the wind
+in dune worlds, slabs, balls and blocks in the worlds of the slots, and any of the
+eight shapes elsewhere. Each has at most 80 triangles, as the rocks before. Their
+collision has the same shape. Plain worlds keep their rocks.
+
 ## The groves of fungus (`groves.rs`)
 
 Some real fungi glow blue-green in the dark: foxfire

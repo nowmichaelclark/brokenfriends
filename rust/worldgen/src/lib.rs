@@ -42,6 +42,7 @@ pub mod scatter;
 pub mod sky_bodies;
 pub mod slots;
 pub mod smoke;
+pub mod stones;
 pub mod sun_map;
 pub mod terraces;
 pub mod water;

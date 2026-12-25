@@ -332,6 +332,8 @@ pub struct BfScatter {
     rock_hulls: Vec<Vec<Vec3>>,
     /// The plants that the shrub meshes show now.
     grown: [Option<bf_worldgen::plants::Plant>; 2],
+    /// The stones that the rock meshes show now.
+    cut: [Option<bf_worldgen::stones::Stone>; 2],
     material: Option<Gd<StandardMaterial3D>>,
     /// One for each variant of the shrub.
     plants: Vec<Gd<ShaderMaterial>>,
@@ -377,6 +379,7 @@ impl INode3D for BfScatter {
             // A setting changed (the Inspector or the dev menu).
             self.clear_all();
             self.grow_plants(&params);
+            self.cut_stones(&params);
             self.built_params = Some(params);
         }
         self.tell_bear();
@@ -436,6 +439,7 @@ impl BfScatter {
             }
         }
         self.grow_plants(&params);
+        self.cut_stones(&params);
         self.built_params = Some(params);
         self.zone_ready = true;
     }
@@ -553,15 +557,7 @@ impl BfScatter {
             (0..Class::Pebble.variants()).map(pebble_mesh).collect(),
             (0..Class::Shrub.variants()).map(shrub_mesh).collect(),
         ];
-        self.rock_hulls = shapes[0]
-            .iter()
-            .map(|m| {
-                m.unique_points()
-                    .iter()
-                    .map(|p| Vec3::from_array(*p))
-                    .collect()
-            })
-            .collect();
+        self.rock_hulls = shapes[0].iter().map(hull_of).collect();
         self.meshes = shapes
             .iter()
             .map(|list| {
@@ -617,6 +613,30 @@ impl BfScatter {
             make_mesh(&data, &material.clone().upcast())
         });
         self.meshes[Class::Shrub.index()] = shapes.collect();
+    }
+
+    /// Makes the rock shapes of this world, if they changed.
+    fn cut_stones(&mut self, params: &ScatterParams) {
+        let Some(material) = &self.material else {
+            return;
+        };
+        if self.cut == params.stones {
+            return;
+        }
+        self.cut = params.stones;
+        let shapes = params.stones.iter().zip(0u8..);
+        let shapes: Vec<MeshData> = shapes
+            .map(|(stone, variant)| match stone {
+                Some(stone) => bf_worldgen::stones::stone_mesh(stone),
+                None => rock_mesh(variant),
+            })
+            .collect();
+        self.rock_hulls = shapes.iter().map(hull_of).collect();
+        let material: Gd<Material> = material.clone().upcast();
+        self.meshes[Class::Rock.index()] = shapes
+            .iter()
+            .map(|data| make_mesh(data, &material))
+            .collect();
     }
 
     /// Looks for chunks to make and chunks to free.
@@ -945,6 +965,12 @@ impl BfScatter {
 /// Tells if the game runs without a window (the dummy renderer).
 fn is_headless() -> bool {
     DisplayServer::singleton().get_name() == "headless"
+}
+
+/// The corners of the collision hull of a stone.
+fn hull_of(data: &MeshData) -> Vec<Vec3> {
+    let points = data.unique_points();
+    points.into_iter().map(Vec3::from_array).collect()
 }
 
 /// Makes a mesh from the data of a shape.

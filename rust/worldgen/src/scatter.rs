@@ -110,6 +110,8 @@ pub struct ScatterParams {
     pub pebble_tones: [[f32; 3]; 2],
     /// The plant that stands in place of each variant of the dead shrub.
     pub plants: [Option<crate::plants::Plant>; 2],
+    /// The shape of each variant of the rock.
+    pub stones: [Option<crate::stones::Stone>; 2],
 }
 
 impl Default for ScatterParams {
@@ -144,6 +146,7 @@ impl Default for ScatterParams {
             // Pebbles are paler than the rock, like the dust on them.
             pebble_tones: [[0.62, 0.50, 0.38], [0.66, 0.60, 0.52]],
             plants: [None; 2],
+            stones: [None; 2],
         }
     }
 }

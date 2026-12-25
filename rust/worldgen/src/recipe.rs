@@ -620,6 +620,13 @@ impl ZoneRecipe {
         scatter.rock_tones = [ground.rock, ground.band];
         scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
         scatter.plants = crate::plants::of_world(&draw, ground.flat);
+        let land = crate::stones::Land {
+            lava: highlands.lava.flows > 0,
+            dunes: highlands.dunes.height_m > 0.0,
+            slots: highlands.slots.most > 0,
+            holes: highlands.holes.most > 0,
+        };
+        scatter.stones = crate::stones::of_world(&draw, land);
         caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {

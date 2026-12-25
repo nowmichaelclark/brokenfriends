@@ -183,7 +183,7 @@ Where: Claude Code (local or cloud). Model: Sonnet 5.5, medium.
 
 **Build: the scatter recipe and seeded prop shapes** (`recipe.md`, "What each system row does", risk 6). System: `worldgen/scatter.rs`, `props.rs`, `game/scatter.rs`. Dial: `cover`; `strange` for the shapes. Knobs: the `chance` and `size_max_m` of each class. `rock_mesh`, `pebble_mesh` and `shrub_mesh` take shape values from the recipe (bump, squash, cut, crown size), so each zone has its own rocks and shrubs. The number of variants and the triangles of each mesh stay the same, so the cost does not change. `BfScatter` makes its meshes again when the zone changes.
 
-**State (2026-12-22).** Part built (PR 64, `variety.md`): the chance of rocks and shrubs and the size of the largest rock. 2026-12-26: seeded plants in place of the shrubs, and rocks in the colours of the zone. Left: seeded rock shapes. The nature wave (PR 74, merged) changed `game/scatter.rs`: read it again.
+**State (2026-12-22).** Part built (PR 64, `variety.md`): the chance of rocks and shrubs and the size of the largest rock. 2026-12-26: seeded plants in place of the shrubs, rocks in the colours of the zone, and seeded rock shapes (`stones.rs`). Left: seeded pebbles. The nature wave (PR 74, merged) changed `game/scatter.rs`: read it again.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 

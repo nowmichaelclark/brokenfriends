@@ -149,7 +149,7 @@ impl Rng {
 /// Makes a sphere of radius 1 from an icosahedron (20 triangles). Each
 /// step of `subdivide` cuts each triangle into 4. The triangles run
 /// counter-clockwise as seen from outside.
-fn icosphere(subdivide: u32) -> (Vec<[f32; 3]>, Vec<[usize; 3]>) {
+pub(crate) fn icosphere(subdivide: u32) -> (Vec<[f32; 3]>, Vec<[usize; 3]>) {
     let t = (1.0 + 5.0f32.sqrt()) * 0.5;
     let mut verts: Vec<[f32; 3]> = [
         [-1.0, t, 0.0],

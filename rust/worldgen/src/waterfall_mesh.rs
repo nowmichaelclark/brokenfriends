@@ -1163,6 +1163,38 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap,
     }
 }
 
+/// The most clouds of steam over one terrace, and their half width in metres.
+const STEAM_MOST: usize = 12;
+const STEAM_M: (f32, f32) = (2.0, 4.2);
+
+/// Adds the steam over the pools of a hot spring (`terraces.rs`): the
+/// highest pools are the hottest.
+fn add_steam(t: &mut TileFalls, terrace: &crate::terraces::Terrace, water: &Water) {
+    let half = water.size as f32 * 0.5;
+    let mut pools: Vec<(f32, [f32; 2], u32)> = water
+        .bodies
+        .iter()
+        .filter(|b| b.temperature >= crate::terraces::HOT)
+        .map(|b| {
+            let mid = |a: u32, c: u32| ((a + c) as f32 * 0.5 - half) * water.spacing;
+            let at = [mid(b.min.0, b.max.0), mid(b.min.1, b.max.1)];
+            (b.level, at, b.number)
+        })
+        .filter(|(_, at, _)| {
+            (at[0] - terrace.at[0]).hypot(at[1] - terrace.at[1]) < terrace.radius_m
+        })
+        .collect();
+    pools.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (k, (level, at, number)) in pools.iter().take(STEAM_MOST).enumerate() {
+        let r = |salt: u32| rand(*number, k as u32, salt);
+        let size = (STEAM_M.0 + (STEAM_M.1 - STEAM_M.0) * r(41)) * (1.0 - 0.03 * k as f32);
+        let to = [at[0] + 2.0 * (r(42) - 0.5), at[1] + 2.0 * (r(43) - 0.5)];
+        let life = (r(44) + k as f32 * 0.618).fract();
+        let place = [to[0], level + size * 0.35, to[1]];
+        t.effects.card(place, [1.0; 3], size, KIND_MIST, life);
+    }
+}
+
 /// Makes the meshes of all falls, one for each tile that has a fall.
 pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<TileFalls> {
     let corner = water.size as f32 * 0.5 * water.spacing;
@@ -1183,6 +1215,15 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
         add_sheet(&mut t.curtain, f, &s);
         add_effects(t, f, &s, heights, p);
         t.falls += 1;
+    }
+    for terrace in &water.terraces {
+        let tile = terrace.at.map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        add_steam(t, terrace, water);
     }
     let mut out: Vec<TileFalls> = tiles.into_values().collect();
     for t in &mut out {

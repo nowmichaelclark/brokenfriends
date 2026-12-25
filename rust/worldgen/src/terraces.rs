@@ -42,6 +42,8 @@ const DEPTH_M: (f32, f32) = (0.32, 0.75);
 const SIDE_M: f32 = 6.0;
 /// A pool has at least this many samples.
 const POOL_MIN: usize = 7;
+/// The temperature of its water (0 to 1). Other water is rarely so hot.
+pub const HOT: f32 = 0.98;
 /// A terrace is this far from other water, from cave mouths and from caves
 /// under it.
 const CLEAR_M: f32 = 14.0;
@@ -382,7 +384,7 @@ fn shape(t: &Terrace, h: &mut HeightMap, water: &mut Water, look: Look, seed: u3
             clarity_m: v.clarity_m,
             viscosity: look.viscosity(),
             density: v.density,
-            temperature: 0.9,
+            temperature: HOT,
             flow_mps: 0.0,
         });
     }

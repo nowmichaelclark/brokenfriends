@@ -29,6 +29,26 @@ hot air on the cooler heights. So the highest ground of some mineral worlds has 
 leaves salt in the lowest hollows, and heavy tar and black sand collect there.
 The cover comes in patches (`ends` in `looks.rs`).
 
+## The water (`mineral_water.rs`)
+
+| World | Lakes and ponds | Rivers |
+|---|---|---|
+| salt pan | pink brine, milky, clear | clear, milky, pink |
+| teal salt | milky, pink, turquoise | clear, milky, turquoise |
+| sulphur | turquoise acid, yellow acid | yellow, rust, turquoise |
+| copper | blue, rust, clear | rust, blue, clear |
+| olivine | clear, pale turquoise | clear, turquoise |
+| graphite | black oil, clear; small ones are tar | black oil, clear |
+| rainbow strata | rust, clear, silty | rust, silty, clear |
+| violet | turquoise, clear | clear, turquoise |
+
+Small living things with red and orange pigments make strong brine pink. The
+lake in the crater of Kawah Ijen (Java) is turquoise acid beside yellow
+sulphur. A lake that dries leaves rings of its mineral on the shore: white
+salt, yellow sulphur, blue-green copper salts, tar. The rest is general
+knowledge of mines and springs [unverified]. Tar is thick and tires the bear,
+so only pools under 400 m² are tar. The rest is thin black oil.
+
 ## The rock forms (`kinds.rs`)
 
 - **Chimneys.** Hot water that ran through olivine rock builds white carbonate
@@ -63,6 +83,8 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 
 ## Sources
 
+- Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
+  lake: [NASA](https://science.nasa.gov/earth/earth-observatory/acid-lake-in-java-84305/).
 - Salt mine: [Amusing Planet](https://www.amusingplanet.com/2015/11/the-realmonte-salt-mine-in-sicily.html).
   Crystal cave: [National Geographic](https://www.nationalgeographic.com/science/article/giant-crystal-cave-mexico-mystery-solved).
 - Io: [JPL PIA00715](https://www.jpl.nasa.gov/images/pia00715-full-disk-views-of-io-natural-and-enhanced-color/)
@@ -84,5 +106,4 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 
 ## Ideas for later
 
-- Tar pools and slow black rivers in the graphite world.
 - Terraces of travertine where a spring runs down a slope.

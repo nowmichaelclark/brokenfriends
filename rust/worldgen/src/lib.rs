@@ -23,6 +23,7 @@ pub mod heightmap;
 pub mod highlands;
 pub mod joins;
 pub mod looks;
+pub mod mineral_water;
 pub mod noise;
 pub mod obstacles;
 pub mod props;

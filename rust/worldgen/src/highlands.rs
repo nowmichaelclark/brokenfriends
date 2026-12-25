@@ -790,6 +790,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
     );
 
+    if let Some(mineral) = &params.water.mineral {
+        mineral.fill(&mut water, seed);
+    }
+
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
     crate::fall_site::build_sites(
         &mut heights,
@@ -1100,6 +1104,9 @@ impl Zone {
             }
         });
         self.water.damp_shores(&self.heights, &mut out);
+        if palette.seam_part > 0.0 {
+            crate::mineral_water::paint_crusts(&self.water, &self.heights, self.seed, &mut out);
+        }
         self.wet_falls(&mut out);
         out
     }

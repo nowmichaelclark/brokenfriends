@@ -30,6 +30,7 @@ pub mod props;
 pub mod recipe;
 pub mod rivers;
 pub mod rocks;
+pub mod salt_cells;
 pub mod scatter;
 pub mod smoke;
 pub mod sun_map;

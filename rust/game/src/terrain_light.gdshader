@@ -52,6 +52,12 @@ uniform float face_shadow_lift_m = 0.8;
 // It is as wide as the zone, `sun_map_m` metres.
 uniform sampler2D sun_map : hint_default_white, filter_linear_mipmap, repeat_disable;
 uniform float sun_map_m = 2048.0;
+// The honeycomb of a salt flat (`salt_cells.rs`): how much of it shows on the
+// white, flat ground (0: none, under 0: cracks in frost), the tile and its
+// side in metres.
+uniform float salt_cells = 0.0;
+uniform sampler2D salt_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float salt_map_m = 16.0;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -173,7 +179,6 @@ void fragment() {
 		discard;
 	}
 	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
-	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest
@@ -186,6 +191,15 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	LIGHT_VERTEX = VERTEX + face * lift_m;
+	if (salt_cells != 0.0) {
+		vec3 up = VIEW_MATRIX[1].xyz;
+		float white = min(colour.r, min(colour.g, colour.b));
+		float part = salt_cells * smoothstep(0.5, 0.78, white) * smoothstep(0.88, 0.96, dot(n, up));
+		vec3 cell = texture(salt_map, v_vertex.xz / salt_map_m).rgb * 2.0 - 1.0;
+		colour.rgb *= 1.0 + cell.r * part;
+		NORMAL = normalize(n - (VIEW_MATRIX[0].xyz * cell.g + VIEW_MATRIX[2].xyz * cell.b) * part);
+	}
+	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
 }
 
 // The same as `diffuse_lambert`, but the sun does not reach the ground

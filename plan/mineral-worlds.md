@@ -74,6 +74,16 @@ streaks of living mats. Copper, salt, sulphur, olivine and teal salt worlds have
 them. That salt and copper water builds the same stairs is our guess
 [unverified].
 
+## The salt flats and the frost (`salt_cells.rs`)
+
+Salt water stands just under the crust of a salt flat. It dries at the top, gets
+heavy and sinks in rolls, side by side. The salt grows ridges over their edges:
+a honeycomb of cells of 1 to 2 m, on salt flats all over the Earth. Ours lies on
+the white, flat ground of the two salt worlds. Frozen ground on Mars has the
+same kind of net, with cells of some metres and furrows in place of ridges. Ours
+is in the white frost of the sulphur worlds. That sulphur dioxide frost cracks
+like this is our guess [unverified].
+
 ## The caves (`caves/forms.rs`, `cave.gdshader`)
 
 The walls of the salt mine of Realmonte (Sicily) have rings and stripes of light
@@ -119,4 +129,6 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 - Terraces: [USGS](https://www.usgs.gov/center-news/outlier-yellowstones-thermal-areas-travertine-mammoth-hot-springs)
   (gas, pools), [Hammer 2010](https://sseh.uchicago.edu/doc/Hammer_et_al_2010.pdf)
   (rims, slopes). The living mats are general knowledge [unverified].
+- Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
+  Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].

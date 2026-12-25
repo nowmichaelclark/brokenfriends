@@ -935,6 +935,34 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the honeycomb of the salt flats, or the cracks of the frost, to
+    /// the light terrain shader, if the world has them.
+    fn set_salt_cells(terrain: &Gd<Node3D>, ground_name: &str) {
+        use bf_worldgen::salt_cells::{cells_of, tile, TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let (strength, tile_m) = cells_of(ground_name);
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        give("salt_cells", strength.to_variant());
+        if strength == 0.0 {
+            return;
+        }
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = TILE.get_or_init(tile).as_slice();
+        let (n, bytes) = (TILE_PX as i32, PackedByteArray::from(bytes));
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            give(
+                "salt_map",
+                ImageTexture::create_from_image(&image).to_variant(),
+            );
+            give("salt_map_m", tile_m.to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1330,6 +1358,7 @@ impl BfTerrain {
         );
 
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
+        Self::set_salt_cells(&terrain, recipe.looks.palette_name());
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

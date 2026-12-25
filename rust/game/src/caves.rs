@@ -32,6 +32,7 @@ use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
 use bf_worldgen::caves::{sees_mouth, Caves, Tour, TOUR_REACH_M};
+use bf_worldgen::looks::GroundPalette;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
@@ -915,7 +916,11 @@ impl BfCaves {
             return;
         };
         self.params = Arc::new(self.mesh_params());
-        self.set_families(world.caves.seed);
+        let ground = self.terrain.as_ref().and_then(|t| {
+            let t = t.bind();
+            t.recipe().map(|r| r.looks.ground)
+        });
+        self.set_families(world.caves.seed, ground);
         self.set_stars(&world.caves);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
@@ -1290,14 +1295,25 @@ impl BfCaves {
         self.haze_now().1
     }
 
-    /// Gives the three rock colour families of the zone to the materials.
-    fn set_families(&mut self, seed: u32) {
-        let picks = pick_families(seed);
+    /// Gives the three rock colour families of the zone to the materials. A
+    /// mineral world has the rock of its cliffs, with its minerals in layers
+    /// (`plan/mineral-worlds.md`).
+    fn set_families(&mut self, seed: u32, ground: Option<GroundPalette>) {
+        let ground = ground.filter(|g| g.seam_part > 0.0);
+        let picks = match &ground {
+            Some(g) => [g.rock, g.band, g.flat2],
+            None => pick_families(seed).map(|f| f.colour),
+        };
+        let seams = ground.map_or([[0.0; 3]; 3], |g| g.seams);
+        let part = ground.map_or(0.0, |g| g.seam_part);
         for mut m in [self.material(), self.far_material()] {
-            for (name, f) in ["family_a", "family_b", "family_c"].iter().zip(picks) {
-                let c = srgb_to_linear(f.colour);
+            let names = ["family_a", "family_b", "family_c"];
+            let seam_names = ["seam_a", "seam_b", "seam_c"];
+            for (name, c) in names.iter().zip(picks).chain(seam_names.iter().zip(seams)) {
+                let c = srgb_to_linear(c);
                 m.set_shader_parameter(*name, &Vector3::new(c[0], c[1], c[2]).to_variant());
             }
+            m.set_shader_parameter("seam_part", &part.to_variant());
         }
     }
 

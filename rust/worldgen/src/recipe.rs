@@ -603,6 +603,7 @@ impl ZoneRecipe {
         scatter::fix(&mut scatter);
         smoke::fix(&mut smoke);
         looks::fix(&mut looks);
+        caves::with_mineral(&mut caves, looks.palette_name());
 
         Self {
             version: RECIPE_VERSION,

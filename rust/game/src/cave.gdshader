@@ -89,6 +89,13 @@ uniform float family_edge : hint_range(0.01, 1.0) = 0.45;
 uniform float family_cell_m = 110.0;
 // 0: the colour of the mesh only, 1: the family colour.
 uniform float family_part : hint_range(0.0, 1.0) = 0.85;
+// The minerals in the layers of a mineral world: three colours, the part of
+// the beds that has one, and the thickness of a bed.
+uniform vec3 seam_a = vec3(0.0);
+uniform vec3 seam_b = vec3(0.0);
+uniform vec3 seam_c = vec3(0.0);
+uniform float seam_part : hint_range(0.0, 1.0) = 0.0;
+uniform float seam_m = 0.7;
 // Each band of rock gets a small change of tone, each `strata_m` metres.
 uniform float strata_m = 3.5;
 uniform float strata_part : hint_range(0.0, 1.0) = 0.12;
@@ -165,6 +172,15 @@ vec3 family_of(float r) {
 		: mix(family_b, family_c, smoothstep(0.54, 0.7, r));
 }
 
+// The mineral of a bed (rgb), and 1 if it has one.
+vec4 seam_of(float bed) {
+	float r = hash3(vec3(bed, 29.0, 5.0));
+	float which = fract(r * 57.0);
+	vec3 c = which < 0.34 ? seam_a : (which < 0.67 ? seam_b : seam_c);
+	// Some beds are strong and some are faint.
+	return vec4(c, 1.0) * step(r, seam_part) * (0.35 + 0.65 * fract(r * 391.0));
+}
+
 float luma(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -219,19 +235,50 @@ void fragment() {
 	// rock); across a layer it changes slowly, over `family_cell_m`.
 	// The edge of a layer is wavy and soft (`family_edge` of a layer),
 	// so on a column it does not look like a painted line.
-	float warp = noise3(world_pos * 0.04) * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
-	float lt = (world_pos.y + warp) / (strata_m * family_layers);
-	float layer = floor(lt);
-	float edge = clamp((fract(lt) - (1.0 - family_edge)) / family_edge, 0.0, 1.0);
-	vec2 cell = world_pos.xz / family_cell_m;
-	vec3 family = mix(family_of(noise3(vec3(cell.x, layer * 0.37, cell.y))),
-		family_of(noise3(vec3(cell.x, (layer + 1.0) * 0.37, cell.y))), edge);
+	float broad = noise3(world_pos * 0.04);
+	float warp = broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
+	vec3 family;
+	if (seam_part > 0.0) {
+		// In a mineral world the beds of the minerals make the layers.
+		family = family_of(broad);
+	} else {
+		float lt = (world_pos.y + warp) / (strata_m * family_layers);
+		float layer = floor(lt);
+		float edge = clamp((fract(lt) - (1.0 - family_edge)) / family_edge, 0.0, 1.0);
+		vec2 cell = world_pos.xz / family_cell_m;
+		family = mix(family_of(noise3(vec3(cell.x, layer * 0.37, cell.y))),
+			family_of(noise3(vec3(cell.x, (layer + 1.0) * 0.37, cell.y))), edge);
+	}
 	// A light family is made a little darker and a dark one a little
 	// lighter, so no region glows in the dim light.
 	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
 	float own = baked.a;
 	bool crystal = UV.y > 1.5;
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
+	// The minerals of the world, in beds. The rock of a cave is dim: a white
+	// bed is made darker, so it does not glow. Far away the beds go over
+	// into their mean.
+	if (seam_part > 0.0) {
+		float u = (world_pos.y + warp) / seam_m;
+		// Some beds are thick, and the most are thin.
+		u += 1.2 * sin(u * 0.37) + 0.5 * sin(u * 0.83 + 2.0);
+		float soft = clamp(fwidth(u), 0.12, 1.0);
+		float k = floor(u + 0.5);
+		float over = smoothstep(-0.5 * soft, 0.5 * soft, u - k + 0.0001);
+		vec4 bed = mix(seam_of(k - 1.0), seam_of(k), over);
+		vec4 mean = vec4((seam_a + seam_b + seam_c) / 3.0, 1.0) * seam_part * 0.68;
+		bed = mix(bed, mean, smoothstep(0.35, 1.0, fwidth(u)));
+		if (bed.a > 0.001) {
+			vec3 stone = bed.rgb / bed.a;
+			stone *= pow(luma(rock_base) / max(luma(stone), 0.001), 0.6);
+			stone = mix(vec3(luma(stone)), stone, 0.8);
+			// On a flat floor the beds do not show, and on a flat roof
+			// less. Some parts of a cave have more of them.
+			float wall = (1.0 - smoothstep(0.7, 0.95, nw.y)) * (1.0 - 0.6 * smoothstep(0.6, 0.95, -nw.y));
+			wall *= 0.45 + 0.55 * smoothstep(0.3, 0.6, broad);
+			rock = mix(rock, stone * tone, bed.a * 0.9 * wall * inside * (1.0 - own));
+		}
+	}
 	// The bands: a small change of tone for each band of rock. Not on a
 	// floor: there its low bumps cross the bands, and each crossing showed
 	// as a flat patch with a hard edge.
@@ -330,6 +377,25 @@ void fragment() {
 		emission += albedo * cave_ambient * cave_light * near * inside * (0.15 + 0.55 * rim * rim);
 		// Each flat face has its own tone.
 		emission *= 0.45 + 0.75 * max(dot(nw, normalize(vec3(0.55, 0.62, -0.35))), 0.0) + 0.2 * nw.y;
+		// The inside: the eye looks along a bent ray to clouds and thin
+		// cracks behind the face. They move against the face when the eye
+		// moves, so the body has depth.
+		vec3 in_ray = refract(-to_eye, nw, 0.65);
+		vec3 p1 = world_pos + in_ray * 0.35;
+		vec3 p2 = world_pos + in_ray * 1.3;
+		float cloud = noise3(p1 * vec3(1.9, 0.8, 1.9)) * 0.45 + noise3(p2 * vec3(0.9, 0.35, 0.9)) * 0.55;
+		// The cracks are flat: two sets of planes, a part of each plane.
+		vec2 sheets = vec2(dot(p1, vec3(0.62, 0.55, 0.56)), dot(p2, vec3(-0.51, 0.74, 0.44)));
+		vec2 off = abs(fract(sheets / vec2(1.7, 2.6)) - 0.5) * vec2(1.7, 2.6);
+		vec2 thin = 1.0 - smoothstep(vec2(0.0), vec2(0.035, 0.09), off);
+		float crack = max(thin.x * smoothstep(0.5, 0.75, noise3(p1 * 0.9 + 31.0)),
+			0.6 * thin.y * smoothstep(0.45, 0.7, noise3(p2 * 0.6 + 7.0)));
+		float clear = 1.0 - smoothstep(25.0, 60.0, dist);
+		emission *= mix(1.0, 0.4 + 1.2 * cloud + 0.7 * crack, clear);
+		// Polished faces: a light window that slides over them.
+		vec3 back = reflect(-to_eye, nw);
+		float gleam = smoothstep(0.80, 0.97, dot(back, normalize(vec3(0.35, 0.85, 0.25))));
+		emission += (0.35 + 0.65 * albedo) * gleam * 0.10 * inside;
 	}
 	// The daylight of a shaft, for the dim patches under the holes, not
 	// for the open ground at a mouth, which the sun lights.

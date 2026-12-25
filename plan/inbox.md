@@ -98,7 +98,7 @@ session sorts them.
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
 - Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>, checked 2026-12-22); the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures before and after (found 2026-11-29, Radar).
-- Upgrade: `glam` 0.34.3 is out (2026-11-08); `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (found 2026-11-29 on crates.io).
+- Upgrade: `glam` 0.34.3 is out; `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (2026-11-29, crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
 - Swim: ripple rings and a wake on the water around the bear (S-163 has only splash drops); a pose with paddling arms (S-170).
 - `plan/decisions.md` is at its 10 KB limit, so Mikey's 2026-12-11 choice of American English is only in `/plain-style`. A `/hygiene` session can move finished decisions out, then add it as R33.
@@ -108,6 +108,7 @@ session sorts them.
 - Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
 - Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.
 - CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
-- Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap in the music. Try `buffer_seconds` 0.6.
+- Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap. Try `buffer_seconds` 0.6.
 - Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
 - Swimming (for S-170): on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9) for more than 23 s, 32 swims. The bed is 0.7 m deep with an edge of about 0.5 m, in a wide open room.
+- Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.

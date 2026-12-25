@@ -24,9 +24,8 @@ About one seeded world in four is now a mineral world.
 ## Heights and hollows
 
 A mineral also collects where the air or the water puts it. On Venus the
-mountains above 3.5 to 4.75 km shine in radar, maybe from a frost of metal
-that goes into the hot air below and settles on the cooler heights. So the highest
-ground of some mineral worlds has a pale or shining cover. Water that dries
+mountains shine in radar, maybe from a frost of metal that settles from the
+hot air on the cooler heights. So the highest ground of some mineral worlds has a pale or shining cover. Water that dries
 leaves salt in the lowest hollows, and heavy tar and black sand collect there.
 The cover comes in patches (`ends` in `looks.rs`).
 
@@ -41,13 +40,39 @@ The cover comes in patches (`ends` in `looks.rs`).
   hundreds of metres. They stand in lines from east to west and lean to the
   noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
 
+## The caves (`caves/forms.rs`, `cave.gdshader`)
+
+The walls of the salt mine of Realmonte (Sicily) have rings and stripes of light
+and dark salt, from summers and winters when a sea dried. So the walls of a cave show the minerals of
+the world in wavy beds, and its rocks have the colours of the cliffs. Each
+mineral grows in its own shape:
+
+| World | Crystal | Shape |
+|---|---|---|
+| salt pan, teal salt | rock salt | cubes that grow into each other |
+| sulphur | sulphur | two high pyramids, foot to foot |
+| rainbow strata | amethyst and citrine (quartz) | six-sided prisms |
+| violet | kunzite (a lithium mineral) | long prisms |
+| copper | dioptase, blue vitriol | short thick prisms |
+| olivine | peridot | short thick prisms |
+| graphite | diamond | octahedra |
+
+The shapes are general knowledge of minerals [unverified]. Crystals of 11 m are
+real: the gypsum in the cave of Naica (Mexico) grew in warm, still water for
+hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
+
 ## Sources
 
+- Salt mine: [Amusing Planet](https://www.amusingplanet.com/2015/11/the-realmonte-salt-mine-in-sicily.html).
+  Crystal cave: [National Geographic](https://www.nationalgeographic.com/science/article/giant-crystal-cave-mexico-mystery-solved).
 - Io: [JPL PIA00715](https://www.jpl.nasa.gov/images/pia00715-full-disk-views-of-io-natural-and-enhanced-color/)
   (red and yellow plains, white sulphur dioxide frost, dark flows).
 - Rainbow rock: [NASA Earth Observatory](https://science.nasa.gov/earth/earth-observatory/red-rocks-and-rainbow-ridges-148234)
   (iron oxide makes the red, other oxides the brown, yellow and green). The
   names of the minerals are [unverified].
+- Metal frost: [Science Daily, 2014](https://www.sciencedaily.com/releases/2014/10/141020133912.htm)
+  (radar gets brighter from 2.4 to 4.5 km, dark again over 4.7 km; "a heavy
+  metal compound" is one explanation, not proved).
 - Chimneys: [Kelley 2005, Oceanography](https://tos.org/oceanography/assets/docs/18-3_kelley.pdf).
 - Blades: [Wikipedia, Penitente](https://en.wikipedia.org/wiki/Penitente_(snow_formation)).
   The paper on Pluto is [Moores 2017](https://arxiv.org/pdf/1707.06670) (not read).
@@ -61,4 +86,3 @@ The cover comes in patches (`ends` in `looks.rs`).
 
 - Tar pools and slow black rivers in the graphite world.
 - Terraces of travertine where a spring runs down a slope.
-- Crystals of the world's own mineral in its caves.

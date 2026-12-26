@@ -99,6 +99,8 @@ pub(super) struct Ground<'a> {
     pub params: &'a CaveParams,
     /// The height of the lowest level where the water stood.
     pub level_y: f32,
+    /// The halls of the caves so far.
+    pub rooms: Vec<super::deep::Room>,
 }
 
 impl Ground<'_> {
@@ -1106,6 +1108,10 @@ impl<'a> Dig<'a> {
         // A shaft stays open down to the pile under it.
         for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Shaft) {
             let (top, foot) = (e.path[0], e.path[1]);
+            // No block lies on the place where the ways go on.
+            if let Some(low) = e.path.get(2) {
+                ways.push((*low, 1.2));
+            }
             let mut y = foot[1] + 4.0;
             while y < top[1] {
                 ways.push(([foot[0], y, foot[2]], (0.8 * e.radii[0]).min(1.8)));

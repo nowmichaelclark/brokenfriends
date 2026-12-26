@@ -276,16 +276,10 @@ impl Shape {
         wall.max(floor)
     }
 
-    /// The distance with the wall bumps of the noise value `n`. A
-    /// chamber floor gets smaller bumps than its walls, so that the bear
-    /// can walk on it. The result is never more than `noise_m` from
-    /// the base distance.
-    #[inline]
-    pub fn value(&self, p: [f32; 3], b: Bumps) -> f32 {
-        self.value_of(self.parts(p), b)
-    }
-
-    /// [`Shape::value`] from the parts that are known already.
+    /// The distance with the bumps of `b`, from the distances to the wall and
+    /// to the floor. A chamber floor gets smaller bumps than its walls, so
+    /// that the bear can walk on it. The result is never more than
+    /// [`Shape::bumps_m`] from the base distance.
     #[inline]
     fn value_of(&self, (wall, floor): (f32, f32), b: Bumps) -> f32 {
         let a = self.noise_m * b.n;

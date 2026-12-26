@@ -23,6 +23,7 @@ pub mod fall_shape;
 pub mod fall_site;
 pub mod fingerprint;
 pub mod geology;
+pub mod giants;
 pub mod ground_shade;
 pub mod groves;
 pub mod heightmap;

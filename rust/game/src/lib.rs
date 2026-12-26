@@ -24,6 +24,7 @@ mod dev_menu;
 mod drop_check;
 mod fly_camera;
 mod follow_camera;
+mod giants;
 mod hill_camera_check;
 mod keep_loaded;
 mod limbs;

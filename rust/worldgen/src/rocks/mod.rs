@@ -40,6 +40,7 @@ pub mod views;
 
 use crate::caves::Caves;
 use crate::detmath::sin_cos;
+use crate::giants::Giants;
 use crate::highlands::Zone;
 use crate::looks::GroundPalette;
 use crate::noise::hash2;
@@ -718,7 +719,7 @@ impl Own {
 
 /// The length of a flat vector. Not `hypot`: it comes from the C library,
 /// so it can differ from one system to the next.
-pub(super) fn flat(x: f32, z: f32) -> f32 {
+pub(crate) fn flat(x: f32, z: f32) -> f32 {
     (x * x + z * z).sqrt()
 }
 
@@ -935,6 +936,9 @@ pub struct Rocks {
     pub forms: Vec<Form>,
     /// The number of tries of each kind that found no place.
     pub misses: [u32; KINDS],
+    /// The giant crystals (`giants/`). They are no voxels: `BfGiants` draws
+    /// them.
+    pub giants: Giants,
 }
 
 impl Rocks {
@@ -957,6 +961,7 @@ impl Rocks {
                 x + r > lo[0] && x - r < hi[0] && z + r > lo[1] && z - r < hi[1]
             })
             .collect();
+        self.giants.clear_props(props, lo, hi);
         if near.is_empty() {
             return;
         }
@@ -1130,6 +1135,16 @@ impl KeepOut {
         self.read(&self.bed, x, z)
     }
 
+    /// Closes a circle: its room gets smaller all round it.
+    fn close(&mut self, x: f32, z: f32, r: f32) {
+        for i in 0..self.dist.len() {
+            let px = ((i % self.n) as f32 + 0.5) * KEEP_CELL_M - self.half;
+            let pz = ((i / self.n) as f32 + 0.5) * KEEP_CELL_M - self.half;
+            let d = (flat(px - x, pz - z) - r).max(0.0);
+            self.dist[i] = self.dist[i].min(d);
+        }
+    }
+
     fn read(&self, map: &[f32], x: f32, z: f32) -> f32 {
         let cx = ((x + self.half) / KEEP_CELL_M).floor();
         let cz = ((z + self.half) / KEEP_CELL_M).floor();
@@ -1286,7 +1301,18 @@ pub fn place(
     recipe: &ZoneRecipe,
 ) -> Rocks {
     let style = RockStyle::for_recipe(recipe);
-    place_with(zone, caves, obstacles, style)
+    let mut keep = KeepOut::new(zone, caves, obstacles);
+    // The giant crystals first: the rocks keep out of them.
+    let giants = if zone.geology.is_some() {
+        let lakes = KeepOut::with(zone, caves, obstacles, true);
+        crate::giants::place(zone, caves, &keep, &lakes, recipe)
+    } else {
+        Giants::default()
+    };
+    for g in &giants.list {
+        keep.close(g.origin[0], g.origin[2], g.reach_m);
+    }
+    place_in(zone, caves, obstacles, style, keep, giants)
 }
 
 /// The same as [`place`], with a given style.
@@ -1297,6 +1323,17 @@ pub fn place_with(
     style: RockStyle,
 ) -> Rocks {
     let keep = KeepOut::new(zone, caves, obstacles);
+    place_in(zone, caves, obstacles, style, keep, Giants::default())
+}
+
+fn place_in(
+    zone: &Zone,
+    caves: Option<&Caves>,
+    obstacles: &[Obstacle],
+    style: RockStyle,
+    keep: KeepOut,
+    giants: Giants,
+) -> Rocks {
     let mut r = Rng::new(zone.seed, 0x50C4);
     let world = zone.heights.world_size();
     let span = rock_radius(world * 0.5).min(world * 0.5 - EDGE_KEEP_M);
@@ -1308,6 +1345,7 @@ pub fn place_with(
             style,
             forms,
             misses,
+            giants,
         };
     }
     // The group centres.
@@ -1439,6 +1477,7 @@ pub fn place_with(
         style,
         forms,
         misses,
+        giants,
     }
 }
 

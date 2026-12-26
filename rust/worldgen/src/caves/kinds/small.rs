@@ -57,12 +57,24 @@ pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
             d.inside(j, room);
             let out = door.way + PI;
             let gate = Sect::slot(rng.range(1.4, 4.0), 2.8).round(0.9);
-            if rng.f() < 0.8 && d.exit(j, q, &[out, out + 0.4, out - 0.4, out + 0.8, out - 0.8], gate, 33.0) {
+            if rng.f() < 0.8
+                && d.exit(
+                    j,
+                    q,
+                    &[out, out + 0.4, out - 0.4, out + 0.8, out - 0.8],
+                    gate,
+                    33.0,
+                )
+            {
                 opened += 1;
             }
             if rng.f() < 0.4 {
                 let half = rng.range(1.4, 2.0);
-                d.pillar(up(q, -1.0), up(q, -1.0), Sect::slot(half, s.high + 2.0).prof([1.4, 0.9, 0.9, 1.5]));
+                d.pillar(
+                    up(q, -1.0),
+                    up(q, -1.0),
+                    Sect::slot(half, s.high + 2.0).prof([1.4, 0.9, 0.9, 1.5]),
+                );
             }
             (c, node) = (q, j);
             made += 1;
@@ -75,7 +87,9 @@ pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
 pub(super) fn shelter(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
     let wide = size.of([4.5, 8.0, 14.0]) * r.range(0.9, 1.4);
     let high = (wide * r.range(0.6, 1.0)).clamp(4.0, 13.0);
-    let front = Sect::slot(wide, high).prof([1.0, 1.0, 0.85, 0.45]).round(1.5);
+    let front = Sect::slot(wide, high)
+        .prof([1.0, 1.0, 0.85, 0.45])
+        .round(1.5);
     let door = d.door(p, front, 0.0)?;
     let room = d.room(door.at, wide, high);
     d.add(room, door.at, door.at, front);
@@ -95,12 +109,15 @@ pub(super) fn shelter(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
     }
     for side in [1.0f32, -1.0] {
         let q = go(door.at, door.way + side * 1.35, wide * 0.95);
-        let s = Sect::slot(wide * 0.55, high * 0.6).prof([1.0, 1.0, 0.9, 0.5]).round(1.0);
+        let s = Sect::slot(wide * 0.55, high * 0.6)
+            .prof([1.0, 1.0, 0.9, 0.5])
+            .round(1.0);
         if d.fits(q, &s) {
             d.add(room, q, q, s);
         }
     }
-    d.rubble(r, door.at, wide * 1.1, 3 + wide as usize / 2, (0.8, 2.2), 0.0);
+    let back = go(door.at, door.way, wide * 0.45);
+    d.rubble(r, back, wide * 0.8, 3 + wide as usize / 2, (0.8, 2.2), 0.0);
     Some(())
 }
 
@@ -139,13 +156,26 @@ pub(super) fn bell_pit(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Optio
     if !d.pit(room, up(floor, deep * 0.4), s) {
         return None;
     }
-    d.rubble(r, floor, half * 0.6, 8 + half as usize, (0.9, 2.6), deep * 0.12);
+    d.rubble(
+        r,
+        floor,
+        half * 0.6,
+        8 + half as usize,
+        (0.9, 2.6),
+        deep * 0.12,
+    );
     // The way back up: a second, straight shaft beside it, or a way out.
     let out = heading([-p.up[0], -p.up[1]]);
     let e = Sect::slot(1.6, 3.4).prof([1.0, 1.0, 0.9, 0.6]);
     let j = d.joint(floor, &e);
     d.inside(j, room);
-    if d.exit(j, floor, &[out, out + 0.6, out - 0.6, out + 1.2, out - 1.2], e, 70.0) {
+    if d.exit(
+        j,
+        floor,
+        &[out, out + 0.6, out - 0.6, out + 1.2, out - 1.2],
+        e,
+        70.0,
+    ) {
         return Some(());
     }
     for k in 0..8 {
@@ -220,8 +250,13 @@ pub(super) fn two_doors(d: &mut Dig, r: &mut Rng, p: &Place) -> Option<()> {
     let rise = r.range(8.0, 18.0);
     let n = 2 + r.below(4) as usize;
     let phase = r.range(0.0, TAU);
-    let tall = Sect { high: rise + 4.0, ..s };
-    let (steps, way) = d.grow(door.at, door.way, n, 5.0, |i| (s, meander(i, 5.0, 0.8, 30.0, phase), 0.1));
+    let tall = Sect {
+        high: rise + 4.0,
+        ..s
+    };
+    let (steps, way) = d.grow(door.at, door.way, n, 5.0, |i| {
+        (s, meander(i, 5.0, 0.8, 30.0, phase), 0.1)
+    });
     let end = steps[steps.len() - 1].0;
     let node = if steps.len() > 1 {
         let j = d.joint(end, &s);
@@ -234,11 +269,24 @@ pub(super) fn two_doors(d: &mut Dig, r: &mut Rng, p: &Place) -> Option<()> {
         return None;
     }
     let floor = up(end, rise);
-    let top = d.shaft(node, end, floor[1] + 2.5, Sect::slot(r.range(1.6, 2.6), rise));
+    let top = d.shaft(
+        node,
+        end,
+        floor[1] + 2.5,
+        Sect::slot(r.range(1.6, 2.6), rise),
+    );
     let hub = d.joint(floor, &s);
     d.way(top, hub, &[(floor, s), (go(floor, way, 0.4), s)]);
     let out = door.way + PI;
-    let ways = [out + 0.5, out - 0.5, out + 1.0, out - 1.0, out, out + 1.5, out - 1.5];
+    let ways = [
+        out + 0.5,
+        out - 0.5,
+        out + 1.0,
+        out - 1.0,
+        out,
+        out + 1.5,
+        out - 1.5,
+    ];
     d.exit(hub, floor, &ways, s, 60.0).then_some(())
 }
 

@@ -75,7 +75,10 @@ fn a_world_has_many_caves_of_many_kinds() {
         assert!(caves.systems.len() >= 14, "seed {seed}: few caves");
         assert!(kinds.len() >= 7, "seed {seed}: few kinds");
         let most = kinds.values().max().copied().unwrap_or(0);
-        assert!(most * 10 <= caves.systems.len() * 4, "seed {seed}: one kind is too common");
+        assert!(
+            most * 10 <= caves.systems.len() * 4,
+            "seed {seed}: one kind is too common"
+        );
         // A player meets some in the first minutes.
         let (sx, sz) = zone.start_point();
         let near = caves.systems.iter().filter(|s| {
@@ -98,19 +101,41 @@ fn air_from_the_mouth(zone: &Zone, caves: &Caves, s: &CaveSystem) -> HashSet<[i3
     };
     let m = &s.mouths[0];
     // The way in goes from the open end to the place with a full roof.
-    let way = s.edges.iter().find(|e| e.a == m.node || e.b == m.node).expect("a way in");
-    let inner = if way.a == m.node { way.path[way.path.len() - 1] } else { way.path[0] };
+    let way = s
+        .edges
+        .iter()
+        .find(|e| e.a == m.node || e.b == m.node)
+        .expect("a way in");
+    let inner = if way.a == m.node {
+        way.path[way.path.len() - 1]
+    } else {
+        way.path[0]
+    };
     let mut seen = HashSet::new();
     let mut open = VecDeque::new();
     let c = inner.map(|v| v.round() as i32);
-    for d in [[0, 0, 0], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, 0, -1], [0, 1, 0]] {
+    for d in [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 0, 1],
+        [-1, 0, 0],
+        [0, 0, -1],
+        [0, 1, 0],
+    ] {
         let q = [0, 1, 2].map(|i| c[i] + d[i]);
         if air(q) && seen.insert(q) {
             open.push_back(q);
         }
     }
     while let Some(q) = open.pop_front() {
-        for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
+        for d in [
+            [1, 0, 0],
+            [-1, 0, 0],
+            [0, 1, 0],
+            [0, -1, 0],
+            [0, 0, 1],
+            [0, 0, -1],
+        ] {
             let n = [0, 1, 2].map(|i| q[i] + d[i]);
             // Over the ground only near the mouth: the walk stays in the cave.
             let g = zone.heights.sample_world(n[0] as f32, n[2] as f32);
@@ -177,7 +202,11 @@ fn the_ground_has_no_hole_away_from_a_mouth() {
 /// each way, and the part of its floor that is in rooms.
 fn numbers(caves: &Caves) -> Option<[f32; 5]> {
     let s = caves.systems.first()?;
-    let ways: Vec<_> = s.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel).collect();
+    let ways: Vec<_> = s
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::Tunnel)
+        .collect();
     let free = |p: [f32; 3], v: [f32; 3]| {
         (0..60)
             .map(|k| k as f32 * 0.5)
@@ -238,7 +267,12 @@ fn two_kinds_differ_in_their_numbers() {
             let apart = (0..5)
                 .map(|k| ((x[k] + 1.0) / (y[k] + 1.0)).max((y[k] + 1.0) / (x[k] + 1.0)))
                 .fold(0.0, f32::max);
-            assert!(apart > 1.3, "{} is like {}: {x:?} {y:?}", a.name(), b.name());
+            assert!(
+                apart > 1.3,
+                "{} is like {}: {x:?} {y:?}",
+                a.name(),
+                b.name()
+            );
         }
     }
 }

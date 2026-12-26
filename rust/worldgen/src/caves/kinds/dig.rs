@@ -8,10 +8,10 @@
 
 use super::super::build::{dist2, Land, Rng};
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
+use super::super::forms::{PoolPlan, Sponge};
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
-use super::super::forms::{PoolPlan, Sponge};
 use super::Place;
 use crate::detmath::sin_cos;
 use crate::geology::{Geology, Rock};
@@ -586,7 +586,8 @@ impl<'a> Dig<'a> {
         let phase = (from[0] * 0.37 + from[2] * 0.61).rem_euclid(6.28);
         let heading = way;
         for i in 0..=n {
-            let bend = sin_cos(phase + i as f32 * 0.19).0 + 0.6 * sin_cos(i as f32 * 0.53 - phase).0;
+            let bend =
+                sin_cos(phase + i as f32 * 0.19).0 + 0.6 * sin_cos(i as f32 * 0.53 - phase).0;
             let way = heading + SWING * bend;
             let g = self.ground(p);
             if g <= p[1] + 0.2 && i > 0 {
@@ -684,7 +685,9 @@ impl<'a> Dig<'a> {
             }
             let form = (k as u32 + rng.below(4)) % 4;
             let s = match form {
-                0 => Sect::slot(rng.range(1.2, 1.7), rng.range(4.0, 8.0)).prof([1.0, 1.0, 0.85, 0.5]),
+                0 => {
+                    Sect::slot(rng.range(1.2, 1.7), rng.range(4.0, 8.0)).prof([1.0, 1.0, 0.85, 0.5])
+                }
                 1 => Sect::slot(rng.range(3.0, 5.0), rng.range(2.8, 3.6)).round(1.0),
                 2 => Sect::oval(rng.range(1.7, 3.2), rng.range(3.2, 5.2)),
                 // From above.
@@ -776,7 +779,13 @@ impl<'a> Dig<'a> {
             p = q;
             m += 2.0;
         }
-        let steps = self.way_out(first, way + std::f32::consts::PI, &s, THIN_MAX_M + 12.0, -0.02)?;
+        let steps = self.way_out(
+            first,
+            way + std::f32::consts::PI,
+            &s,
+            THIN_MAX_M + 12.0,
+            -0.02,
+        )?;
         let node = self.joint(p, &s);
         let steps: Vec<Step> = if flat(first, p) > 1.0 {
             std::iter::once((p, s)).chain(steps).collect()
@@ -804,7 +813,11 @@ impl<'a> Dig<'a> {
                 if self.fits(p, need) {
                     let node = self.joint(p, &small);
                     self.way(d.node, node, &[(d.at, small), (p, small)]);
-                    return Some(Door { node, at: p, way: d.way + turn });
+                    return Some(Door {
+                        node,
+                        at: p,
+                        way: d.way + turn,
+                    });
                 }
             }
         }
@@ -833,12 +846,14 @@ impl<'a> Dig<'a> {
                 continue;
             }
             way += turn;
-            let found = [0.0f32, 0.35, -0.35, 0.8, -0.8, 1.3, -1.3].iter().find_map(|t| {
-                let mut q = go(p, way + t, step);
-                q[1] += rise;
-                let far = go(q, way + t, step * 0.8);
-                (self.fits(q, &s) && self.fits(far, &s)).then_some((q, way + t))
-            });
+            let found = [0.0f32, 0.35, -0.35, 0.8, -0.8, 1.3, -1.3]
+                .iter()
+                .find_map(|t| {
+                    let mut q = go(p, way + t, step);
+                    q[1] += rise;
+                    let far = go(q, way + t, step * 0.8);
+                    (self.fits(q, &s) && self.fits(far, &s)).then_some((q, way + t))
+                });
             let Some((q, w)) = found else { break };
             (p, way) = (q, w);
             out.push((p, s));
@@ -884,7 +899,12 @@ impl<'a> Dig<'a> {
             let q = go(c, a, t * r);
             let y = c[1] + heap * (1.0 - t) + big * rng.range(0.0, 0.35);
             let half = [big, big * rng.range(0.6, 0.95), big * rng.range(0.4, 0.75)];
-            self.block([q[0], y, q[2]], half, rng.range(0.0, 6.28), rng.range(-0.5, 0.5));
+            self.block(
+                [q[0], y, q[2]],
+                half,
+                rng.range(0.0, 6.28),
+                rng.range(-0.5, 0.5),
+            );
         }
     }
 
@@ -931,12 +951,90 @@ impl<'a> Dig<'a> {
         }));
     }
 
+    /// Takes away the blocks that hang in the air: a block stays if it goes
+    /// into the rock, or lies on one that stays.
+    pub fn drop_the_loose_blocks(&mut self) {
+        let air: Vec<(V3, V3, Duct)> = self
+            .air
+            .iter()
+            .map(|f| {
+                let (lo, hi) = f.duct.bounds();
+                (lo, hi, f.duct)
+            })
+            .collect();
+        let points = |s: &StoneShape| -> Vec<V3> {
+            let StoneShape::Block { c, axes, half } = s else {
+                return Vec::new();
+            };
+            let at = |k: [f32; 3]| {
+                [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
+            };
+            let mut out = Vec::with_capacity(14);
+            for a in [-0.9, 0.9] {
+                out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
+                for b in [-0.75, 0.75] {
+                    out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
+                }
+            }
+            out
+        };
+        let mut held: Vec<bool> = Vec::with_capacity(self.stones.len());
+        for s in &self.stones {
+            let (c, r) = s.shape.ball();
+            let near: Vec<&Duct> = air
+                .iter()
+                .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
+                .map(|f| &f.2)
+                .collect();
+            let in_rock = |p: &V3| {
+                p[1] < self.ground(*p) - 0.2
+                    && near.iter().all(|d| {
+                        let (wall, floor) = d.parts(*p);
+                        wall.max(floor) > 0.15
+                    })
+            };
+            let block = matches!(s.shape, StoneShape::Block { .. });
+            held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
+        }
+        // From the ones that the rock holds to the ones that lie on them.
+        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
+        let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
+        while let Some(i) = open.pop() {
+            for k in 0..held.len() {
+                if held[k] {
+                    continue;
+                }
+                let ((a, ra), (b, rb)) = (balls[i], balls[k]);
+                let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                let far = ra + rb;
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
+                    continue;
+                }
+                let on = &self.stones[i].shape;
+                if points(&self.stones[k].shape)
+                    .iter()
+                    .any(|p| on.dist(*p) < 0.1)
+                {
+                    held[k] = true;
+                    open.push(k);
+                }
+            }
+        }
+        let mut k = 0;
+        self.stones.retain(|_| {
+            k += 1;
+            held[k - 1]
+        });
+    }
+
     /// Takes away the stones that close a way.
     pub fn free_the_ways(&mut self) {
         let mut ways: Vec<(V3, f32)> = Vec::new();
         for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
             for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
-                let n = (flat(w[0], w[1]).max((w[0][1] - w[1][1]).abs()) / 1.5).ceil().max(1.0);
+                let n = (flat(w[0], w[1]).max((w[0][1] - w[1][1]).abs()) / 1.5)
+                    .ceil()
+                    .max(1.0);
                 for k in 0..=n as i32 {
                     let t = k as f32 / n;
                     let q = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);

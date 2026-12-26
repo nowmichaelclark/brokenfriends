@@ -20,10 +20,14 @@ fn main() {
     let most: usize = args.get(3).map_or(2, |a| a.parse().expect("a number"));
     let mut sheet: Vec<u8> = Vec::new();
     println!("kind      seed  size m   deep  ways m  wide  high  rooms  loops mouths throat  shapes  air m3  largest  build ms");
-    for seed in args[2].split(',').map(|s| s.parse::<u32>().expect("a seed")) {
+    for seed in args[2]
+        .split(',')
+        .map(|s| s.parse::<u32>().expect("a seed"))
+    {
         let mut recipe = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
         recipe.caves.only_kind = only;
-        let zone = bf_worldgen::highlands::generate(recipe.zone_seed(), 2048, 1.0, &recipe.highlands);
+        let zone =
+            bf_worldgen::highlands::generate(recipe.zone_seed(), 2048, 1.0, &recipe.highlands);
         let t0 = std::time::Instant::now();
         let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -45,7 +49,10 @@ fn main() {
                 }
             };
             for e in &s.edges {
-                e.path.iter().zip(&e.radii).for_each(|(p, r)| grow(*p, r + 3.0));
+                e.path
+                    .iter()
+                    .zip(&e.radii)
+                    .for_each(|(p, r)| grow(*p, r + 3.0));
             }
             for n in s.nodes.iter().filter(|n| n.kind == NodeKind::Chamber) {
                 grow(n.pos, n.radius_m + 3.0);
@@ -85,9 +92,11 @@ fn main() {
                     (g, air)
                 })
                 .collect();
-            let volume: f32 =
-                columns.iter().map(|c| c.1.iter().filter(|a| **a).count()).sum::<usize>() as f32
-                    * px.powi(3);
+            let volume: f32 = columns
+                .iter()
+                .map(|c| c.1.iter().filter(|a| **a).count())
+                .sum::<usize>() as f32
+                * px.powi(3);
             // Tunnels only: how wide and high the free space round a way is.
             let (mut wide, mut high, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for e in s.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
@@ -177,10 +186,22 @@ fn main() {
                 let y = y0 + (N - 1 - z) as f32 * px;
                 for x in 0..N {
                     let c = side[z * N + x];
-                    let light = if c > 0.0 { 70.0 + 185.0 * (c * px / 30.0).min(1.0).sqrt() } else { 0.0 };
-                    let base = if y > line[x] { [120.0, 135.0, 150.0] } else { [40.0; 3] };
+                    let light = if c > 0.0 {
+                        70.0 + 185.0 * (c * px / 30.0).min(1.0).sqrt()
+                    } else {
+                        0.0
+                    };
+                    let base = if y > line[x] {
+                        [120.0, 135.0, 150.0]
+                    } else {
+                        [40.0; 3]
+                    };
                     let grid = if y.rem_euclid(20.0) < px { 14.0 } else { 0.0 };
-                    let v = if c > 0.0 { [light, light * 0.8, light * 0.45] } else { base };
+                    let v = if c > 0.0 {
+                        [light, light * 0.8, light * 0.45]
+                    } else {
+                        base
+                    };
                     sheet.extend(v.map(|v| (v + grid).clamp(0.0, 255.0) as u8));
                 }
             }

@@ -188,7 +188,9 @@ fn side_way(d: &mut Dig, r: &mut Rng, from: usize, at: V3, way: f32, size: Size)
     };
     let n = size.of([4, 7, 11]) + r.below(5) as usize;
     let (phase, rise) = (r.range(0.0, TAU), r.range(0.02, 0.12) * 6.0);
-    let (steps, w) = d.grow(at, way, n, 6.0, |i| (s, meander(i, 6.0, 0.9, 38.0, phase), rise));
+    let (steps, w) = d.grow(at, way, n, 6.0, |i| {
+        (s, meander(i, 6.0, 0.9, 38.0, phase), rise)
+    });
     if steps.len() < 4 {
         return;
     }
@@ -203,7 +205,10 @@ fn side_way(d: &mut Dig, r: &mut Rng, from: usize, at: V3, way: f32, size: Size)
             let s = Sect::slot(w, tall).prof([1.0, 0.95, 0.85, 0.5]);
             let y = d.ground(end);
             if y - end[1] < 60.0 && r.f() < 0.75 {
-                let s = Sect { prof: [1.0, 0.9, 0.8, 0.8], ..s };
+                let s = Sect {
+                    prof: [1.0, 0.9, 0.8, 0.8],
+                    ..s
+                };
                 if d.pit(node, end, s) {
                     return;
                 }
@@ -244,7 +249,11 @@ fn upper_level(d: &mut Dig, r: &mut Rng, from: usize, at: V3, way: f32, size: Si
         let phase = r.range(0.0, TAU);
         let (steps, w) = d.grow(floor, way + turn, n, 8.0, |i| {
             let swell = 1.0 + 0.25 * sin_cos(i as f32 * 0.9 + phase).0;
-            let s = Sect { half: s.half * swell, high: s.high * swell, ..s };
+            let s = Sect {
+                half: s.half * swell,
+                high: s.high * swell,
+                ..s
+            };
             (s, meander(i, 8.0, 0.8, 90.0, phase), 0.0)
         });
         if steps.len() < 4 {
@@ -297,7 +306,12 @@ pub(super) fn salt(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
         let s = Sect::slot(r.range(5.0, 8.0), 3.4);
         if d.fits(end, &s) {
             let room = d.room(end, s.half, s.high);
-            d.add(room, go(end, way, s.half * 0.6), go(end, way, s.half * 0.6), s);
+            d.add(
+                room,
+                go(end, way, s.half * 0.6),
+                go(end, way, s.half * 0.6),
+                s,
+            );
             d.inside(node, room);
         }
         return Some(());
@@ -338,7 +352,11 @@ pub(super) fn salt(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     d.nodes[room].pos[2] = first[2];
     // The way into the hall.
     let to = d.joint(first, &Sect::slot(2.0, 4.0));
-    d.way(node, to, &[(end, Sect::slot(2.0, 4.0)), (first, Sect::slot(2.6, 4.0))]);
+    d.way(
+        node,
+        to,
+        &[(end, Sect::slot(2.0, 4.0)), (first, Sect::slot(2.6, 4.0))],
+    );
     d.inside(to, room);
     d.rough_floor(room, 0.5);
     // Shafts from the roof to the day, and more ways out.
@@ -386,7 +404,12 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
         return None;
     }
     let room = d.room(up(floor, -2.0), foot.half, 9.0);
-    d.add(room, up(floor, -2.0), up(floor, -2.0), Sect { high: 10.0, ..foot });
+    d.add(
+        room,
+        up(floor, -2.0),
+        up(floor, -2.0),
+        Sect { high: 10.0, ..foot },
+    );
     let j = d.joint(floor, &foot);
     d.inside(j, room);
     if size != Size::Small {
@@ -402,9 +425,20 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
     let (amp, long, phase) = (r.range(1.3, 1.7), r.range(40.0, 58.0), r.range(0.0, TAU));
     let steps_at = 8 + r.below(5) as usize;
     let (steps, way) = d.grow(floor, down, n, 4.0, |i| {
-        let fall = if i % steps_at == steps_at - 1 { -2.6 } else { -0.12 };
+        let fall = if i % steps_at == steps_at - 1 {
+            -2.6
+        } else {
+            -0.12
+        };
         let swell = 1.0 + 0.25 * sin_cos(i as f32 * 0.7).0;
-        (Sect { half: half * swell, ..s }, meander(i, 4.0, amp, long, phase), fall)
+        (
+            Sect {
+                half: half * swell,
+                ..s
+            },
+            meander(i, 4.0, amp, long, phase),
+            fall,
+        )
     });
     if steps.len() < 7 {
         return None;
@@ -415,7 +449,13 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
     let mut out = false;
     let low = Sect { high: 4.5, ..s };
     for &(node, at) in stops.iter().rev().take(4) {
-        if d.exit(node, at, &[way, down, down + 0.6, down - 0.6, way + 0.8], low, 90.0) {
+        if d.exit(
+            node,
+            at,
+            &[way, down, down + 0.6, down - 0.6, way + 0.8],
+            low,
+            90.0,
+        ) {
             out = true;
             break;
         }
@@ -426,7 +466,11 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
     // A second shaft over the canyon, and a crevasse across it.
     if size != Size::Small && stops.len() > 2 {
         let (node, at) = stops[stops.len() / 2];
-        d.pit(node, at, Sect::slot(r.range(2.0, 4.0), 10.0).prof([1.0, 0.8, 1.0, 1.1]));
+        d.pit(
+            node,
+            at,
+            Sect::slot(r.range(2.0, 4.0), 10.0).prof([1.0, 0.8, 1.0, 1.1]),
+        );
         let across = way + PI * 0.5;
         for side in [0.0, PI] {
             let c = Sect::slot(1.3, tall * 1.6).prof([0.8, 1.0, 1.0, 0.8]);
@@ -453,9 +497,7 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
     // The floor follows the ground, but it never rises.
     let mut way = heading([-p.up[0], -p.up[1]]);
     let mut at = [p.x, 0.0, p.z];
-    let floor_at = |d: &Dig, q: V3| {
-        d.on.low.at(q[0], q[2], half + 2.0) - high - cover
-    };
+    let floor_at = |d: &Dig, q: V3| d.on.low.at(q[0], q[2], half + 2.0) - high - cover;
     at[1] = floor_at(d, at);
     let mut steps: Vec<Step> = vec![(at, s)];
     // Where a fall of lava is: the step after which the floor drops.
@@ -483,7 +525,8 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
                 let y = floor_at(d, q).min(at[1] - 0.25 - ate);
                 let drop = at[1] - y;
                 // It likes to go gently down, and straight on.
-                let cost = (drop - 0.6 - ate).abs() + 2.2 * t.abs() + if drop > 11.0 { 60.0 } else { 0.0 };
+                let cost =
+                    (drop - 0.6 - ate).abs() + 2.2 * t.abs() + if drop > 11.0 { 60.0 } else { 0.0 };
                 (cost < 50.0).then_some((cost, t, [q[0], y, q[2]]))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -493,7 +536,11 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
             falls.push(steps.len() - 1);
         }
         at = q;
-        let s = Sect { half: half * swell, high: high * swell.min(1.0), ..s };
+        let s = Sect {
+            half: half * swell,
+            high: high * swell.min(1.0),
+            ..s
+        };
         steps.push((q, s));
     }
     if steps.len() < size.of([5, 12, 22]) {
@@ -540,10 +587,7 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
             if half > 3.0 {
                 d.along(e, &gutter);
             }
-            let w = heading([
-                steps[j].0[0] - steps[i].0[0],
-                steps[j].0[2] - steps[i].0[2],
-            ]);
+            let w = heading([steps[j].0[0] - steps[i].0[0], steps[j].0[2] - steps[i].0[2]]);
             nodes.push((next, steps[j].0, w));
             (from, i) = (next, j);
         }
@@ -603,7 +647,10 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
     }
     // The upper end and the toe.
     let (last, q, w) = nodes[nodes.len() - 1];
-    let toe = Sect { high: high * 0.8, ..s };
+    let toe = Sect {
+        high: high * 0.8,
+        ..s
+    };
     let out = d.exit(last, q, &[w, w + 0.6, w - 0.6, w + 1.2, w - 1.2], toe, 70.0);
     (out || made > 0).then_some(())
 }

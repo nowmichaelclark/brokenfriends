@@ -8,9 +8,9 @@
 //! point query, a chunk fill and a brute-force loop over all shapes give
 //! the same bits, and two chunks agree at their shared samples.
 
+use super::duct::{AirOwner, Duct, StoneShape};
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::noise3::{fbm3, noise3};
-use super::duct::{AirOwner, Duct, StoneShape};
 use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
@@ -20,6 +20,8 @@ use std::sync::Arc;
 /// The cave value is never larger than this, in metres. Values far
 /// inside the rock do not matter for meshes or queries.
 pub(crate) const FAR_M: f32 = 6.0;
+/// The side of the small blocks of a fill, in samples.
+const FILL_BLOCK: usize = 9;
 /// A safe upper limit for the slope of the air value along a ray. The
 /// wall bumps make the field change faster than 1 m for each metre.
 const RAY_LIPSCHITZ: f32 = 4.0;
@@ -178,6 +180,8 @@ pub(crate) struct Shape {
     pub mat: Mat,
     /// A rock form that the far walls show too ([`Fill::Far`]).
     pub far: bool,
+    /// A block of rock is in this ball, with its bumps: a quick test.
+    pub ball: Option<([f32; 3], f32)>,
 }
 
 /// A rock form is on the far walls only if it is at least this thick from
@@ -265,7 +269,12 @@ impl Shape {
     /// the base distance.
     #[inline]
     pub fn value(&self, p: [f32; 3], b: Bumps) -> f32 {
-        let (wall, floor) = self.parts(p);
+        self.value_of(self.parts(p), b)
+    }
+
+    /// [`Shape::value`] from the parts that are known already.
+    #[inline]
+    fn value_of(&self, (wall, floor): (f32, f32), b: Bumps) -> f32 {
         let a = self.noise_m * b.n;
         let rough = self.rough_m * b.ridge;
         let wall = wall - a + rough + self.layer_m * b.layer;
@@ -274,10 +283,11 @@ impl Shape {
     }
 
     /// A rock form: the cave value that it gives (positive in the rock,
-    /// negative in the air around it), with the bumps of `b`.
+    /// negative in the air around it), with the bumps of `b`, from its base
+    /// distance.
     #[inline]
-    pub fn rock_value(&self, p: [f32; 3], b: Bumps) -> f32 {
-        -self.base(p) - self.noise_m * b.n + self.rough_m * b.ridge + self.layer_m * b.layer
+    fn rock_value_of(&self, base: f32, b: Bumps) -> f32 {
+        -base - self.noise_m * b.n + self.rough_m * b.ridge + self.layer_m * b.layer
     }
 
     /// The bound of all bumps of this shape.
@@ -449,6 +459,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: n.mouth_path_m,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         for e in &sys.edges {
@@ -514,6 +525,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_b: path(along + seg),
                     mat: Mat::Wall,
                     far: false,
+                    ball: None,
                 });
                 along += seg;
             }
@@ -571,6 +583,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: 0.0,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         // The hollows: air cylinders that join the chamber air.
@@ -601,6 +614,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: path,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         for rock in &sys.rocks {
@@ -638,6 +652,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_b: f32::INFINITY,
                     mat: Mat::Wall,
                     far,
+                    ball: None,
                 }
             };
             if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
@@ -802,9 +817,8 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
                     1.0
                 };
                 let (da, db) = (sys.nodes[e.a].mouth_path_m, sys.nodes[e.b].mouth_path_m);
-                let at = |t: f32| {
-                    (da + t * e.length_m * scale).min(db + (1.0 - t) * e.length_m * scale)
-                };
+                let at =
+                    |t: f32| (da + t * e.length_m * scale).min(db + (1.0 - t) * e.length_m * scale);
                 (Owner::Edge, at(t0), at(t1))
             }
         };
@@ -825,6 +839,7 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
             path_b,
             mat: Mat::Wall,
             far: false,
+            ball: None,
         });
     }
     for s in &sys.stones {
@@ -842,8 +857,7 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
                 let [e, w, u] = axes;
                 // The ends of a slab reach half a thickness past its line.
                 let long = (2.0 * half[0] - t).max(0.1);
-                let r = [0, 1, 2]
-                    .map(|i| (0..3).map(|j| axes[j][i].abs() * half[j]).sum::<f32>());
+                let r = [0, 1, 2].map(|i| (0..3).map(|j| axes[j][i].abs() * half[j]).sum::<f32>());
                 let form = Form::Slab {
                     a: [0, 1, 2].map(|i| c[i] - e[i] * long * 0.5),
                     e,
@@ -876,6 +890,13 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
             path_b: f32::INFINITY,
             mat: Mat::Wall,
             far: thick >= FAR_FORM_RADIUS_M,
+            ball: match s.shape {
+                StoneShape::Block { .. } => {
+                    let (c, r) = s.shape.ball();
+                    Some((c, r + k.bumps + detail))
+                }
+                StoneShape::Duct(_) => None,
+            },
         });
     }
 }
@@ -1039,7 +1060,18 @@ impl Caves {
             if s.outside_box(p) {
                 continue;
             }
-            let b = s.base(p);
+            if let Some((c, r)) = s.ball {
+                // The highest value that this stone can give here. The stones
+                // join with a hard maximum, so a lower one changes nothing.
+                let least = rock.unwrap_or(-DEEP_M - self.params.rock_smooth_m);
+                let far = r - least;
+                let d = sub(p, c);
+                if far <= 0.0 || dot(d, d) >= far * far {
+                    continue;
+                }
+            }
+            let parts = s.parts(p);
+            let b = parts.0.max(parts.1);
             if b >= s.reach_m {
                 continue;
             }
@@ -1063,7 +1095,7 @@ impl Caves {
                     continue;
                 }
                 // The rock forms join each other with a hard maximum.
-                let d = s.rock_value(p, n);
+                let d = s.rock_value_of(b, n);
                 if exact {
                     // Its mesh is its own, so it does not change the wall.
                     sharp = Some(sharp.map_or(d, |r| r.max(d)));
@@ -1072,7 +1104,7 @@ impl Caves {
                 rock = Some(rock.map_or(d, |r| r.max(d)));
                 continue;
             }
-            let d = s.value(p, n);
+            let d = s.value_of(parts, n);
             if matches!(s.owner, Owner::Carve) {
                 if fill != Fill::Far {
                     carve = Some(carve.map_or(d, |c| c.min(d)));
@@ -1103,11 +1135,7 @@ impl Caves {
         self.grid.at(x, z).iter().any(|&i| {
             let s = &self.shapes[i as usize];
             let r = s.reach_m - s.bumps_m() - self.params.smooth_m;
-            !s.is_rock()
-                && x > s.lo[0] + r
-                && x < s.hi[0] - r
-                && z > s.lo[2] + r
-                && z < s.hi[2] - r
+            !s.is_rock() && x > s.lo[0] + r && x < s.hi[0] - r && z > s.lo[2] + r && z < s.hi[2] - r
         })
     }
 
@@ -1236,14 +1264,36 @@ impl Caves {
             })
             .collect();
         out.clear();
-        out.reserve(dims[0] * dims[1] * dims[2]);
-        for iz in 0..dims[2] {
-            let z = origin[2] + iz as f32 * step;
-            for iy in 0..dims[1] {
-                let y = origin[1] + iy as f32 * step;
-                for ix in 0..dims[0] {
-                    let x = origin[0] + ix as f32 * step;
-                    out.push(self.cave_from_mode([x, y, z], &ids, fill));
+        out.resize(dims[0] * dims[1] * dims[2], 0.0);
+        // In small blocks: each reads only the shapes that count somewhere in
+        // it. The rule is the one of a single point, so the bits are the same.
+        let at = |a: usize, i: usize| origin[a] + i as f32 * step;
+        let mut near: Vec<u32> = Vec::with_capacity(ids.len());
+        for bz in (0..dims[2]).step_by(FILL_BLOCK) {
+            for by in (0..dims[1]).step_by(FILL_BLOCK) {
+                for bx in (0..dims[0]).step_by(FILL_BLOCK) {
+                    let first = [bx, by, bz];
+                    let end = [0, 1, 2].map(|a| (first[a] + FILL_BLOCK).min(dims[a]));
+                    let lo = [0, 1, 2].map(|a| at(a, first[a]));
+                    let hi = [0, 1, 2].map(|a| at(a, end[a] - 1));
+                    let c = [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5);
+                    // A little more, for rounding.
+                    let r = len(sub(hi, c)) + 0.05;
+                    near.clear();
+                    near.extend(ids.iter().copied().filter(|&i| {
+                        let s = &self.shapes[i as usize];
+                        (0..3).all(|a| s.lo[a] <= hi[a] && s.hi[a] >= lo[a])
+                            && (ids.len() < 12 || s.base_bounds(c, r).0 < s.reach_m)
+                    }));
+                    for iz in bz..end[2] {
+                        for iy in by..end[1] {
+                            for ix in bx..end[0] {
+                                let p = [at(0, ix), at(1, iy), at(2, iz)];
+                                out[ix + dims[0] * (iy + dims[1] * iz)] =
+                                    self.cave_from_mode(p, &near, fill);
+                            }
+                        }
+                    }
                 }
             }
         }

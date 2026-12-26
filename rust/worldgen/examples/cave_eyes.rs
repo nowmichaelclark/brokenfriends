@@ -53,7 +53,11 @@ fn picture(caves: &Caves, h: &HeightMap, eye: [f32; 3], d: [f32; 3]) -> Vec<[u8;
         let lamp = -(g[0] * v[0] + g[1] * v[1] + g[2] * v[2]);
         let day = p[1] > h.sample_world(p[0], p[2]) - 1.0;
         let light = (0.25 + 0.6 * lamp.max(0.0) + 0.25 * g[1]) * (0.18 + 0.82 / (1.0 + t / 26.0));
-        let c = if day { [225.0, 215.0, 170.0] } else { [230.0, 190.0, 150.0] };
+        let c = if day {
+            [225.0, 215.0, 170.0]
+        } else {
+            [230.0, 190.0, 150.0]
+        };
         c.map(|c: f32| (c * light).clamp(0.0, 255.0) as u8)
     };
     (0..W * H).into_par_iter().map(one).collect()
@@ -82,7 +86,10 @@ fn main() {
         )
     };
     for (i, s) in caves.systems.iter().enumerate() {
-        if args.get(1).is_some_and(|a| *a != s.kind.name() && *a != i.to_string() && a != "all") {
+        if args
+            .get(1)
+            .is_some_and(|a| *a != s.kind.name() && *a != i.to_string() && a != "all")
+        {
             continue;
         }
         // The large one and a middle one are enough of one kind.
@@ -94,7 +101,15 @@ fn main() {
         let f = m.facing;
         let eye = [m.pos[0] - f[0] * 13.0, 0.0, m.pos[2] - f[1] * 13.0];
         let y = (h.sample_world(eye[0], eye[2]) + 1.3).max(m.pos[1] - 3.0);
-        let first = ([eye[0], y, eye[2]], [f[0], (m.pos[1] - y) / 13.0, f[1]]);
+        let first = if f == [0.0, 0.0] {
+            // A pit: from its edge, down into it.
+            let r = m.radius_m + 4.5;
+            let y = h.sample_world(m.pos[0] - r, m.pos[2]).max(m.pos[1]) + 3.5;
+            let (d, l) = (m.pos[1] - 2.0 - y, r.hypot(m.pos[1] - 2.0 - y));
+            ([m.pos[0] - r, y, m.pos[2]], [r / l, d / l, 0.0])
+        } else {
+            ([eye[0], y, eye[2]], [f[0], (m.pos[1] - y) / 13.0, f[1]])
+        };
         out.push(look(first.0, first.1));
         let mut shots = vec![first];
         // All floors of the cave, with their longest free line.
@@ -103,9 +118,16 @@ fn main() {
             .edges
             .iter()
             .flat_map(|e| e.path.iter().step_by(2).copied())
-            .chain(s.nodes.iter().filter(|n| n.kind == NodeKind::Chamber).map(|n| n.pos));
+            .chain(
+                s.nodes
+                    .iter()
+                    .filter(|n| n.kind == NodeKind::Chamber)
+                    .map(|n| n.pos),
+            );
         for p in points {
-            let Some(floor) = caves.floor_below(h, p, 60.0) else { continue };
+            let Some(floor) = caves.floor_below(h, p, 60.0) else {
+                continue;
+            };
             let eye = [p[0], floor + 1.1, p[2]];
             // Well in the cave: no view from the lip.
             let low = (0..8)
@@ -120,7 +142,8 @@ fn main() {
                 for up in [0.0f32, 0.18] {
                     let l = (1.0 + up * up).sqrt();
                     let d = [a.cos() / l, up / l, a.sin() / l];
-                    let free = caves.ray_hit(h, eye, d, 60.0).unwrap_or(60.0);
+                    // The day at the end of a way tells nothing of the cave.
+                    let free = caves.ray_hit(h, eye, d, 60.0).unwrap_or(9.0);
                     // Not along a wall.
                     let side = [-d[2], 0.0, d[0]];
                     let wide = caves
@@ -135,9 +158,8 @@ fn main() {
         let mut kept: Vec<[f32; 3]> = Vec::new();
         for gap in [40.0f32, 14.0, 3.0] {
             for (_, eye, d) in &spots {
-                let far = |q: &[f32; 3]| {
-                    (q[0] - eye[0]).hypot(q[2] - eye[2]).hypot(q[1] - eye[1]) > gap
-                };
+                let far =
+                    |q: &[f32; 3]| (q[0] - eye[0]).hypot(q[2] - eye[2]).hypot(q[1] - eye[1]) > gap;
                 if kept.len() < views && kept.iter().all(far) {
                     kept.push(*eye);
                     out.push(look(*eye, *d));

@@ -28,7 +28,7 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
         axes.swap(0, 1);
     }
     let axes = axes.map(|a| if dot(a) < 0.0 { a.map(|v| -v) } else { a });
-    let gap = g.joint_m.clamp(9.5, 14.0);
+    let gap = g.joint_m.clamp(11.0, 16.0);
     let n = size.of([3i32, 6, 10]);
     let floors = size.of([1, 2, 3]);
     let level_m = high + r.range(5.0, 7.0);
@@ -75,7 +75,9 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
                     break;
                 }
             }
-            let Some((i, j, node, q, floor)) = found else { break };
+            let Some((i, j, node, q, floor)) = found else {
+                break;
+            };
             let top = d.shaft(node, q, floor[1] + 2.5, Sect::slot(1.7, level_m));
             let here = d.joint(floor, &s);
             d.way(top, here, &[(floor, s), (go(floor, 0.0, 0.4), s)]);
@@ -122,7 +124,11 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
                 };
                 let w = half * rng.range(0.85, 1.35);
                 let h = high * rng.range(0.7, 1.25);
-                let s = Sect { half: w, high: h, ..s };
+                let s = Sect {
+                    half: w,
+                    high: h,
+                    ..s
+                };
                 d.way(node, to, &[(q, s), (end, s)]);
             }
         }
@@ -158,7 +164,16 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
         if made >= most {
             break;
         }
-        if d.exit(node, q, &ways, Sect { high: high.min(4.5), ..s }, 24.0) {
+        if d.exit(
+            node,
+            q,
+            &ways,
+            Sect {
+                high: high.min(4.5),
+                ..s
+            },
+            24.0,
+        ) {
             made += 1;
         }
     }
@@ -186,7 +201,11 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
     let y0 = door.at[1];
     let floor = |q: V3, down: f32| {
         let (dx, dz) = (q[0] - door.at[0], q[2] - door.at[2]);
-        [q[0], y0 - down + slope * (dx * g.dip_dir[0] + dz * g.dip_dir[1]), q[2]]
+        [
+            q[0],
+            y0 - down + slope * (dx * g.dip_dir[0] + dz * g.dip_dir[1]),
+            q[2],
+        ]
     };
     let parts = size.of([2, 6, 11]);
     let wide = size.of([6.0, 11.0, 16.0]);
@@ -241,13 +260,18 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
         }
         d.rough_floor(room, 0.4);
         if level == 0 {
-            let s = Sect { half: lip.half.min(5.0), ..lip };
+            let s = Sect {
+                half: lip.half.min(5.0),
+                ..lip
+            };
             let j = d.joint(near, &s);
             d.way(door.node, j, &[(door.at, s), (near, s)]);
             d.inside(j, room);
         }
         // The pillars stand on a crooked grid over the whole hall.
-        let far = hall.iter().map(|h| flat(h.0, near).max(flat(h.1, near)) + h.2);
+        let far = hall
+            .iter()
+            .map(|h| flat(h.0, near).max(flat(h.1, near)) + h.2);
         let k = (far.fold(0.0, f32::max) / gap).ceil() as i32;
         for j in -k..=k {
             for i in -k..=k {
@@ -257,7 +281,11 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
                 let q = floor(go(q, rng.range(0.0, TAU), gap * 0.26 * rng.f()), below);
                 let thick = rng.range(1.5, 2.6) * if rng.f() < 0.12 { 1.8 } else { 1.0 };
                 let inside = hall.iter().any(|(a, b, half)| {
-                    let n = super::super::build::seg_dist([q[0], 0.0, q[2]], [a[0], 0.0, a[2]], [b[0], 0.0, b[2]]);
+                    let n = super::super::build::seg_dist(
+                        [q[0], 0.0, q[2]],
+                        [a[0], 0.0, a[2]],
+                        [b[0], 0.0, b[2]],
+                    );
                     n < half - 1.0
                 });
                 if !inside || rng.f() < 0.14 {
@@ -275,8 +303,17 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
                 let q = go(mix(*a, *b, rng.f()), rng.range(0.0, TAU), half * 0.5);
                 for _ in 0..3 {
                     let q = go(q, rng.range(0.0, TAU), 4.0);
-                    let size = [rng.range(2.0, 4.0), rng.range(1.6, 2.6), rng.range(0.6, 1.1)];
-                    d.block(up(q, 0.7), size, rng.range(0.0, TAU), rng.range(-0.35, 0.35));
+                    let size = [
+                        rng.range(2.0, 4.0),
+                        rng.range(1.6, 2.6),
+                        rng.range(0.6, 1.1),
+                    ];
+                    d.block(
+                        up(q, 0.7),
+                        size,
+                        rng.range(0.0, TAU),
+                        rng.range(-0.35, 0.35),
+                    );
                 }
             }
         }
@@ -355,7 +392,9 @@ pub(super) fn acid(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
         let long = half * rng.range(0.6, 2.6);
         let a = go(c, w, half * 1.2 + rng.range(3.0, 14.0));
         let b = go(a, if rng.f() < 0.7 { axis } else { w }, long);
-        let clear = rooms.iter().all(|o| flat(o.1, a).min(flat(o.2, a)) > o.3 + half * 0.7);
+        let clear = rooms
+            .iter()
+            .all(|o| flat(o.1, a).min(flat(o.2, a)) > o.3 + half * 0.7);
         if clear && d.fits(a, &s) && d.fits(b, &s) {
             let room = d.room(a, half, high);
             d.add(room, a, b, s);
@@ -369,7 +408,11 @@ pub(super) fn acid(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
             let j = d.joint(a, &link);
             let k = d.joint(start, &link);
             d.inside(from, k);
-            d.way(k, j, &[(start, link), (mix(start, a, 0.5), link), (a, link)]);
+            d.way(
+                k,
+                j,
+                &[(start, link), (mix(start, a, 0.5), link), (a, link)],
+            );
             d.inside(j, room);
             rooms.push((room, a, b, half, high));
             c = b;
@@ -415,7 +458,15 @@ pub(super) fn acid(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
                 .round(1.5);
             if d.fits(q, &s) {
                 let base = up(q, high * 0.45);
-                d.add(room, base, base, Sect { high: s.high - high * 0.45, ..s });
+                d.add(
+                    room,
+                    base,
+                    base,
+                    Sect {
+                        high: s.high - high * 0.45,
+                        ..s
+                    },
+                );
             }
         }
         // The sponge round the edge of every second room.
@@ -723,7 +774,9 @@ pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     let high = size.of([7.0, 12.0, 18.0]) * r.range(0.9, 1.2);
     let gate = Sect::slot(r.range(2.0, 3.6), r.range(3.4, 5.0)).prof([1.0, 0.9, 0.8, 0.3]);
     let door = d.door(p, gate, 0.0)?;
-    let hollow = Sect::slot(half, high).prof([0.8, 1.0, 1.0, 0.75]).round(2.0);
+    let hollow = Sect::slot(half, high)
+        .prof([0.8, 1.0, 1.0, 0.75])
+        .round(2.0);
     // Along the foot of the cliff.
     let along = door.way + PI * 0.5 * if r.f() < 0.5 { 1.0 } else { -1.0 };
     let mut start = None;
@@ -817,7 +870,13 @@ pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     }
     let out = door.way + PI;
     for &(node, q) in stops.iter().skip(1) {
-        d.exit(node, q, &[out, out + 0.5, out - 0.5], Sect::slot(1.6, 3.2), 45.0);
+        d.exit(
+            node,
+            q,
+            &[out, out + 0.5, out - 0.5],
+            Sect::slot(1.6, 3.2),
+            45.0,
+        );
     }
     Some(())
 }
@@ -832,7 +891,11 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     // The slits follow the crack that runs along the cliff.
     let into = dir(door.way);
     let dot = |a: [f32; 2]| (a[0] * into[0] + a[1] * into[1]).abs();
-    let along = if dot(g.joints[0]) < dot(g.joints[1]) { g.joints[0] } else { g.joints[1] };
+    let along = if dot(g.joints[0]) < dot(g.joints[1]) {
+        g.joints[0]
+    } else {
+        g.joints[1]
+    };
     let along = heading(along);
     let count = size.of([1, 3, 5]);
     let lean = rotate(into, 0.0).map(|v| v * r.range(-0.12, 0.12));
@@ -845,9 +908,15 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         // Into the hill until a slit of this height fits.
         let mut found = None;
         for m in 0..14 {
-            let q = go(last.1, door.way, if k == 0 { 1.5 } else { 6.5 } + m as f32 * 1.5);
+            let q = go(
+                last.1,
+                door.way,
+                if k == 0 { 1.5 } else { 6.5 } + m as f32 * 1.5,
+            );
             let q = up(q, if k == 0 { 0.0 } else { rng.range(-7.0, 7.0) });
-            let s = Sect::slot(wide, want).prof([0.75, 1.0, 0.95, 0.7]).lean(lean);
+            let s = Sect::slot(wide, want)
+                .prof([0.75, 1.0, 0.95, 0.7])
+                .lean(lean);
             if d.fits(q, &s) {
                 found = Some((q, s));
                 break;
@@ -905,14 +974,21 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         let stops = made[k].1.clone();
         for (i, &(node, q)) in stops.iter().enumerate() {
             if let Some(next) = made.get(k + 1) {
-                let near = next.1.iter().min_by(|a, b| flat(a.1, q).total_cmp(&flat(b.1, q)));
+                let near = next
+                    .1
+                    .iter()
+                    .min_by(|a, b| flat(a.1, q).total_cmp(&flat(b.1, q)));
                 if let Some(&(m, e)) = near.filter(|n| flat(n.1, q) < 26.0 && i > 0) {
                     let l = Sect::slot(1.3, rng.range(3.4, 9.0));
                     d.way(node, m, &[(q, l), (e, l)]);
                 }
             }
             let most = size.of([1, 4, 7]);
-            let s = Sect { high: rng.range(4.0, 9.0), lean: [0.0; 2], ..gate };
+            let s = Sect {
+                high: rng.range(4.0, 9.0),
+                lean: [0.0; 2],
+                ..gate
+            };
             if open < most && i > 0 {
                 let end = heading([q[0] - stops[0].1[0], q[2] - stops[0].1[2]]);
                 if d.exit(node, q, &[end, out], s, 48.0) {
@@ -923,8 +999,16 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         // The slit is open to the sky at one place.
         let (i, tall) = (made[k].0.len() / 2, made[k].2);
         let (q, s) = made[k].0[i];
-        let hole = Sect { high: tall, prof: [1.0, 1.0, 1.0, 1.3], half: s.half.max(1.6), ..s };
-        let hole = Sect { lean: [0.0; 2], ..hole };
+        let hole = Sect {
+            high: tall,
+            prof: [1.0, 1.0, 1.0, 1.3],
+            half: s.half.max(1.6),
+            ..s
+        };
+        let hole = Sect {
+            lean: [0.0; 2],
+            ..hole
+        };
         let (node, _) = stops[stops.len() / 2];
         if d.ground(q) - q[1] < tall + 24.0 {
             let j = d.joint(q, &s);

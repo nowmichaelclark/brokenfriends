@@ -20,8 +20,8 @@ mod tests;
 
 use super::build::{dist2, measure, Land, Rng};
 use super::{CaveParams, CaveSystem, Caves, Mouth, MouthKind};
-use crate::heightmap::HeightMap;
 use crate::geology::{Carve, Crust, Geology, Rock, Wear};
+use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::hash2;
 use dig::{Dig, Ground, LowMap};
@@ -211,7 +211,12 @@ fn weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
         Rock::Gypsum => vec![(Maze, 4.0), (Stream, 1.2), (BellPit, 1.0), (Pillars, 0.5)],
         Rock::Salt => vec![(Salt, 4.0), (Pillars, 0.7), (BellPit, 1.0), (Arch, 0.5)],
         Rock::Sandstone => vec![(Pillars, 2.2), (Cracks, 1.6), (Shelter, 1.0), (Beads, 0.6)],
-        Rock::Quartzite => vec![(Pillars, 3.5), (Cracks, 1.2), (Shelter, 0.6), (BellPit, 0.6)],
+        Rock::Quartzite => vec![
+            (Pillars, 3.5),
+            (Cracks, 1.2),
+            (Shelter, 0.6),
+            (BellPit, 0.6),
+        ],
         Rock::Mudstone => vec![(Salt, 1.2), (BellPit, 1.0), (Blocks, 0.8)],
         Rock::Basalt => vec![(LavaTube, 3.5), (Vent, 1.6), (Blocks, 0.8), (Cracks, 1.0)],
         Rock::Granite => vec![(Blocks, 2.5), (Cracks, 2.5), (Shelter, 0.8), (Arch, 0.8)],
@@ -311,6 +316,7 @@ fn done(mut d: Dig, kind: CaveKind, key: u32, index: usize) -> Option<CaveSystem
         return None;
     }
     d.free_the_ways();
+    d.drop_the_loose_blocks();
     let mut nodes = d.nodes;
     let (mut lowest, mut highest) = measure(d.on.params, &mut nodes, &d.edges, &d.mouths, &[]);
     if nodes.iter().any(|n| !n.mouth_path_m.is_finite()) {
@@ -400,11 +406,21 @@ pub(super) fn build(
     }
     // One kind at a time, for tests and pictures.
     if let Some(kind) = p.only_kind {
-        for size in [Size::Big, Size::Middle, Size::Middle, Size::Small, Size::Small] {
-            let found = all.iter().filter(|q| suits(kind, q)).take(900).find_map(|q| {
-                let clear = made.iter().all(|s| far_from(s, q, 120.0));
-                clear.then(|| dig_one(&g, kind, q, size, made.len()))?
-            });
+        for size in [
+            Size::Big,
+            Size::Middle,
+            Size::Middle,
+            Size::Small,
+            Size::Small,
+        ] {
+            let found = all
+                .iter()
+                .filter(|q| suits(kind, q))
+                .take(900)
+                .find_map(|q| {
+                    let clear = made.iter().all(|s| far_from(s, q, 120.0));
+                    clear.then(|| dig_one(&g, kind, q, size, made.len()))?
+                });
             if let Some(s) = found {
                 add(&mut g, s, made);
             }
@@ -487,7 +503,10 @@ pub(super) fn build(
                 break;
             }
             let gap = if group == 0 { 40.0 } else { 75.0 };
-            if g.mouths.iter().any(|m| dist2([m[0], m[1]], [q.x, q.z]) < gap) {
+            if g.mouths
+                .iter()
+                .any(|m| dist2([m[0], m[1]], [q.x, q.z]) < gap)
+            {
                 continue;
             }
             let mut r = Rng::new(q.key, 11);
@@ -541,12 +560,14 @@ pub(super) fn name_the_holes(caves: &mut Caves, ground: &HeightMap) -> usize {
     while let Some(&(i, j, system)) = found.first() {
         let at = |f: &(i32, i32, u16)| [f.0 as f32 * HOLE_STEP_M, f.1 as f32 * HOLE_STEP_M];
         let c = at(&(i, j, system));
-        let (own, rest): (Vec<_>, Vec<_>) = found
-            .iter()
-            .partition(|f| dist2(at(f), c) < HOLE_REACH_M);
+        let (own, rest): (Vec<_>, Vec<_>) =
+            found.iter().partition(|f| dist2(at(f), c) < HOLE_REACH_M);
         found = rest;
         let n = own.len() as f32;
-        let sum = own.iter().map(at).fold([0.0f32; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+        let sum = own
+            .iter()
+            .map(at)
+            .fold([0.0f32; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
         let m = sum.map(|v| v / n);
         let r = own.iter().map(|f| dist2(at(f), m)).fold(0.0, f32::max) + 1.0;
         let y = ground.sample_world(m[0], m[1]);

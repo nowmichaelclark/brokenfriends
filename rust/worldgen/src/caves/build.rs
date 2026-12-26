@@ -25,8 +25,8 @@
 //! values. A system that fails is not made.
 
 use super::{
-    kinds, CaveEdge, CaveKind, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind, HookKind, Mouth,
-    MouthCut, MouthFront, MouthKind, NodeKind, RockKind, VoidKind,
+    kinds, CaveEdge, CaveKind, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind,
+    HookKind, Mouth, MouthCut, MouthFront, MouthKind, NodeKind, RockKind, VoidKind,
 };
 use crate::detmath::sin_cos;
 use crate::heightmap::HeightMap;

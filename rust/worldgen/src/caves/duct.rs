@@ -261,7 +261,10 @@ mod tests {
             let far = [0, 1, 2].map(|k| p[k] - q[k]);
             let far = (far[0] * far[0] + far[1] * far[1] + far[2] * far[2]).sqrt();
             let change = (base(p) - base(q)).abs();
-            assert!(change <= lip * far + 1e-3, "{change} in {far} at {p:?}, limit {lip}");
+            assert!(
+                change <= lip * far + 1e-3,
+                "{change} in {far} at {p:?}, limit {lip}"
+            );
         }
     }
 }

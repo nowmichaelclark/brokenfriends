@@ -68,6 +68,20 @@ fn main() {
         for (i, line) in zone.places.describe().iter().enumerate() {
             println!("  {} {line}", i + 1);
         }
+        for (c, _) in &zone.places.ways {
+            let level = |k: usize, l: usize| {
+                let (a, b) = (c.path[k], c.path[l]);
+                (0..6)
+                    .map(|m| {
+                        let t = 0.33 * m as f32;
+                        let p = [a[0] + (a[0] - b[0]) * t, a[2] + (a[2] - b[2]) * t];
+                        zone.water.at(&zone.heights, p[0], p[1]).map_or(0.0, |w| w.level)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let n = c.path.len() - 1;
+            println!("  way at {:.1}: {:.1?} {:.1?}", c.path[0][1], level(0, 1), level(n, n - 1));
+        }
         println!("  waters in the rock: {:?}", zone.swims);
         let mut row = vec![picture(&zone, [0.0, 0.0], 2048.0 / N as f32, 50.0)];
         for p in zone.places.list.iter().take(MOST) {

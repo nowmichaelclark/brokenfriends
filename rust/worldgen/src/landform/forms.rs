@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// The rise of a wall: this many metres for each metre in. A height map of 1 m
 /// shows a steeper one as saw teeth.
-const WALL: f32 = 4.4;
+const WALL: f32 = 3.7;
 
 /// A place: where it is, and the same place moved a little, so that no edge is
 /// a ruler line.
@@ -244,7 +244,10 @@ impl<'a> Land<'a> {
         let ledge = 1.6 * (part * self.ledges.at(p.x, p.z) - 1.5).max(0.0);
         let period = STEP / WALL + ledge;
         let k = (d / period).floor();
-        let y = k * STEP + ((d - k * period) * WALL).min(STEP);
+        let t = d - k * period;
+        // A thin ledge is only a softer line in the wall.
+        let clean = smoothstep(0.3, 2.4, ledge);
+        let y = k * STEP + mix(STEP * t / period, (t * WALL).min(STEP), clean);
         // All ledges together are at most this wide: the wall gets to its top.
         y.max(WALL * (d - 12.0 * part.max(0.5)))
     }

@@ -97,8 +97,9 @@ pub enum Stand {
     Full,
     /// The water stands at this height, and nothing runs out.
     At(f32),
-    /// The same water as the full hollow with this number in `Places::stands`.
-    Same(usize),
+    /// The same water as the full hollow with this number in `Places::stands`,
+    /// or this height if that one is not near it.
+    Same(usize, f32),
 }
 
 /// One place.
@@ -298,10 +299,10 @@ fn cliffs(h: &HeightMap, seed: u32) -> Vec<Cliff> {
                 return None;
             }
             // High ground behind, not a thin wall, and low ground in front.
-            let behind = [85.0, 120.0, 160.0].map(|s| y(add(at, up, s)));
+            let behind = [65.0, 90.0, 118.0].map(|s| y(add(at, up, s)));
             let high = behind.into_iter().fold(f32::MAX, f32::min);
             let side = [-up[1], up[0]];
-            let wide = [-45.0, 45.0].map(|s| y(add(add(at, up, 110.0), side, s)));
+            let wide = [-34.0, 34.0].map(|s| y(add(add(at, up, 85.0), side, s)));
             let front = [25.0, 60.0].map(|s| y(add(at, up, -s)));
             let ok = high - low > 18.0
                 && wide.into_iter().all(|v| v - low > 14.0)
@@ -377,14 +378,26 @@ impl Lakes {
 }
 
 /// Chooses the places of a zone.
-pub fn choose(h: &HeightMap, geo: &Geology) -> Places {
+///
+/// `fill` is how full the lakes of this land are.
+pub fn choose(h: &HeightMap, geo: &Geology, fill: f32) -> Places {
     let lakes = Lakes::of(h);
     let seed = geo.seed ^ 0x91AC_E500;
     let u = |k: i32| hash01(k, 0x91, seed);
     let mut out = Places::default();
     let want = 4 + (3.0 * u(1)) as usize;
     let mut cliffs = cliffs(h, seed);
-    cliffs.retain(|c| lakes.deep(add(c.at, c.up, 20.0), 30.0) < 2.5);
+    // The foot of a cliff can stand in a lake: then the water is the low ground.
+    let mut wet: Vec<f32> = Vec::new();
+    cliffs.retain_mut(|c| {
+        let deep = fill * lakes.deep(c.at, 0.0);
+        c.low += deep;
+        let ok = deep < 24.0 && c.high - c.low > 18.0;
+        if ok {
+            wet.push(fill * lakes.deep(add(c.at, c.up, 20.0), 30.0));
+        }
+        ok
+    });
     let mut weights: Vec<f32> = PlaceKind::ALL
         .iter()
         .map(|k| k.fits(geo.rock, geo))
@@ -416,6 +429,10 @@ pub fn choose(h: &HeightMap, geo: &Geology) -> Places {
             let mut some: Vec<(f32, &Cliff)> = cliffs
                 .iter()
                 .enumerate()
+                .filter(|(n, _)| {
+                    let dry = !matches!(kind, PlaceKind::Stair | PlaceKind::Slot);
+                    !dry || wet[*n] < 2.5
+                })
                 .map(|(n, c)| {
                     let rise = c.high - c.low;
                     let best = if kind == PlaceKind::Fan { 32.0 } else { 52.0 };
@@ -435,7 +452,7 @@ pub fn choose(h: &HeightMap, geo: &Geology) -> Places {
                 (150.0, 26.0)
             };
             let mut some = fields(h, own, r, uneven);
-            some.retain(|f| lakes.deep(f.0, r) < 5.0);
+            some.retain(|f| fill * lakes.deep(f.0, r) < 5.0);
             some.sort_by(|a, b| {
                 let v = |f: &([f32; 2], f32, f32)| (f.2 - f.1) + far(f.0, [0.0, 0.0]) / 25.0;
                 v(a).total_cmp(&v(b))
@@ -705,10 +722,10 @@ impl Place {
             Shape::Hall(h) => {
                 out.springs.push((h.brook.p[0], 60_000.0 + 60_000.0 * u(1)));
                 out.stands.push((h.at, 1.25 * h.r, Stand::Full));
-                if let Some((q, _)) = h.pit {
+                if let Some((q, pr)) = h.pit {
                     // The river goes into the pit and comes up in the hall.
                     out.springs.push((h.at, 190_000.0));
-                    out.stands.push((q, 14.0, Stand::Same(out.stands.len() - 1)));
+                    out.stands.push((q, pr, Stand::Same(out.stands.len() - 1, h.water)));
                     let r = 5.0;
                     let l = far(h.at, q);
                     let w = [(q[0] - h.at[0]) / l, (q[1] - h.at[1]) / l];
@@ -1142,6 +1159,7 @@ impl Places {
         &self,
         basins: &[Basin],
         at: impl Fn(usize) -> [f32; 2],
+        links: &mut Vec<(u32, u32)>,
     ) -> Vec<(u32, f32)> {
         // The largest hollow near a point.
         let main = |i: usize| {
@@ -1162,9 +1180,13 @@ impl Places {
                 None => continue,
                 Some((_, _, Stand::Full)) => 1.0,
                 Some((_, _, Stand::At(y))) => part(*y),
-                Some((_, _, Stand::Same(i))) => match main(*i) {
-                    Some(o) => part(o.spill),
-                    None => continue,
+                Some((_, _, Stand::Same(i, y))) => match main(*i) {
+                    Some(o) if (o.spill - y).abs() < 6.0 => {
+                        links.push((b.floor_cell, o.floor_cell));
+                        // Never full: nothing runs out of it.
+                        part(o.spill).min(0.98)
+                    }
+                    _ => part(*y),
                 },
             };
             out.push((b.floor_cell, part));

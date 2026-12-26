@@ -440,8 +440,10 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
 /// maze has walls along kilometres of shore. The other gates came from the old
 /// ranges with their gentle shores. The numbers are the worst of 20 seeds
 /// (2026-12-26) and a little more. A change must not make them larger.
-const LAND_GATES: [(&str, u64, f32); 12] = [
+const LAND_GATES: [(&str, u64, f32); 13] = [
     ("cave_rim_step", 6, 0.2),
+    // The slit of a salt canyon is a trench by nature.
+    ("mouth_open_top", 8, 5.0),
     ("bank_ribs", 14_500, 57.4),
     ("rim_crest", 2600, 28.3),
     ("water_shore_jag", 350, 3.4),

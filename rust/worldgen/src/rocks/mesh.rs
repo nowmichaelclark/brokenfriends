@@ -24,7 +24,7 @@
 
 use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
 use super::strata::TABLE_N;
-use super::{Form, Kind, Palette, Under, SKIRT_M};
+use super::{Form, Kind, Own, Palette, Under, SKIRT_M};
 use crate::caves::noise3::noise3;
 use crate::heightmap::HeightMap;
 use fast_surface_nets::ndshape::RuntimeShape;
@@ -364,16 +364,18 @@ impl<'a> Paint<'a> {
 
 /// Makes the near mesh of a form (its picture up close, its collision).
 pub fn near_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
-    match &form.columns {
-        Some(c) => c.mesh(form, look, palette, ground, false),
+    match &form.own {
+        Some(Own::Columns(c)) => c.mesh(form, look, palette, ground, false),
+        Some(Own::Logs(l)) => l.mesh(form, palette, ground, false),
         None => mesh_form(form, look, palette, ground, form.voxel_m),
     }
 }
 
 /// Makes the far mesh of a form.
 pub fn far_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
-    match &form.columns {
-        Some(c) => c.mesh(form, look, palette, ground, true),
+    match &form.own {
+        Some(Own::Columns(c)) => c.mesh(form, look, palette, ground, true),
+        Some(Own::Logs(l)) => l.mesh(form, palette, ground, true),
         None => mesh_form(form, look, palette, ground, form.far_voxel_m()),
     }
 }
@@ -425,7 +427,7 @@ fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32, skirt_m: f32) -
 /// grid (two triangles for each edge of the grid that goes through the
 /// surface; the count grows with the square of the voxel).
 pub fn count_triangles(form: &Form, look: &Look, ground: &Ground) -> f32 {
-    if let Some(c) = &form.columns {
+    if let Some(c) = &form.own {
         return c.triangles();
     }
     let k = 2.5;

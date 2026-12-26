@@ -151,6 +151,18 @@ in the part of the world that the smoke does not hide. It changes the water, the
 colour of the ground and the steam, and not the land. The water does not hurt
 the bear.
 
+## The petrified forest (`rocks/logs.rs`)
+
+An old river buried trees in mud and ash. Silica went into the wood and turned
+it to quartz, and iron, carbon and manganese coloured it. Quartz is brittle, so
+the trunks broke straight across. Now they lie on the soft rock and in the sand.
+
+A world with slot canyons has such trunks 7 times in 10, and a world with dunes
+only 4 times in 10. A patch has three to six trunks on flat ground, most of them
+in one direction, and now and then a stump. The drums are solids with sharp
+edges, so the bear can climb them. Their cut ends have rings of colour. The width
+of the largest is 3 to 4 m, more than on Earth.
+
 ## The invented minerals (`chemistry.rs`)
 
 Mikey, 2026-12-25: "Invent minerals too". Three in four mineral worlds now have
@@ -268,6 +280,7 @@ is drawn, to 150 m. Plain worlds have none.
   (rims, slopes). The living mats are general knowledge [unverified].
 - Hot lakes: [Smithsonian](https://www.smithsonianmag.com/travel/science-behind-yellowstones-rainbow-hot-spring-180950483/)
   (the rings and their temperatures). The green ring is our guess [unverified].
+- Petrified forest: [National Park Service](https://www.nps.gov/pefo/learn/nature/petrified-wood.htm).
 - Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),

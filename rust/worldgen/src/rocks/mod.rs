@@ -30,6 +30,7 @@
 
 pub mod columns;
 pub mod kinds;
+pub mod logs;
 pub mod mesh;
 pub mod portal;
 pub mod sdf;
@@ -102,29 +103,31 @@ pub enum Kind {
     Knot,
     Chimneys,
     Blades,
+    Logs,
 }
 
 /// The number of kinds.
-pub const KINDS: usize = 27;
+pub const KINDS: usize = 28;
 /// The kinds of the first build. The plain recipe has only these, so the
 /// plain zones of the tests and the bot keep their mix.
 const FIRST_KINDS: usize = 11;
 /// The kinds up to the knots. The kinds after them belong to the chemistry
 /// of a world ([`mineral_kinds`]).
 const DICE_KINDS: usize = 25;
+const MINERAL_KINDS: usize = 2;
 
 /// How much of the chimneys and of the blades a world has, by the name of its
 /// ground colours. Chimneys grow where water runs through rock with olivine
 /// or at the floor of a sea that dried. Blades grow where a solid goes into the
 /// air, as sulphur and salt frost do.
-fn mineral_kinds(ground_name: &str) -> [f32; KINDS - DICE_KINDS] {
+fn mineral_kinds(ground_name: &str) -> [f32; MINERAL_KINDS] {
     match ground_name {
         "olivine" => [1.6, 0.0],
         "salt pan" => [1.2, 0.8],
         "copper" => [0.8, 0.0],
         "sulphur" => [0.5, 1.6],
         "teal salt" => [0.6, 0.6],
-        _ => [0.0; KINDS - DICE_KINDS],
+        _ => [0.0; MINERAL_KINDS],
     }
 }
 
@@ -157,6 +160,7 @@ impl Kind {
         Kind::Knot,
         Kind::Chimneys,
         Kind::Blades,
+        Kind::Logs,
     ];
 
     pub fn name(self) -> &'static str {
@@ -188,6 +192,7 @@ impl Kind {
             Kind::Knot => "knot",
             Kind::Chimneys => "chimneys",
             Kind::Blades => "blades",
+            Kind::Logs => "stone logs",
         }
     }
 
@@ -220,6 +225,7 @@ impl Kind {
             | Kind::Arch
             | Kind::Chimneys
             | Kind::Blades
+            | Kind::Logs
             | Kind::Bridge => 2,
             Kind::Hoodoos | Kind::Spire => 3,
             Kind::Shelf | Kind::Ledges => 4,
@@ -410,7 +416,18 @@ impl RockStyle {
             recipe.looks.palette_name(),
         );
         if let Some(own) = &recipe.looks.mineral {
-            style.weights[DICE_KINDS..].copy_from_slice(&own.rock_forms());
+            style.weights[DICE_KINDS..][..MINERAL_KINDS].copy_from_slice(&own.rock_forms());
+        }
+        // Stone trees come out of soft rock that lies in layers, and out of
+        // the sand of a desert.
+        let land = &recipe.highlands;
+        let chance = match (land.slots.most > 0, land.dunes.height_m > 0.0) {
+            (true, _) => 0.7,
+            (_, true) => 0.4,
+            _ => 0.0,
+        };
+        if crate::noise::hash01(7, 7, recipe.zone_seed() ^ 0x1065) < chance {
+            style.weights[Kind::Logs.index()] = 0.22 * style.weights.iter().sum::<f32>();
         }
         style
     }
@@ -651,9 +668,36 @@ pub struct Form {
     pub feet: Vec<[f32; 2]>,
     /// The bench that winds up a tower.
     pub route: Option<Route>,
-    /// Basalt columns: prisms in place of the parts.
-    pub columns: Option<columns::Columns>,
+    /// Solids with sharp edges in place of the parts.
+    pub own: Option<Own>,
     pub seed: u32,
+}
+
+/// Solids that a form has in place of voxels.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Own {
+    /// Columns of basalt.
+    Columns(columns::Columns),
+    /// Drums of stone trees.
+    Logs(logs::Logs),
+}
+
+impl Own {
+    /// The signed distance from a local point (about).
+    pub fn distance(&self, p: V3) -> f32 {
+        match self {
+            Own::Columns(c) => c.distance(p),
+            Own::Logs(l) => l.distance(p),
+        }
+    }
+
+    /// The number of triangles of the near mesh (about).
+    pub fn triangles(&self) -> f32 {
+        match self {
+            Own::Columns(c) => c.triangles(),
+            Own::Logs(l) => l.triangles(),
+        }
+    }
 }
 
 /// The length of a flat vector. Not `hypot`: it comes from the C library,
@@ -723,8 +767,8 @@ impl Form {
     /// point, as a mesh with voxels of `voxel_m` can show it (0: all of
     /// it).
     pub fn shape(&self, look: &Look, w: V3, voxel_m: f32) -> f32 {
-        if let Some(c) = &self.columns {
-            return c.distance(self.to_local(w));
+        if let Some(own) = &self.own {
+            return own.distance(self.to_local(w));
         }
         // Far from the parts, the warp and the look cannot make rock:
         // give the plain distance (it is only used for its sign).
@@ -817,11 +861,7 @@ impl Form {
     pub fn field(&self, look: &Look, w: V3, ground: Under, voxel_m: f32) -> f32 {
         let d = self.shape(look, w, voxel_m);
         // Nothing below the skirt.
-        let up = if self.columns.is_some() {
-            1.0
-        } else {
-            ground.up
-        };
+        let up = if self.own.is_some() { 1.0 } else { ground.up };
         d.max((ground.y - SKIRT_M - w[1]) * up)
     }
 
@@ -1378,7 +1418,7 @@ fn fit_budget(forms: &mut Vec<Form>, look: &Look, zone: &Zone) {
         .collect();
     let mut k = 1.0f32;
     let grow = |f: &Form, k: f32| {
-        if f.columns.is_some() {
+        if f.own.is_some() {
             1.0
         } else {
             k.min((0.75 * f.thin_m / f.voxel_m).max(1.0))
@@ -2172,7 +2212,7 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             fabric,
             feet,
             route,
-            columns: None,
+            own: None,
         },
     ))
 }
@@ -2201,7 +2241,7 @@ fn finish(kind: Kind, number: u32, seed: u32, origin: V3, d: Draft) -> Form {
         fabric: d.fabric,
         feet: d.feet,
         route: d.route,
-        columns: d.columns,
+        own: d.own,
         seed,
     };
     // The reach holds all parts (a wide cap rock can stand out of the

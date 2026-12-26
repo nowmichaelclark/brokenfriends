@@ -15,6 +15,8 @@ mod dig;
 mod flow;
 mod rooms;
 mod small;
+#[cfg(test)]
+mod tests;
 
 use super::build::{dist2, measure, Land, Rng};
 use super::{CaveParams, CaveSystem, Caves, Mouth, MouthKind};

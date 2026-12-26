@@ -27,6 +27,10 @@ pub(super) const ROOF_M: f32 = 5.0;
 const WET_ROOF_M: f32 = 14.0;
 /// From the open air to the place with a full roof: a longer way is a trench.
 const THIN_MAX_M: f32 = 30.0;
+/// The roof of a mouth is this part of the height of its passage.
+const LIP_PART: f32 = 0.62;
+/// The open part of the way in is at most so many widths long.
+const OPEN_WIDTHS: f32 = 2.4;
 /// How far the heading of a way out swings to both sides.
 const SWING: f32 = 0.32;
 /// The step of a way out, in metres.
@@ -568,7 +572,13 @@ impl<'a> Dig<'a> {
 
     /// The steps of a way out from `from`, or `None`. The way keeps its roof
     /// until the slope cuts it.
+    /// Its roof comes down toward the day, so the opening is no long trench.
     fn way_out(&self, from: V3, way: f32, s: &Sect, max_m: f32, fall: f32) -> Option<Vec<Step>> {
+        let low = Sect {
+            high: (s.high * LIP_PART).max(2.8).min(s.high),
+            ..*s
+        };
+        let mut open = 0.0;
         let mut out: Vec<Step> = Vec::new();
         let (mut p, mut thin) = (from, 0.0);
         let n = (max_m / STEP_M).ceil() as i32;
@@ -588,8 +598,20 @@ impl<'a> Dig<'a> {
                 if !self.mouth_free(p[0], p[2], s.half.min(6.0)) || self.wet(p, s.half + 3.0) {
                     return None;
                 }
-                out.push((go(p, way, 1.0), *s));
+                out.push((go(p, way, 1.0), low));
+                let n = out.len();
+                for (i, st) in out.iter_mut().enumerate() {
+                    let t = ((n - 1 - i) as f32 / 4.0).min(1.0);
+                    st.1.high = low.high + (s.high - low.high) * t;
+                }
                 return Some(out);
+            }
+            // No roof here: only a short part of the way may be so.
+            if g < p[1] + low.high {
+                open += STEP_M;
+                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(7.0) {
+                    return None;
+                }
             }
             if !self.on.safe_at(p[0], p[2], s.half + 8.0) {
                 return None;

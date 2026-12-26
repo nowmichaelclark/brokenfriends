@@ -1118,8 +1118,19 @@ impl<'a> Dig<'a> {
                 y += 1.5;
             }
         }
+        // No block fills the middle of a room.
+        let rooms: Vec<V3> = self
+            .nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::Chamber)
+            .map(|n| n.pos)
+            .collect();
         self.stones.retain(|s| {
             let (c, r) = s.shape.ball();
+            let block = matches!(s.shape, StoneShape::Block { .. });
+            if block && rooms.iter().any(|q| s.shape.dist(*q) < 1.0) {
+                return false;
+            }
             !ways.iter().any(|(q, free)| {
                 let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
                 let far = r + free;

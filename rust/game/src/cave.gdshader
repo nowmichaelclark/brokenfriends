@@ -255,9 +255,16 @@ void fragment() {
 		face *= dot(face, nw) < 0.0 ? -1.0 : 1.0;
 		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.02, 0.5, ground.a)));
 		NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
-		// Close to the eye the grain gets a second, finer layer.
-		float fine = 1.0 - smoothstep(4.0, 16.0, dist);
-		g *= mix(1.0, 0.45 + 1.1 * texture(grain, grain_uv * 6.3).r, fine);
+		// The grain lies on the plane that each triangle faces most. By the
+		// corners, it was drawn out over the edges of the blocks. Close to the
+		// eye it gets a finer layer.
+		vec3 flat_to = abs(face);
+		vec3 gp = world_pos * grain_scale;
+		vec2 guv = flat_to.y >= max(flat_to.x, flat_to.z) ? gp.xz : (flat_to.x >= flat_to.z ? gp.zy : gp.xy);
+		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
+		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
+		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
+		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
 	}
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
@@ -334,18 +341,28 @@ void fragment() {
 			vec2 q = vec2(dot(at, crack_ways.xy), dot(at, crack_ways.zw)) / bed_lie.w * how.w + shift;
 			vec2 off = (fract(q) - 0.5) * bed_lie.w / how.w;
 			vec2 w = fwidth(q) * bed_lie.w / how.w;
+			// The line is rough, and not each crack opened: it runs over one
+			// bed or a few blocks, and ends.
+			off += (g - 0.7) * 0.22;
+			vec2 cell = floor(q);
+			float row = how.y > 0.5 ? k : floor(h / (bed_lie.w * 1.3));
+			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));
 			// A wall that lies along a crack does not get dark all over.
 			vec2 along = 1.0 - pow(abs(vec2(dot(nw.xz, crack_ways.xy), dot(nw.xz, crack_ways.zw))), vec2(4.0));
-			float c = max(line(off.x, 0.07, w.x) * along.x, line(off.y, 0.07, w.y) * along.y);
-			stone *= 1.0 - 0.65 * how.z * c;
+			float c = max(line(off.x, 0.05, w.x) * along.x * open.x, line(off.y, 0.05, w.y) * along.y * open.y);
+			stone *= 1.0 - 0.6 * how.z * c * mix(0.4, 1.0, steep);
 		}
 		// Speckles of a grainy rock.
-		stone *= 1.0 + look.x * (g - 0.55) * 1.3;
+		stone *= 1.0 + look.x * (g - 0.7) * 1.3;
 		// Veins and drips are lines in a slow swirl.
 		if (look.y > 0.0) {
-			float swirl = dot(world_pos, vec3(0.35, 0.8, 0.28)) + 5.0 * noise3(world_pos * 0.13);
-			float vein = line((fract(swirl * 0.45) - 0.5) / 0.45, 0.16, fwidth(swirl));
-			stone = mix(stone, rock_soft[side] * 0.6, vein * look.y);
+			// Broad grey clouds, and thin dark lines that come and go.
+			float cloud = noise3(world_pos * vec3(0.16, 0.3, 0.16) + 40.0);
+			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.5;
+			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, 0.05, fwidth(swirl));
+			vein *= smoothstep(0.35, 0.65, broad + 0.4 * (cloud - 0.5));
+			stone = mix(rock_hard[side], rock_soft[side], smoothstep(0.45, 0.8, cloud) * 0.8 * look.y);
+			stone = mix(stone, rock_soft[side] * 0.45, vein * look.y);
 		}
 		if (look.w > 0.0) {
 			float drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
@@ -431,7 +448,7 @@ void fragment() {
 		// The light round the camera falls on the faces that look at it, so
 		// each ledge and corner shows.
 		float facing = max(dot(nw, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0);
-		near = 0.75 + near_light_gain * (0.15 + 1.25 * facing) / (1.0 + q * q);
+		near = 0.95 + near_light_gain * (0.2 + 1.5 * facing) / (1.0 + q * q);
 		shape = mix(0.22, 1.0, up * up) * (0.6 + 0.75 * max(dot(nw, normalize(cave_key_dir)), 0.0));
 		float edge = 1.0 - facing;
 		gleam_ice = rock_look[side].z * edge * edge * edge * inside * (1.0 - own);

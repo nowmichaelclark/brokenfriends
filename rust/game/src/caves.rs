@@ -157,7 +157,7 @@ struct RockTones {
 /// The lightness (linear) that the rocks of the caves lie round, and how much
 /// of the true difference stays (1: all).
 const ROCK_MIDDLE: f32 = 0.15;
-const ROCK_CONTRAST: f32 = 0.55;
+const ROCK_CONTRAST: f32 = 0.7;
 
 fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -211,7 +211,7 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Basalt => (
             [0.32, 0.34, 0.39],
             [0.19, 0.18, 0.20],
-            [0.85, 0.25, 0.0, 1.0],
+            [0.85, 0.45, 0.0, 1.0],
             [0.25, 0.0, 0.0, 0.4],
         ),
         Rock::Granite => (
@@ -1410,8 +1410,8 @@ impl BfCaves {
             let to = ROCK_MIDDLE * (l / ROCK_MIDDLE).powf(ROCK_CONTRAST);
             c.map(|v| v * to / l)
         };
-        let hard: PackedVector3Array = looks.iter().map(|l| v3(tone(l.hard, 0.35))).collect();
-        let soft: PackedVector3Array = looks.iter().map(|l| v3(tone(l.soft, 0.35))).collect();
+        let hard: PackedVector3Array = looks.iter().map(|l| v3(tone(l.hard, 0.25))).collect();
+        let soft: PackedVector3Array = looks.iter().map(|l| v3(tone(l.soft, 0.25))).collect();
         let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
         let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
         let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();

@@ -81,6 +81,12 @@ fn way_of(d: &Dig, r: &mut Rng, at: V3) -> (Sect, f32) {
     }
 }
 
+/// How far the middle of a hall is from the end of the way that comes in, so
+/// that the way ends well inside its wall and the grain cannot close it.
+fn past_wall(half: f32) -> f32 {
+    (0.9 * half - 2.2).max(0.5 * half)
+}
+
 /// Where a deep part goes on: a node, the floor there and the heading.
 type End = (usize, V3, f32);
 
@@ -96,7 +102,7 @@ fn well(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let half = r.range(8.0, 15.0) * big;
     let drop = r.range(28.0, 52.0) * big;
     let over = r.range(8.0, 24.0) * big;
-    let c = go(at, way, half * 0.86);
+    let c = go(at, way, past_wall(0.8 * half));
     let floor = up(c, -drop);
     let s = Sect::slot(half, drop + over)
         .prof([1.0, r.range(0.75, 1.1), 1.0, 0.3])
@@ -147,7 +153,7 @@ fn leave(d: &mut Dig, r: &mut Rng, room: usize, floor: V3, way: f32, half: f32) 
 /// along its wall, and slabs lie across it.
 fn gorge(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let (node, at, way) = from;
-    let half = r.range(4.0, 7.0) * big;
+    let half = (r.range(4.0, 7.0) * big).max(3.4);
     let high = r.range(40.0, 68.0) * big;
     let drop = high * r.range(0.4, 0.6);
     let lean = dir(r.range(0.0, TAU)).map(|v| v * r.range(0.0, 0.16));
@@ -158,7 +164,7 @@ fn gorge(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     // It lies across the way, so the eye sees along it from the window.
     let run = way + r.range(0.5, 1.1) * if r.f() < 0.5 { 1.0 } else { -1.0 };
     let shift = [lean[0] * drop, lean[1] * drop];
-    let c = go(at, way, half * 0.8);
+    let c = go(at, way, past_wall(half));
     let first = [c[0] - shift[0], at[1] - drop, c[2] - shift[1]];
     let mut line: Vec<V3> = vec![first];
     let (mut w, mut p) = (run, first);
@@ -177,6 +183,9 @@ fn gorge(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     }
     let mid = line[line.len() / 2];
     let room = d.room(mid, half, high);
+    // The middle of the air leans too.
+    d.nodes[room].pos[0] += lean[0] * 0.4 * high;
+    d.nodes[room].pos[2] += lean[1] * 0.4 * high;
     for v in line.windows(2) {
         d.add(room, v[0], v[1], s);
     }
@@ -217,7 +226,7 @@ fn dome(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let half = r.range(20.0, 40.0) * big;
     let high = half * r.range(0.8, 1.1);
     let drop = high * r.range(0.15, 0.4);
-    let c = go(at, way, half * 0.84);
+    let c = go(at, way, past_wall(half));
     let floor = up(c, -drop);
     let s = Sect::slot(half, high).prof([1.0, 0.97, 0.78, 0.25]).round(2.0);
     if !d.fits(floor, &s) {
@@ -226,6 +235,9 @@ fn dome(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let room = d.room(floor, half, high);
     d.add(room, floor, floor, s);
     d.inside(node, room);
+    // The middle of its air is over the hill.
+    d.nodes[room].pos[1] = floor[1] + 0.62 * high;
+    d.nodes[room].half_height_m = 0.38 * high;
     let peak = high * r.range(0.24, 0.34);
     let hill = Sect::slot(half * 0.66, peak)
         .prof([1.0, 0.7, 0.4, 0.1])
@@ -249,9 +261,10 @@ fn dome(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
 fn lake(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let (node, at, way) = from;
     let half = r.range(15.0, 26.0) * big;
-    let high = r.range(14.0, 24.0) * big;
     let deep = r.range(3.0, 6.5);
-    let c = go(at, way, half * 0.85);
+    // The window lies over the water and under the roof.
+    let high = (r.range(14.0, 24.0) * big).max(deep + 7.0);
+    let c = go(at, way, past_wall(0.95 * half));
     let floor = up(c, -deep - 1.0);
     let s = Sect::slot(half, high).prof([0.85, 1.0, 0.8, 0.3]).round(2.0);
     if !d.fits(floor, &s) {
@@ -263,14 +276,16 @@ fn lake(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     d.add(room, floor, far, s);
     d.inside(node, room);
     for _ in 0..4 {
-        let q = go(floor, r.range(0.0, TAU), half * r.range(0.25, 0.75));
+        let thick = r.range(0.1, 0.2) * half;
+        let off = (half * r.range(0.25, 0.75)).max(1.5 * thick + 3.5);
+        let q = go(floor, r.range(0.0, TAU), off);
         // Some reach the roof, some are islands.
         let tall = if r.f() < 0.4 {
             high + 2.0
         } else {
             deep + r.range(0.6, 3.0)
         };
-        let p = Sect::slot(r.range(1.8, 4.5), tall).prof([1.4, 0.95, 0.85, 1.1]);
+        let p = Sect::slot(thick.max(1.3), tall).prof([1.4, 0.95, 0.85, 1.1]);
         d.pillar(up(q, -0.8), up(q, -0.8), p);
     }
     d.pool(up(floor, 0.5), at[1] - 0.6);
@@ -284,7 +299,7 @@ fn floors(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let half = r.range(9.0, 15.0) * big;
     let n = 3 + r.below(2) as i32;
     let high = r.range(6.0, 9.0);
-    let mut c = go(at, way, half * 0.8);
+    let mut c = go(at, way, past_wall(0.8 * half));
     let mut last = node;
     let mut w = way;
     for k in 0..n {
@@ -295,8 +310,16 @@ fn floors(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
         let room = d.room(c, s.half, high);
         d.add(room, c, go(c, w, half * r.range(0.0, 1.0)), s);
         d.inside(last, room);
-        for _ in 0..3 {
-            let q = go(c, r.range(0.0, TAU), s.half * r.range(0.5, 0.85));
+        // The next hole, away from the place under the last one.
+        let to = w + r.range(-1.2, 1.2);
+        for _ in 0..4 {
+            let a = r.range(0.0, TAU);
+            // No pillar stands in a hole.
+            let near = |b: f32| sin_cos(a - b + PI * 0.5).0 > 0.35;
+            if near(to) || near(w + PI) {
+                continue;
+            }
+            let q = go(c, a, s.half * r.range(0.5, 0.85));
             let p = Sect::slot(r.range(1.4, 2.4), high + 2.0).prof([1.5, 0.9, 0.9, 1.6]);
             d.pillar(up(q, -1.0), up(q, -1.0), p);
         }
@@ -305,13 +328,13 @@ fn floors(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
             // The floor broke: a hole into the room under it, with its rock on
             // the floor there.
             let gap = r.range(3.5, 6.0);
-            w += r.range(0.8, 2.0);
+            w = to;
             let q = go(c, w, s.half * 0.45);
             let low = up(q, -high - gap);
-            let hole = Sect::slot(r.range(2.8, 5.0), gap + 3.0).prof([1.2, 0.95, 1.0, 1.15]);
-            let foot = up(q, -gap - 1.5);
+            let hole = Sect::slot(r.range(3.0, 5.0), gap + 4.0).prof([1.2, 1.0, 1.0, 1.15]);
+            let foot = up(q, -gap - 2.5);
             d.add(room, foot, foot, hole);
-            d.rubble(r, low, hole.half, 7, (1.0, 2.6), 2.2);
+            d.rubble(r, low, hole.half, 6, (0.9, 2.2), 1.2);
             c = go(low, w, half * 0.3);
         }
     }
@@ -418,7 +441,7 @@ pub(super) fn go_deep(d: &mut Dig, r: &mut Rng, size: Size) {
             let Some(e) = way_down(d, r, side, n, rise) else {
                 continue;
             };
-            let small = big * r.range(0.35, 0.6);
+            let small = (big * r.range(0.45, 0.8)).max(0.45);
             let _ = match r.below(5) {
                 0 => lake(d, r, e, small),
                 1 => well(d, r, e, small),

@@ -132,8 +132,10 @@ void fragment() {
 	vec3 emission = vec3(0.0);
 	if (mode < 0.5) {
 		// A pool or a stream seen from below (from a lower floor) does not
-		// show: it has no underside.
-		if (CAMERA_POSITION_WORLD.y < world_pos.y - 0.05) {
+		// show: it has no underside. The side of the sheet counts and not the
+		// height: a stream that comes down a tunnel is over the camera too.
+		vec3 up = cross(dFdx(world_pos), dFdy(world_pos));
+		if (dot(up, to_eye) * up.y < 0.0) {
 			discard;
 		}
 		float shore_dist = UV.x;

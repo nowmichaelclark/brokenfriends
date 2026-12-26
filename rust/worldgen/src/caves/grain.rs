@@ -63,6 +63,8 @@ const COLUMN_M: f32 = 2.7;
 /// The size of a cup and of a flute.
 const CUP_M: f32 = 3.4;
 const FLUTE_M: f32 = 3.6;
+/// The width of the edge of a bed or a block, in metres: one voxel.
+const EDGE_M: f32 = 1.0;
 /// The height of one step of a floor in a bedded rock.
 const TREAD_M: f32 = 0.9;
 
@@ -182,8 +184,9 @@ impl GrainWorld {
     fn shelf(&self, h: f32) -> f32 {
         let (k, f) = self.bed_at(h);
         let b = &self.beds[k.rem_euclid(BEDS as i32) as usize];
-        let (up, down) = (0.35 / self.bed_m, 0.5 / self.bed_m);
-        let hard = smoothstep(0.0, up, f) * (1.0 - smoothstep(b[0], b[0] + down, f));
+        let (up, down) = (EDGE_M / self.bed_m, EDGE_M / self.bed_m);
+        let hard =
+            smoothstep(0.0, up, f) * (1.0 - smoothstep(b[0] - 0.3 * down, b[0] + 0.7 * down, f));
         b[1] * hard - 0.5
     }
 
@@ -209,28 +212,24 @@ impl GrainWorld {
                 // The blocks of one bed lie across the cracks of the next.
                 let shift = 0.5 * (k & 1) as f32;
                 let q = [a * 0.8 + shift, k as f32 + 0.5, b * 0.8 + shift];
-                let w = 0.8 / self.block_m;
+                let w = 0.8 * EDGE_M / self.block_m;
                 0.62 * self.shelf(h) + 0.38 * blocks(q, [w, 1.0, w], seed)
             }
             Grain::Blocks => {
                 let [a, b] = self.cracks(p);
                 let c = (p[1] + bed) / (self.block_m * 0.9);
-                let w = 0.9 / self.block_m;
+                let w = EDGE_M / self.block_m;
                 let big = blocks([a * 0.5, c * 0.5, b * 0.5], [w * 0.5; 3], seed ^ 3);
                 0.45 * big + 0.55 * blocks([a, c, b], [w; 3], seed)
             }
             Grain::Columns => {
                 let [a, b] = self.cracks(p).map(|v| v * self.block_m / COLUMN_M);
-                let row = b.floor() as i32;
-                let a = a + 0.5 * (row & 1) as f32;
-                let col = a.floor() as i32;
                 // Round fronts with a groove between two columns, and each
                 // column breaks at its own heights.
-                let r = (hollow(a) + hollow(b)) * 0.5;
-                let own = hash01(col, row, 1, seed);
-                let part = p[1] / 6.5 + own * 5.0;
-                let out = hash01(col, row, part.floor() as i32 + 7, seed);
-                0.62 * (out - 0.5) + 0.38 * (0.5 - r)
+                let r = (hollow(a + 0.5) + hollow(b + 0.5)) * 0.5;
+                let w = EDGE_M / COLUMN_M;
+                let out = blocks([a, p[1] / 6.5 + 0.2 * (a + b), b], [w, 0.16, w], seed);
+                0.62 * out + 0.38 * (0.5 - r)
             }
             Grain::Lining => {
                 // Two or three benches where the lava stood.
@@ -266,7 +265,7 @@ impl GrainWorld {
                 let u = (y + bed) / TREAD_M;
                 let f = u - u.floor();
                 // From the last bed to the next one in a short step.
-                step_of(f, 0.35) - f
+                step_of(f, 0.6) - f
             }
             Grain::Blocks => {
                 let [a, b] = self.cracks(p);
@@ -274,9 +273,8 @@ impl GrainWorld {
             }
             Grain::Columns => {
                 let [a, b] = self.cracks(p).map(|v| v * self.block_m / COLUMN_M);
-                let row = b.floor() as i32;
-                let a = a + 0.5 * (row & 1) as f32;
-                hash01(a.floor() as i32, row, 3, seed) - 0.5
+                let w = EDGE_M / COLUMN_M;
+                blocks([a, 0.5, b], [w, 1.0, w], seed)
             }
             Grain::Knobs | Grain::Cups => 0.5 * self.wall(grain, [p[0], y, p[2]], 0.0, bed),
             _ => 0.0,

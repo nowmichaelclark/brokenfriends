@@ -9,8 +9,8 @@
 //! the same bits, and two chunks agree at their shared samples.
 
 use super::duct::{AirOwner, Duct, StoneShape};
-use super::grain::{Grain, GrainWorld};
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
+use super::grain::{Grain, GrainWorld};
 use super::noise3::{fbm3, noise3};
 use super::{CaveKind, CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;

@@ -38,9 +38,7 @@ fn way_of(d: &Dig, r: &mut Rng, at: V3) -> (Sect, f32) {
     };
     // The section, and how much the way swings.
     match rock {
-        Rock::Limestone if r.f() < 0.5 => {
-            (Sect::oval(r.range(2.6, 4.6), r.range(3.8, 6.4)), 0.9)
-        }
+        Rock::Limestone if r.f() < 0.5 => (Sect::oval(r.range(2.6, 4.6), r.range(3.8, 6.4)), 0.9),
         Rock::Limestone => (
             Sect::slot(r.range(1.5, 2.3), r.range(10.0, 24.0)).prof([0.8, 1.0, 0.75, 1.5]),
             1.1,
@@ -49,14 +47,18 @@ fn way_of(d: &Dig, r: &mut Rng, at: V3) -> (Sect, f32) {
             Sect::slot(r.range(1.7, 2.8), r.range(9.0, 20.0)).prof([0.7, 1.0, 1.1, 0.5]),
             0.5,
         ),
-        Rock::Gypsum => (Sect::slot(r.range(1.5, 2.2), r.range(4.0, 9.0)).round(0.3), 0.3),
+        Rock::Gypsum => (
+            Sect::slot(r.range(1.5, 2.2), r.range(4.0, 9.0)).round(0.3),
+            0.3,
+        ),
         Rock::Salt | Rock::Mudstone => (
             Sect::slot(r.range(1.5, 2.3), r.range(9.0, 20.0)).prof([1.2, 0.7, 1.2, 0.7]),
             1.4,
         ),
-        Rock::Sandstone | Rock::Quartzite => {
-            (Sect::slot(r.range(4.0, 8.0), r.range(3.6, 5.6)).round(0.5), 0.4)
-        }
+        Rock::Sandstone | Rock::Quartzite => (
+            Sect::slot(r.range(4.0, 8.0), r.range(3.6, 5.6)).round(0.5),
+            0.4,
+        ),
         Rock::Granite => {
             let lean = dir(r.range(0.0, TAU)).map(|v| v * r.range(0.0, 0.3));
             (
@@ -92,7 +94,12 @@ type End = (usize, V3, f32);
 
 /// A slab that sticks out of a wall at `q`, toward the heading `a`.
 fn shelf(d: &mut Dig, q: V3, a: f32, long: f32, r: &mut Rng) {
-    d.block(q, [long, long * 0.62, r.range(0.7, 1.2)], a, r.range(-0.08, 0.08));
+    d.block(
+        q,
+        [long, long * 0.62, r.range(0.7, 1.2)],
+        a,
+        r.range(-0.08, 0.08),
+    );
 }
 
 /// A round hall like a well: the way comes in as a window in its wall, with
@@ -228,7 +235,9 @@ fn dome(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let drop = high * r.range(0.15, 0.4);
     let c = go(at, way, past_wall(half));
     let floor = up(c, -drop);
-    let s = Sect::slot(half, high).prof([1.0, 0.97, 0.78, 0.25]).round(2.0);
+    let s = Sect::slot(half, high)
+        .prof([1.0, 0.97, 0.78, 0.25])
+        .round(2.0);
     if !d.fits(floor, &s) {
         return None;
     }
@@ -266,7 +275,9 @@ fn lake(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let high = (r.range(14.0, 24.0) * big).max(deep + 7.0);
     let c = go(at, way, past_wall(0.95 * half));
     let floor = up(c, -deep - 1.0);
-    let s = Sect::slot(half, high).prof([0.85, 1.0, 0.8, 0.3]).round(2.0);
+    let s = Sect::slot(half, high)
+        .prof([0.85, 1.0, 0.8, 0.3])
+        .round(2.0);
     if !d.fits(floor, &s) {
         return None;
     }

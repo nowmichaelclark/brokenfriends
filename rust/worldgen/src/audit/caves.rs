@@ -26,6 +26,11 @@ fn edges_of(indices: &[u32], at: impl Fn(u32) -> Q) -> Vec<(Q, Q)> {
     for t in indices.chunks_exact(3) {
         let q = [t[0], t[1], t[2]].map(&at);
         for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            // Two corners at one place (a step of a hard rock on the side of
+            // a voxel): a triangle with no area opens no hole.
+            if q[a] == q[b] {
+                continue;
+            }
             edges.push((q[a].min(q[b]), q[a].max(q[b])));
         }
     }

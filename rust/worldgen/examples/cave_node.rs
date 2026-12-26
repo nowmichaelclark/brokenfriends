@@ -34,11 +34,20 @@ fn main() {
     for dy in (-14..=22).rev() {
         let row = |f: &dyn Fn(i32) -> [f32; 3]| -> String {
             (-26..=26)
-                .map(|d| if caves.cave_value(f(d)) < 0.0 { '.' } else { '#' })
+                .map(|d| {
+                    if caves.cave_value(f(d)) < 0.0 {
+                        '.'
+                    } else {
+                        '#'
+                    }
+                })
                 .collect()
         };
         let y = p[1] + dy as f32;
-        let (x, z) = (row(&|d| [p[0] + d as f32, y, p[2]]), row(&|d| [p[0], y, p[2] + d as f32]));
+        let (x, z) = (
+            row(&|d| [p[0] + d as f32, y, p[2]]),
+            row(&|d| [p[0], y, p[2] + d as f32]),
+        );
         println!("{x}  {z}");
     }
 }

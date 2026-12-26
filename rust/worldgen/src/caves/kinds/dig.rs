@@ -7,10 +7,10 @@
 //! a mouth.
 
 use super::super::build::{dist2, Land, Rng};
-use super::super::field::grain_depth;
-use super::super::grain::GrainWorld;
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
+use super::super::field::grain_depth;
 use super::super::forms::{PoolPlan, Sponge};
+use super::super::grain::GrainWorld;
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };

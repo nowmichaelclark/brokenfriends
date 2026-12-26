@@ -1131,12 +1131,19 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     best
 }
 
-/// Tells if a corner of the voxel at `pos` is in cave air.
+/// The surface of the ground is never farther than this under the height map,
+/// also in the voxels of a cliff, in metres.
+const GROUND_REACH_M: f32 = 6.0;
+
+/// Tells if a corner of the voxel at `pos` is in cave air. The step of a hard
+/// rock can put a vertex on the face between two voxels: then both count.
 fn cell_has_cave(caves: &Caves, pos: [f32; 3]) -> bool {
-    let base = pos.map(|v| (v / VOXEL_M).floor());
-    CORNERS
-        .iter()
-        .any(|c| caves.wall_value([0, 1, 2].map(|k| (base[k] + c[k] as f32) * VOXEL_M)) < 0.0)
+    let near = if caves.grain.is_some() { 0.02 } else { 0.0 };
+    let from = pos.map(|v| (v / VOXEL_M - near).floor() as i32);
+    let to = pos.map(|v| (v / VOXEL_M + near).floor() as i32 + 1);
+    let air =
+        |x: i32, y: i32, z: i32| caves.wall_value([x, y, z].map(|v| v as f32 * VOXEL_M)) < 0.0;
+    (from[2]..=to[2]).any(|z| (from[1]..=to[1]).any(|y| (from[0]..=to[0]).any(|x| air(x, y, z))))
 }
 
 /// Keeps the ground part of a raw mesh only near the mouths, joins it to
@@ -1201,13 +1208,17 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // in the rock. So the vertex goes only if its cell has no cave air
         // at all: without this test, thin walls deep in the rock got
         // pinholes (the audit rule `cave_open_edge`).
+        // Deep under the ground there is no ground surface at all.
         let rock = input.caves.wall_value(pos);
-        if d > ring && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
+        let deep = pos[1] < h - GROUND_REACH_M;
+        if d > ring && !deep && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
             continue;
         }
         // The part of the ground in this vertex: 0 on the lip and the
         // walls, 1 from about a metre into the rock.
-        let flat = if d > ring {
+        // Not the wall of a cave deep under a mouth: a corner of a hard rock
+        // can have a high value there too, and it was pulled up to the ground.
+        let flat = if d > ring || deep {
             0.0
         } else {
             smoothstep(0.35, CUT_M * 0.85, rock)
@@ -1329,8 +1340,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         } else {
             mineral(pos, sky, p)
         });
-        out.baked
-            .push(baked(input, pos, nrm, rock_side(input.caves, pos, own.is_some())));
+        out.baked.push(baked(
+            input,
+            pos,
+            nrm,
+            rock_side(input.caves, pos, own.is_some()),
+        ));
     }
     out.indices.reserve(raw.indices.len());
     for tri in raw.indices.chunks_exact(3) {

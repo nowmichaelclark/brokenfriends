@@ -31,8 +31,8 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
-use bf_worldgen::geology::Rock;
 use bf_worldgen::caves::{sees_mouth, Caves, Tour, TOUR_REACH_M};
+use bf_worldgen::geology::Rock;
 use bf_worldgen::looks::GroundPalette;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::light_3d::Param as LightParam;

@@ -5,7 +5,7 @@
 // Palmroos, and Contributors). Terrain3D gives the private uniforms.
 //
 // What it does, for the R15 budget on integrated graphics:
-// - The vertex shader makes the height and the normal (3 height reads).
+// - The vertex shader makes the height and the normal (4 height reads).
 // - The fragment shader reads only the colour map and one grain texture.
 // - The alpha of the colour map is the edge value of the cave mouths
 //   (bf-worldgen, caves/mouths.rs): under one half, the pixel is cut. The
@@ -174,6 +174,28 @@ float interpolated_height(vec2 pos) {
 	return h0 * w[0] + h1 * w[1] + h2 * w[2] + h3 * w[3];
 }
 
+// The height `off` texels from a place that is at `at` in its region. Nearly
+// always both are in the same region, and one search does for both.
+float height_beside(ivec3 at, vec2 pos, ivec2 off) {
+	ivec2 to = at.xy + off;
+	if (uint(to.x | to.y) >= uint(_region_size) || max(to.x, to.y) >= int(_region_size)) {
+		return texelFetch(_height_maps, get_index_coord(pos + vec2(off)), 0).r;
+	}
+	return texelFetch(_height_maps, ivec3(to, at.z), 0).r;
+}
+
+// The height, and the slope along x and z per texel, from three points round the
+// corner that are one cell of the mesh away. A slope over 1 m to one side only
+// gave the dark side of a hill saw teeth, where the cells are 2 m and more.
+vec3 height_and_slope(vec2 pos, int cell) {
+	ivec3 at = get_index_coord(pos);
+	float a = height_beside(at, pos, ivec2(cell, 0));
+	float b = height_beside(at, pos, ivec2(0, cell));
+	float c = height_beside(at, pos, ivec2(-cell));
+	float mid = (a + b + c) / 3.0;
+	return vec3(texelFetch(_height_maps, at, 0).r, vec2(a - mid, b - mid) / float(cell));
+}
+
 void vertex() {
 	v_vertex = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 
@@ -206,12 +228,14 @@ void vertex() {
 			u = interpolated_height(UV + vec2(1, 0));
 			v = interpolated_height(UV + vec2(0, 1));
 		} else {
-			h = mix(texelFetch(_height_maps, get_index_coord(start_pos), 0).r,
-				texelFetch(_height_maps, get_index_coord(end_pos), 0).r, vertex_lerp);
-			u = mix(texelFetch(_height_maps, get_index_coord(start_pos + vec2(1, 0)), 0).r,
-				texelFetch(_height_maps, get_index_coord(end_pos + vec2(1, 0)), 0).r, vertex_lerp);
-			v = mix(texelFetch(_height_maps, get_index_coord(start_pos + vec2(0, 1)), 0).r,
-				texelFetch(_height_maps, get_index_coord(end_pos + vec2(0, 1)), 0).r, vertex_lerp);
+			int cell = clamp(int(round(scale * _vertex_density)), 1, 16);
+			vec3 here = height_and_slope(start_pos, cell);
+			if (vertex_lerp > 0.0) {
+				here = mix(here, height_and_slope(end_pos, cell * 2), vertex_lerp);
+			}
+			h = here.x;
+			u = h + here.y;
+			v = h + here.z;
 		}
 		v_vertex.y = h;
 		w_normal = normalize(vec3(h - u, _vertex_spacing, h - v));

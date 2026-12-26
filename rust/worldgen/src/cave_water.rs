@@ -2194,6 +2194,10 @@ fn water_colour(b: &CaveBody, depth_m: f32) -> [f32; 4] {
     [c[0], c[1], c[2], opacity.max(tint).max(0.22)]
 }
 
+/// How far the sheet of a fall goes under the floor or the pool, in metres. The shader
+/// (`cave_water.gdshader`) fades it over this way.
+const FOOT_UNDER_M: f32 = 1.5;
+
 /// The mesh of the water of one cave system. `bf-game` gives it to Godot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaveWaterMesh {
@@ -2381,11 +2385,18 @@ impl CaveWaterMesh {
                 ]
             };
             const COLS: usize = 12;
-            let push = over_the_rock(rows, COLS, |s, a, more| rock(at(s, a, more)));
+            // The floor is not flat, and a pool can be smaller than the foot. The
+            // sheet goes on under both, if not its foot is a straight line in the
+            // air (seeded 404).
+            let long = 1.0 + FOOT_UNDER_M / h;
+            let push = over_the_rock(rows, COLS, |s, a, more| {
+                rock(at((s * long).min(1.0), a, more))
+            });
             for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
                 self.add_grid(rows, COLS, |s, a| {
                     let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
                     let push = push[r.round() as usize * (COLS + 1) + k.round() as usize];
+                    let s = s * long;
                     let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
                     let p = at(s, a, push - (1.0 - layer) * thick);
                     // The normal turns with the bow, so the light rolls
@@ -2408,19 +2419,22 @@ impl CaveWaterMesh {
         // dry floor it follows the rock, or the rock cuts it with hard edges.
         let rad = half * 2.0 + 1.0 + (h * 0.05).min(3.0);
         let y = f.bottom[1] + 0.05;
-        let rings = if f.pool.is_some() { 1 } else { SPLASH_RINGS };
-        let seg = if f.pool.is_some() { 16u32 } else { 24 };
+        let rings = SPLASH_RINGS;
+        let seg = 24u32;
         let mut spot = |r: f32, sn: f32, cs: f32| {
             let (x, z) = (fx + cs * r * rad, fz + sn * r * rad);
             // Foam does not lie on a slope: it fades where the floor goes
             // up or down from the foot.
-            let (at, r) = if f.pool.is_some() {
-                (y, r)
-            } else {
-                floor([x, f.bottom[1], z]).map_or((y, 1.0), |v| {
+            // On a pool it is flat, up to where the floor comes out of the water.
+            let wet = f.pool.is_some();
+            let under = floor([x, f.bottom[1], z]);
+            let (at, r) = match under {
+                Some(v) if !wet || v + SPLASH_LIFT_M > y => {
                     let off = (v - f.bottom[1]).abs() / SPLASH_SLOPE_M;
                     (v + SPLASH_LIFT_M, r.max(off.min(1.0)))
-                })
+                }
+                _ if wet => (y, r),
+                _ => (y, 1.0),
             };
             self.vertex(
                 [x, at, z],

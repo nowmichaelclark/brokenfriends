@@ -198,6 +198,9 @@ void fragment() {
 		float edge_fade = 1.0 - smoothstep(0.65 - 0.3 * UV.x, 1.0, side + (streak - 0.5) * (0.4 + 0.6 * UV.x));
 		float top_fade = smoothstep(0.0, 0.03, UV.x);
 		alpha = clamp(0.45 + streak * 0.5, 0.0, 0.95) * edge_fade * top_fade;
+		// Under the foot (`FOOT_UNDER_M`) it breaks up, where no floor hides it.
+		float under = down - down / max(UV.x, 0.01);
+		alpha *= 1.0 - smoothstep(0.3, 1.4, under + (streak - 0.4) * step(0.01, under));
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * (0.7 + streak);
 		}

@@ -492,6 +492,9 @@ pub struct LookParams {
     pub sky_top: Rgb,
     /// Multiplies the smog density of `BfAtmosphere` (1: the export).
     pub fog_scale: f32,
+    /// Multiplies it again: a world whose land has a shape of its own
+    /// (`landform.rs`) has clear air ([`CLEAR_AIR`]).
+    pub clear: f32,
     /// Added to the sun elevation of `BfAtmosphere`, in degrees.
     pub sun_shift_deg: f32,
 }
@@ -506,6 +509,7 @@ impl Default for LookParams {
             haze: p.haze,
             sky_top: p.sky_top,
             fog_scale: 1.0,
+            clear: 1.0,
             sun_shift_deg: 0.0,
         }
     }
@@ -620,9 +624,14 @@ pub fn seeded(base: &LookParams, dials: &Dials, draw: &Draw) -> LookParams {
         haze: t(haze),
         sky_top: t(sky_top),
         fog_scale: v(0, base.fog_scale),
+        clear: base.clear,
         sun_shift_deg: v(1, base.sun_shift_deg),
     }
 }
+
+/// The part of the smog that a world with its own landform has. At the full smog
+/// a cliff 400 m away did not show.
+pub const CLEAR_AIR: f32 = 0.42;
 
 /// Repairs the rules between the looks.
 ///

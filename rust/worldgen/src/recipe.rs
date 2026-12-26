@@ -636,6 +636,7 @@ impl ZoneRecipe {
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
         // The landform comes last: it switches off what does not fit it.
         crate::landform::with_ground(&mut highlands, &draw, land);
+        looks.clear = crate::looks::CLEAR_AIR;
         // Loose rock has the colours of the cliff that it fell from.
         let ground = &looks.ground;
         let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| 0.65 * a[k] + 0.35 * b[k]);

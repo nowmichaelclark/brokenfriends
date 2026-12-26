@@ -137,6 +137,20 @@ Hot sand sends up dust devils. Up to four of them stand over the dunes, 22 to 52
 high, in the colour of the sand. Each lives half a minute, walks a little, and
 comes back at another place. They do not touch the bear.
 
+## The hot lakes (`hot_lakes.rs`)
+
+A world with living plants and no mineral of its own can have up to three hot
+lakes with rings of colour, as the Grand Prismatic Spring. The water is about
+87 °C in the middle: nearly nothing lives there, so it is clear and blue. As it
+cools, other small living things grow: yellow at about 74 °C, orange at 65 °C,
+brown at 55 °C. The water runs off in streams, so the outer rings reach out in
+fingers, further down a slope than up.
+
+The generator takes round lakes and ponds from 90 to 9 000 m² with a flat shore,
+in the part of the world that the smoke does not hide. It changes the water, the
+colour of the ground and the steam, and not the land. The water does not hurt
+the bear.
+
 ## The invented minerals (`chemistry.rs`)
 
 Mikey, 2026-12-25: "Invent minerals too". Three in four mineral worlds now have
@@ -252,6 +266,8 @@ is drawn, to 150 m. Plain worlds have none.
 - Terraces: [USGS](https://www.usgs.gov/center-news/outlier-yellowstones-thermal-areas-travertine-mammoth-hot-springs)
   (gas, pools), [Hammer 2010](https://sseh.uchicago.edu/doc/Hammer_et_al_2010.pdf)
   (rims, slopes). The living mats are general knowledge [unverified].
+- Hot lakes: [Smithsonian](https://www.smithsonianmag.com/travel/science-behind-yellowstones-rainbow-hot-spring-180950483/)
+  (the rings and their temperatures). The green ring is our guess [unverified].
 - Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),

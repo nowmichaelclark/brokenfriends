@@ -1275,6 +1275,21 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
         });
         add_steam(t, terrace, water);
     }
+    for number in &water.hot {
+        for (k, (at, size)) in crate::hot_lakes::steam(water, *number)
+            .into_iter()
+            .enumerate()
+        {
+            let tile = [at[0], at[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+            let tile = (tile[0], tile[1]);
+            let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+                tile,
+                ..TileFalls::default()
+            });
+            let life = (rand(*number, 0, 63) + k as f32 * 0.618).fract();
+            t.effects.card(at, [1.0; 3], size, KIND_MIST, life);
+        }
+    }
     for (k, vent) in water.vents.iter().enumerate() {
         let tile = [vent[0], vent[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
         let tile = (tile[0], tile[1]);

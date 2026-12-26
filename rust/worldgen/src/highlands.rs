@@ -848,6 +848,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     );
     crate::water::deepen_shelves(&water, &mut heights);
     crate::holes::cut_ways(&mut heights, &water, &holes);
+    crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
 
     Zone {
         seed,
@@ -1195,6 +1196,7 @@ impl Zone {
             let stone = [0, 1, 2].map(|c| 0.15 * palette.seams[0][c] + 0.85 * white[c]);
             crate::terraces::paint(&self.water, &self.heights, stone, &mut out);
         }
+        crate::hot_lakes::paint(&self.water, &self.heights, self.seed, &mut out);
         self.wet_falls(&mut out);
         out
     }

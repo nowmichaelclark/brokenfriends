@@ -621,6 +621,9 @@ impl ZoneRecipe {
         scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
         scatter.plants = crate::plants::of_world(&draw, ground.flat);
         scatter.reeds = crate::plants::of_shores(&scatter.plants);
+        // The crusts of a mineral world have colours of their own.
+        let living = scatter.plants[1].is_some() && highlands.water.mineral.is_none();
+        highlands.water.hot_lakes = crate::hot_lakes::of_world(&draw, living);
         if scatter.reeds[0].is_some() {
             scatter.reed.chance = 0.9;
         }

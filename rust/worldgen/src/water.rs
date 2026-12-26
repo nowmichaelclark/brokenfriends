@@ -97,6 +97,8 @@ pub struct WaterParams {
     pub channel: crate::channel::ChannelParams,
     /// The looks of a mineral world (`mineral_water.rs`).
     pub mineral: Option<crate::mineral_water::MineralWater>,
+    /// The most hot lakes with rings of colour (`hot_lakes.rs`).
+    pub hot_lakes: u32,
 }
 
 impl Default for WaterParams {
@@ -131,6 +133,7 @@ impl Default for WaterParams {
             river_min_cells: 6,
             channel: crate::channel::ChannelParams::default(),
             mineral: None,
+            hot_lakes: 0,
         }
     }
 }
@@ -373,6 +376,8 @@ pub struct Water {
     pub bodies: Vec<WaterBody>,
     /// The terraces of hot springs (`terraces.rs`). Their pools are ponds.
     pub terraces: Vec<crate::terraces::Terrace>,
+    /// The numbers of the hot lakes (`hot_lakes.rs`).
+    pub hot: Vec<u32>,
     /// The cones of the lava flows (x, y, z): smoke stands over them
     /// (`lava.rs`).
     pub vents: Vec<[f32; 3]>,

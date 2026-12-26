@@ -26,6 +26,7 @@ pub mod groves;
 pub mod heightmap;
 pub mod highlands;
 pub mod holes;
+mod hot_lakes;
 pub mod joins;
 pub mod lava;
 pub mod looks;

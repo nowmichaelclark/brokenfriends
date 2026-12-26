@@ -29,9 +29,9 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 [[package]]
 name = "bentfables"
 version = "0.1.0"
-source = "git+https://github.com/nowmichaelclark/bentfables?rev=20dd5d79545f5b086a751cf214d4897ad2c1ea39#20dd5d79545f5b086a751cf214d4897ad2c1ea39"
+source = "git+https://github.com/nowmichaelclark/bentfables?rev=cc0232240fb6f6ba17ecc8d1cf685400b135b50f#cc0232240fb6f6ba17ecc8d1cf685400b135b50f"
 dependencies = [
- "dlcore",
+ "dlcore 0.1.0 (git+https://github.com/nowmichaelclark/balladfalls?rev=42e52cd9ba38ab556f13f2c475376016be095908)",
  "serde",
  "serde_json",
  "tiny-skia",
@@ -43,7 +43,7 @@ version = "0.1.0"
 dependencies = [
  "bentfables",
  "bf-worldgen",
- "dlcore",
+ "dlcore 0.1.0 (git+https://github.com/nowmichaelclark/balladfalls?rev=5d115513177add50bde24572dd6cfa3eb250526f)",
  "fast-surface-nets",
  "glam 0.32.1",
  "godot",
@@ -130,6 +130,11 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 name = "dlcore"
 version = "0.1.0"
 source = "git+https://github.com/nowmichaelclark/balladfalls?rev=42e52cd9ba38ab556f13f2c475376016be095908#42e52cd9ba38ab556f13f2c475376016be095908"
+
+[[package]]
+name = "dlcore"
+version = "0.1.0"
+source = "git+https://github.com/nowmichaelclark/balladfalls?rev=5d115513177add50bde24572dd6cfa3eb250526f#5d115513177add50bde24572dd6cfa3eb250526f"
 
 [[package]]
 name = "either"

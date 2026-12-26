@@ -16,10 +16,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Ballad Falls' audio core (BfMusic), from its repo at one commit. The
 # workflow core-bump.yml opens a pull request when Ballad Falls changes.
-dlcore = { git = "https://github.com/nowmichaelclark/balladfalls", rev = "42e52cd9ba38ab556f13f2c475376016be095908", default-features = false }
+dlcore = { git = "https://github.com/nowmichaelclark/balladfalls", rev = "5d115513177add50bde24572dd6cfa3eb250526f", default-features = false }
 # Bent Fables' scene player (BfCutscene), at one commit. core-bump.yml
 # moves it too.
-bentfables = { git = "https://github.com/nowmichaelclark/bentfables", rev = "20dd5d79545f5b086a751cf214d4897ad2c1ea39", default-features = false }
+bentfables = { git = "https://github.com/nowmichaelclark/bentfables", rev = "cc0232240fb6f6ba17ecc8d1cf685400b135b50f", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [workspace.lints.clippy]

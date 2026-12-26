@@ -440,7 +440,7 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
 /// maze has walls along kilometres of shore. The other gates came from the old
 /// ranges with their gentle shores. The numbers are the worst of 20 seeds
 /// (2026-12-26) and a little more. A change must not make them larger.
-const LAND_GATES: [(&str, u64, f32); 9] = [
+const LAND_GATES: [(&str, u64, f32); 11] = [
     ("bank_ribs", 14_500, 57.4),
     ("rim_crest", 2600, 28.3),
     ("water_shore_jag", 350, 3.4),
@@ -450,6 +450,8 @@ const LAND_GATES: [(&str, u64, f32); 9] = [
     ("water_colour_edge", 75, 0.26),
     ("water_end_in_air", 5, 0.7),
     ("ground_spike", 1500, 59.0),
+    ("mouth_ring_gap", 260, 50.0),
+    ("rock_foot_light", 6, 60.0),
 ];
 
 /// The rules that a zone breaks, with the gates of the 50 seeds. The seeds

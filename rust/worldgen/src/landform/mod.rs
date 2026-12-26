@@ -226,9 +226,7 @@ impl Kind {
 
     /// Sets the steps after the base for this landform.
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
-        // The walls of a landform are its own: no second set of ledges, and the
-        // pass that takes away thin spikes keeps the edges.
-        p.crags.share = 0.0;
+        // The pass that takes away thin spikes keeps the edges.
         p.max_bend_m = 2.4;
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
@@ -236,12 +234,10 @@ impl Kind {
         let w = &mut p.water;
         match self {
             Kind::Ranges => {
-                p.crags.share = 0.75;
                 p.max_bend_m = 0.5;
                 p.detail_height_m /= 0.4;
             }
             Kind::Glacial => {
-                p.crags.share = 0.5;
                 p.max_bend_m = 1.5;
                 p.river_min_area_m2 = 20_000.0;
                 w.wet_min_area_m2 = 26_000.0;
@@ -319,6 +315,24 @@ pub struct LandParams {
 }
 
 impl LandParams {
+    /// Sets the values of the terrain steps for this land. The recipe keeps the
+    /// values that its dials gave, and `highlands::generate` calls this.
+    pub fn set(&self, p: &mut HighlandsParams) {
+        if let Some(geo) = p.geology.clone() {
+            self.kind.knobs(p, &geo);
+        }
+    }
+
+    /// The share of the mountains with the ledges of `crags.rs`. The walls of
+    /// most landforms are their own, and get no second set of ledges.
+    pub fn ledge_share(&self, share: f32) -> f32 {
+        match self.kind {
+            Kind::Ranges => share.max(0.6),
+            Kind::Glacial => 0.5,
+            _ => 0.0,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self.second {
             Some(b) => format!("{} and {}", self.kind.name(), b.name()),
@@ -327,7 +341,7 @@ impl LandParams {
     }
 }
 
-/// Chooses the landforms of a zone and sets the values of the terrain steps.
+/// Chooses the landforms of a zone, and switches off the extras that do not fit.
 /// `force` takes this landform in place of the chosen one (for pictures and
 /// tests).
 pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) {
@@ -351,7 +365,6 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
     let kind = force.unwrap_or_else(|| pick("land.kind", geo.rock, None));
     let second = (!kind.whole() && geo.contact.1 < 800.0)
         .then(|| pick("land.second", geo.other, Some(kind)));
-    kind.knobs(all, &geo);
     kind.extras(all);
     all.land = Some(LandParams { kind, second });
 }

@@ -178,6 +178,8 @@ pub struct Zone {
     pub seed: u32,
     /// The basics of the planet (`geology.rs`). The plain zones have none.
     pub geology: Option<crate::geology::Geology>,
+    /// The landforms (`landform/mod.rs`). The plain zones have none.
+    pub land: Option<crate::landform::LandParams>,
     /// The ways through the rock that the land asks the caves for.
     pub carves: Vec<crate::geology::Carve>,
     /// The start point search also looks on a finer grid when the 20 m
@@ -368,6 +370,11 @@ fn remove_spikes(mut map: HeightMap, max_bend: f32) -> HeightMap {
 pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) -> Zone {
     let half = size as f32 * 0.5;
     let world = |i: usize| (i as f32 - half) * spacing;
+    let mut own = params.clone();
+    if let Some(land) = &params.land {
+        land.set(&mut own);
+    }
+    let params = &own;
 
     // Steps 1 and 2: the base terrain.
     let land = params
@@ -940,6 +947,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         holes,
         slots: Vec::new(),
         geology: params.geology.clone(),
+        land: params.land,
         carves,
     }
 }

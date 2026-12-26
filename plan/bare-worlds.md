@@ -50,6 +50,39 @@ Rules that combine:
 7. Where the span is too wide for the rock, the roof falls: a dome over a hill of
    blocks, and in the end a pit that is open to the sky.
 
+## The land (`landform/`)
+
+The rock, the crust, the wear, the age and the water choose one of 22 landforms.
+The second rock can have a second landform behind the contact. The two meet at a
+wall. The landform makes the base, and the drainage finds the rivers, lakes and
+falls in it. A river that is larger than the zone comes in at its edge.
+`--example land_shapes -- OUT.ppm 1,2,3 all` draws each of them with no caves.
+
+| Landform | What the bear does there | Water |
+|---|---|---|
+| Young ranges | Long climbs, valleys (the old formula, about 1 in 27) | Streams, lakes |
+| Stone towers | Goes round and up steep towers on a plain | A slow river, or a bay with islands |
+| Egg-box hills | Over passes from hollow to hollow | Closed ponds, a flat field |
+| Stone forest | A maze of lanes between blades 30 to 60 m high | Pools |
+| Rock fins | Long halls between walls, gaps from one to the next | Washes, a river |
+| Table mountains | Loose rock, wall, ledge, wall, a flat top | Falls over the rim, lakes at the foot |
+| Looping canyon | Down 100 to 200 m of ledges, or round a neck | One large river with two falls |
+| Lava stairs | From bench to bench, columns at the edge | A fall and a pool at each step |
+| Ice valleys | A deep trough, high side valleys, sharp ridges | Falls to 300 m, long lakes, bowls with a lake |
+| Hogback ridges | Up the gentle side, down the broken one | Gaps with a river, side streams |
+| Sunken strips | Steps, ramps and cracks along the faults | Long lakes |
+| Flood channels | Flat floors between islands, round holes | Lakes at the dry falls |
+| Stair of lakes | Swims a lake, climbs the dam to the next | 8 to 14 lakes in steps |
+| Ring lake | Walks the rim, goes down to swim to the island | One deep lake, a gap where it runs out |
+| Granite domes | Round backs, cut faces, skins of rock | Lakes between the domes |
+| Badlands | Gullies and capped hills | Ponds on the high plain |
+| Drowned maze | Swims canyons, climbs out to flat tops | One water in all canyons |
+| Rimmed lakes | Over a rim, down a wall into deep water | Each lake has its own level |
+| Broken plateau | Jumps and climbs between tilted blocks | Water where a block is gone |
+| River walls | Walks a road 30 to 50 m over the plain | Shallow lakes |
+| Wind hulls | Rows of long hills with a blunt end | Pools between them |
+| Double ridges | Trenches between twin ridges, plates | Lakes that ridges shut in |
+
 ## The caves (`caves/kinds.rs`)
 
 The rock and the way that the hole opened decide the plan, the section, the

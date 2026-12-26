@@ -299,7 +299,8 @@ fn seeded_zones() -> &'static [(u32, crate::fingerprint::GameZone)] {
     static ZONES: std::sync::OnceLock<Vec<(u32, crate::fingerprint::GameZone)>> =
         std::sync::OnceLock::new();
     ZONES.get_or_init(|| {
-        [7, 21]
+        // An ice valley and a stair of lakes: high land with streams.
+        [4, 27]
             .map(|seed| {
                 let base = crate::recipe::Base::default();
                 let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
@@ -1241,7 +1242,7 @@ fn the_crystals_of_each_mineral_are_whole() {
 #[test]
 fn a_cave_is_hidden_behind_a_waterfall() {
     use crate::recipe::{Base, ZoneRecipe};
-    let mut r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    let mut r = ZoneRecipe::seeded_with(404, 0, 0, &Base::default(), LAND);
     r.caves.grottos_max = 0;
     assert!(r.caves.veils_max > 0);
     let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
@@ -1272,15 +1273,24 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     assert!((0.1..1.0).contains(&(floor - pool)), "{floor} {pool}");
 }
 
+/// The land of the tests for one place: young ranges, with falls and lakes.
+const LAND: Option<crate::landform::Kind> = Some(crate::landform::Kind::Ranges);
+
 /// A seeded zone has a cave in the shore of a lake: its floor is just over the
 /// water, and a bear must swim to it.
 #[test]
 fn a_cave_opens_over_a_lake() {
     use crate::recipe::{Base, ZoneRecipe};
-    let r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
-    assert_eq!(r.caves.grottos_max, 1);
-    let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
-    let caves = Caves::generate(&zone, &r.smoke, &r.caves);
+    // Not each land has a lake with a steep shore: the first of these that has.
+    let found = [404, 31, 5, 23, 47, 41].into_iter().find_map(|seed| {
+        let r = ZoneRecipe::seeded_with(seed, 0, 0, &Base::default(), LAND);
+        assert_eq!(r.caves.grottos_max, 1);
+        let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+        let caves = Caves::generate(&zone, &r.smoke, &r.caves);
+        let last = caves.systems.last()?;
+        (last.mouths[0].front == MouthFront::Lake).then_some((zone, caves))
+    });
+    let (zone, caves) = found.expect("a cave over a lake");
     let sys = caves.systems.last().expect("a system");
     let m = &sys.mouths[0];
     assert_eq!(m.front, MouthFront::Lake);

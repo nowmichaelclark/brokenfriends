@@ -2,7 +2,7 @@
 //! one row for each seed, with the land from above, the caves from above and
 //! the caves from the side. No plants, no loose rocks, no sky.
 //!
-//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain]`
+//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain | a landform, like towers]`
 //!
 //! The land has the light from the north-west, blue water and lines each 50 m.
 //! The caves have the colour of their depth under the ground: yellow is near
@@ -10,6 +10,7 @@
 //! words of each row go to the terminal.
 
 use bf_worldgen::caves::NodeKind;
+use bf_worldgen::landform::Kind;
 use bf_worldgen::recipe::{Base, ZoneRecipe};
 use rayon::prelude::*;
 use std::io::Write;
@@ -40,6 +41,10 @@ fn main() {
         .map(|s| s.parse().expect("a seed"))
         .collect();
     let plain = args.get(2).is_some_and(|a| a == "plain");
+    let land = args
+        .get(2)
+        .filter(|_| !plain)
+        .map(|n| Kind::by_name(n).unwrap_or_else(|| panic!("no landform {n}")));
     let mut sheet: Vec<u8> = Vec::new();
     let gap = 6;
     let width = 3 * N + 2 * gap;
@@ -48,7 +53,7 @@ fn main() {
         let recipe = if plain {
             ZoneRecipe::plain(seed, &base)
         } else {
-            ZoneRecipe::seeded(seed, 0, 0, &base)
+            ZoneRecipe::seeded_with(seed, 0, 0, &base, land)
         };
         let t0 = std::time::Instant::now();
         let zone = bf_worldgen::fingerprint::game_zone_of(&recipe);

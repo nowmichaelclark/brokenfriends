@@ -32,14 +32,15 @@ pub struct Logs {
 }
 
 /// The colours of the stone in the wood: iron red, ochre, white quartz,
-/// purple and black from manganese, blue grey.
+/// purple from manganese, blue grey, and black from carbon. A dark middle looks
+/// like a hollow log, so the last two are only in a ring.
 const STONE: [V3; 6] = [
-    [0.66, 0.20, 0.12],
-    [0.84, 0.55, 0.20],
-    [0.90, 0.84, 0.76],
-    [0.46, 0.25, 0.40],
-    [0.17, 0.13, 0.13],
-    [0.38, 0.46, 0.54],
+    [0.80, 0.22, 0.11],
+    [0.95, 0.60, 0.17],
+    [0.97, 0.90, 0.80],
+    [0.58, 0.28, 0.50],
+    [0.42, 0.54, 0.66],
+    [0.22, 0.15, 0.15],
 ];
 /// The sides of a drum, near and far.
 const SIDES: [usize; 2] = [11, 6];
@@ -99,12 +100,9 @@ impl Logs {
         for (number, d) in self.drums.iter().enumerate() {
             let key = form.seed ^ d.tree.wrapping_mul(0x9E37);
             let pick = |salt: i32| (hash01(d.tree as i32, salt, form.seed) * 5.99) as usize;
-            let first = pick(1);
-            let inner = [
-                STONE[first],
-                STONE[(first + 1 + pick(2) % 5) % 6],
-                STONE[(first + 1 + pick(3) % 5) % 6],
-            ];
+            let middle = pick(1) % 4;
+            let ring = (middle + 1 + pick(2) % 3) % 4;
+            let inner = [STONE[pick(3)], STONE[ring], STONE[middle]];
             let ends = d.ends.map(|e| form.to_world(e));
             let axis = normalize(sub(ends[1], ends[0]));
             let help = if axis[1].abs() > 0.8 {
@@ -145,9 +143,17 @@ impl Logs {
             let mut side: Vec<[u32; 2]> = Vec::new();
             for (k, (out, wide)) in around.iter().enumerate() {
                 let tone = 0.78 + 0.42 * hash01(k as i32, d.tree as i32, form.seed ^ 0xBA);
+                // Where the outer wood is gone, the coloured stone shows.
+                let gone = hash01(k as i32, number as i32, form.seed ^ 0xBB);
+                let part = 0.75 * smoothstep(0.45, 0.8, gone);
+                let own = inner[1 + (gone * 97.0) as usize % 2];
                 side.push([0, 1].map(|e| {
                     let p = add(ends[e], scale(*out, d.radius[e] * wide[e]));
-                    put(p, *out, bark.map(|c| c * tone))
+                    put(
+                        p,
+                        *out,
+                        [0, 1, 2].map(|i| (bark[i] + (own[i] - bark[i]) * part) * tone),
+                    )
                 }));
             }
             for k in 0..sides {

@@ -196,7 +196,7 @@ void fragment() {
 		emission += lit * sheen * 0.25 * streak;
 		// Ragged edges that break up more near the foot.
 		float edge_fade = 1.0 - smoothstep(0.65 - 0.3 * UV.x, 1.0, side + (streak - 0.5) * (0.4 + 0.6 * UV.x));
-		float top_fade = smoothstep(0.0, 0.03, UV.x);
+		float top_fade = smoothstep(0.0, 0.45, down + (streak - 0.5) * 0.5);
 		alpha = clamp(0.45 + streak * 0.5, 0.0, 0.95) * edge_fade * top_fade;
 		// Under the foot (`FOOT_UNDER_M`) it breaks up, where no floor hides it.
 		float under = down - down / max(UV.x, 0.01);
@@ -208,12 +208,15 @@ void fragment() {
 		// The spray at the foot: it rises, churns and thins out upward.
 		float v = UV.x;
 		float p1 = texture(ripples, vec2(UV2.x * 2.0, UV2.y * 0.25 + TIME * 0.7)).z;
-		float p2 = texture(ripples, vec2(UV2.x * 3.7 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
+		float p2 = texture(ripples, vec2(UV2.x * 3.5 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
 		float churn = clamp(p1 * 0.7 + p2 * 0.6 - 0.25, 0.0, 1.0);
 		colour = mix(COLOR.rgb * shallow_lift, foam_colour, 0.8) * lit;
 		// It is thin at the very foot too, so that a floor that is not flat
 		// does not cut it with a hard line.
 		alpha = churn * pow(clamp(1.0 - v, 0.0, 1.0), 1.2) * smoothstep(0.0, 0.3, v) * 0.85;
+		// It is a thin shell: it fades where it turns its edge to the camera,
+		// or its outline shows as two straight wings.
+		alpha *= smoothstep(0.1, 0.75, abs(dot(normalize(NORMAL), VIEW)));
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * churn * 0.6;
 		}

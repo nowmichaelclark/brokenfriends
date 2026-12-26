@@ -2197,6 +2197,8 @@ fn water_colour(b: &CaveBody, depth_m: f32) -> [f32; 4] {
 /// How far the sheet of a fall goes under the floor or the pool, in metres. The shader
 /// (`cave_water.gdshader`) fades it over this way.
 const FOOT_UNDER_M: f32 = 1.5;
+/// How far the lip of a fall follows the ledge up or down, in metres.
+const LIP_M: f32 = 0.9;
 
 /// The mesh of the water of one cave system. `bf-game` gives it to Godot.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -2385,6 +2387,23 @@ impl CaveWaterMesh {
                 ]
             };
             const COLS: usize = 12;
+            // The lip is no straight line: the water comes over the ledge where
+            // the rock is, a little higher or lower for each column.
+            let lip: Vec<f32> = (0..=COLS)
+                .map(|k| {
+                    let a = half * (k as f32 / COLS as f32 * 2.0 - 1.0);
+                    let back = |m: f32| {
+                        let x = f.top[0] - d[0] * m + side[0] * a;
+                        floor([x, f.top[1], f.top[2] - d[1] * m + side[1] * a])
+                    };
+                    let high = back(0.4).or_else(|| back(1.0));
+                    high.map_or(0.0, |y| (y + 0.1 - f.top[1]).clamp(-LIP_M, LIP_M))
+                })
+                .collect();
+            let lip = |k: usize| {
+                let (l, n) = (lip[k.saturating_sub(1)], lip[(k + 1).min(COLS)]);
+                0.25 * l + 0.5 * lip[k] + 0.25 * n
+            };
             // The floor is not flat, and a pool can be smaller than the foot. The
             // sheet goes on under both, if not its foot is a straight line in the
             // air (seeded 404).
@@ -2398,7 +2417,8 @@ impl CaveWaterMesh {
                     let push = push[r.round() as usize * (COLS + 1) + k.round() as usize];
                     let s = s * long;
                     let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
-                    let p = at(s, a, push - (1.0 - layer) * thick);
+                    let mut p = at(s, a, push - (1.0 - layer) * thick);
+                    p[1] += lip(k.round() as usize) * (1.0 - s * h / 3.0).max(0.0);
                     // The normal turns with the bow, so the light rolls
                     // across the sheet.
                     let n = [d[0] - side[0] * a * 0.7, 0.0, d[1] - side[1] * a * 0.7];

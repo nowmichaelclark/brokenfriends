@@ -16,6 +16,8 @@ pub const CELL_M: f32 = 4.0;
 #[derive(Clone, Debug)]
 pub struct Grid {
     n: usize,
+    /// The side of a cell, in metres.
+    cell: f32,
     half: f32,
     pub data: Vec<f32>,
 }
@@ -23,23 +25,33 @@ pub struct Grid {
 impl Grid {
     /// Works out a map for a zone with this half width, in metres.
     pub fn new(half: f32, f: impl Fn(f32, f32) -> f32 + Sync) -> Self {
-        let n = (2.0 * half / CELL_M).ceil() as usize + 5;
-        let half = (n - 1) as f32 * 0.5 * CELL_M;
+        Self::with_cell(half, CELL_M, f)
+    }
+
+    /// The same with cells of another size.
+    pub fn with_cell(half: f32, cell: f32, f: impl Fn(f32, f32) -> f32 + Sync) -> Self {
+        let n = (2.0 * half / cell).ceil() as usize + 5;
+        let half = (n - 1) as f32 * 0.5 * cell;
         let mut data = vec![0.0; n * n];
         data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
             for (x, v) in row.iter_mut().enumerate() {
-                *v = f(x as f32 * CELL_M - half, z as f32 * CELL_M - half);
+                *v = f(x as f32 * cell - half, z as f32 * cell - half);
             }
         });
-        Self { n, half, data }
+        Self {
+            n,
+            cell,
+            half,
+            data,
+        }
     }
 
     /// Reads the map at a place, smooth between the cells.
     #[inline]
     pub fn at(&self, x: f32, z: f32) -> f32 {
         let most = (self.n - 2) as f32;
-        let fx = ((x + self.half) / CELL_M).clamp(0.0, most + 0.999);
-        let fz = ((z + self.half) / CELL_M).clamp(0.0, most + 0.999);
+        let fx = ((x + self.half) / self.cell).clamp(0.0, most + 0.999);
+        let fz = ((z + self.half) / self.cell).clamp(0.0, most + 0.999);
         let (ix, iz) = (fx as usize, fz as usize);
         let (tx, tz) = (fx - ix as f32, fz - iz as f32);
         let i = iz * self.n + ix;
@@ -167,6 +179,10 @@ pub struct Bends {
     pub room_m: f32,
 }
 
+/// A river starts and ends this many half widths from the middle: past the
+/// corners of the zone.
+const ACROSS: f32 = 1.46;
+
 /// A river right through the zone, with bends. The direction of a real river
 /// goes like a sine along its way: that gives the round loops.
 pub fn river(half: f32, way: [f32; 2], side_m: f32, b: Bends, seed: u32) -> Line {
@@ -179,10 +195,10 @@ pub fn river(half: f32, way: [f32; 2], side_m: f32, b: Bends, seed: u32) -> Line
             .sum::<f32>()
             / 32.0;
         let arc = b.wave_m / forward.max(0.12);
-        let mut at = [-half * 1.12, 0.0f32];
+        let mut at = [-half * ACROSS, 0.0f32];
         let mut p = vec![at];
         let mut turns = hash01(0, 7, seed);
-        while at[0] < half * 1.12 && p.len() < 1400 {
+        while at[0] < half * ACROSS && p.len() < 1400 {
             let bend = (2.0 * turns).floor() as i32;
             let own = 0.8 + 0.28 * hash01(bend, 3, seed);
             let long = arc * (0.8 + 0.4 * hash01(bend, 4, seed));
@@ -213,8 +229,8 @@ pub fn river(half: f32, way: [f32; 2], side_m: f32, b: Bends, seed: u32) -> Line
         return Line::new(q);
     }
     Line::new(vec![
-        [-way[0] * half * 1.12, -way[1] * half * 1.12],
-        [way[0] * half * 1.12, way[1] * half * 1.12],
+        [-way[0] * half * ACROSS, -way[1] * half * ACROSS],
+        [way[0] * half * ACROSS, way[1] * half * ACROSS],
     ])
 }
 
@@ -367,6 +383,26 @@ pub fn poly(u: f32, v: f32, wild: f32, seed: u32) -> Poly {
         from: [u - own[0], v - own[1]],
         edge,
     }
+}
+
+/// Round hills side by side: the highest of the hills at a place, 0 to 1. Three
+/// hills meet in a low place that has no way out, and two of them at a pass.
+#[inline]
+pub fn eggs(u: f32, v: f32, wild: f32, seed: u32) -> (f32, f32) {
+    let (iu, iv) = (u.floor() as i32, v.floor() as i32);
+    let mut best = (-9.0, 0.0);
+    for k in 0..9 {
+        let (i, j) = (iu + k % 3 - 1, iv + k / 3 - 1);
+        let c = middle(i, j, wild, seed);
+        let own = hash01(i, j, seed ^ 0x0E66);
+        let t2 = ((c[0] - u) * (c[0] - u) + (c[1] - v) * (c[1] - v)) / 0.68;
+        // Steep sides and a round top.
+        let h = (0.62 + 0.5 * own) * (1.0 - t2 * (0.55 + 0.45 * t2.min(1.0)));
+        if h > best.0 {
+            best = (h, own);
+        }
+    }
+    best
 }
 
 /// Finds the few round things that are near a place.

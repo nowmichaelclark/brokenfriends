@@ -159,7 +159,7 @@ impl Kind {
         let goes = lime || is(&[Gypsum]);
         let flat = g.dip < 0.12;
         match self {
-            Kind::Ranges => 0.35 * crust(Crust::Pressed, 1.6),
+            Kind::Ranges => 0.3 * crust(Crust::Pressed, 1.6),
             Kind::Towers => {
                 on(goes, 1.5) * wear(Wear::Dissolving, 1.8) * (0.3 + 1.4 * g.age * g.wet)
             }
@@ -190,7 +190,7 @@ impl Kind {
             }
             Kind::LavaStairs => on(is(&[Basalt]), 2.4) * wear(Wear::Rivers, 1.3),
             Kind::Glacial => {
-                on(is(&[Granite, Quartzite, Marble, Basalt, Limestone]), 0.3)
+                on(is(&[Granite, Quartzite, Marble, Basalt, Limestone]), 0.4)
                     * wear(Wear::Glaciers, 14.0)
             }
             Kind::Hogbacks => on(rock.bedded(), 0.25) * crust(Crust::Pressed, 9.0),
@@ -203,7 +203,7 @@ impl Kind {
             Kind::Caldera => {
                 on(g.crust == Crust::Volcanic, 1.5) * on(is(&[Basalt, Ironstone, Mudstone]), 1.0)
             }
-            Kind::Domes => on(is(&[Granite]), 3.4),
+            Kind::Domes => on(is(&[Granite]), 2.3),
             Kind::Badlands => {
                 on(is(&[Mudstone]), 3.2).max(on(is(&[Ironstone, Gypsum]), 0.5))
             }
@@ -260,9 +260,9 @@ impl Kind {
             Kind::Towers | Kind::LakeStair | Kind::Caldera => w.full_lake_chance = 1.0,
             Kind::Cockpit => {
                 w.full_lake_chance = 0.0;
-                w.lake_part_min = 0.1;
-                w.lake_part_max = 0.55;
-                w.dry_chance = 0.55;
+                w.lake_part_min = 0.12;
+                w.lake_part_max = 0.5;
+                w.dry_chance = 0.4;
             }
             Kind::Maze => {
                 w.full_lake_chance = 0.0;

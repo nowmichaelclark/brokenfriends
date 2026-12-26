@@ -112,6 +112,8 @@ pub struct HighlandsParams {
     pub cones: crate::cones::ConeParams,
     /// The slot canyons (`slots.rs`). The plain zones have none.
     pub slots: crate::slots::SlotParams,
+    /// The basics of the planet (`geology.rs`). The plain zones have none.
+    pub geology: Option<crate::geology::Geology>,
 }
 
 impl Default for HighlandsParams {
@@ -161,6 +163,7 @@ impl Default for HighlandsParams {
             karst: Default::default(),
             cones: Default::default(),
             slots: Default::default(),
+            geology: None,
         }
     }
 }
@@ -170,6 +173,8 @@ impl Default for HighlandsParams {
 pub struct Zone {
     /// The seed that made the zone.
     pub seed: u32,
+    /// The basics of the planet (`geology.rs`). The plain zones have none.
+    pub geology: Option<crate::geology::Geology>,
     /// The start point search also looks on a finer grid when the 20 m
     /// grid has no flat place (`HighlandsParams::fine_start`).
     pub fine_start: bool,
@@ -887,6 +892,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         lava: Default::default(),
         holes,
         slots: Vec::new(),
+        geology: params.geology.clone(),
     }
 }
 

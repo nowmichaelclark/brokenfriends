@@ -595,6 +595,12 @@ impl ZoneRecipe {
         let mut smoke = smoke::seeded(&base.smoke, &dials, &draw);
         let mut looks = looks::seeded(&base.looks, &dials, &draw);
 
+        highlands.geology = Some(crate::geology::Geology::seeded(
+            looks.palette_name(),
+            &dials,
+            &draw,
+        ));
+
         // The rules between values run after all knobs, one system at a
         // time, in this fixed order.
         highlands::fix(&mut highlands);
@@ -695,6 +701,9 @@ impl ZoneRecipe {
         }
         if let Some(own) = &self.looks.mineral {
             s += &format!(", {}", own.name());
+        }
+        if let Some(g) = &self.highlands.geology {
+            s += &format!(". Ground: {}", g.describe());
         }
         s
     }

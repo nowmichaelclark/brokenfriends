@@ -1148,6 +1148,7 @@ mod tests {
             towers: Vec::new(),
             cones: Vec::new(),
             slots: Vec::new(),
+            geology: None,
         }
     }
 

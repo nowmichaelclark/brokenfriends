@@ -209,6 +209,8 @@ const BLOCK_MAX: usize = 16;
 /// A quad can be wrong by this part of the light that comes up from the bed:
 /// in deep or dark water the eye cannot tell.
 const BED_LIGHT_ERROR: f32 = 0.04;
+/// But not in water less deep than this: the shore has its exact depth.
+const BED_LIGHT_LEAST_M: f32 = 2.0;
 
 /// Finds how the squares of samples that are all in one body can be drawn
 /// with few triangles: `out[i]` is the side of the quad that starts at the
@@ -278,7 +280,8 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
                         let drawn = mix(d);
                         let light = |d: f32| (-d / clear).max(-20.0).exp();
                         if ((drawn - here).abs() > most
-                            && (light(drawn) - light(here)).abs() > BED_LIGHT_ERROR)
+                            && (drawn.min(here) < BED_LIGHT_LEAST_M
+                                || (light(drawn) - light(here)).abs() > BED_LIGHT_ERROR))
                             || (mix(l) - level[j]).abs() > p.level_error_m
                         {
                             return false;

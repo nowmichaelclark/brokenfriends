@@ -41,7 +41,7 @@ use crate::heightmap::HeightMap;
 use crate::noise::gradient_noise;
 use crate::water::Water;
 use crate::water_mesh::linear;
-use crate::waterfalls::Waterfall;
+use crate::waterfalls::{FallFeature, Waterfall};
 use std::collections::BTreeMap;
 
 /// The kinds of effect cards (`UV2.x` of the effects surface).
@@ -822,11 +822,20 @@ pub fn sheet_of(
             if r == 0 || (r == last && f.feature.of_river()) {
                 edge = 0.0;
             }
+            // A spring comes up between the stones: first in the middle, and
+            // wider with each step.
+            if matches!(f.feature, FallFeature::Spring | FallFeature::Seep) {
+                edge *= smooth(((s - fr.from) / SPRING_UP_M - 0.55 * u * u).clamp(0.0, 1.0));
+            }
             // Foam lies on the water that is there. Where the river mesh
             // leaves its water out, the sheet is the water.
             if !w.air && w.lying > 0.0 {
                 let off = fr.level(x, z).is_none_or(|l| (l - w.y).abs() > 0.8);
-                if off || (f.feature.of_river() && !river_draws(water, x, z, 1)) {
+                // Past the shore of a pool there is no water to be: with some
+                // there, tiles in the colour of the river lay along the shore.
+                let shore = fr.level(x, z).is_none() && j % (columns - 1) == 0;
+                let sheet = f.feature.of_river() && !river_draws(water, x, z, 1);
+                if !shore && (off || sheet) {
                     w.lying = 0.0;
                 }
                 if off {
@@ -1087,6 +1096,9 @@ fn room(heights: &HeightMap, at: [f32; 3], out: [f32; 2], most: f32) -> f32 {
     most
 }
 
+/// The water of a spring comes up over this way, in metres.
+const SPRING_UP_M: f32 = 6.5;
+
 /// Adds the splash and the mist where the water lands.
 fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap, p: &FallParams) {
     let keep = if f.glow { 0.85 } else { 0.35 };
@@ -1274,6 +1286,21 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
             ..TileFalls::default()
         });
         add_steam(t, terrace, water);
+    }
+    for number in &water.hot {
+        for (k, (at, size)) in crate::hot_lakes::steam(water, *number)
+            .into_iter()
+            .enumerate()
+        {
+            let tile = [at[0], at[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+            let tile = (tile[0], tile[1]);
+            let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+                tile,
+                ..TileFalls::default()
+            });
+            let life = (rand(*number, 0, 63) + k as f32 * 0.618).fract();
+            t.effects.card(at, [1.0; 3], size, KIND_MIST, life);
+        }
     }
     for (k, vent) in water.vents.iter().enumerate() {
         let tile = [vent[0], vent[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);

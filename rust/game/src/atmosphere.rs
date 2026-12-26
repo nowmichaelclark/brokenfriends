@@ -33,6 +33,29 @@ fn flat_ambient(top: Color, horizon: Color) -> Color {
     )
 }
 
+/// How the fog of the environment glows toward the sun: the direction to the
+/// sun, and the linear colour at its middle. The glow falls with the 8th
+/// power of the cosine, as in the renderer. A shader that draws its own fog
+/// uses it, so that it agrees with the fog on the ground.
+pub(crate) fn fog_glow(
+    env: &Gd<Environment>,
+    sun: Option<&Gd<DirectionalLight3D>>,
+) -> (Vector3, Vector3) {
+    let scatter = env.get_fog_sun_scatter();
+    match sun.filter(|l| l.is_instance_valid() && l.is_visible_in_tree()) {
+        Some(l) if scatter > 0.001 => {
+            let c = l.get_color().srgb_to_linear();
+            // The renderer counts the energy of a sun `PI` times.
+            let k = l.get_param(Param::ENERGY) * scatter * std::f32::consts::PI;
+            (
+                l.get_global_transform().basis.col_c(),
+                Vector3::new(c.r * k, c.g * k, c.b * k),
+            )
+        }
+        _ => (Vector3::UP, Vector3::ZERO),
+    }
+}
+
 /// Sets a light value only when it changes.
 fn set_light_param(sun: &mut Gd<DirectionalLight3D>, param: Param, value: f32) {
     if sun.get_param(param) != value {
@@ -82,7 +105,9 @@ pub struct BfAtmosphere {
     fog_density: f32,
 
     /// The height in metres under which the low smog starts. The smog
-    /// gets thicker below this height.
+    /// gets thicker below this height. The top is never higher than
+    /// `smog_drop_m` under the camera: the engine gives low ground its smog
+    /// at each distance, so a bear in a valley was pale right at the camera.
     #[export]
     #[init(val = 90.0)]
     smog_height: f32,
@@ -91,6 +116,11 @@ pub struct BfAtmosphere {
     #[export]
     #[init(val = 0.004)]
     smog_height_density: f32,
+
+    /// How far under the camera the low smog starts, in metres.
+    #[export]
+    #[init(val = 10.0)]
+    smog_drop_m: f32,
 
     /// How much of the smog colour goes over the sky near the horizon
     /// (0 to 1). A high value hides the border between land and sky.
@@ -267,6 +297,8 @@ pub struct BfAtmosphere {
     /// The looks of the zone (the recipe, `looks.rs`). `None` or plain
     /// looks: the exports as they are.
     zone_looks: Option<LookParams>,
+    /// The height of the camera, for the low smog.
+    camera_y: f32,
     base: Base<Node3D>,
 }
 
@@ -445,6 +477,14 @@ impl BfAtmosphere {
         }
     }
 
+    /// How the fog glows toward the sun now (see [`fog_glow`]).
+    pub(crate) fn sun_glow(&self) -> (Vector3, Vector3) {
+        match &self.environment {
+            Some(env) => fog_glow(env, self.sun.as_ref()),
+            None => (Vector3::UP, Vector3::ZERO),
+        }
+    }
+
     fn sun_elevation_now(&self) -> f32 {
         self.sun_angles(self.looks().map_or(0.0, |l| l.sun_shift_deg))
             .1
@@ -469,11 +509,13 @@ impl BfAtmosphere {
             fog.b + (self.smoke_fog_color.b - fog.b) * amount,
         );
         let density = self.zone_fog_density() + self.smoke_fog_density * amount;
+        let top = self.smog_height.min(self.camera_y - self.smog_drop_m);
         let Some(env) = &mut self.environment else {
             return;
         };
         env.set_fog_light_color(colour);
         env.set_fog_density(density);
+        env.set_fog_height(top);
     }
 
     fn apply_environment(&mut self) {
@@ -484,7 +526,6 @@ impl BfAtmosphere {
         let Some(env) = &mut self.environment else {
             return;
         };
-        env.set_fog_height(self.smog_height);
         env.set_fog_height_density(self.smog_height_density);
         env.set_fog_sky_affect(self.fog_sky_affect);
         env.set_fog_sun_scatter(self.fog_sun_scatter);
@@ -639,6 +680,10 @@ impl BfAtmosphere {
         };
         if let Some(position) = position {
             particles.set_global_position(position);
+            if (position.y - self.camera_y).abs() > 0.2 {
+                self.camera_y = position.y;
+                self.apply_fog();
+            }
         }
     }
 }

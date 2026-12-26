@@ -393,6 +393,16 @@ pub fn wet_near(water: &Water, x: f32, z: f32, radius: f32) -> bool {
     false
 }
 
+/// Tells if there is lava at a place or `radius` metres from it.
+fn on_lava(zone: &Zone, x: f32, z: f32, radius: f32) -> bool {
+    !zone.lava.cover.is_empty()
+        && (0..9).any(|k| {
+            let (s, c) = crate::detmath::sin_cos(k as f32 * std::f32::consts::FRAC_PI_4);
+            let r = if k == 8 { 0.0 } else { radius };
+            zone.lava_at(x + c * r, z + s * r) > 0.05
+        })
+}
+
 /// Finds the places for all obstacle types. The result has one list for
 /// each type, in the order of `KIND_NAMES`.
 fn find_sites(zone: &Zone, params: &ObstacleParams) -> [Vec<Site>; KIND_COUNT] {
@@ -791,6 +801,7 @@ pub fn place_obstacles(zone: &mut Zone, params: &ObstacleParams) -> Vec<Obstacle
     // rivers; the search only left out dry lake beds).
     for list in &mut sites {
         list.retain(|s| !wet_near(&zone.water, s.x, s.z, s.ext + WATER_EDGE_M));
+        list.retain(|s| !on_lava(zone, s.x, s.z, s.ext));
     }
 
     // (type, place, easy)
@@ -1134,6 +1145,8 @@ mod tests {
             dunes: Vec::new(),
             lava: Default::default(),
             holes: Vec::new(),
+            towers: Vec::new(),
+            cones: Vec::new(),
             slots: Vec::new(),
         }
     }

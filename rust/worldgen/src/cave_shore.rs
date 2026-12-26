@@ -36,6 +36,21 @@ const OPEN_WATER_M: f32 = 0.9;
 const BLOCK_CELLS: i32 = 2;
 /// The shore distance at a point in open air with no water under it.
 const OPEN_EDGE_M: f32 = -0.3;
+/// Where the water ends in open air, it fades: this part of the air around
+/// is wet where it starts to show, and where it has its full look. A pool
+/// goes a little under the stream that leaves it, so no dry strip shows.
+const OPEN_WET_STREAM: (f32, f32) = (0.1, 0.5);
+const OPEN_WET_POOL: (f32, f32) = (0.04, 0.4);
+/// The place around, in grid points.
+const OPEN_REACH: i32 = 4;
+/// The kind of a grid point: past the grid, in rock, or in air with no water
+/// or with water.
+const PAST: u8 = 0;
+const ROCK: u8 = 1;
+const DRY: u8 = 2;
+const WET: u8 = 3;
+/// The shore distance for each part of wet air past the start, in metres.
+const OPEN_SCALE_M: f32 = 5.0;
 
 /// One vertex of the surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -51,6 +66,9 @@ pub struct SurfaceVertex {
     pub sky: f32,
     /// The point is in open cave air (not in rock).
     pub in_air: bool,
+    /// The place is this much past an open end of the water (1: far from
+    /// each end, or at a real shore; 0: the end). The opacity goes with it.
+    pub full: f32,
 }
 
 impl SurfaceVertex {
@@ -64,6 +82,7 @@ impl SurfaceVertex {
             foam: l(a.foam, b.foam),
             sky: l(a.sky, b.sky),
             in_air: false,
+            full: l(a.full, b.full),
         }
     }
 }
@@ -122,6 +141,14 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
             n.0.shore_m = OPEN_EDGE_M;
             n.0.pos[1] -= 0.25;
         }
+    }
+    if body.gour.is_none() {
+        let wet = if body.kind == CaveWaterKind::Pool {
+            OPEN_WET_POOL
+        } else {
+            OPEN_WET_STREAM
+        };
+        fade_open_ends(&mut nodes, &cells, sub, wet);
     }
     let mut out = Surface::default();
     let mut ids: HashMap<Key, u32> = HashMap::new();
@@ -226,6 +253,76 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
         }
     }
     out
+}
+
+/// Fades the water where it ends in open air (it meets another water, or a
+/// floor with no bank). The end goes by the part of the air around that is
+/// wet, not by single cells: it was a stair with steps of 1 m.
+fn fade_open_ends(
+    nodes: &mut HashMap<(i32, i32), (SurfaceVertex, f32)>,
+    cells: &HashMap<(i32, i32), WaterCell>,
+    sub: i32,
+    (start, full): (f32, f32),
+) {
+    let wet = |q: (i32, i32)| {
+        let c = |v: i32| (v as f32 / sub as f32).round() as i32;
+        cells.get(&(c(q.0), c(q.1))).is_some_and(|w| w.wet)
+    };
+    // The kind of each point, in a flat grid with a rim of `OPEN_REACH`.
+    let r = OPEN_REACH;
+    let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+    for q in nodes.keys() {
+        lo = (lo.0.min(q.0 - 2 * r), lo.1.min(q.1 - 2 * r));
+        hi = (hi.0.max(q.0 + 2 * r), hi.1.max(q.1 + 2 * r));
+    }
+    if nodes.is_empty() {
+        return;
+    }
+    let wide = (hi.0 - lo.0 + 1) as usize;
+    let at = |q: (i32, i32)| (q.1 - lo.1) as usize * wide + (q.0 - lo.0) as usize;
+    let mut kinds = vec![PAST; wide * (hi.1 - lo.1 + 1) as usize];
+    for (q, n) in nodes.iter() {
+        kinds[at(*q)] = match (n.0.in_air, wet(*q)) {
+            (false, _) => ROCK,
+            (true, true) => WET,
+            (true, false) => DRY,
+        };
+    }
+    let around: Vec<(isize, f32)> = (-r..=r)
+        .flat_map(|dz| (-r..=r).map(move |dx| (dx, dz)))
+        .filter_map(|(dx, dz)| {
+            let k = 1.0 - (dx * dx + dz * dz) as f32 / ((r + 1) * (r + 1)) as f32;
+            (k > 0.0).then_some((dz as isize * wide as isize + dx as isize, k * k))
+        })
+        .collect();
+    let all: f32 = around.iter().map(|a| a.1).sum();
+    let mut ends: Vec<((i32, i32), f32)> = Vec::new();
+    for q in nodes.keys() {
+        let here = at(*q);
+        if kinds[here] == ROCK {
+            continue;
+        }
+        let (mut dry, mut rock) = (0.0f32, 0.0f32);
+        for (step, k) in &around {
+            // Past the grid is dry air.
+            match kinds[(here as isize + step) as usize] {
+                ROCK => rock += k,
+                WET => {}
+                _ => dry += k,
+            }
+        }
+        if dry > 0.0 {
+            ends.push((*q, 1.0 - dry / (all - rock).max(1e-6)));
+        }
+    }
+    for (q, part) in ends {
+        if let Some((v, _)) = nodes.get_mut(&q) {
+            let end = (part - start) * OPEN_SCALE_M;
+            v.shore_m = v.shore_m.min(end.max(OPEN_EDGE_M));
+            let t = ((part - start) / (full - start)).clamp(0.0, 1.0);
+            v.full = t * t * (3.0 - 2.0 * t);
+        }
+    }
 }
 
 /// The cave value for the water of a body (negative where water can be).
@@ -348,6 +445,7 @@ fn node(
         foam: sum[4] / sum[0],
         sky: sum[5] / sum[0],
         in_air: false,
+        full: 1.0,
     };
     let s = water_field(body, caves, ground, [x, level, z]);
     v.shore_m = (-s).clamp(-SHORE_MAX_M, SHORE_MAX_M);

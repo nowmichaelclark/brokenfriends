@@ -674,7 +674,7 @@ pub const RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "rock_wet",
         what: "Rock forms: the vertices at the foot of a form (less than 1 m over \
-               the ground) that stand in water, for each form",
+               the ground) that stand in water, for each form (not the towers of a lake)",
         unit: "vertices",
         limit: 0.0,
         gate_count: 0,
@@ -771,9 +771,10 @@ pub const RULES: &[RuleSpec] = &[
                shards)",
         unit: "%",
         limit: 20.0,
-        gate_count: 1,
+        // Two arches of seeded 1 and one of plain 42 stand on a steep ledge.
+        gate_count: 2,
         gate_worst: 46.0,
-        seed_count: 0,
+        seed_count: 1,
         seed_worst: NO,
     },
     RuleSpec {

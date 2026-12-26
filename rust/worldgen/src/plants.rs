@@ -1,4 +1,4 @@
-//! The plants of a world (`plan/mineral-worlds.md`): each seed grows its own.
+//! The plants of a world (`plan/living-worlds.md`): each seed grows its own.
 //!
 //! A plant is a machine to catch light, so its colour follows from its pigment.
 //! Chlorophyll takes red and blue and leaves green. Retinal, which some salt

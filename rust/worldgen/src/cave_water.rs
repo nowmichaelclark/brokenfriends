@@ -461,6 +461,40 @@ impl CaveFall {
     pub fn height_m(&self) -> f32 {
         self.top[1] - self.bottom[1]
     }
+
+    /// How far out from the edge the sheet lands (without its bow), and how much
+    /// it bows out, in metres.
+    fn reach_m(&self) -> (f32, f32) {
+        let h = self.height_m().max(0.5);
+        let half = (self.width_m * 0.5).max(0.3);
+        let horiz = (self.bottom[0] - self.top[0]).hypot(self.bottom[2] - self.top[2]);
+        let throw = 1.2 * (2.0 * h / 9.8).sqrt();
+        (
+            horiz.clamp(0.3, throw.max(0.3)),
+            (half * 0.45).clamp(0.2, 2.0),
+        )
+    }
+
+    /// The same fall, with its foot on the floor where the sheet lands. That is
+    /// not always the place that the caves name, and the floor is not level: a
+    /// foot too high hung in the air, with the end of the sheet under it.
+    fn on_the_floor(&self, floor: impl Fn([f32; 3]) -> Option<f32>) -> Self {
+        let mut f = self.clone();
+        if f.pool.is_some() || f.source == FallSource::Sink {
+            return f;
+        }
+        let (reach, bow) = f.reach_m();
+        let out = 0.2 + reach + bow;
+        let at = [
+            f.top[0] + f.dir[0] * out,
+            f.bottom[1],
+            f.top[2] + f.dir[1] * out,
+        ];
+        if let Some(y) = floor(at) {
+            f.bottom[1] = y.min(f.top[1] - 0.5);
+        }
+        f
+    }
 }
 
 /// The water of one place: the body, the level, the depth and the flow.
@@ -1658,7 +1692,7 @@ impl CaveWater {
 /// by a distance. The answer has `cols + 1` values for each row.
 fn over_the_rock(rows: usize, cols: usize, rock: impl Fn(f32, f32, f32) -> f32) -> Vec<f32> {
     const STEP_M: f32 = 0.25;
-    const MOST_M: f32 = 4.0;
+    const MOST_M: f32 = 7.0;
     let w = cols + 1;
     let mut push = vec![0.0f32; (rows + 1) * w];
     for r in 1..=rows {
@@ -2194,6 +2228,12 @@ fn water_colour(b: &CaveBody, depth_m: f32) -> [f32; 4] {
     [c[0], c[1], c[2], opacity.max(tint).max(0.22)]
 }
 
+/// How far the sheet of a fall goes under the floor or the pool, in metres. The shader
+/// (`cave_water.gdshader`) fades it over this way.
+const FOOT_UNDER_M: f32 = 1.5;
+/// How far the lip of a fall follows the ledge up or down, in metres.
+const LIP_M: f32 = 0.9;
+
 /// The mesh of the water of one cave system. `bf-game` gives it to Godot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaveWaterMesh {
@@ -2256,10 +2296,13 @@ impl CaveWaterMesh {
             } else {
                 v.flow
             };
+            // Under the lowest opacity (0.22) the shader fades the light too.
+            let mut colour = water_colour(b, v.depth_m);
+            colour[3] *= v.full;
             self.vertex(
                 v.pos,
                 [0.0, 1.0, 0.0],
-                water_colour(b, v.depth_m),
+                colour,
                 [v.shore_m, flags(v.foam, glow, v.sky, 0.0)],
                 uv2,
             );
@@ -2361,11 +2404,7 @@ impl CaveWaterMesh {
             // darker back layer gives it body.
             let d = f.dir;
             let side = [-d[1], d[0]];
-            let horiz =
-                ((f.bottom[0] - f.top[0]).powi(2) + (f.bottom[2] - f.top[2]).powi(2)).sqrt();
-            let throw = 1.2 * (2.0 * h / 9.8).sqrt();
-            let reach = horiz.clamp(0.3, throw.max(0.3));
-            let bow = (half * 0.45).clamp(0.2, 2.0);
+            let (reach, bow) = f.reach_m();
             let thick = (0.25 + half * 0.12).min(0.9);
             // The front of the sheet at a place, moved out by `more`.
             let at = |s: f32, a: f32, more: f32| -> [f32; 3] {
@@ -2381,13 +2420,38 @@ impl CaveWaterMesh {
                 ]
             };
             const COLS: usize = 12;
-            let push = over_the_rock(rows, COLS, |s, a, more| rock(at(s, a, more)));
+            // The lip is no straight line: the water comes over the ledge where
+            // the rock is, a little higher or lower for each column.
+            let lip: Vec<f32> = (0..=COLS)
+                .map(|k| {
+                    let a = half * (k as f32 / COLS as f32 * 2.0 - 1.0);
+                    let back = |m: f32| {
+                        let x = f.top[0] - d[0] * m + side[0] * a;
+                        floor([x, f.top[1], f.top[2] - d[1] * m + side[1] * a])
+                    };
+                    let high = back(0.4).or_else(|| back(1.0));
+                    high.map_or(0.0, |y| (y + 0.1 - f.top[1]).clamp(-LIP_M, LIP_M))
+                })
+                .collect();
+            let lip = |k: usize| {
+                let (l, n) = (lip[k.saturating_sub(1)], lip[(k + 1).min(COLS)]);
+                0.25 * l + 0.5 * lip[k] + 0.25 * n
+            };
+            // The floor is not flat, and a pool can be smaller than the foot. The
+            // sheet goes on under both, if not its foot is a straight line in the
+            // air (seeded 404).
+            let long = 1.0 + FOOT_UNDER_M / h;
+            let push = over_the_rock(rows, COLS, |s, a, more| {
+                rock(at((s * long).min(1.0), a, more))
+            });
             for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
                 self.add_grid(rows, COLS, |s, a| {
                     let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
                     let push = push[r.round() as usize * (COLS + 1) + k.round() as usize];
+                    let s = s * long;
                     let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
-                    let p = at(s, a, push - (1.0 - layer) * thick);
+                    let mut p = at(s, a, push - (1.0 - layer) * thick);
+                    p[1] += lip(k.round() as usize) * (1.0 - s * h / 3.0).max(0.0);
                     // The normal turns with the bow, so the light rolls
                     // across the sheet.
                     let n = [d[0] - side[0] * a * 0.7, 0.0, d[1] - side[1] * a * 0.7];
@@ -2400,7 +2464,9 @@ impl CaveWaterMesh {
                     )
                 });
             }
-            let out = 0.2 + reach + bow;
+            // The splash is where the sheet lands, past the rock.
+            let row = (rows as f32 / long).round() as usize;
+            let out = 0.2 + reach + bow + push[row * (COLS + 1) + COLS / 2];
             fx = f.top[0] + d[0] * out;
             fz = f.top[2] + d[1] * out;
         }
@@ -2408,19 +2474,22 @@ impl CaveWaterMesh {
         // dry floor it follows the rock, or the rock cuts it with hard edges.
         let rad = half * 2.0 + 1.0 + (h * 0.05).min(3.0);
         let y = f.bottom[1] + 0.05;
-        let rings = if f.pool.is_some() { 1 } else { SPLASH_RINGS };
-        let seg = if f.pool.is_some() { 16u32 } else { 24 };
+        let rings = SPLASH_RINGS;
+        let seg = 24u32;
         let mut spot = |r: f32, sn: f32, cs: f32| {
             let (x, z) = (fx + cs * r * rad, fz + sn * r * rad);
             // Foam does not lie on a slope: it fades where the floor goes
             // up or down from the foot.
-            let (at, r) = if f.pool.is_some() {
-                (y, r)
-            } else {
-                floor([x, f.bottom[1], z]).map_or((y, 1.0), |v| {
+            // On a pool it is flat, up to where the floor comes out of the water.
+            let wet = f.pool.is_some();
+            let under = floor([x, f.bottom[1], z]);
+            let (at, r) = match under {
+                Some(v) if !wet || v + SPLASH_LIFT_M > y => {
                     let off = (v - f.bottom[1]).abs() / SPLASH_SLOPE_M;
                     (v + SPLASH_LIFT_M, r.max(off.min(1.0)))
-                })
+                }
+                _ if wet => (y, r),
+                _ => (y, 1.0),
             };
             self.vertex(
                 [x, at, z],
@@ -2517,11 +2586,8 @@ impl CaveWater {
             out[b.system].add_body(b, &s);
         }
         for f in &self.falls {
-            out[f.system].add_fall(
-                f,
-                |p| caves.cave_value(p),
-                |p| splash_floor(caves, ground, p),
-            );
+            let floor = |p: [f32; 3]| splash_floor(caves, ground, p);
+            out[f.system].add_fall(&f.on_the_floor(floor), |p| caves.cave_value(p), floor);
         }
         out.retain(|m| !m.positions.is_empty());
         for m in &mut out {

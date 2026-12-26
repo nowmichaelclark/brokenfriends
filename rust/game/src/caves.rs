@@ -1017,7 +1017,6 @@ impl BfCaves {
         }
         // The fog glows toward the sun (`fog_sun_scatter`), as in the
         // environment: the sun is the first visible directional light.
-        let scatter = env.get_fog_sun_scatter();
         if !self.sun.as_ref().is_some_and(|l| l.is_instance_valid()) {
             self.sun = self
                 .base()
@@ -1031,19 +1030,7 @@ impl BfCaves {
                 .iter_shared()
                 .find_map(|n| n.try_cast::<DirectionalLight3D>().ok());
         }
-        let sun = self.sun.clone().filter(|l| l.is_visible_in_tree());
-        let (dir, glow) = match sun {
-            Some(l) if scatter > 0.001 => {
-                let z = l.get_global_transform().basis.col_c();
-                let c = l.get_color().srgb_to_linear();
-                // The renderer counts the energy of a sun `PI` times.
-                let k = l.get_param(godot::classes::light_3d::Param::ENERGY)
-                    * scatter
-                    * std::f32::consts::PI;
-                (z, Vector3::new(c.r * k, c.g * k, c.b * k))
-            }
-            _ => (Vector3::UP, Vector3::ZERO),
-        };
+        let (dir, glow) = crate::atmosphere::fog_glow(&env, self.sun.as_ref());
         let c = env.get_fog_light_color().srgb_to_linear();
         let e = env.get_fog_light_energy();
         let now = [

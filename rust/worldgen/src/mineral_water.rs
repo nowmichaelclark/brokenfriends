@@ -9,8 +9,9 @@ use crate::cave_water::{CaveLook, CaveTable};
 use crate::heightmap::HeightMap;
 use crate::looks::Rgb;
 use crate::noise::gradient_noise;
-use crate::water::{look_values, rand, Look, Water, WaterKind};
+use crate::water::{look_values, rand, Look, Water, WaterBody, WaterKind};
 use crate::waterfalls::THICK_VISCOSITY;
+use std::collections::HashMap;
 
 /// The largest tar pool, in square metres. Larger water, and a river, is thin
 /// oil.
@@ -149,6 +150,77 @@ fn crust_of(look: Look) -> Option<Rgb> {
     }
 }
 
+/// The way from the water to a dry sample beside it.
+#[derive(Clone, Copy)]
+pub(crate) struct Way {
+    pub steps: u32,
+    /// The sample of the shore that it comes from.
+    pub from: usize,
+    /// The highest ground on the way, in metres over the water.
+    pub high: f32,
+}
+
+/// The dry samples around a body, out to `reach` steps from the water. The
+/// ground is from `over_m.0` to `over_m.1` metres over the water.
+pub(crate) fn shore_steps(
+    water: &Water,
+    heights: &HeightMap,
+    b: &WaterBody,
+    over_m: (f32, f32),
+    reach: u32,
+) -> HashMap<usize, Way> {
+    let size = water.size;
+    let id = b.number as u16 + 1;
+    let mut steps = HashMap::new();
+    let mut front: Vec<(usize, Way)> = Vec::new();
+    let around = |i: usize| {
+        let (x, z) = (i % size, i / size);
+        [
+            (x > 0).then(|| i - 1),
+            (x + 1 < size).then(|| i + 1),
+            (z > 0).then(|| i - size),
+            (z + 1 < size).then(|| i + size),
+        ]
+        .into_iter()
+        .flatten()
+    };
+    for z in b.min.1..=b.max.1 {
+        for x in b.min.0..=b.max.0 {
+            let i = z as usize * size + x as usize;
+            if water.owner[i] == id && around(i).any(|k| water.owner[k] == 0) {
+                let way = Way {
+                    steps: 0,
+                    from: i,
+                    high: 0.0,
+                };
+                front.push((i, way));
+            }
+        }
+    }
+    for steps_now in 1..=reach {
+        let mut next = Vec::new();
+        for &(i, way) in &front {
+            for k in around(i) {
+                let above = heights.data[k] - b.level;
+                if water.owner[k] == 0
+                    && (over_m.0..over_m.1).contains(&above)
+                    && !steps.contains_key(&k)
+                {
+                    let way = Way {
+                        steps: steps_now,
+                        high: way.high.max(above),
+                        ..way
+                    };
+                    steps.insert(k, way);
+                    next.push((k, way));
+                }
+            }
+        }
+        front = next;
+    }
+    steps
+}
+
 /// Paints the crusts on the shores of the lakes and the ponds of a mineral
 /// world. A lake that dries leaves a ring at each level that it had, so the
 /// crust has rings, and it is thinner the higher it is.
@@ -157,50 +229,13 @@ pub(crate) fn paint_crusts(water: &Water, heights: &HeightMap, seed: u32, out: &
     if water.owner.len() != size * size {
         return;
     }
-    let mut steps: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
     for b in water.bodies.iter().filter(|b| b.kind != WaterKind::River) {
         let Some(crust) = crust_of(b.look) else {
             continue;
         };
-        steps.clear();
-        let id = b.number as u16 + 1;
-        let mut front: Vec<usize> = Vec::new();
-        let around = |i: usize| {
-            let (x, z) = (i % size, i / size);
-            [
-                (x > 0).then(|| i - 1),
-                (x + 1 < size).then(|| i + 1),
-                (z > 0).then(|| i - size),
-                (z + 1 < size).then(|| i + size),
-            ]
-            .into_iter()
-            .flatten()
-        };
-        for z in b.min.1..=b.max.1 {
-            for x in b.min.0..=b.max.0 {
-                let i = z as usize * size + x as usize;
-                if water.owner[i] == id && around(i).any(|k| water.owner[k] == 0) {
-                    front.push(i);
-                }
-            }
-        }
-        for step in 1..=CRUST_REACH {
-            let mut next = Vec::new();
-            for &i in &front {
-                for k in around(i) {
-                    let above = heights.data[k] - b.level;
-                    if water.owner[k] == 0
-                        && (-0.3..CRUST_M).contains(&above)
-                        && !steps.contains_key(&k)
-                    {
-                        steps.insert(k, step);
-                        next.push(k);
-                    }
-                }
-            }
-            front = next;
-        }
-        for (&i, &step) in &steps {
+        let steps = shore_steps(water, heights, b, (-0.3, CRUST_M), CRUST_REACH);
+        for (&i, way) in &steps {
+            let step = way.steps;
             let (x, z) = ((i % size) as f32, (i / size) as f32);
             let rough = gradient_noise(x / 5.0, z / 5.0, seed ^ 0xC457).value;
             let above = (heights.data[i] - b.level).max(0.0) + 0.25 * rough;

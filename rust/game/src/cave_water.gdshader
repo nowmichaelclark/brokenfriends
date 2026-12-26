@@ -132,8 +132,10 @@ void fragment() {
 	vec3 emission = vec3(0.0);
 	if (mode < 0.5) {
 		// A pool or a stream seen from below (from a lower floor) does not
-		// show: it has no underside.
-		if (CAMERA_POSITION_WORLD.y < world_pos.y - 0.05) {
+		// show: it has no underside. The side of the sheet counts and not the
+		// height: a stream that comes down a tunnel is over the camera too.
+		vec3 up = cross(dFdx(world_pos), dFdy(world_pos));
+		if (dot(up, to_eye) * up.y < 0.0) {
 			discard;
 		}
 		float shore_dist = UV.x;
@@ -159,10 +161,13 @@ void fragment() {
 		float spec = pow(clamp(dot(reflect(-to_eye, n), to_eye), 0.0, 1.0), 60.0);
 		emission += vec3(1.0, 0.95, 0.85) * glint * spec * (1.0 - smoothstep(glint_m * 0.3, glint_m, cam_dist)) * cave_light;
 		// The bright line of the shore: thin, broken, gone in the deep.
-		float line = smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
+		// Water that ends in open air has an opacity under the lowest one of
+		// `water_colour`: it fades with no shore.
+		float full = clamp(COLOR.a / 0.22, 0.0, 1.0);
+		float line = full * smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
 		emission += lit * shore_line * line * (0.4 + pattern) * (0.3 + 0.7 * COLOR.a);
 		alpha = clamp(max(COLOR.a, froth) + fresnel * fresnel_alpha + line * 0.12, 0.0, 1.0);
-		alpha *= smoothstep(0.0, shore_fade_m, lap);
+		alpha *= smoothstep(0.0, shore_fade_m, lap) * full;
 		if (glow > 0.5) {
 			// The light is in the water: stronger where it is deep, in slow
 			// clouds, with small sparks. The shore stays dark.
@@ -194,8 +199,11 @@ void fragment() {
 		emission += lit * sheen * 0.25 * streak;
 		// Ragged edges that break up more near the foot.
 		float edge_fade = 1.0 - smoothstep(0.65 - 0.3 * UV.x, 1.0, side + (streak - 0.5) * (0.4 + 0.6 * UV.x));
-		float top_fade = smoothstep(0.0, 0.03, UV.x);
+		float top_fade = smoothstep(0.0, 0.45, down + (streak - 0.5) * 0.5);
 		alpha = clamp(0.45 + streak * 0.5, 0.0, 0.95) * edge_fade * top_fade;
+		// Under the foot (`FOOT_UNDER_M`) it breaks up, where no floor hides it.
+		float under = down - down / max(UV.x, 0.01);
+		alpha *= 1.0 - smoothstep(0.3, 1.4, under + (streak - 0.4) * step(0.01, under));
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * (0.7 + streak);
 		}
@@ -203,12 +211,15 @@ void fragment() {
 		// The spray at the foot: it rises, churns and thins out upward.
 		float v = UV.x;
 		float p1 = texture(ripples, vec2(UV2.x * 2.0, UV2.y * 0.25 + TIME * 0.7)).z;
-		float p2 = texture(ripples, vec2(UV2.x * 3.7 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
+		float p2 = texture(ripples, vec2(UV2.x * 3.5 + 0.4, UV2.y * 0.4 + TIME * 1.1)).z;
 		float churn = clamp(p1 * 0.7 + p2 * 0.6 - 0.25, 0.0, 1.0);
 		colour = mix(COLOR.rgb * shallow_lift, foam_colour, 0.8) * lit;
 		// It is thin at the very foot too, so that a floor that is not flat
 		// does not cut it with a hard line.
 		alpha = churn * pow(clamp(1.0 - v, 0.0, 1.0), 1.2) * smoothstep(0.0, 0.3, v) * 0.85;
+		// It is a thin shell: it fades where it turns its edge to the camera,
+		// or its outline shows as two straight wings.
+		alpha *= smoothstep(0.1, 0.75, abs(dot(normalize(NORMAL), VIEW)));
 		if (glow > 0.5) {
 			emission += COLOR.rgb * glow_strength * churn * 0.6;
 		}

@@ -6,6 +6,8 @@ to our universe." Our worlds are hot and full of smog, so frozen worlds do not
 fit. Each world here has one real kind of chemistry. The chemistry gives the
 ground, the layers of the rock, the smog and the rock forms together.
 
+What lives in the worlds is in `living-worlds.md`.
+
 ## The worlds (`PALETTES` in `looks.rs`)
 
 | Name | What it is | Colours in the layers |
@@ -62,6 +64,13 @@ so only pools under 400 m² are tar. The rest is thin black oil.
   air. In the snow of the Andes they are to 5 m high, on Pluto (methane)
   hundreds of metres. They stand in lines from east to west and lean to the
   noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
+
+- **Lake towers.** In many seeded worlds, springs come up in the shallow
+  part of a lake that is full of lime, and knobbly pale towers stand in it, 3 to
+  10 m high, in up to three places. The tufa towers of Mono Lake grow under water
+  where a spring with calcium meets carbonate, to 9 m high. They show since the
+  lake went down
+  ([Mono Lake Committee](https://monolake.org/learn/aboutmonolake/naturalhistory/tufa/)).
 
 ## The terraces (`terraces.rs`)
 
@@ -137,6 +146,32 @@ Hot sand sends up dust devils. Up to four of them stand over the dunes, 22 to 52
 high, in the colour of the sand. Each lives half a minute, walks a little, and
 comes back at another place. They do not touch the bear.
 
+## The hot lakes (`hot_lakes.rs`)
+
+A world with living plants and no mineral of its own can have up to three hot
+lakes with rings of colour, as the Grand Prismatic Spring. The water is about
+87 °C in the middle: nearly nothing lives there, so it is clear and blue. As it
+cools, other small living things grow: yellow at about 74 °C, orange at 65 °C,
+brown at 55 °C. The water runs off in streams, so the outer rings reach out in
+fingers, further down a slope than up.
+
+The generator takes round lakes and ponds from 90 to 9 000 m² with a flat shore,
+in the part of the world that the smoke does not hide. It changes the water, the
+colour of the ground and the steam, and not the land. The water does not hurt
+the bear.
+
+## The petrified forest (`rocks/logs.rs`)
+
+An old river buried trees in mud and ash. Silica went into the wood and turned
+it to quartz, and iron, carbon and manganese coloured it. Quartz is brittle, so
+the trunks broke straight across. Now they lie on the soft rock and in the sand.
+
+A world with slot canyons has such trunks 7 times in 10, and a world with dunes
+only 4 times in 10. A patch has three to six trunks on flat ground, most of them
+in one direction, and now and then a stump. The drums are solids with sharp
+edges, so the bear can climb them. Their cut ends have rings of colour. The width
+of the largest is 3 to 4 m, more than on Earth.
+
 ## The invented minerals (`chemistry.rs`)
 
 Mikey, 2026-12-25: "Invent minerals too". Three in four mineral worlds now have
@@ -210,6 +245,26 @@ to 2.6 m, flat leaves float with a small flower. They have the pigment of the
 plants of the world. The bear pushes them aside. Hot springs, brine, acid, oil and
 rivers have none. They show to 55 m.
 
+## The stone towers (`karst.rs`)
+
+Rain takes limestone away along its cracks, and quickest at the wet foot of a
+hill. In warm wet lands towers with steep walls stay on a plain, as in Guilin, and
+where the sea came in they are islands, as in Ha Long Bay
+([Wikipedia, Karst](https://en.wikipedia.org/wiki/Karst)). One seeded world in five
+has one or two fields of 25 to 75 towers, 22 to 92 m high, mostly where the rock is
+chalk or bears moss or grass. Rivers go round them, and lakes come up to their
+walls. The bear can climb them.
+
+## The ash volcanoes (`cones.rs`)
+
+A vent throws out ash, which slides until its slope is about 31 degrees. So an ash
+volcano has nearly the same shape everywhere: a height of 0.18 of its width and a
+bowl of 0.4 of it ([Wikipedia](https://en.wikipedia.org/wiki/Cinder_cone)). Rain cuts
+gullies down its sides, as on Mount Batok in Java. About one seeded world in ten has
+one to three, 48 to 128 m high, mostly on dark rock. The bowls hold low round lakes.
+In a world with lava, the first one holds a lake of lava with a column of steam, as
+Erta Ale does. The lakes, the ledges and the obstacles keep away from the lava.
+
 ## The loose rocks (`stones.rs`)
 
 Most seeded worlds have two rock shapes of their own, from the way rock breaks and
@@ -217,16 +272,6 @@ wears: stumps of basalt columns, shards and bombs near lava, stones cut by the w
 in dune worlds, slabs, balls and blocks in the worlds of the slots, and any of the
 eight shapes elsewhere. Each has at most 80 triangles, as the rocks before. Their
 collision has the same shape. Plain worlds keep their rocks.
-
-## The groves of fungus (`groves.rs`)
-
-Some real fungi glow blue-green in the dark: foxfire
-([Wikipedia](https://en.wikipedia.org/wiki/Foxfire)). Most seeded worlds have one
-to three groves of giant fungus, each in a dark chamber of another cave system:
-two kinds of shape, one colour of light for each world, and up to 150 of them.
-They stand on dry level floor, and the bear walks through them. Their light on
-the rock is baked like the light of the glowing water, so only the fungus itself
-is drawn, to 150 m. Plain worlds have none.
 
 ## Sources
 
@@ -252,6 +297,9 @@ is drawn, to 150 m. Plain worlds have none.
 - Terraces: [USGS](https://www.usgs.gov/center-news/outlier-yellowstones-thermal-areas-travertine-mammoth-hot-springs)
   (gas, pools), [Hammer 2010](https://sseh.uchicago.edu/doc/Hammer_et_al_2010.pdf)
   (rims, slopes). The living mats are general knowledge [unverified].
+- Hot lakes: [Smithsonian](https://www.smithsonianmag.com/travel/science-behind-yellowstones-rainbow-hot-spring-180950483/)
+  (the rings and their temperatures). The green ring is our guess [unverified].
+- Petrified forest: [National Park Service](https://www.nps.gov/pefo/learn/nature/petrified-wood.htm).
 - Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
   Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
 - Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),

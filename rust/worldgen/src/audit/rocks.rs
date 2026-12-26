@@ -74,7 +74,10 @@ pub(super) fn run(
                 p[1] > g - 0.2 && p[1] < g + 1.0 && zone.water.body_at(p[0], p[2]).is_some()
             })
             .count();
-        wet.see(wet_feet as f32, || at("wet foot".into()));
+        // The towers of a lake stand in it.
+        if f.kind != crate::rocks::Kind::Towers {
+            wet.see(wet_feet as f32, || at("wet foot".into()));
+        }
         for (k, foot) in f.feet.iter().enumerate() {
             let w = f.to_world([foot[0], 0.0, foot[1]]);
             let p = [w[0], h.sample_world(w[0], w[2]) - 0.3, w[2]];

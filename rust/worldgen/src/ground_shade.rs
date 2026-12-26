@@ -8,7 +8,7 @@
 //!
 //! The copy lies a little under the real ground, also between its samples. So
 //! it never throws a shadow on the slope that it copies. At a cave mouth the
-//! cells are 1 m wide, and the opening is open.
+//! cells are 1 m wide, and the outline of the opening cuts them.
 
 use crate::heightmap::HeightMap;
 use rayon::prelude::*;
@@ -31,6 +31,29 @@ pub struct ShadePiece {
     pub indices: Vec<i32>,
 }
 
+impl ShadePiece {
+    /// Adds the part of a triangle that has ground. The outline of an opening
+    /// goes through the cells, as the shader of the ground cuts it. Whole cells
+    /// gave the shadow at each cave mouth steps of 1 m.
+    fn add_part(&mut self, corners: &[([f32; 3], f32); 3]) {
+        let first = self.positions.len() as i32;
+        for i in 0..3 {
+            let ((p, v), (q, w)) = (corners[i], corners[(i + 1) % 3]);
+            if v >= 0.0 {
+                self.positions.push(p);
+            }
+            if (v >= 0.0) != (w >= 0.0) {
+                let t = v / (v - w);
+                self.positions
+                    .push(std::array::from_fn(|k| p[k] + (q[k] - p[k]) * t));
+            }
+        }
+        for k in 2..self.positions.len() as i32 - first {
+            self.indices.extend([first, first + k - 1, first + k]);
+        }
+    }
+}
+
 /// Makes the copy. `edge` has the edge value of the cave mouths for each
 /// sample.
 pub fn ground_shade(heights: &HeightMap, edge: Option<&[u8]>) -> Vec<ShadePiece> {
@@ -39,7 +62,13 @@ pub fn ground_shade(heights: &HeightMap, edge: Option<&[u8]>) -> Vec<ShadePiece>
     let last = n - 1;
     let pieces = last.div_ceil(PIECE);
     let at = |x: usize, z: usize| heights.data[z.min(last) * n + x.min(last)];
-    let cut = |x: usize, z: usize| edge.is_some_and(|e| e[z.min(last) * n + x.min(last)] < CUT);
+    // Over 0 there is ground, and under 0 there is none.
+    let over_cut = |x: usize, z: usize| {
+        edge.map_or(1.0, |e| {
+            f32::from(e[z.min(last) * n + x.min(last)]) - f32::from(CUT) + 0.5
+        })
+    };
+    let cut = |x: usize, z: usize| over_cut(x, z) < 0.0;
     let low = lowered(heights);
     let nodes = last.div_ceil(CELL) + 1;
     let half = n as f32 * 0.5;
@@ -50,6 +79,8 @@ pub fn ground_shade(heights: &HeightMap, edge: Option<&[u8]>) -> Vec<ShadePiece>
             (z.min(last) as f32 - half) * heights.spacing,
         ]
     };
+    // The cell from this sample on has a part of an opening.
+    let open = |x: usize, z: usize| (0..=CELL).any(|b| (0..=CELL).any(|a| cut(x + a, z + b)));
     (0..pieces * pieces)
         .into_par_iter()
         .map(|p| {
@@ -69,23 +100,47 @@ pub fn ground_shade(heights: &HeightMap, edge: Option<&[u8]>) -> Vec<ShadePiece>
                     if x >= last || z >= last {
                         continue;
                     }
-                    let open = (0..=CELL).any(|b| (0..=CELL).any(|a| cut(x + a, z + b)));
-                    if !open {
+                    if !open(x, z) {
                         let k = (j * (side + 1) + i) as i32;
                         let down = k + side as i32 + 1;
                         out.indices.extend([k, k + 1, down, k + 1, down + 1, down]);
                         continue;
                     }
+                    // The flat cells beside it lie lower. A wall closes the gap, if
+                    // not the sun draws a bright line through it.
+                    let beside = [
+                        (z >= CELL && !open(x, z - CELL), (x, z), (1, 0)),
+                        (z + CELL < last && !open(x, z + CELL), (x, z + CELL), (1, 0)),
+                        (x >= CELL && !open(x - CELL, z), (x, z), (0, 1)),
+                        (x + CELL < last && !open(x + CELL, z), (x + CELL, z), (0, 1)),
+                    ];
+                    for (flat, from, way) in beside {
+                        if !flat {
+                            continue;
+                        }
+                        let node = |t: usize| {
+                            let (x, z) = (from.0 + way.0 * t, from.1 + way.1 * t);
+                            low[(z / CELL).min(nodes - 1) * nodes + (x / CELL).min(nodes - 1)]
+                        };
+                        let (y0, y1) = (node(0), node(CELL));
+                        let first = out.positions.len() as i32;
+                        for t in 0..=CELL {
+                            let (x, z) = (from.0 + way.0 * t, from.1 + way.1 * t);
+                            let foot = y0 + (y1 - y0) * t as f32 / CELL as f32;
+                            out.positions.push(world(x, at(x, z) - UNDER_M, z));
+                            out.positions.push(world(x, foot, z));
+                        }
+                        for k in (0..CELL as i32).map(|t| first + 2 * t) {
+                            out.indices.extend([k, k + 1, k + 2, k + 1, k + 3, k + 2]);
+                        }
+                    }
                     // The fine cells round an opening.
                     for (a, b) in (0..CELL * CELL).map(|q| (x + q % CELL, z + q / CELL)) {
                         let c = [(a, b), (a + 1, b), (a, b + 1), (a + 1, b + 1)];
-                        if c.iter().any(|&(x, z)| cut(x, z)) {
-                            continue;
+                        let c = c.map(|(x, z)| (world(x, at(x, z) - UNDER_M, z), over_cut(x, z)));
+                        for t in [[c[0], c[1], c[2]], [c[1], c[3], c[2]]] {
+                            out.add_part(&t);
                         }
-                        let k = out.positions.len() as i32;
-                        out.positions
-                            .extend(c.iter().map(|&(x, z)| world(x, at(x, z) - UNDER_M, z)));
-                        out.indices.extend([k, k + 1, k + 2, k + 1, k + 3, k + 2]);
                     }
                 }
             }
@@ -214,5 +269,15 @@ mod tests {
             }
         }
         assert!(near >= 18, "no cover beside the opening: {near}");
+        // Walls stand round the fine cells, down to the flat cells beside them.
+        let walls = pieces.iter().flat_map(|p| {
+            p.indices.chunks_exact(3).filter(|t| {
+                let v = [0, 1, 2].map(|k| p.positions[t[k] as usize]);
+                (0..3)
+                    .step_by(2)
+                    .any(|k| v[0][k] == v[1][k] && v[1][k] == v[2][k])
+            })
+        });
+        assert!(walls.count() >= 2 * 24);
     }
 }

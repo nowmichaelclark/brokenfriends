@@ -18,7 +18,7 @@
 //! sheets and the cards with it. Thus the picture and the rule use the
 //! same numbers, and no mesh is made again while the game runs.
 
-use crate::atmosphere::ATMOSPHERE_GROUP;
+use crate::atmosphere::{BfAtmosphere, ATMOSPHERE_GROUP};
 use crate::bear::BEAR_GROUP;
 use crate::smoke_dose::SmokeDose;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
@@ -46,10 +46,20 @@ const NOISE_SIZE: usize = 128;
 /// How far below the lowest ground of a place the sheets reach, in metres.
 const BOTTOM_M: f32 = 250.0;
 
+/// The distance between two radii of the table of floors, in metres.
+const FLOOR_STEP_M: f32 = 16.0;
+
+/// The number of radii in the table of floors.
+const FLOOR_RADII: usize = 48;
+
+/// How far the wall goes into dry ground, in metres.
+const FLOOR_ROOT_M: f32 = 6.0;
+
 /// The smoke draws after all water and falls. The renderer sorts by the
 /// distance to the middle of a mesh, and the middle of the wall is the middle
 /// of the zone: near the wall, the lakes and rivers behind it drew over it.
 /// The near water has the ground behind it, so the smoke does not cover it.
+/// Where there is no ground behind it, the floor of the wall helps (`Floors`).
 const DRAW_ORDER: i32 = 3;
 
 /// The draw order of small things in the air before the smoke: the mist of the
@@ -58,7 +68,8 @@ pub const AIR_DRAW_ORDER: i32 = DRAW_ORDER + 1;
 
 /// The shader for the two sheets. The vertex shader reads the shape of
 /// the wall from `edge_data`: row 0 has the front radius, the height,
-/// the band and the ground height. Row 1 has the density.
+/// the band and the ground height. Row 1 has the density and
+/// the lowest height that can show, for the inner and the outer sheet.
 const SHEET_SHADER: &str = "
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
@@ -72,6 +83,9 @@ uniform float samples = 256.0;
 uniform float outer = 0.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
 uniform float haze_density = 0.0025;
+// The glow of the haze toward the sun, as in the fog on the hills.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_scatter = vec3(0.0);
 uniform float bottom_m = 250.0;
 uniform vec4 smoke_color : source_color = vec4(0.16, 0.12, 0.09, 1.0);
 uniform float opacity = 0.92;
@@ -92,10 +106,13 @@ float front(int idx) {
 void vertex() {
     int idx = int(UV.x * samples + 0.5) % int(samples);
     vec4 d = texelFetch(edge_data, ivec2(idx, 0), 0);
-    v_density = texelFetch(edge_data, ivec2(idx, 1), 0).x;
+    vec4 e = texelFetch(edge_data, ivec2(idx, 1), 0);
+    v_density = e.x;
     float a = UV.x * 6.2831853;
     float r = d.x + outer * d.z;
-    float y = d.w - bottom_m + UV.y * (d.y + bottom_m);
+    // Over a lake the wall starts at the water, not under it.
+    float low = max(d.w - bottom_m, mix(e.y, e.z, outer));
+    float y = mix(low, d.w + d.y, UV.y);
     VERTEX = vec3(cos(a) * r, y, sin(a) * r);
     // How the front goes in or out along the wall turns its normal.
     float turn = (front(idx + 1) - front(idx - 1)) * samples / (2.0 * 6.2831853 * r);
@@ -107,7 +124,9 @@ void vertex() {
 
 void fragment() {
     vec2 uv1 = v_uv + vec2(TIME * scroll, -TIME * scroll * 1.7);
-    vec2 uv2 = v_uv * 1.9 + vec2(-TIME * scroll * 0.7, -TIME * scroll * 2.3);
+    // Both patterns go a whole number of times round the wall (48 and 91), if
+    // not there is a straight seam in the east.
+    vec2 uv2 = v_uv * (91.0 / 48.0) + vec2(-TIME * scroll * 0.7, -TIME * scroll * 2.3);
     float n = texture(puffs, uv1).r * 0.6 + texture(puffs, uv2).r * 0.4;
     // Where the wall bends out of view it comes apart in puffs. Without this,
     // it ended in a hard, straight edge like a panel.
@@ -118,7 +137,9 @@ void fragment() {
     float dist = length(VERTEX);
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
-    ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb, haze);
+    vec3 look = (INV_VIEW_MATRIX * vec4(normalize(VERTEX), 0.0)).xyz;
+    vec3 glow = sun_scatter * pow(max(dot(look, sun_dir), 0.0), 8.0);
+    ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb + glow, haze);
     ALPHA = clamp(body * top * near * smoothstep(0.0, 0.2, bend) * opacity, 0.0, 1.0)
         * smoothstep(0.05, 0.3, bf_cave_sky);
 }
@@ -139,6 +160,9 @@ global uniform float bf_cave_sky;
 uniform float samples = 256.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
 uniform float haze_density = 0.0025;
+// The glow of the haze toward the sun, as in the fog on the hills.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_scatter = vec3(0.0);
 uniform vec4 smoke_color : source_color = vec4(0.16, 0.12, 0.09, 1.0);
 uniform float opacity = 0.8;
 uniform float scroll = 0.02;
@@ -148,12 +172,16 @@ uniform float fade_distance = 25.0;
 varying float v_dist;
 varying float v_density;
 varying float v_seed;
+varying vec3 v_look;
+// How far a point is above the floor of the wall, in metres.
+varying float v_dry;
 
 void vertex() {
     float idx_f = floor(INSTANCE_CUSTOM.r * samples + 0.5);
     int idx = int(idx_f) % int(samples);
     vec4 d = texelFetch(edge_data, ivec2(idx, 0), 0);
-    v_density = texelFetch(edge_data, ivec2(idx, 1), 0).x;
+    vec4 e = texelFetch(edge_data, ivec2(idx, 1), 0);
+    v_density = e.x;
     float a = idx_f / samples * 6.2831853;
     float r = d.x + INSTANCE_CUSTOM.g * d.z - 30.0;
     float y = d.w + INSTANCE_CUSTOM.b * d.y;
@@ -164,6 +192,8 @@ void vertex() {
     vec3 world = centre + (right * VERTEX.x + up * VERTEX.y) * size;
     POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
     v_dist = length((VIEW_MATRIX * vec4(centre, 1.0)).xyz);
+    v_look = world - INV_VIEW_MATRIX[3].xyz;
+    v_dry = world.y - mix(e.y, e.z, INSTANCE_CUSTOM.g);
     v_seed = INSTANCE_CUSTOM.r * 17.0 + INSTANCE_CUSTOM.g * 5.0;
 }
 
@@ -175,8 +205,10 @@ void fragment() {
     float shape = smoothstep(0.3, 0.65, n + (v_density - 0.7) * 0.3) * round_mask;
     float near = smoothstep(10.0, fade_distance * 4.0, v_dist);
     float haze = 1.0 - exp(-v_dist * haze_density);
-    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb, haze);
-    ALPHA = clamp(shape * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky);
+    vec3 glow = sun_scatter * pow(max(dot(normalize(v_look), sun_dir), 0.0), 8.0);
+    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb + glow, haze);
+    ALPHA = clamp(shape * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky)
+        * step(0.0, v_dry);
 }
 ";
 
@@ -324,6 +356,10 @@ pub struct BfSmokeEdge {
     since_texture: f32,
     /// The height of the ground near the wall for each angle, in metres.
     ground_y: Vec<f32>,
+
+    /// The lowest place of the wall that can show, for each angle and
+    /// radius, in metres: the water of a lake or a little under the ground.
+    floors: Floors,
     /// The smoke in the fog, from 0 to 1 (smoothed).
     fog_amount: f32,
     /// The bear is above the wall now.
@@ -438,6 +474,23 @@ impl BfSmokeEdge {
             ground.push(top);
         }
         self.ground_y = ground;
+        let first = params
+            .min_front_m
+            .max((params.front_fraction - params.swing_fraction) * half);
+        self.floors = match terrain.clone().try_cast::<BfTerrain>() {
+            Ok(t) => {
+                let t = t.bind();
+                Floors::new(first, |x, z| {
+                    let (x, z) = (
+                        x.clamp(1.0 - half, half - 1.0),
+                        z.clamp(1.0 - half, half - 1.0),
+                    );
+                    t.water_at(x, z)
+                        .map_or_else(|| t.height_at(x, z) - FLOOR_ROOT_M, |w| w.level)
+                })
+            }
+            Err(_) => Floors::default(),
+        };
         self.edge = Some(edge);
         // The wall moves with the time since the zone showed, so a seed
         // gives the same wall at the same time, also in a replay (S-124).
@@ -712,11 +765,19 @@ impl BfSmokeEdge {
             None => self.haze_color,
         };
         let haze_density = self.haze_density;
+        let (sun_dir, glow) = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(ATMOSPHERE_GROUP)
+            .and_then(|n| n.try_cast::<BfAtmosphere>().ok())
+            .map_or((Vector3::UP, Vector3::ZERO), |a| a.bind().sun_glow());
         let (wall, card, size) = (self.wall_opacity, self.card_opacity, self.card_size_m);
         for (i, material) in self.materials.iter_mut().enumerate() {
             material.set_shader_parameter("smoke_color", &smoke.to_variant());
             material.set_shader_parameter("haze_color", &haze.to_variant());
             material.set_shader_parameter("haze_density", &haze_density.to_variant());
+            material.set_shader_parameter("sun_dir", &sun_dir.to_variant());
+            material.set_shader_parameter("sun_scatter", &glow.to_variant());
             material.set_shader_parameter("scroll", &scroll.to_variant());
             material.set_shader_parameter("fade_distance", &fade.to_variant());
             if i < 2 {
@@ -742,10 +803,15 @@ impl BfSmokeEdge {
             for v in [s.front_m, s.height_m, s.band_m, ground] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
-            density.push(s.density);
+            density.push([
+                s.density,
+                self.floors.lowest(i, s.front_m),
+                self.floors.lowest(i, s.front_m + s.band_m),
+                0.0,
+            ]);
         }
-        for d in density {
-            for v in [d, 0.0, 0.0, 0.0] {
+        for row in density {
+            for v in row {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -755,6 +821,49 @@ impl BfSmokeEdge {
         {
             texture.update(&image);
         }
+    }
+}
+
+/// The lowest place of the wall that can show, by angle and radius. The
+/// water draws before the smoke and the shallow water writes no depth.
+/// Thus smoke under a lake showed as a hole in the lake (S-262).
+#[derive(Default)]
+struct Floors {
+    /// The first radius of the table, in metres.
+    first_m: f32,
+    /// `FLOOR_RADII` heights for each of the `SAMPLES` angles.
+    heights: Vec<f32>,
+}
+
+impl Floors {
+    /// Reads the floors from a function of (x, z).
+    fn new(first_m: f32, floor: impl Fn(f32, f32) -> f32) -> Self {
+        let mut heights = Vec::with_capacity(SAMPLES * FLOOR_RADII);
+        for i in 0..SAMPLES {
+            let (s, c) = (i as f32 * TAU / SAMPLES as f32).sin_cos();
+            for k in 0..FLOOR_RADII {
+                let r = first_m + k as f32 * FLOOR_STEP_M;
+                heights.push(floor(c * r, s * r));
+            }
+        }
+        Self { first_m, heights }
+    }
+
+    /// Gives the lowest floor round a sample of the wall: this angle, its
+    /// two neighbours, and the radii on the two sides.
+    fn lowest(&self, index: usize, radius_m: f32) -> f32 {
+        if self.heights.is_empty() {
+            return f32::MIN;
+        }
+        let k = ((radius_m - self.first_m) / FLOOR_STEP_M).max(0.0) as usize;
+        let k = k.min(FLOOR_RADII - 2);
+        [index + SAMPLES - 1, index, index + 1]
+            .iter()
+            .flat_map(|i| {
+                let row = i % SAMPLES * FLOOR_RADII;
+                [self.heights[row + k], self.heights[row + k + 1]]
+            })
+            .fold(f32::MAX, f32::min)
     }
 }
 

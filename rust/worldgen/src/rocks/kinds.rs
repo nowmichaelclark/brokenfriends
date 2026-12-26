@@ -9,8 +9,10 @@
 //! the ground at the middle, `g(x, z)` is the ground over the origin.
 
 use super::columns::{lloyd, trim, voronoi, Column, Columns};
+use super::logs::{Drum, Logs};
 use super::sdf::{length, normalize, Fabric, Part, V3};
 use super::shapes::{Block, Minimal, Shape};
+use super::Own;
 use super::{chipped, dir, ground_local, site, Kind, Rng, RockStyle, SKIRT_M};
 use crate::detmath::{pow, sin_cos};
 use crate::highlands::Zone;
@@ -35,7 +37,7 @@ pub struct Draft {
     /// Places (local X and Z) where the rock must stand in the ground.
     pub feet: Vec<[f32; 2]>,
     pub route: Option<Route>,
-    pub columns: Option<Columns>,
+    pub own: Option<Own>,
 }
 
 impl Default for Draft {
@@ -55,7 +57,7 @@ impl Default for Draft {
             fabric: Fabric::ALL,
             feet: Vec::new(),
             route: None,
-            columns: None,
+            own: None,
         }
     }
 }
@@ -141,6 +143,8 @@ pub(crate) fn build(kind: Kind, cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         Kind::Knot => knot(cx, r),
         Kind::Chimneys => chimneys(cx, r),
         Kind::Blades => blades(cx, r),
+        Kind::Logs => logs(cx, r),
+        Kind::Towers => towers(cx, r),
         _ => None,
     }
 }
@@ -214,6 +218,104 @@ fn columns(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
     Some(column_draft(out, bend, turn, y))
 }
 
+/// A patch of a petrified forest: trunks that a flood laid down, broken into
+/// drums, and one or two stumps.
+fn logs(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
+    let k = cx.style.size_scale.clamp(0.8, 1.4);
+    let area = r.range(10.0, 17.0) * k;
+    let s = site(cx.zone, cx.x, cx.z, area);
+    // A flood leaves its wood on flat land.
+    if s.slope > 0.26 || s.high - s.low > 0.55 * area {
+        return None;
+    }
+    let y = s.centre;
+    // The local X axis is the way of the flood.
+    let turn = dir(r.range(0.0, TAU));
+    let mut out = Logs::default();
+    let trees = r.int(3, 6);
+    for tree in 0..trees {
+        let base = r.range(0.6, 1.15) * k * if tree == 0 { 1.25 } else { 1.0 };
+        let long = base * r.range(9.0, 17.0);
+        let yaw = r.range(-0.45, 0.45) + if r.f() < 0.15 { 1.2 } else { 0.0 };
+        let (sn, cs) = sin_cos(yaw);
+        let side = (tree as f32 + 0.5) / trees as f32 * 2.0 - 1.0;
+        let from = [r.range(-0.95, -0.35) * area, side * area * 0.8];
+        let mut at = 0.0;
+        let placed = out.drums.len();
+        while at < long {
+            let step = (base * r.range(1.3, 3.4)).min(long - at).max(0.7 * base);
+            let gap = if r.f() < 0.7 {
+                r.range(0.03, 0.14)
+            } else {
+                r.range(0.3, 1.1)
+            };
+            let turned = yaw + r.range(-0.05, 0.05);
+            let (sn2, cs2) = sin_cos(turned);
+            let off = r.range(-0.12, 0.12) * base;
+            let p = [from[0] + cs * at - sn * off, from[1] + sn * at + cs * off];
+            let q = [p[0] + cs2 * step, p[1] + sn2 * step];
+            let wide = |t: f32| base * (1.0 - 0.45 * (t / long).clamp(0.0, 1.0));
+            let radius = [wide(at), wide(at + step)];
+            let sunk = r.range(-0.4, 0.6);
+            let end = |c: [f32; 2], w: f32| [c[0], cx.g(turn, y, c[0], c[1]) + w * sunk, c[1]];
+            let ends = [end(p, radius[0]), end(q, radius[1])];
+            let mid = [0, 1, 2].map(|i| 0.5 * (ends[0][i] + ends[1][i]));
+            at += step + gap;
+            // No drum in the drum of another tree, and here and there one is
+            // lost.
+            let free = [ends[0], mid, ends[1]].iter().all(|e| {
+                out.drums[..placed]
+                    .iter()
+                    .all(|d| Logs { drums: vec![*d] }.distance(*e) > radius[0] + 0.1)
+            });
+            let lies = (ends[1][1] - ends[0][1]).abs() < 0.4 * step;
+            if free && lies && super::flat(q[0], q[1]) < area * 1.15 && r.f() > 0.08 {
+                out.drums.push(Drum { ends, radius, tree });
+            }
+        }
+    }
+    for tree in trees..trees + r.int(0, 2) {
+        let p = [r.range(-0.8, 0.8) * area, r.range(-0.8, 0.8) * area];
+        let g = cx.g(turn, y, p[0], p[1]);
+        let w = r.range(0.7, 1.2) * k;
+        let e = [p[0], g + 0.3, p[1]];
+        if Logs::distance(&out, e) < w + 0.5 {
+            continue;
+        }
+        let lean = [r.range(-0.12, 0.12), r.range(-0.12, 0.12)];
+        let h = r.range(0.5, 1.5) * k;
+        out.drums.push(Drum {
+            ends: [
+                [p[0], g - 1.0, p[1]],
+                [p[0] + lean[0] * h, g + h, p[1] + lean[1] * h],
+            ],
+            radius: [w * 1.25, w * 0.9],
+            tree,
+        });
+    }
+    if out.drums.len() < 6 {
+        return None;
+    }
+    let (reach, top) = (out.radius(), out.top());
+    Some(Draft {
+        y,
+        turn,
+        // One box part, for the bounds.
+        parts: vec![Part::RoundBox {
+            c: [0.0, top * 0.5 - 1.0, 0.0],
+            h: [reach * 0.708, top * 0.5 + 1.0, reach * 0.708],
+            round: 0.0,
+        }],
+        reach: reach + 0.5,
+        top,
+        size: 3.0,
+        thin: 0.6,
+        fillet: 0.3,
+        own: Some(Own::Logs(out)),
+        ..Draft::default()
+    })
+}
+
 fn column_draft(cells: Vec<Column>, bend: [f32; 2], turn: [f32; 2], y: f32) -> Draft {
     let c = Columns { cells, bend };
     let (reach, top) = (c.radius(), c.top());
@@ -231,7 +333,7 @@ fn column_draft(cells: Vec<Column>, bend: [f32; 2], turn: [f32; 2], y: f32) -> D
         top,
         size: reach,
         fillet: 0.3,
-        columns: Some(c),
+        own: Some(Own::Columns(c)),
         ..Draft::default()
     }
 }
@@ -1210,6 +1312,134 @@ fn chimneys(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
             warp: 0.8,
             rough: 0.9,
             flute: 0.35,
+            strata: 0.0,
+            joints: 0.0,
+        },
+        feet,
+        ..Draft::default()
+    })
+}
+
+/// The depth where a group of towers stands, in metres.
+const TOWER_DEPTH_M: (f32, f32) = (0.4, 2.8);
+
+/// How deep the lake is at a place where towers can grow: still water that is
+/// not hot and not oil.
+fn lake_depth(zone: &Zone, x: f32, z: f32) -> Option<f32> {
+    use crate::water::{Look, WaterKind};
+    let here = zone.water.at(&zone.heights, x, z)?;
+    let b = here.body;
+    let still = b.kind != WaterKind::River && b.area_m2 > 250.0;
+    // Lime needs water that is full of it.
+    let lime = matches!(
+        b.look,
+        Look::MilkyAlkaline
+            | Look::PinkBrine
+            | Look::CopperBlue
+            | Look::Solution(_)
+            | Look::Cloud(_)
+    );
+    let depth = here.level - zone.heights.sample_world(x, z);
+    (still && lime && b.temperature < 0.6 && (TOWER_DEPTH_M.0..TOWER_DEPTH_M.1).contains(&depth))
+        .then_some(depth)
+}
+
+/// The radius of a place with springs, in metres.
+const SPRING_M: f32 = 32.0;
+
+/// The places in the shallow part of the lakes where springs come up, on a grid
+/// of 5 m.
+pub(super) fn shallows(zone: &Zone, span: f32) -> Vec<(f32, f32)> {
+    let n = (span / 5.0) as i32;
+    let all: Vec<(f32, f32)> = (-n..=n)
+        .flat_map(|j| (-n..=n).map(move |i| (i as f32 * 5.0, j as f32 * 5.0)))
+        .filter(|(x, z)| lake_depth(zone, *x, *z).is_some())
+        .collect();
+    if all.is_empty() {
+        return all;
+    }
+    // The springs come up in a few places.
+    let mut r = Rng::new(zone.seed, 0x7FA5);
+    let springs: Vec<(f32, f32)> = (0..3)
+        .map(|_| all[r.int(0, all.len() as u32 - 1) as usize])
+        .collect();
+    let near = |p: &(f32, f32)| {
+        springs
+            .iter()
+            .any(|s| super::flat(p.0 - s.0, p.1 - s.1) < SPRING_M)
+    };
+    all.into_iter().filter(near).collect()
+}
+
+/// Towers of lime that stand in a lake, as the tufa of Mono Lake: a spring with
+/// calcium comes up through a salt lake that is full of carbonate, and lime
+/// falls out where they meet. They grow only under water, so they show that the
+/// lake was higher. The real ones are to 9 m high and knobbly, not smooth.
+fn towers(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
+    let depth = lake_depth(cx.zone, cx.x, cx.z)?;
+    let k = cx.style.size_scale.clamp(0.8, 1.4);
+    let area = r.range(2.5, 5.0) * k;
+    if cx.room < area + 1.0 {
+        return None;
+    }
+    let y = site(cx.zone, cx.x, cx.z, area).centre;
+    let turn = dir(r.range(0.0, TAU));
+    let big = r.range(3.0, 7.5) * k;
+    let (mut parts, mut feet) = (Vec::new(), Vec::new());
+    let mut top: f32 = 0.0;
+    for i in 0..r.int(3, 7) {
+        let over = if i == 0 {
+            big
+        } else {
+            big * r.range(0.25, 0.8)
+        };
+        let h = depth + over;
+        let r0 = (h * r.range(0.17, 0.25)).clamp(0.7, 2.1);
+        let far = if i == 0 {
+            0.0
+        } else {
+            area * r.range(0.35, 1.0)
+        };
+        let d = dir(r.range(0.0, TAU));
+        let (px, pz) = (d[0] * far, d[1] * far);
+        let g = cx.g(turn, y, px, pz);
+        let r1 = (r0 * r.range(0.2, 0.35)).max(0.4);
+        feet.push([px, pz]);
+        parts.push(Part::Cone {
+            c: [px, g - SKIRT_M, pz],
+            h: h + SKIRT_M,
+            r0,
+            r1,
+        });
+        // The knobs: lime grows out in lumps, one over the other.
+        for _ in 0..(4.0 + 2.2 * h).min(16.0) as usize {
+            let t = r.range(0.0, 0.95);
+            let d = dir(r.range(0.0, TAU));
+            let wall = r0 + (r1 - r0) * t;
+            let lump = (wall * r.range(0.3, 0.6)).clamp(0.3, 0.8);
+            let tall = lump * r.range(1.1, 2.6);
+            parts.push(Part::Ellipsoid {
+                c: [px + d[0] * wall * 0.9, g + h * t, pz + d[1] * wall * 0.9],
+                r: [lump, tall, lump],
+            });
+            top = top.max(g + h * t + tall);
+        }
+        top = top.max(g + h);
+    }
+    Some(Draft {
+        y,
+        turn,
+        parts,
+        blend: 0.16,
+        fillet: 0.8,
+        reach: area + 2.4,
+        top,
+        size: 2.5,
+        thin: 0.36,
+        fabric: Fabric {
+            warp: 0.5,
+            rough: 1.0,
+            flute: 0.0,
             strata: 0.0,
             joints: 0.0,
         },

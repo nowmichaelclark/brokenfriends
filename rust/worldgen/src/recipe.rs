@@ -612,6 +612,8 @@ impl ZoneRecipe {
         let ground = &looks.ground;
         highlands.dunes.dust = [0, 1, 2].map(|k| 0.5 * (ground.flat2[k] + ground.sand[k]));
         crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::karst::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::cones::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
         // Loose rock has the colours of the cliff that it fell from.
@@ -621,6 +623,9 @@ impl ZoneRecipe {
         scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
         scatter.plants = crate::plants::of_world(&draw, ground.flat);
         scatter.reeds = crate::plants::of_shores(&scatter.plants);
+        // The crusts of a mineral world have colours of their own.
+        let living = scatter.plants[1].is_some() && highlands.water.mineral.is_none();
+        highlands.water.hot_lakes = crate::hot_lakes::of_world(&draw, living);
         if scatter.reeds[0].is_some() {
             scatter.reed.chance = 0.9;
         }

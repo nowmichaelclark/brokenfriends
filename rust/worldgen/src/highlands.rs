@@ -106,6 +106,10 @@ pub struct HighlandsParams {
     pub lava: crate::lava::LavaParams,
     /// The round holes with a lake (`holes.rs`). The plain zones have none.
     pub holes: crate::holes::HoleParams,
+    /// The fields of stone towers (`karst.rs`).
+    pub karst: crate::karst::KarstParams,
+    /// The ash volcanoes (`cones.rs`). The plain zones have none.
+    pub cones: crate::cones::ConeParams,
     /// The slot canyons (`slots.rs`). The plain zones have none.
     pub slots: crate::slots::SlotParams,
 }
@@ -154,6 +158,8 @@ impl Default for HighlandsParams {
             dunes: Default::default(),
             lava: Default::default(),
             holes: Default::default(),
+            karst: Default::default(),
+            cones: Default::default(),
             slots: Default::default(),
         }
     }
@@ -189,6 +195,10 @@ pub struct Zone {
     pub lava: crate::lava::Lava,
     /// The round holes with a lake (`holes.rs`).
     pub holes: Vec<crate::holes::Hole>,
+    /// The stone towers (`karst.rs`).
+    pub towers: Vec<crate::karst::Tower>,
+    /// The ash volcanoes, the largest first (`cones.rs`).
+    pub cones: Vec<crate::cones::Cone>,
     /// The slot canyons (`slots.rs`).
     pub slots: Vec<crate::slots::Slot>,
 }
@@ -391,6 +401,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
     let holes = crate::holes::holes(&eroded, seed, &params.holes);
     crate::holes::cut(&mut eroded, &holes);
+    let towers = crate::karst::towers(&eroded, seed, &params.karst);
+    crate::karst::stamp(&mut eroded, &towers);
+    let cones = crate::cones::cones(&eroded, seed, &params.cones, params.lava.flows > 0);
+    crate::cones::stamp(&mut eroded, &cones);
     let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
@@ -402,7 +416,14 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .collect();
     // The lakes in the round holes stand low.
     let mut own = params.clone();
-    own.water.low_lakes = crate::holes::cells(&holes, csize, cell_m);
+    let bowls = |hot: bool| -> Vec<([f32; 2], f32)> {
+        let some = cones.iter().filter(|c| c.hot == hot);
+        some.map(crate::cones::Cone::bowl).collect()
+    };
+    let mut low: Vec<_> = holes.iter().map(|h| (h.at, h.radius_m)).collect();
+    low.extend(bowls(false));
+    own.water.low_lakes = crate::holes::cells(&low, csize, cell_m);
+    own.water.no_lakes = crate::holes::cells(&bowls(true), csize, cell_m);
     let params = &own;
     let PartialFill {
         mut fill,
@@ -848,6 +869,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     );
     crate::water::deepen_shelves(&water, &mut heights);
     crate::holes::cut_ways(&mut heights, &water, &holes);
+    crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
 
     Zone {
         seed,
@@ -857,6 +879,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         riverbed,
         lakebed,
         water,
+        towers,
+        cones,
         craters,
         sand_plain,
         dunes: Vec::new(),
@@ -1103,9 +1127,11 @@ impl Zone {
         let seed = self.seed;
         let light = shape_light(&self.heights);
         // The tone of the thin rock layers, from low to high.
-        let layers: Vec<f32> = (0..4096)
-            .map(|i| gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value)
-            .collect();
+        let mut sums = vec![0.0f64];
+        for i in 0..LAYERS {
+            let own = gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value;
+            sums.push(sums[i] + f64::from(own));
+        }
         // Some layers have a mineral of their own.
         let minerals = crate::looks::Minerals::new(palette, seed);
         // The height where the lowest and the highest ground start.
@@ -1181,7 +1207,16 @@ impl Zone {
                 }
                 let mut tone = light[x];
                 if bare > 0.0 {
-                    let layer = layers[(u as i32).rem_euclid(4096) as usize];
+                    // The mean over the height that the sample covers: on a
+                    // steep face one sample goes over some layers, and the
+                    // tone of one of them made a grid of stripes.
+                    let h = |x: usize, z: usize| self.heights.data[z * size + x];
+                    let (x1, z1) = ((x + 1).min(size - 1), (z + 1).min(size - 1));
+                    let rise = 0.5
+                        * ((h(x1, z) - h(x.saturating_sub(1), z)).abs()
+                            + (h(x, z1) - h(x, z.saturating_sub(1))).abs());
+                    let wide = (rise / 2.3 * 16.0).max(1.0);
+                    let layer = mean_layer(&sums, u - 0.5 * wide, wide);
                     tone *= 1.0 + layer * 0.22 * bare;
                 }
 
@@ -1195,9 +1230,26 @@ impl Zone {
             let stone = [0, 1, 2].map(|c| 0.15 * palette.seams[0][c] + 0.85 * white[c]);
             crate::terraces::paint(&self.water, &self.heights, stone, &mut out);
         }
+        crate::hot_lakes::paint(&self.water, &self.heights, self.seed, &mut out);
         self.wet_falls(&mut out);
         out
     }
+}
+
+/// The number of thin rock layers before they repeat.
+const LAYERS: usize = 4096;
+
+/// The mean tone of the layers from `from` over `wide` layers, from the sums of
+/// the tones up to each layer.
+fn mean_layer(sums: &[f64], from: f32, wide: f32) -> f32 {
+    let upto = |u: f32| {
+        let whole = u.floor();
+        let i = (whole as i64).rem_euclid(LAYERS as i64) as usize;
+        let turns = ((whole as i64) - i as i64) / LAYERS as i64;
+        let part = f64::from(u - whole) * (sums[i + 1] - sums[i]);
+        turns as f64 * sums[LAYERS] + sums[i] + part
+    };
+    ((upto(from + wide) - upto(from)) / f64::from(wide)) as f32
 }
 
 /// The spray of a fall wets the rock this far to each side of the water:

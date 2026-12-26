@@ -1449,6 +1449,7 @@ pub(crate) fn build_sites(
     round_shores(water, heights, &first);
     soft_banks(water, heights, &first);
     round_rims(water, heights, &first);
+    even_banks(water, heights);
     soft_paint(water, riverbed);
     // The deep pool of a fall in a lake is the floor of the lake.
     for (i, bed) in riverbed.iter_mut().enumerate() {
@@ -3089,6 +3090,73 @@ fn round_rims(water: &Water, heights: &mut HeightMap, first: &[f32]) {
             })
             .collect();
         for (i, y) in new {
+            heights.data[i] = y;
+        }
+    }
+}
+
+/// Evens out the steep banks of the lakes.
+///
+/// The first dry row has one height all along the water. Where the shore runs
+/// across the grid, the bank behind it goes from sample to sample in steps, and
+/// they showed as regular ribs up the bank (seeded 72 at (62, -576)).
+fn even_banks(water: &Water, heights: &mut HeightMap) {
+    /// So far from the water, in samples.
+    const BACK: usize = 7;
+    /// Only where four samples are so far from one plane, in metres.
+    const TWIST_M: f32 = 0.3;
+    /// The bank stays so high over the water that is near.
+    const OVER_M: f32 = 0.7;
+    const PASSES: usize = 4;
+    let n = heights.size;
+    let level = water.level_field();
+    let h = &heights.data;
+    let wet = |i: usize| water.owner[i] != 0;
+    let shore: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| {
+            let (x, z) = (i % n, i / n);
+            wet(i)
+                && x > BACK
+                && z > BACK
+                && x + BACK + 1 < n
+                && z + BACK + 1 < n
+                && [i - 1, i + 1, i - n, i + n].into_iter().any(|j| !wet(j))
+                && water.bodies[water.owner[i] as usize - 1].kind != WaterKind::River
+        })
+        .collect();
+    let twisted: Vec<usize> = spread(&shore, BACK - 1, n)
+        .into_par_iter()
+        .filter(|&i| {
+            !wet(i)
+                && (h[i] - h[i + 1] - h[i + n] + h[i + n + 1]).abs() > TWIST_M
+                && [i + 1, i + n, i + n + 1].into_iter().all(|j| !wet(j))
+        })
+        .collect();
+    let banks: Vec<(usize, f32)> = spread(&twisted, 1, n)
+        .into_par_iter()
+        // The first row beside the water is the shore: it stays.
+        .filter(|&i| square(i, 1, n).all(|j| !wet(j)))
+        .map(|i| {
+            let hold = square(i, 3, n)
+                .filter(|&j| wet(j))
+                .map(|j| level[j] + OVER_M)
+                .fold(f32::MIN, f32::max);
+            // A bank that is lower already stays as it is.
+            (i, hold.min(h[i]))
+        })
+        .collect();
+    for _ in 0..PASSES {
+        let h = &heights.data;
+        let new: Vec<f32> = banks
+            .par_iter()
+            .map(|&(i, low)| {
+                let side = h[i - 1] + h[i + 1] + h[i - n] + h[i + n];
+                let corner = h[i - n - 1] + h[i - n + 1] + h[i + n - 1] + h[i + n + 1];
+                (h[i] * 0.25 + side * 0.125 + corner * 0.0625).max(low)
+            })
+            .collect();
+        for (&(i, _), y) in banks.iter().zip(new) {
             heights.data[i] = y;
         }
     }

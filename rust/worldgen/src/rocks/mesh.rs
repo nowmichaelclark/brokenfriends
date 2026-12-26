@@ -24,7 +24,7 @@
 
 use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
 use super::strata::TABLE_N;
-use super::{Form, Kind, Palette, Under, SKIRT_M};
+use super::{Form, Kind, Own, Palette, Under, SKIRT_M};
 use crate::caves::noise3::noise3;
 use crate::heightmap::HeightMap;
 use fast_surface_nets::ndshape::RuntimeShape;
@@ -242,7 +242,7 @@ impl<'a> Paint<'a> {
         voxel_m: f32,
     ) -> Self {
         // A form that a mineral built has the colour of the palest layer.
-        let one = if matches!(form.kind, Kind::Chimneys | Kind::Blades) {
+        let one = if matches!(form.kind, Kind::Chimneys | Kind::Blades | Kind::Towers) {
             let light = |i: &usize| palette.layer_at(&look.strata, *i).iter().sum::<f32>();
             let i = (0..TABLE_N)
                 .max_by(|a, b| light(a).total_cmp(&light(b)))
@@ -324,6 +324,15 @@ impl<'a> Paint<'a> {
         let nn = normalize(add(scale(n, 1.0 - near), scale(gn, near)));
         // The hollows of the cover are darker too, but not at the line.
         let cs = 1.0 - (1.0 - (0.55 + 0.45 * open)) * smoothstep(0.1, 1.0, above) * 0.7;
+        if form.kind == Kind::Towers {
+            // Lime, the same in each world, with a little of its own rock, and
+            // dull in the hollows between the knobs.
+            const LIME: [f32; 3] = [0.90, 0.85, 0.74];
+            let pale = self.palette.layer(&look.strata, self.one);
+            let light = shade * (0.86 + 0.14 * patch) * (0.6 + 0.4 * open);
+            let c = [0, 1, 2].map(|i| (LIME[i] + (pale[i] - LIME[i]) * 0.25) * light);
+            return ([c[0], c[1], c[2], 0.0], [0.0, 0.5], n);
+        }
         (
             [c[0] * cs, c[1] * cs, c[2] * cs, rock.clamp(0.0, 1.0)],
             [
@@ -364,16 +373,18 @@ impl<'a> Paint<'a> {
 
 /// Makes the near mesh of a form (its picture up close, its collision).
 pub fn near_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
-    match &form.columns {
-        Some(c) => c.mesh(form, look, palette, ground, false),
+    match &form.own {
+        Some(Own::Columns(c)) => c.mesh(form, look, palette, ground, false),
+        Some(Own::Logs(l)) => l.mesh(form, palette, ground, false),
         None => mesh_form(form, look, palette, ground, form.voxel_m),
     }
 }
 
 /// Makes the far mesh of a form.
 pub fn far_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
-    match &form.columns {
-        Some(c) => c.mesh(form, look, palette, ground, true),
+    match &form.own {
+        Some(Own::Columns(c)) => c.mesh(form, look, palette, ground, true),
+        Some(Own::Logs(l)) => l.mesh(form, palette, ground, true),
         None => mesh_form(form, look, palette, ground, form.far_voxel_m()),
     }
 }
@@ -425,7 +436,7 @@ fn grid(form: &Form, look: &Look, ground: &Ground, voxel_m: f32, skirt_m: f32) -
 /// grid (two triangles for each edge of the grid that goes through the
 /// surface; the count grows with the square of the voxel).
 pub fn count_triangles(form: &Form, look: &Look, ground: &Ground) -> f32 {
-    if let Some(c) = &form.columns {
+    if let Some(c) = &form.own {
         return c.triangles();
     }
     let k = 2.5;

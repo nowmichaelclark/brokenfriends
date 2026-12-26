@@ -214,7 +214,14 @@ fn room(
                 .as_ref()
                 .map_or(1.0, |d| smooth(one, one + p.fade_m * 0.6, d[c]));
             let from_start = (mid(c % n) - start.0).hypot(mid(c / n) - start.1);
-            w * r * smooth(p.start_gap_m, p.start_gap_m + p.fade_m, from_start)
+            // A volcano is loose ash, and it keeps its ribs.
+            let ash = zone.cones.iter().map(|v| {
+                let far = (mid(c % n) - v.at[0]).hypot(mid(c / n) - v.at[1]);
+                smooth(0.95, 1.1, far / v.radius_m())
+            });
+            w * r
+                * smooth(p.start_gap_m, p.start_gap_m + p.fade_m, from_start)
+                * ash.fold(1.0, f32::min)
         })
         .collect()
 }
@@ -224,6 +231,26 @@ fn room(
 pub(crate) fn far_and_dry(zone: &Zone, caves: Option<&Caves>, p: &CragParams) -> Vec<f32> {
     let n = zone.heights.size.div_ceil(CELL);
     room(zone, zone.start_point(), caves, p, &vec![true; n * n])
+}
+
+/// Makes the edges of the ledges soft, at the `moved` samples only. A face is two or
+/// three samples wide, so an edge that runs across the grid went from sample to
+/// sample in steps: regular ribs down the whole face.
+fn soften(now: &mut [f32], moved: &[usize], size: usize) {
+    for _ in 0..2 {
+        let next: Vec<f32> = moved
+            .par_iter()
+            .map(|&i| {
+                let side = now[i - 1] + now[i + 1] + now[i - size] + now[i + size];
+                let corner =
+                    now[i - size - 1] + now[i - size + 1] + now[i + size - 1] + now[i + size + 1];
+                now[i] * 0.25 + side * 0.125 + corner * 0.0625
+            })
+            .collect();
+        for (&i, h) in moved.iter().zip(next) {
+            now[i] = h;
+        }
+    }
 }
 
 /// Cuts ledges in the steep dry slopes of a zone. Call it once, after the
@@ -364,6 +391,7 @@ pub fn cut_ledges(zone: &mut Zone, caves: Option<&Caves>, p: &CragParams) {
             now[i] = h;
         }
     }
+    soften(&mut now, &moved, size);
     zone.heights.data = now;
     zone.start = Some(start);
 }
@@ -480,6 +508,38 @@ mod tests {
             assert!(caves.cave_value(p) > 0.0, "a ledge cut to a cave at {p:?}");
         }
         assert!(moved > 2000, "only {moved} samples have ledges");
+    }
+
+    #[test]
+    fn a_face_across_the_grid_has_no_ribs() {
+        // A face of 10 m that runs across the grid, 1 m along for 3 m down.
+        let n = 64;
+        let across = |x: usize, z: usize| (x as f32 * 3.0 - z as f32) / 10.0_f32.sqrt();
+        let mut h: Vec<f32> = (0..n * n)
+            .map(|i| stair(((across(i % n, i / n) - 30.0) / 6.0).clamp(0.0, 1.0), 1.0) * 10.0)
+            .collect();
+        // Along the edge of the face, the slope across it is the same all the way.
+        let ribs = |h: &[f32]| {
+            let v: Vec<f32> = (12..52)
+                .map(|z| {
+                    let row = &h[z * n..(z + 1) * n];
+                    row.windows(3)
+                        .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+                        .fold(0.0, f32::max)
+                })
+                .collect();
+            v.iter().copied().fold(0.0, f32::max) - v.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let before = ribs(&h);
+        let all: Vec<usize> = (0..n * n)
+            .filter(|i| (1..n - 1).contains(&(i % n)) && (1..n - 1).contains(&(i / n)))
+            .collect();
+        soften(&mut h, &all, n);
+        assert!(
+            ribs(&h) < before * 0.6,
+            "{before} m before, {} m now",
+            ribs(&h)
+        );
     }
 
     #[test]

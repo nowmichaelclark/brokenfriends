@@ -857,7 +857,7 @@ fn make(
         fabric: Fabric::ALL,
         feet: Vec::new(),
         route: None,
-        columns: None,
+        own: None,
         seed,
     };
     let (_, hi) = form.parts_aabb();

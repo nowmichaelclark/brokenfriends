@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// The rise of a wall: this many metres for each metre in. A height map of 1 m
 /// shows a steeper one as saw teeth.
-const WALL: f32 = 5.2;
+const WALL: f32 = 4.4;
 
 /// A place: where it is, and the same place moved a little, so that no edge is
 /// a ruler line.
@@ -240,7 +240,8 @@ impl<'a> Land<'a> {
         }
         // One step is 11 m high.
         const STEP: f32 = 11.0;
-        let ledge = part * self.ledges.at(p.x, p.z);
+        // A ledge of 1 m runs across the grid in teeth: there are none.
+        let ledge = 1.6 * (part * self.ledges.at(p.x, p.z) - 1.5).max(0.0);
         let period = STEP / WALL + ledge;
         let k = (d / period).floor();
         let y = k * STEP + ((d - k * period) * WALL).min(STEP);
@@ -458,7 +459,7 @@ impl<'a> Land<'a> {
             let rise = if gone {
                 0.0
             } else {
-                high.min(self.wall(wall, p, 0.3))
+                high.min(self.wall(wall, p, 0.0))
             };
             [floor + rise, 0.0]
         })
@@ -511,7 +512,7 @@ impl<'a> Land<'a> {
             if gone || wall <= 0.0 {
                 return [floor, 0.0];
             }
-            let y = self.wall(wall, p, 0.35);
+            let y = self.wall(wall, p, 0.5);
             let top = top * wave;
             let k = 0.2 * top;
             let near = (1.0 - (y - top).abs() / k).max(0.0);
@@ -692,7 +693,8 @@ impl<'a> Land<'a> {
             gradient_noise(x / 190.0, z / 190.0, self.seed ^ 0xD1).value
         });
         Box::new(move |p| {
-            let v = flows.at(p.wx, p.wz).max(0.0);
+            let raw = flows.at(p.wx, p.wz);
+            let v = raw.max(0.0);
             let k = v.floor();
             let g = slope.at(p.x, p.z);
             let own = |k: f32| step * (0.7 + 0.6 * hash01(k as i32, 1, self.seed ^ 0xD2));
@@ -718,7 +720,9 @@ impl<'a> Land<'a> {
                 * smoothstep(full + 4.0, full + 16.0, up)
                 * (1.0 - smoothstep(48.0, 95.0, up))
                 * smoothstep(10.0, 40.0, lip);
-            let h = 16.0 + foot + 0.022 * lip.min(300.0) + rise.max(loose) - 10.0 * dig + knob;
+            let h = 16.0 + foot + 0.022 * lip.min(300.0) + rise.max(loose) - 10.0 * dig + knob
+                // Past the last flow the ground still goes down.
+                + 6.0 * raw.min(0.0);
             [h, 0.0]
         })
     }

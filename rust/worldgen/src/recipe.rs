@@ -1125,6 +1125,10 @@ mod tests {
         r.dials.set(Dial::Hollow, -0.2);
         r.dials.set(Dial::Cover, 0.01);
         r.dials.wild = 0.5;
+        // The words for the ground and the land come after the dials.
+        assert!(r.describe().contains(". Ground: ") && r.describe().contains(". Land: "));
+        r.highlands.geology = None;
+        r.highlands.land = None;
         assert_eq!(r.describe(), "Seed 7 (wild 0.50): wet +0.8, hollow -0.2");
         r.zone = 2;
         r.attempt = 1;

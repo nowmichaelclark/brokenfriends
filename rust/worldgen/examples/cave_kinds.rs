@@ -12,7 +12,7 @@ use bf_worldgen::recipe::{Base, ZoneRecipe};
 use rayon::prelude::*;
 use std::io::Write;
 
-const N: usize = 420;
+const N: usize = 320;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,6 +50,11 @@ fn main() {
             for n in s.nodes.iter().filter(|n| n.kind == NodeKind::Chamber) {
                 grow(n.pos, n.radius_m + 3.0);
             }
+            for f in &s.air {
+                let (a, b) = f.duct.bounds();
+                grow(a, 3.0);
+                grow(b, 3.0);
+            }
             lo[1] = s.lowest_y - 4.0;
             hi[1] = s.highest_y + 6.0;
             // The side view looks along the short side of the plan.
@@ -60,14 +65,18 @@ fn main() {
             let ny = (span / px) as usize + 1;
             let y0 = mid[1] - span * 0.5;
             let h = &zone.heights;
-            let columns: Vec<(f32, Vec<bool>)> = (0..N * N)
+            // Only the systems with a picture get their air counted.
+            let cells = if row < most { N * N } else { 0 };
+            let columns: Vec<(f32, Vec<bool>)> = (0..cells)
                 .into_par_iter()
                 .map(|q| {
                     let x = mid[0] + ((q % N) as f32 - N as f32 * 0.5) * px;
                     let z = mid[2] + ((q / N) as f32 - N as f32 * 0.5) * px;
                     let g = h.sample_world(x, z);
                     let mut col = Vec::new();
-                    caves.fill_cave([x, y0, z], px, [1, ny, 1], &mut col);
+                    if caves.wall_near(x, z) {
+                        caves.fill_cave([x, y0, z], px, [1, ny, 1], &mut col);
+                    }
                     let air = col
                         .iter()
                         .enumerate()

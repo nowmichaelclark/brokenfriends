@@ -14,6 +14,7 @@ use super::duct::{AirOwner, Duct, StoneShape};
 use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 /// The cave value is never larger than this, in metres. Values far
@@ -1095,6 +1096,47 @@ impl Caves {
             None => value,
         };
         sharp.map_or(value, |s| value.max(s.min(FAR_M)))
+    }
+
+    /// True if some shape of a cave can be over or under a place.
+    pub fn wall_near(&self, x: f32, z: f32) -> bool {
+        self.grid.at(x, z).iter().any(|&i| {
+            let s = &self.shapes[i as usize];
+            let r = s.reach_m - s.bumps_m() - self.params.smooth_m;
+            !s.is_rock()
+                && x > s.lo[0] + r
+                && x < s.hi[0] - r
+                && z > s.lo[2] + r
+                && z < s.hi[2] - r
+        })
+    }
+
+    /// The places on a grid of `step` metres where cave air comes up to the
+    /// ground: the grid numbers (x, z) and the system. A place can come more
+    /// than once.
+    pub(crate) fn open_columns(&self, ground: &HeightMap, step: f32) -> Vec<(i32, i32, u16)> {
+        let look = |s: &Shape| {
+            let mut out = Vec::new();
+            // The box of the air itself, with its bumps and the smooth join.
+            let r = s.reach_m - s.bumps_m() - self.params.smooth_m;
+            let top = s.hi[1] - r;
+            let i = |v: f32| (v / step).ceil() as i32;
+            for z in i(s.lo[2] + r)..i(s.hi[2] - r) {
+                for x in i(s.lo[0] + r)..i(s.hi[0] - r) {
+                    let (wx, wz) = (x as f32 * step, z as f32 * step);
+                    let p = [wx, ground.sample_world(wx, wz) - HOLE_PROBE_M, wz];
+                    if p[1] < top && self.cave_value(p) < 0.0 {
+                        out.push((x, z, s.system));
+                    }
+                }
+            }
+            out
+        };
+        self.shapes
+            .par_iter()
+            .filter(|s| !s.is_rock() && !matches!(s.owner, Owner::Carve))
+            .flat_map_iter(look)
+            .collect()
     }
 
     /// The cave value without the crystals and the rimstone.

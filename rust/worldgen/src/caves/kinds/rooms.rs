@@ -29,7 +29,7 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     }
     let axes = axes.map(|a| if dot(a) < 0.0 { a.map(|v| -v) } else { a });
     let gap = g.joint_m.clamp(9.5, 14.0);
-    let n = size.of([3i32, 6, 9]);
+    let n = size.of([3i32, 6, 10]);
     let floors = size.of([1, 2, 3]);
     let level_m = high + r.range(5.0, 7.0);
     let dip = g.dip.min(0.12);
@@ -188,7 +188,7 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
         let (dx, dz) = (q[0] - door.at[0], q[2] - door.at[2]);
         [q[0], y0 - down + slope * (dx * g.dip_dir[0] + dz * g.dip_dir[1]), q[2]]
     };
-    let parts = size.of([2, 5, 9]);
+    let parts = size.of([2, 6, 11]);
     let wide = size.of([6.0, 11.0, 16.0]);
     let levels = size.of([1, 1, 2]);
     let gap = r.range(11.0, 15.0);
@@ -213,6 +213,11 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
                 hall.push((a, b, half));
                 c = b;
                 w += rng.range(-0.7, 0.7);
+                // The hall grows to all sides, not as a worm.
+                if rng.f() < 0.55 {
+                    c = hall[rng.below(hall.len() as u32) as usize].1;
+                    w += rng.range(-1.9, 1.9);
+                }
             } else {
                 w += rng.range(0.7, 2.0);
                 if let Some(h) = hall.get(rng.below(hall.len().max(1) as u32) as usize) {
@@ -723,18 +728,32 @@ pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     let along = door.way + PI * 0.5 * if r.f() < 0.5 { 1.0 } else { -1.0 };
     let mut start = None;
     for k in 0..10 {
-        let q = up(go(door.at, door.way, half * 0.8 + k as f32 * 3.0), -high * 0.25);
+        let q = go(door.at, door.way, half * 0.8 + k as f32 * 3.0);
+        let q = up(q, (2 - k % 4) as f32 * high * 0.12);
         if d.fits(q, &hollow) {
             start = Some(q);
             break;
         }
     }
     let start = start?;
-    let n = size.of([1, 5, 10]);
+    let n = size.of([0, 5, 10]);
+    // Only a thin roof of small stones lies over the blocks, so the hollow
+    // goes up and down with the ground.
+    let mut line: Vec<Step> = vec![(start, hollow)];
+    let (mut way, mut c) = (along, start);
     let phase = r.range(0.0, TAU);
-    let (line, _) = d.grow(start, along, n, 7.0, |i| {
-        (hollow, meander(i, 7.0, 0.5, 70.0, phase), -0.2)
-    });
+    for i in 1..=n {
+        way += meander(i, 7.0, 0.5, 70.0, phase);
+        let next = [0.0f32, 0.4, -0.4, 0.9, -0.9].iter().find_map(|t| {
+            let mut q = go(c, way + t, 7.0);
+            let want = d.on.low.at(q[0], q[2], half + 1.0) - high - 7.0;
+            q[1] += (want - q[1]).clamp(-3.0, 3.0);
+            d.fits(q, &hollow).then_some((q, way + t))
+        });
+        let Some((q, w)) = next else { break };
+        (c, way) = (q, w);
+        line.push((q, hollow));
+    }
     if line.len() < size.of([1, 4, 7]) {
         return None;
     }

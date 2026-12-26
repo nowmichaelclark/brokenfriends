@@ -1036,6 +1036,9 @@ impl Caves {
             caves.shapes = field::make_shapes(&caves.systems, params);
             caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
         }
+        if zone.geology.is_some() {
+            kinds::name_the_holes(&mut caves, &zone.heights);
+        }
         caves.hooks = drafts
             .iter()
             .filter_map(|h| caves.check_hook(&zone.heights, h))

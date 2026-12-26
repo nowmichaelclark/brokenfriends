@@ -46,7 +46,7 @@ pub(super) fn stream(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     let mouth = Sect::oval(r.range(1.8, 3.4), r.range(3.2, 6.0));
     let t = if size == Size::Small { 0.0 } else { throat(r) };
     let door = d.door(&p, mouth, t)?;
-    let reaches = size.of([2, 5, 9]);
+    let reaches = size.of([2, 5, 13]);
     let (mut at, mut way, mut node) = (door.at, door.way, door.node);
     let mut length = 0.0;
     // The joints of the main way: (node, floor, heading).
@@ -445,7 +445,7 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
 pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
     let half = size.of([2.4, 4.0, 5.5]) + r.range(0.0, 2.5);
     let high = half * r.range(1.15, 1.5);
-    let n = size.of([6, 22, 48]);
+    let n = size.of([6, 22, 64]);
     const STEP: f32 = 9.0;
     let prof = [0.9, 1.0, 0.88, 0.5];
     let s = Sect::slot(half, high).prof(prof).round(half * 0.4);
@@ -460,8 +460,19 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
     let mut steps: Vec<Step> = vec![(at, s)];
     // Where a fall of lava is: the step after which the floor drops.
     let mut falls: Vec<usize> = Vec::new();
+    let (phase, every) = (r.range(0.0, TAU), 5 + r.below(4) as usize);
+    let shift = r.below(4) as usize;
     for i in 1..=n {
         let swell = 1.0 + 0.18 * sin_cos(i as f32 * 0.55).0;
+        // It winds, as all that flows.
+        way += 0.8 * meander(i, STEP, 0.75, 150.0, phase);
+        // At a fall the lava ate into its bed: a step of a few metres.
+        let sunk = d.on.low.at(at[0], at[2], half) - at[1] - high;
+        let ate = if size != Size::Small && (i + shift) % every == 0 && sunk < cover + 16.0 {
+            r.range(4.0, 8.5)
+        } else {
+            0.0
+        };
         let best = [0.0f32, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95]
             .into_iter()
             .filter_map(|t| {
@@ -469,10 +480,10 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
                 if !d.on.deep_at(q[0], q[2], half + 10.0) || d.wet(q, half + 3.0) {
                     return None;
                 }
-                let y = floor_at(d, q).min(at[1] - 0.25);
+                let y = floor_at(d, q).min(at[1] - 0.25 - ate);
                 let drop = at[1] - y;
                 // It likes to go gently down, and straight on.
-                let cost = (drop - 0.6).abs() + 2.2 * t.abs() + if drop > 9.0 { 60.0 } else { 0.0 };
+                let cost = (drop - 0.6 - ate).abs() + 2.2 * t.abs() + if drop > 11.0 { 60.0 } else { 0.0 };
                 (cost < 50.0).then_some((cost, t, [q[0], y, q[2]]))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -537,6 +548,29 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
             (from, i) = (next, j);
         }
         before = Some(from);
+    }
+    // The flow split round an island and met again.
+    let mut braids = 0;
+    for k in 0..nodes.len().saturating_sub(2) {
+        let rng = &mut r.fork(140 + k as i32);
+        let ((a, p, _), (b, q, _)) = (nodes[k], nodes[k + 2]);
+        if braids >= size.of([0, 2, 4]) || rng.f() < 0.4 || (p[1] - q[1]).abs() > 9.0 {
+            continue;
+        }
+        let g = Sect::slot(half * rng.range(0.5, 0.8), high * 0.7).prof(prof);
+        let side = heading([q[0] - p[0], q[2] - p[2]]) + if rng.f() < 0.5 { 1.57 } else { -1.57 };
+        let wide = rng.range(18.0, 34.0);
+        let line: Vec<Step> = (0..=12)
+            .map(|i| {
+                let t = i as f32 / 12.0;
+                let c = [0, 1, 2].map(|j| p[j] + (q[j] - p[j]) * t);
+                (go(c, side, wide * sin_cos(PI * t).0), g)
+            })
+            .collect();
+        if line.iter().all(|(c, s)| d.fits(*c, s)) {
+            d.way(a, b, &line);
+            braids += 1;
+        }
     }
     // Holes in the roof with a cone of blocks under them.
     let holes = size.of([1, 3, 5]);

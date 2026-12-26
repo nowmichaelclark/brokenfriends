@@ -17,7 +17,8 @@ mod rooms;
 mod small;
 
 use super::build::{dist2, measure, Land, Rng};
-use super::{CaveParams, CaveSystem};
+use super::{CaveParams, CaveSystem, Caves, Mouth, MouthKind};
+use crate::heightmap::HeightMap;
 use crate::geology::{Carve, Crust, Geology, Rock, Wear};
 use crate::highlands::Zone;
 use crate::noise::hash2;
@@ -205,15 +206,15 @@ fn weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
     let mut w = match rock {
         Rock::Limestone => vec![(Stream, 3.0), (Maze, 1.0), (OreDome, 1.0), (Halls, 0.6)],
         Rock::Marble => vec![(Stream, 2.0), (Cracks, 1.6), (OreDome, 0.8), (Halls, 0.5)],
-        Rock::Gypsum => vec![(Maze, 4.0), (Stream, 0.8), (BellPit, 1.0)],
-        Rock::Salt => vec![(Salt, 4.0), (Pillars, 0.5)],
+        Rock::Gypsum => vec![(Maze, 4.0), (Stream, 1.2), (BellPit, 1.0), (Pillars, 0.5)],
+        Rock::Salt => vec![(Salt, 4.0), (Pillars, 0.7), (BellPit, 1.0), (Arch, 0.5)],
         Rock::Sandstone => vec![(Pillars, 2.2), (Cracks, 1.6), (Shelter, 1.0), (Beads, 0.6)],
-        Rock::Quartzite => vec![(Pillars, 3.5), (Cracks, 1.2)],
+        Rock::Quartzite => vec![(Pillars, 3.5), (Cracks, 1.2), (Shelter, 0.6), (BellPit, 0.6)],
         Rock::Mudstone => vec![(Salt, 1.2), (BellPit, 1.0), (Blocks, 0.8)],
-        Rock::Basalt => vec![(LavaTube, 3.5), (Vent, 1.6), (Blocks, 0.4)],
-        Rock::Granite => vec![(Blocks, 2.5), (Cracks, 2.5)],
-        Rock::Ironstone => vec![(Beads, 3.0), (OreDome, 1.0), (Pillars, 0.6)],
-        Rock::Ice => vec![(Ice, 4.0), (Cracks, 0.8)],
+        Rock::Basalt => vec![(LavaTube, 3.5), (Vent, 1.6), (Blocks, 0.8), (Cracks, 1.0)],
+        Rock::Granite => vec![(Blocks, 2.5), (Cracks, 2.5), (Shelter, 0.8), (Arch, 0.8)],
+        Rock::Ironstone => vec![(Beads, 3.0), (OreDome, 1.2), (Pillars, 0.8), (Shelter, 0.6)],
+        Rock::Ice => vec![(Ice, 4.0), (Cracks, 1.2), (Arch, 0.8), (BellPit, 0.6)],
     };
     if rock.soluble() > 0.3 && rock != Rock::Ice {
         w.push((Acid, below));
@@ -233,12 +234,12 @@ fn weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
 fn small_weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
     use CaveKind::*;
     let mut w = vec![
-        (Den, 1.6),
-        (TwoDoors, 1.2),
-        (Shelter, 1.0),
-        (Arch, 1.4),
-        (Slit, 0.7),
-        (BellPit, 0.7),
+        (Den, 1.2),
+        (TwoDoors, 0.8),
+        (Shelter, 0.8),
+        (Arch, 1.2),
+        (Slit, 0.6),
+        (BellPit, 0.6),
     ];
     match rock {
         Rock::Limestone | Rock::Marble => {
@@ -294,6 +295,11 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
         TwoDoors => small::two_doors(d1, r, p),
         Slit => small::slit(d1, r, p),
     }?;
+    let goal = match kind {
+        Shelter | Arch | BellPit | Den | TwoDoors | Slit | Vent | Spheres => 0,
+        _ => size.of([2, 3, 5]) + rng.below(size.of([1, 2, 4])) as usize,
+    };
+    d.more_doors(&mut rng, goal, size.of([24.0, 80.0, 130.0]));
     done(d, kind, key, index)
 }
 
@@ -410,18 +416,25 @@ pub(super) fn build(
     let mut from = 0;
     for i in 0..bigs + middles {
         let size = if i < bigs { Size::Big } else { Size::Middle };
-        for _ in 0..4 {
+        for _ in 0..7 {
             // A place gives its rock, and the rock gives the kind.
             let Some(at) = all.get((rng.f() * all.len() as f32) as usize) else {
                 break;
             };
             let mut list = weights(geology, geology.rock_at(at.x, at.z));
             for w in &mut list {
-                if seen.contains(&w.0) || w.0 == CaveKind::Halls {
-                    w.1 *= if seen.len() < 5 { 0.02 } else { 0.25 };
+                // The halls have their own maker. No kind comes three times.
+                match seen.iter().filter(|k| **k == w.0).count() {
+                    _ if w.0 == CaveKind::Halls => w.1 = 0.0,
+                    0 => {}
+                    1 => w.1 *= 0.04,
+                    _ => w.1 = 0.0,
                 }
             }
             let w: Vec<f32> = list.iter().map(|w| w.1).collect();
+            if w.iter().all(|w| *w <= 0.0) {
+                continue;
+            }
             let kind = list[rng.pick(&w)].0;
             let mut tries = 0;
             let n = all.len();
@@ -497,6 +510,64 @@ pub(super) fn build(
         }
     }
     small::melt(&g, made, &mut rng);
+}
+
+/// The step of the search for holes that no recipe planned, in metres.
+const HOLE_STEP_M: f32 = 1.5;
+/// Holes nearer to each other than this are one.
+const HOLE_REACH_M: f32 = 11.0;
+
+/// Finds the places where cave air comes through the ground with no mouth
+/// there (the bumps of a wall, or two kinds that met), and makes each a pit:
+/// the mesh of the ground is cut only at a mouth. Gives the number of holes.
+pub(super) fn name_the_holes(caves: &mut Caves, ground: &HeightMap) -> usize {
+    let mouths: Vec<[f32; 3]> = caves
+        .mouths()
+        .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m - 2.5])
+        .collect();
+    let mut found: Vec<(i32, i32, u16)> = caves
+        .open_columns(ground, HOLE_STEP_M)
+        .into_iter()
+        .filter(|(i, j, _)| {
+            let (x, z) = (*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M);
+            mouths.iter().all(|m| dist2([m[0], m[1]], [x, z]) > m[2])
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup_by_key(|f| (f.0, f.1));
+    let mut holes = 0;
+    while let Some(&(i, j, system)) = found.first() {
+        let at = |f: &(i32, i32, u16)| [f.0 as f32 * HOLE_STEP_M, f.1 as f32 * HOLE_STEP_M];
+        let c = at(&(i, j, system));
+        let (own, rest): (Vec<_>, Vec<_>) = found
+            .iter()
+            .partition(|f| dist2(at(f), c) < HOLE_REACH_M);
+        found = rest;
+        let n = own.len() as f32;
+        let sum = own.iter().map(at).fold([0.0f32; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+        let m = sum.map(|v| v / n);
+        let r = own.iter().map(|f| dist2(at(f), m)).fold(0.0, f32::max) + 1.0;
+        let y = ground.sample_world(m[0], m[1]);
+        let sys = &mut caves.systems[system as usize];
+        let near = |p: &[f32; 3]| dist2([p[0], p[2]], m) + (p[1] - y).abs();
+        let Some(node) = (0..sys.nodes.len())
+            .min_by(|a, b| near(&sys.nodes[*a].pos).total_cmp(&near(&sys.nodes[*b].pos)))
+        else {
+            continue;
+        };
+        sys.nodes[node].mouth_path_m = sys.nodes[node].mouth_path_m.min(near(&sys.nodes[node].pos));
+        sys.mouths.push(Mouth {
+            pos: [m[0], y, m[1]],
+            kind: MouthKind::Sinkhole,
+            radius_m: r.min(8.0),
+            node,
+            facing: [0.0, 0.0],
+            exempt_radius_m: r + 7.0,
+            front: Default::default(),
+        });
+        holes += 1;
+    }
+    holes
 }
 
 /// True if a place is at least `m` metres from the mouths of a system.

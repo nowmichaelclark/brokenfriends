@@ -27,6 +27,8 @@ pub(super) const ROOF_M: f32 = 5.0;
 const WET_ROOF_M: f32 = 14.0;
 /// From the open air to the place with a full roof: a longer way is a trench.
 const THIN_MAX_M: f32 = 30.0;
+/// How far the heading of a way out swings to both sides.
+const SWING: f32 = 0.32;
 /// The step of a way out, in metres.
 const STEP_M: f32 = 3.0;
 
@@ -570,7 +572,12 @@ impl<'a> Dig<'a> {
         let mut out: Vec<Step> = Vec::new();
         let (mut p, mut thin) = (from, 0.0);
         let n = (max_m / STEP_M).ceil() as i32;
+        // A long way out swings a little: it is no pipe.
+        let phase = (from[0] * 0.37 + from[2] * 0.61).rem_euclid(6.28);
+        let heading = way;
         for i in 0..=n {
+            let bend = sin_cos(phase + i as f32 * 0.19).0 + 0.6 * sin_cos(i as f32 * 0.53 - phase).0;
+            let way = heading + SWING * bend;
             let g = self.ground(p);
             if g <= p[1] + 0.2 && i > 0 {
                 // Out. The ground in front stays low, so it is no hollow.
@@ -615,6 +622,65 @@ impl<'a> Dig<'a> {
             }
         }
         false
+    }
+
+    /// Digs more ways out, of different forms, until the system has `goal`
+    /// mouths: a large cave is a way through its hill. `most_m` is the longest
+    /// of them.
+    pub fn more_doors(&mut self, rng: &mut Rng, goal: usize, most_m: f32) {
+        // From the joints nearest to the day first.
+        let mut spots: Vec<(f32, usize, V3)> = (0..self.nodes.len())
+            .filter(|n| self.mouths.iter().all(|m| m.node != *n))
+            .map(|n| {
+                let c = &self.nodes[n];
+                let y = if c.kind == NodeKind::Chamber {
+                    c.floor_y
+                } else {
+                    c.pos[1] - c.radius_m
+                };
+                let p = [c.pos[0], y, c.pos[2]];
+                let near = |m: f32| {
+                    (0..8)
+                        .map(|k| self.ground(go(p, k as f32 * 0.785, m)) - y)
+                        .fold(f32::MAX, f32::min)
+                };
+                let day = near(25.0).min(near(50.0) + 15.0).min(near(90.0) + 40.0);
+                (day + 12.0 * rng.f(), n, p)
+            })
+            .collect();
+        spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (k, &(_, node, p)) in spots.iter().take(40).enumerate() {
+            if self.mouths.len() >= goal {
+                break;
+            }
+            let apart = self
+                .mouths
+                .iter()
+                .all(|m| dist2([m.pos[0], m.pos[2]], [p[0], p[2]]) > 24.0);
+            if !apart {
+                continue;
+            }
+            let form = (k as u32 + rng.below(4)) % 4;
+            let s = match form {
+                0 => Sect::slot(rng.range(1.2, 1.7), rng.range(4.0, 8.0)).prof([1.0, 1.0, 0.85, 0.5]),
+                1 => Sect::slot(rng.range(3.0, 5.0), rng.range(2.8, 3.6)).round(1.0),
+                2 => Sect::oval(rng.range(1.7, 3.2), rng.range(3.2, 5.2)),
+                // From above.
+                _ => Sect::slot(rng.range(1.8, 4.2), 10.0).prof([1.1, 1.0, 0.9, 0.95]),
+            };
+            if form == 3 && self.ground(p) - p[1] < 55.0 {
+                self.pit(node, p, s);
+                continue;
+            }
+            let at = rng.range(0.0, 6.28);
+            let ways: Vec<f32> = (0..7).map(|k| at + k as f32 * 0.9).collect();
+            // The day side first: the shortest way wins.
+            for m in [30.0, 60.0, most_m] {
+                if m <= most_m && self.exit(node, p, &ways, s, m) {
+                    break;
+                }
+            }
+        }
     }
 
     /// Makes the mouth of a way out.
@@ -854,6 +920,15 @@ impl<'a> Dig<'a> {
                     let q = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
                     ways.push((q, (0.55 * r[0].min(r[1])).clamp(0.9, 1.8)));
                 }
+            }
+        }
+        // A shaft stays open down to the pile under it.
+        for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Shaft) {
+            let (top, foot) = (e.path[0], e.path[1]);
+            let mut y = foot[1] + 4.0;
+            while y < top[1] {
+                ways.push(([foot[0], y, foot[2]], (0.8 * e.radii[0]).min(1.8)));
+                y += 1.5;
             }
         }
         self.stones.retain(|s| {

@@ -33,16 +33,22 @@ pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
                 .prof([1.0, 1.0, 0.9, 0.55])
                 .round(1.2);
             // It keeps near the slope, so the day is never far.
-            let mut found = None;
-            for turn in [0.0f32, 0.5, -0.5, 1.0, -1.0] {
-                let q = go(c, w - side * turn, half + rng.range(3.0, 8.0));
-                if d.fits(q, &s) {
-                    found = Some((q, turn));
+            let far = half + rng.range(3.0, 8.0);
+            let turns = [0.0f32, 0.5, -0.5, 1.0, -1.0];
+            let found = turns
+                .iter()
+                .map(|t| go(c, w - side * t, far))
+                .find(|q| d.fits(*q, &s));
+            let Some(mut q) = found else { break };
+            // Out to the lip: only the crust lies between the room and the day.
+            for _ in 0..12 {
+                let near = go(q, door.way + PI, 1.5);
+                if !d.fits(near, &s) {
                     break;
                 }
+                q = near;
             }
-            let Some((q, turn)) = found else { break };
-            w -= side * turn * 0.7;
+            w = heading([q[0] - c[0], q[2] - c[2]]);
             let room = d.room(q, half, s.high);
             d.add(room, q, q, s);
             let lane = Sect::slot(rng.range(1.2, 2.0), 2.7);
@@ -51,7 +57,7 @@ pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
             d.inside(j, room);
             let out = door.way + PI;
             let gate = Sect::slot(rng.range(1.4, 4.0), 2.8).round(0.9);
-            if rng.f() < 0.65 && d.exit(j, q, &[out, out + 0.5, out - 0.5], gate, 30.0) {
+            if rng.f() < 0.8 && d.exit(j, q, &[out, out + 0.4, out - 0.4, out + 0.8, out - 0.8], gate, 33.0) {
                 opened += 1;
             }
             if rng.f() < 0.4 {

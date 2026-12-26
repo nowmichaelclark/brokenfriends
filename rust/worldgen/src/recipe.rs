@@ -612,6 +612,7 @@ impl ZoneRecipe {
         let ground = &looks.ground;
         highlands.dunes.dust = [0, 1, 2].map(|k| 0.5 * (ground.flat2[k] + ground.sand[k]));
         crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::karst::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
         // Loose rock has the colours of the cliff that it fell from.

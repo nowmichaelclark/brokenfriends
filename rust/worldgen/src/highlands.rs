@@ -106,6 +106,8 @@ pub struct HighlandsParams {
     pub lava: crate::lava::LavaParams,
     /// The round holes with a lake (`holes.rs`). The plain zones have none.
     pub holes: crate::holes::HoleParams,
+    /// The fields of stone towers (`karst.rs`).
+    pub karst: crate::karst::KarstParams,
     /// The slot canyons (`slots.rs`). The plain zones have none.
     pub slots: crate::slots::SlotParams,
 }
@@ -154,6 +156,7 @@ impl Default for HighlandsParams {
             dunes: Default::default(),
             lava: Default::default(),
             holes: Default::default(),
+            karst: Default::default(),
             slots: Default::default(),
         }
     }
@@ -189,6 +192,8 @@ pub struct Zone {
     pub lava: crate::lava::Lava,
     /// The round holes with a lake (`holes.rs`).
     pub holes: Vec<crate::holes::Hole>,
+    /// The stone towers (`karst.rs`).
+    pub towers: Vec<crate::karst::Tower>,
     /// The slot canyons (`slots.rs`).
     pub slots: Vec<crate::slots::Slot>,
 }
@@ -391,6 +396,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
     let holes = crate::holes::holes(&eroded, seed, &params.holes);
     crate::holes::cut(&mut eroded, &holes);
+    let towers = crate::karst::towers(&eroded, seed, &params.karst);
+    crate::karst::stamp(&mut eroded, &towers);
     let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
@@ -858,6 +865,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         riverbed,
         lakebed,
         water,
+        towers,
         craters,
         sand_plain,
         dunes: Vec::new(),

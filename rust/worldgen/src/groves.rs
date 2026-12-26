@@ -1,4 +1,4 @@
-//! Groves of glowing fungus in the caves (`plan/mineral-worlds.md`).
+//! Groves of glowing fungus in the caves (`plan/living-worlds.md`).
 //!
 //! Some real fungi glow in the dark on dead wood: foxfire. They make the light
 //! with luciferin and oxygen, and it is a steady blue-green. Deep in a cave no

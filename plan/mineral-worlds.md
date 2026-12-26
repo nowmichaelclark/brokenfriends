@@ -6,6 +6,8 @@ to our universe." Our worlds are hot and full of smog, so frozen worlds do not
 fit. Each world here has one real kind of chemistry. The chemistry gives the
 ground, the layers of the rock, the smog and the rock forms together.
 
+What lives in the worlds is in `living-worlds.md`.
+
 ## The worlds (`PALETTES` in `looks.rs`)
 
 | Name | What it is | Colours in the layers |
@@ -243,6 +245,16 @@ to 2.6 m, flat leaves float with a small flower. They have the pigment of the
 plants of the world. The bear pushes them aside. Hot springs, brine, acid, oil and
 rivers have none. They show to 55 m.
 
+## The stone towers (`karst.rs`)
+
+Rain takes limestone away along its cracks, and quickest at the wet foot of a
+hill. In warm wet lands towers with steep walls stay on a plain, as in Guilin, and
+where the sea came in they are islands, as in Ha Long Bay
+([Wikipedia, Karst](https://en.wikipedia.org/wiki/Karst)). One seeded world in five
+has one or two fields of 25 to 75 towers, 22 to 92 m high, mostly where the rock is
+chalk or bears moss or grass. Rivers go round them, and lakes come up to their
+walls. The bear can climb them.
+
 ## The loose rocks (`stones.rs`)
 
 Most seeded worlds have two rock shapes of their own, from the way rock breaks and
@@ -250,16 +262,6 @@ wears: stumps of basalt columns, shards and bombs near lava, stones cut by the w
 in dune worlds, slabs, balls and blocks in the worlds of the slots, and any of the
 eight shapes elsewhere. Each has at most 80 triangles, as the rocks before. Their
 collision has the same shape. Plain worlds keep their rocks.
-
-## The groves of fungus (`groves.rs`)
-
-Some real fungi glow blue-green in the dark: foxfire
-([Wikipedia](https://en.wikipedia.org/wiki/Foxfire)). Most seeded worlds have one
-to three groves of giant fungus, each in a dark chamber of another cave system:
-two kinds of shape, one colour of light for each world, and up to 150 of them.
-They stand on dry level floor, and the bear walks through them. Their light on
-the rock is baked like the light of the glowing water, so only the fungus itself
-is drawn, to 150 m. Plain worlds have none.
 
 ## Sources
 

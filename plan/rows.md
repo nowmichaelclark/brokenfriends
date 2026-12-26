@@ -225,7 +225,6 @@ Where: Mikey's laptop.
 - Caves: the shadow of the terrain edge on the wall of a mouth has small teeth, the texels of the shadow map (the steps of 1 m are gone); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
 - The bear: it climbs down into the edge of a rock deep in a cave, falls 0.74 m through it and is put back (plain seed 42, wander, at (27.3, -204.3, 335.5)); do it with the climbing.
 - The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).
-- Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).
 - Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 
 Where: Claude Code. Model: Opus 5.5, high.

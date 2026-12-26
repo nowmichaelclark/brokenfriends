@@ -116,6 +116,42 @@ vec3 get_index_uv(const vec2 uv2) {
 	return vec3(uv2 - _region_locations[max(layer_index, 0)], float(layer_index));
 }
 
+// The colour map at a place (region space). Each region has its own texture, so
+// the filter does not know the texels of the next region. On a steep hill, where
+// the colour changes fast, that was a straight line at each border. So near a
+// border the texels of both sides are mixed here, as the filter does inside.
+vec4 colour_map(const vec2 uv2, const float mip) {
+	vec3 at = get_index_uv(uv2);
+	if (at.z < 0.0) {
+		return vec4(0.5);
+	}
+	vec4 own = textureLod(_color_maps, at, mip);
+	float reach = 0.5 * exp2(clamp(mip, 0.0, 6.0)) * _region_texel_size;
+	vec2 border = round(uv2);
+	vec2 off = uv2 - border;
+	// The part of the texel on the other side: a half at the border.
+	vec2 part = 0.5 * clamp(1.0 - abs(off) / reach, vec2(0.0), vec2(1.0));
+	if (part.x + part.y > 0.0) {
+		vec2 there = border - mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), off)) * reach;
+		vec2 to = mix(uv2, there, step(vec2(1e-6), part));
+		vec4 sum = vec4(own.rgb, 1.0) * (1.0 - part.x) * (1.0 - part.y);
+		vec3 side = get_index_uv(vec2(to.x, uv2.y));
+		if (side.z >= 0.0) {
+			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * part.x * (1.0 - part.y);
+		}
+		side = get_index_uv(vec2(uv2.x, to.y));
+		if (side.z >= 0.0) {
+			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * (1.0 - part.x) * part.y;
+		}
+		side = get_index_uv(to);
+		if (side.z >= 0.0) {
+			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * part.x * part.y;
+		}
+		own.rgb = sum.rgb / sum.a;
+	}
+	return own;
+}
+
 bool is_none_bg(const vec2 uv) {
 	ivec4 regions = ivec4(
 		get_index_coord(uv - vec2(0.5, 0.0)).z,
@@ -192,13 +228,12 @@ void vertex() {
 
 void fragment() {
 	vec2 uv2 = UV2; // A built-in cannot go into a const parameter.
-	vec3 region_uv = get_index_uv(uv2);
-	// `region_uv` jumps at the border of a region. The GPU then took a tiny
+	// The place in a region jumps at its border. The GPU then took a tiny
 	// mip level there: a thin dotted line. `uv2` has no jump.
 	vec2 dx = dFdx(uv2) * _region_size;
 	vec2 dy = dFdy(uv2) * _region_size;
 	float mip = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8));
-	vec4 colour = region_uv.z > -1.0 ? textureLod(_color_maps, region_uv, mip) : vec4(0.5);
+	vec4 colour = colour_map(uv2, mip);
 	if (colour.a < 0.5) {
 		discard;
 	}

@@ -217,14 +217,15 @@ pub fn holes(base: &HeightMap, seed: u32, p: &HoleParams) -> Vec<Hole> {
     out
 }
 
-/// The cells of the holes on a grid of `n` cells of `cell_m` metres, sorted.
-pub fn cells(holes: &[Hole], n: usize, cell_m: f32) -> Vec<u32> {
+/// The cells in the circles (middle and radius) on a grid of `n` cells of
+/// `cell_m` metres, sorted.
+pub fn cells(circles: &[([f32; 2], f32)], n: usize, cell_m: f32) -> Vec<u32> {
     let half = n as f32 * 0.5;
     let mut out = Vec::new();
-    for h in holes {
+    for &(mid, radius_m) in circles {
         for i in 0..n * n {
             let at = |i: usize| (i as f32 - half) * cell_m;
-            if (at(i % n) - h.at[0]).hypot(at(i / n) - h.at[1]) < h.radius_m {
+            if (at(i % n) - mid[0]).hypot(at(i / n) - mid[1]) < radius_m {
                 out.push(i as u32);
             }
         }

@@ -214,7 +214,14 @@ fn room(
                 .as_ref()
                 .map_or(1.0, |d| smooth(one, one + p.fade_m * 0.6, d[c]));
             let from_start = (mid(c % n) - start.0).hypot(mid(c / n) - start.1);
-            w * r * smooth(p.start_gap_m, p.start_gap_m + p.fade_m, from_start)
+            // A volcano is loose ash, and it keeps its ribs.
+            let ash = zone.cones.iter().map(|v| {
+                let far = (mid(c % n) - v.at[0]).hypot(mid(c / n) - v.at[1]);
+                smooth(0.95, 1.1, far / v.radius_m())
+            });
+            w * r
+                * smooth(p.start_gap_m, p.start_gap_m + p.fade_m, from_start)
+                * ash.fold(1.0, f32::min)
         })
         .collect()
 }

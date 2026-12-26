@@ -255,6 +255,16 @@ has one or two fields of 25 to 75 towers, 22 to 92 m high, mostly where the rock
 chalk or bears moss or grass. Rivers go round them, and lakes come up to their
 walls. The bear can climb them.
 
+## The ash volcanoes (`cones.rs`)
+
+A vent throws out ash, which slides until its slope is about 31 degrees. So an ash
+volcano has nearly the same shape everywhere: a height of 0.18 of its width and a
+bowl of 0.4 of it ([Wikipedia](https://en.wikipedia.org/wiki/Cinder_cone)). Rain cuts
+gullies down its sides, as on Mount Batok in Java. About one seeded world in ten has
+one to three, 48 to 128 m high, mostly on dark rock. The bowls hold low round lakes.
+In a world with lava, the first one holds a lake of lava with a column of steam, as
+Erta Ale does. The lakes, the ledges and the obstacles keep away from the lava.
+
 ## The loose rocks (`stones.rs`)
 
 Most seeded worlds have two rock shapes of their own, from the way rock breaks and

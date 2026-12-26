@@ -241,7 +241,8 @@ pub fn lay_lava(zone: &mut Zone, caves: Option<&Caves>, p: &LavaParams) {
             flows.push(path);
         }
     }
-    if flows.is_empty() {
+    let hot = zone.cones.iter().find(|c| c.hot).copied();
+    if flows.is_empty() && hot.is_none() {
         return;
     }
     let mut lava = Lava {
@@ -313,6 +314,32 @@ pub fn lay_lava(zone: &mut Zone, caves: Option<&Caves>, p: &LavaParams) {
         }
         let y = zone.heights.sample_world(vent[0], vent[1]);
         lava.vents.push([vent[0], y, vent[1]]);
+    }
+    if let Some(c) = hot {
+        // The lake in the bowl of a volcano: plates that drift on the hot rock,
+        // brighter where it comes up.
+        let (at, bowl) = c.bowl();
+        let wide = bowl * 0.8;
+        let mid = zone.heights.sample_world(at[0], at[1]);
+        let to_i = |w: f32| ((w + half_m) / spacing) as usize;
+        for iz in to_i(at[1] - wide)..=to_i(at[1] + wide) {
+            for ix in to_i(at[0] - wide)..=to_i(at[0] + wide) {
+                let i = iz * size + ix;
+                let (x, z) = (ix as f32 * spacing - half_m, iz as f32 * spacing - half_m);
+                let over = zone.heights.data[i] - mid;
+                let cover = 1.0 - smooth(0.6, 1.4, over);
+                let far = (x - at[0]).hypot(z - at[1]) / bowl;
+                let n = gradient_noise(x / 21.0, z / 21.0, seed ^ 7).value;
+                let heat = cover * (1.0 - 0.45 * smooth(0.1, 0.5, far) + 0.8 * n) * p.heat;
+                lava.cover[i] = lava.cover[i].max((cover * 255.0) as u8);
+                lava.heat[i] = lava.heat[i].max((heat.clamp(0.0, 1.0) * 255.0) as u8);
+            }
+        }
+        for k in 0..4 {
+            let (s, c) = crate::detmath::sin_cos(k as f32 * 1.7);
+            let r = 4.5 * k as f32;
+            lava.vents.push([at[0] + c * r, mid, at[1] + s * r]);
+        }
     }
     zone.water.vents.clone_from(&lava.vents);
     zone.lava = lava;

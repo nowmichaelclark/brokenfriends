@@ -108,6 +108,8 @@ pub struct HighlandsParams {
     pub holes: crate::holes::HoleParams,
     /// The fields of stone towers (`karst.rs`).
     pub karst: crate::karst::KarstParams,
+    /// The ash volcanoes (`cones.rs`). The plain zones have none.
+    pub cones: crate::cones::ConeParams,
     /// The slot canyons (`slots.rs`). The plain zones have none.
     pub slots: crate::slots::SlotParams,
 }
@@ -157,6 +159,7 @@ impl Default for HighlandsParams {
             lava: Default::default(),
             holes: Default::default(),
             karst: Default::default(),
+            cones: Default::default(),
             slots: Default::default(),
         }
     }
@@ -194,6 +197,8 @@ pub struct Zone {
     pub holes: Vec<crate::holes::Hole>,
     /// The stone towers (`karst.rs`).
     pub towers: Vec<crate::karst::Tower>,
+    /// The ash volcanoes, the largest first (`cones.rs`).
+    pub cones: Vec<crate::cones::Cone>,
     /// The slot canyons (`slots.rs`).
     pub slots: Vec<crate::slots::Slot>,
 }
@@ -398,6 +403,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::holes::cut(&mut eroded, &holes);
     let towers = crate::karst::towers(&eroded, seed, &params.karst);
     crate::karst::stamp(&mut eroded, &towers);
+    let cones = crate::cones::cones(&eroded, seed, &params.cones, params.lava.flows > 0);
+    crate::cones::stamp(&mut eroded, &cones);
     let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
@@ -409,7 +416,14 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .collect();
     // The lakes in the round holes stand low.
     let mut own = params.clone();
-    own.water.low_lakes = crate::holes::cells(&holes, csize, cell_m);
+    let bowls = |hot: bool| -> Vec<([f32; 2], f32)> {
+        let some = cones.iter().filter(|c| c.hot == hot);
+        some.map(crate::cones::Cone::bowl).collect()
+    };
+    let mut low: Vec<_> = holes.iter().map(|h| (h.at, h.radius_m)).collect();
+    low.extend(bowls(false));
+    own.water.low_lakes = crate::holes::cells(&low, csize, cell_m);
+    own.water.no_lakes = crate::holes::cells(&bowls(true), csize, cell_m);
     let params = &own;
     let PartialFill {
         mut fill,
@@ -866,6 +880,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         lakebed,
         water,
         towers,
+        cones,
         craters,
         sand_plain,
         dunes: Vec::new(),

@@ -31,6 +31,8 @@ pub struct WaterParams {
     /// The drainage cells (sorted) whose basin has a low lake: the round holes
     /// (`holes.rs`). `generate` fills it.
     pub low_lakes: Vec<u32>,
+    /// The cells whose basins hold no water, sorted: the bowls with lava.
+    pub no_lakes: Vec<u32>,
     /// The part of the shallow basins that keep their hollow and become
     /// ponds (0 to 1).
     pub pond_part: f32,
@@ -107,6 +109,7 @@ impl Default for WaterParams {
             lake_part_min: 0.2,
             full_lake_chance: 0.25,
             low_lakes: Vec::new(),
+            no_lakes: Vec::new(),
             pond_part: 0.3,
             pond_min_depth_m: 0.6,
             pond_min_area_m2: 60.0,
@@ -475,6 +478,9 @@ pub fn choose_ponds(
 /// lake with part 1 is full: it spills at its spill cell.
 pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     let key = basin.spill_cell;
+    if params.no_lakes.binary_search(&basin.floor_cell).is_ok() {
+        return 0.0;
+    }
     if params.low_lakes.binary_search(&basin.floor_cell).is_ok() {
         return 0.25 + 0.2 * rand(key, seed, 3);
     }
@@ -530,6 +536,9 @@ pub fn make_water(
         let (target, part) = match cand.kind {
             WaterKind::Lake => {
                 let part = lake_part(b, seed, params);
+                if part <= 0.0 {
+                    continue;
+                }
                 (b.floor + part * (b.spill - b.floor), part)
             }
             WaterKind::Pond => {

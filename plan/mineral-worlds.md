@@ -42,6 +42,9 @@ The cover comes in patches (`ends` in `looks.rs`).
 | rainbow strata | rust, clear, silty | rust, silty, clear |
 | violet | turquoise, clear | clear, turquoise |
 
+The caves have the same water (`mineral_cave_water`): pink pools under a salt
+world, black oil under a graphite world.
+
 Small living things with red and orange pigments make strong brine pink. The
 lake in the crater of Kawah Ijen (Java) is turquoise acid beside yellow
 sulphur. A lake that dries leaves rings of its mineral on the shore: white
@@ -59,6 +62,40 @@ so only pools under 400 m² are tar. The rest is thin black oil.
   air. In the snow of the Andes they are to 5 m high, on Pluto (methane)
   hundreds of metres. They stand in lines from east to west and lean to the
   noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
+
+## The terraces (`terraces.rs`)
+
+Hot water that comes up through limestone loses gas and gets less able to hold
+its mineral. The mineral falls out, most of it where the water runs fast: over
+the rim of a pool. So the rim grows, stays level, and a slope turns into stairs
+of pools. Gentle slopes get the largest pools. Ours are on slopes of 4 to 12
+degrees, one to three in a zone: pale stone, pools of 0.3 to 0.75 m, orange
+streaks of living mats. Copper, salt, sulphur, olivine and teal salt worlds have
+them. That salt and copper water builds the same stairs is our guess
+[unverified].
+
+The highest pool of each terrace is a geyser: it throws its water 7 to 15 m up for
+9 s, each 47 s. It is a picture only, and it does not push the bear.
+
+## The salt flats and the frost (`salt_cells.rs`)
+
+Salt water stands just under the crust of a salt flat. It dries at the top, gets
+heavy and sinks in rolls, side by side. The salt grows ridges over their edges:
+a honeycomb of cells of 1 to 2 m, on salt flats all over the Earth. Ours lies on
+the white, flat ground of the two salt worlds. Frozen ground on Mars has the
+same kind of net, with cells of some metres and furrows in place of ridges. Ours
+is in the white frost of the sulphur worlds. That sulphur dioxide frost cracks
+like this is our guess [unverified].
+
+## The impact craters (`craters.rs`)
+
+A stone from space digs a round bowl. New, it is about 1/5 as deep as it is
+wide, and its rim stands about 4% of the width over the plain. The thrown rock
+gets thin with the cube of the distance. Rain makes a crater flatter: Lonar
+(India) is 1.7 km wide and 230 to 245 m deep. Ours are 150 to 380 m wide and
+about 15% as deep, in about 30% of the seeded zones, one to three in a zone.
+They are in the ground before the erosion and the rivers, so most of them hold
+a round lake, and a rim in a larger lake is a ring of islands.
 
 ## The caves (`caves/forms.rs`, `cave.gdshader`)
 
@@ -81,6 +118,128 @@ The shapes are general knowledge of minerals [unverified]. Crystals of 11 m are
 real: the gypsum in the cave of Naica (Mexico) grew in warm, still water for
 hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 
+## The sand dunes (`dunes.rs`)
+
+A wind that blows one way piles sand up in ridges across it. The side to the
+wind is long and soft. The far side is as steep as loose sand can lie, 30 to
+35 degrees. A small dune goes faster than a large one, so the low parts of a ridge
+run ahead and its crest bends into horns
+([Wikipedia](https://en.wikipedia.org/wiki/Barchan)). White dunes of gypsum come out of dry salt lakes, and
+Mars has dark dunes. So the sand has the colours of the rock of the world.
+
+Our highlands have little flat ground. A world with dunes gets a plain, 230 to
+340 m in radius, before the erosion and the drainage. It lies over the level of
+the lakes, and it is a little higher in the middle, so rivers go round it. The
+dunes are up to 9 m high, and small ripples cover them. A world with dunes has
+no crater.
+
+Hot sand sends up dust devils. Up to four of them stand over the dunes, 22 to 52 m
+high, in the colour of the sand. Each lives half a minute, walks a little, and
+comes back at another place. They do not touch the bear.
+
+## The invented minerals (`chemistry.rs`)
+
+Mikey, 2026-12-25: "Invent minerals too". Three in four mineral worlds now have
+a mineral that the seed invents. The others keep one of the eight kinds that
+were written by hand, and seeded 8, 48, 66 and 139 are among these.
+
+1. The family of ground colours gives the place: a dry sea, a volcano, the top
+   of an ore, rock of the mantle, granite, old river sand, or a carbon planet.
+2. The place gives the partners that can be there, such as chloride in a dry sea
+   and sulphide at a volcano.
+3. The seed takes one partner and two of 15 metals.
+4. The metal gives the colour of the crystals, the rock layers and the water: an
+   ion of cobalt is pink, nickel is green, vanadium is blue.
+5. The partner gives the shape of the crystals (11 shapes), how pale they are,
+   and how much of the mineral is in the water and in the hollows. It also gives
+   the chimneys and the blades.
+
+The dust of the mineral colours the ground and the haze. The dev menu shows the
+name, such as "cobalt chloride". The colours of the ions come from a table (see
+the sources). The colours of the sulphides and the shapes are general knowledge
+of minerals [unverified].
+
+## The round holes (`holes.rs`)
+
+Water dissolves limestone, gypsum and salt. A cave grows until its roof falls
+in, and a round hole with steep walls stays, with a lake at its foot: a cenote.
+Ours are 50 to 90 m wide and 20 to 40 m deep, and a ledge winds down to the
+water. One to three stand in half of the worlds of chalk, moss and salt, and in
+fewer of the others. These worlds have no craters.
+
+## The lava flows (`lava.rs`)
+
+Lava runs down the way of the water. Its sides cool first and stand up as banks,
+and the hot rock runs between them. The skin cools to a black crust that cracks,
+and the largest cracks glow. At the end the flow spreads to a thick toe, where
+fresh rock breaks out [unverified]. Ours start at a cone 3 m high, run 70 to
+360 m and are up to 30 m wide. White smoke stands over the
+cone. They keep away from water, caves and the start. Dark rock has them most: about one seeded world in ten, and never one with
+dunes. The bear can walk on them (`game/assumed.md`).
+
+## The slot canyons (`slots.rs`)
+
+A flood finds a crack in soft layered rock. The sand in it saws the crack down,
+so the way gets deep long before it gets wide. The water swirls: the walls wave,
+the way winds, and round rooms open where it turned [unverified]. Ours go through
+a ridge from side to side, so the bear walks in at one end and out at the other.
+They are 55 to 190 m long, up to 38 m deep, and 3 to 5 m wide at the floor. One
+seeded world in five has them, red rock most of all, and none with lava. In
+these worlds each steep wall shows its beds: a tile of layers in
+`terrain_light.gdshader`, by the height. The bot walks through one (the task
+`slot` of the tour).
+
+## The sky (`sky_bodies.rs`)
+
+A big moon of a giant planet turns the same face to it. So the giant stands
+still over one place of the land: Jupiter is about 19 degrees wide from Io (from
+its radius and the orbit), nearly 40 times our moon. One seeded world in three has a giant with
+bands, 15 to 32 degrees wide, and half of these have a ring. Four in ten have
+one to three small moons, and the others have an empty sky. The sun of the world
+lights them, so the phase is right: a thin crescent near the sun, nearly full
+far from it. The smog takes most of their light, and the blue part first. The
+picture goes by the world seed, so all zones of a world have the same sky. Plain
+worlds have none.
+
+## The plants (`plants.rs`)
+
+Seven in ten seeded worlds have living plants in place of one or both of the dead
+shrubs. The seed picks from eight shapes (stalks, fans, tufts, rosettes, coral,
+coils, parasols, barrels) and one pigment for all plants of the world: green
+chlorophyll, purple retinal, orange carotene, red, black, wax or pale. A plant
+under a dim red star may be black, to take all of the light
+([Physics World](https://physicsworld.com/a/plants-like-we-have-never-seen/)). They
+are up to three times as high as a shrub. They sway in the wind, and they bend
+away from the bear, which walks through them (as the fungus of the caves). Loose
+rocks and pebbles have the colours of the cliffs of their world. Plain worlds
+stay as they were.
+
+## The shores (`scatter.rs`, `reeds`)
+
+The lakes and ponds of a living world have belts of reeds, with open shore between
+them. They stand from 0.2 m over the water to 0.8 m under it, and in deeper water,
+to 2.6 m, flat leaves float with a small flower. They have the pigment of the
+plants of the world. The bear pushes them aside. Hot springs, brine, acid, oil and
+rivers have none. They show to 55 m.
+
+## The loose rocks (`stones.rs`)
+
+Most seeded worlds have two rock shapes of their own, from the way rock breaks and
+wears: stumps of basalt columns, shards and bombs near lava, stones cut by the wind
+in dune worlds, slabs, balls and blocks in the worlds of the slots, and any of the
+eight shapes elsewhere. Each has at most 80 triangles, as the rocks before. Their
+collision has the same shape. Plain worlds keep their rocks.
+
+## The groves of fungus (`groves.rs`)
+
+Some real fungi glow blue-green in the dark: foxfire
+([Wikipedia](https://en.wikipedia.org/wiki/Foxfire)). Most seeded worlds have one
+to three groves of giant fungus, each in a dark chamber of another cave system:
+two kinds of shape, one colour of light for each world, and up to 150 of them.
+They stand on dry level floor, and the bear walks through them. Their light on
+the rock is baked like the light of the glowing water, so only the fungus itself
+is drawn, to 150 m. Plain worlds have none.
+
 ## Sources
 
 - Pink water: [Wikipedia, Pink lake](https://en.wikipedia.org/wiki/Pink_lake). Acid
@@ -102,8 +261,18 @@ hundreds of thousands of years. Ours are up to 9 m, and each mineral has them.
 - Carbon planets: [Scientific American](https://www.scientificamerican.com/article/carbon-planets-turn-earths-chemistry-on-its-head/)
   (a crust of graphite, diamond below). Silicon carbide at the surface is
   [unverified].
+- Terraces: [USGS](https://www.usgs.gov/center-news/outlier-yellowstones-thermal-areas-travertine-mammoth-hot-springs)
+  (gas, pools), [Hammer 2010](https://sseh.uchicago.edu/doc/Hammer_et_al_2010.pdf)
+  (rims, slopes). The living mats are general knowledge [unverified].
+- Salt cells: [Max Planck Society](https://www.mpg.de/19957475/0301-stro-honeycombs-in-the-desert-154350-x).
+  Mars: [JPL PIA10658](https://www.jpl.nasa.gov/images/pia10658-polygon-patterned-ground-on-mars-and-on-earth/).
+- Craters: [Melosh, chapter 6](https://sseh.uchicago.edu/doc/Melosh_ch_6.pdf) (shape),
+  [USGS](https://www.usgs.gov/publications/morphology-lonar-crater-india-comparisons-and-implications) (Lonar).
+- Metals: [Wikipedia, Color of chemicals](https://en.wikipedia.org/wiki/Color_of_chemicals)
+  (the ions of titanium to copper, and some salts).
+- Holes: [Wikipedia, Cenote](https://en.wikipedia.org/wiki/Cenote).
+- Lava: USGS, [a crack that glows](https://www.usgs.gov/media/images/view-surface-inflating-pahoehoe-flow),
+  [banks of a channel](https://www.usgs.gov/media/images/sluggish-p-hoehoe-briefly-surges-over-levees-well-establ).
+- Dunes: [Wikipedia, Dune](https://en.wikipedia.org/wiki/Dune) (the soft and
+  the steep side, White Sands), [ASU](https://marsed.asu.edu/mep/dunes) (Mars).
 - Copper, olivine and salt: general knowledge of ores and rocks [unverified].
-
-## Ideas for later
-
-- Terraces of travertine where a spring runs down a slope.

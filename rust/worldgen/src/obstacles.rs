@@ -1129,6 +1129,12 @@ mod tests {
             riverbed: vec![0; size * size],
             lakebed: vec![0; size * size],
             water: Default::default(),
+            craters: Vec::new(),
+            sand_plain: None,
+            dunes: Vec::new(),
+            lava: Default::default(),
+            holes: Vec::new(),
+            slots: Vec::new(),
         }
     }
 

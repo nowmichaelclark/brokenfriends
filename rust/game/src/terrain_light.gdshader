@@ -52,9 +52,34 @@ uniform float face_shadow_lift_m = 0.8;
 // It is as wide as the zone, `sun_map_m` metres.
 uniform sampler2D sun_map : hint_default_white, filter_linear_mipmap, repeat_disable;
 uniform float sun_map_m = 2048.0;
+// The honeycomb of a salt flat (`salt_cells.rs`): how much of it shows on the
+// white, flat ground (0: none, under 0: cracks in frost), the tile and its
+// side in metres.
+uniform float salt_cells = 0.0;
+uniform sampler2D salt_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float salt_map_m = 16.0;
+// The ripples on the sand of the dunes (`dunes.rs`): the way of the wind
+// (zero: no dunes), the tile and its side in metres.
+uniform vec2 ripple_wind = vec2(0.0);
+uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float ripple_map_m = 8.0;
+// The lava flows (`lava.rs`): the map of their heat, as wide as the zone,
+// `lava_world_m` metres (0: no lava). The tile has the cracks of the crust.
+uniform float lava_world_m = 0.0;
+uniform sampler2D lava_heat : hint_default_black, filter_linear_mipmap, repeat_disable;
+uniform sampler2D lava_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float lava_map_m = 12.0;
+uniform vec3 lava_colour = vec3(1.0, 0.17, 0.015);
+uniform float lava_light : hint_range(0.0, 8.0) = 2.2;
+// The layers in the steep walls of a world with slot canyons (`slots.rs`):
+// the height of the tile in metres (0: none).
+uniform float wall_map_m = 0.0;
+uniform sampler2D wall_map : hint_default_white, filter_linear_mipmap, repeat_enable;
 group_uniforms;
 
 varying vec3 v_vertex;
+// The height in the beds of the rock: they lean, and the lean changes.
+varying float v_bed;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -156,6 +181,11 @@ void vertex() {
 		w_normal = normalize(vec3(h - u, _vertex_spacing, h - v));
 	}
 
+	v_bed = 0.0;
+	if (wall_map_m > 0.0) {
+		vec3 p = v_vertex;
+		v_bed = p.y + 1.5 * sin(p.x * 0.071 + 1.3 * sin(p.z * 0.043)) + 0.8 * sin(p.z * 0.19 + p.x * 0.05);
+	}
 	VERTEX = (VIEW_MATRIX * vec4(v_vertex, 1.0)).xyz;
 	NORMAL = mat3(VIEW_MATRIX) * w_normal;
 }
@@ -173,7 +203,6 @@ void fragment() {
 		discard;
 	}
 	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
-	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest
@@ -186,6 +215,60 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	LIGHT_VERTEX = VERTEX + face * lift_m;
+	// The sand of a dune takes up to 0.35 from the alpha.
+	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
+	if (ripple_wind != vec2(0.0)) {
+		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);
+		vec2 at = vec2(dot(v_vertex.xz, ripple_wind), dot(v_vertex.xz, across));
+		vec3 r = texture(ripple_map, at / ripple_map_m).rgb * 2.0 - 1.0;
+		colour.rgb *= 1.0 + r.r * sand;
+		vec2 lean = (ripple_wind * r.g + across * r.b) * sand;
+		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+	}
+	if (wall_map_m > 0.0) {
+		// The colour map has one colour for each metre of the plan, and a wall
+		// goes up 4 m in that.
+		float steep = 1.0 - smoothstep(0.42, 0.72, dot(n, VIEW_MATRIX[1].xyz));
+		float at = v_bed / wall_map_m;
+		float wide = fwidth(at) * 512.0;
+		if (steep > 0.0) {
+			vec3 bed = textureLod(wall_map, vec2(0.5, at), log2(max(wide, 1.0))).rgb * 2.0;
+			colour.rgb *= mix(vec3(1.0), bed, steep);
+			grain = mix(grain, 1.0, steep * 0.6);
+		}
+	}
+	if (lava_world_m > 0.0) {
+		float heat = texture(lava_heat, v_vertex.xz / lava_world_m + 0.5).r;
+		vec2 at = v_vertex.xz / lava_map_m;
+		vec2 at_dx = dFdx(at);
+		vec2 at_dy = dFdy(at);
+		if (heat > 0.004) {
+			// Under 0.1 is a crust with no light.
+			float on = smoothstep(0.0, 0.1, heat);
+			heat = clamp((heat - 0.1) / 0.9, 0.0, 1.0);
+			vec4 crust = textureGrad(lava_map, at, at_dx, at_dy);
+			vec2 lean = (crust.gb * 2.0 - 1.0) * on;
+			NORMAL = normalize(NORMAL - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+			colour.rgb *= mix(1.0, 0.5 + crust.a, on);
+			// Where it is hot the cracks are wide and yellow, and where it is
+			// cool only the middle of the big ones is still dull red.
+			float open = smoothstep(1.0 - 0.95 * heat, 1.15 - 0.6 * heat, crust.r);
+			float slow = 0.85 + 0.15 * sin(TIME * 0.6 + v_vertex.x * 0.35 + v_vertex.z * 0.23);
+			vec3 hot = lava_colour * (0.35 + heat * slow) + vec3(0.0, 0.28, 0.03) * open * heat * heat;
+			// A melt with no crust, in the pit of the cone.
+			open = max(open, smoothstep(0.88, 1.0, heat));
+			EMISSION = hot * open * lava_light + lava_colour * 0.05 * heat * heat;
+		}
+	}
+	if (salt_cells != 0.0) {
+		vec3 up = VIEW_MATRIX[1].xyz;
+		float white = min(colour.r, min(colour.g, colour.b));
+		float part = salt_cells * (1.0 - sand) * smoothstep(0.5, 0.78, white) * smoothstep(0.88, 0.96, dot(n, up));
+		vec3 cell = texture(salt_map, v_vertex.xz / salt_map_m).rgb * 2.0 - 1.0;
+		colour.rgb *= 1.0 + cell.r * part;
+		NORMAL = normalize(NORMAL - (VIEW_MATRIX[0].xyz * cell.g + VIEW_MATRIX[2].xyz * cell.b) * part);
+	}
+	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
 }
 
 // The same as `diffuse_lambert`, but the sun does not reach the ground

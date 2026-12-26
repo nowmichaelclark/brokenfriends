@@ -316,7 +316,7 @@ pub fn kinds() -> Vec<KindSpec> {
         spec(
             "cave_crystals",
             "Crystal room",
-            "Giant six-sided crystals from the floor and the walls: flat faces, all with their feet in the rock, and a free way between them.",
+            "Giant crystals from the floor and the walls: flat faces, all with their feet in the rock, and a free way between them.",
             false,
             None,
         ),

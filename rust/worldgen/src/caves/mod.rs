@@ -36,7 +36,7 @@ mod tests;
 mod walk;
 
 pub use field::{Block, Fill};
-pub use forms::{CaveExtra, FormParams, Mat, RoomKind};
+pub use forms::{CaveExtra, FormParams, Habit, Mat, MineralCrystal, RoomKind};
 pub use landing::{mouths_by_distance, sees_mouth, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
@@ -387,6 +387,14 @@ pub struct CaveParams {
     /// How much a hillside site with a river below it is preferred for a
     /// mouth: its order key is divided by `1 + weight`. 0 turns it off.
     pub spring_site_weight: f32,
+    /// The most caves with their mouth behind a waterfall. Each is one more
+    /// cave system, so the others do not change. 0 in the plain zone.
+    pub veils_max: usize,
+    /// The most caves with their mouth in a cliff over a lake, made the same
+    /// way.
+    pub grottos_max: usize,
+    /// The most groves of glowing fungus (`groves.rs`).
+    pub groves_max: usize,
     /// How much a steep hillside site (a cliff) is preferred, at the
     /// steepest slope (`hill_slope_max`). 0 turns it off.
     pub cliff_site_weight: f32,
@@ -588,6 +596,9 @@ impl Default for CaveParams {
             slab_width_part: 1.5,
             slab_thick_part: 0.6,
             spring_site_weight: 3.0,
+            veils_max: 0,
+            grottos_max: 0,
+            groves_max: 0,
             cliff_site_weight: 0.5,
             sink_site_weight: 1.0,
             spring_reach_m: 200.0,
@@ -708,6 +719,19 @@ pub struct Mouth {
     /// The rock above the cave can be thinner than `roof_min_m` in
     /// this horizontal distance from `pos`.
     pub exempt_radius_m: f32,
+    /// What is in front of the mouth.
+    pub front: MouthFront,
+}
+
+/// What a bear crosses to come to a mouth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouthFront {
+    #[default]
+    Ground,
+    /// The mouth is behind the curtain of a waterfall, over its pool.
+    Fall,
+    /// The mouth is in a cliff on the shore of a lake: a bear swims to it.
+    Lake,
 }
 
 /// The kind of a rock form in the cave air.
@@ -1265,14 +1289,29 @@ pub fn seeded(base: &CaveParams, dials: &Dials, draw: &Draw) -> CaveParams {
     f.sponge_chance = part(0.9 * strange);
     f.rib_chance = part(0.6 * strange);
     f.crystal_glow = part(1.2 * strange);
+    p.veils_max = 1 + (draw.unit("caves.veils") < 0.35) as usize;
+    p.grottos_max = (draw.unit("caves.grottos") < 0.7) as usize;
+    p.groves_max = (3.7 * draw.unit("caves.groves")) as usize;
     p
 }
 
 /// A mineral world has the crystals of its mineral, and more often a room
 /// for them.
-pub fn with_mineral(params: &mut CaveParams, ground_name: &str) {
+pub fn with_mineral(
+    params: &mut CaveParams,
+    ground_name: &str,
+    own: Option<&crate::chemistry::Chemistry>,
+) {
     let f = &mut params.forms;
     f.mineral = forms::mineral_crystal(ground_name);
+    f.water = crate::mineral_water::mineral_cave_water(ground_name);
+    f.terraces = crate::terraces::terrace_look(ground_name);
+    if let Some(own) = own {
+        f.mineral = Some(own.crystal());
+        f.water = Some(own.cave_water());
+        f.terraces = f.terraces.map(|_| own.terrace());
+        f.crystal_glow = f.crystal_glow.max(own.glow);
+    }
     if f.mineral.is_some() {
         f.crystal_chance = f.crystal_chance.max(0.85);
     }

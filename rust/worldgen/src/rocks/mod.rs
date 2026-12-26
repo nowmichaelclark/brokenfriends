@@ -401,14 +401,18 @@ impl RockStyle {
     /// style with all kinds.
     pub fn for_recipe(recipe: &ZoneRecipe) -> Self {
         let plain = recipe.mode == Mode::Plain;
-        Self::for_world(
+        let mut style = Self::for_world(
             recipe.zone_seed(),
             recipe.dials.wild,
             recipe.dials.get(Dial::Strange),
             plain,
             &recipe.looks.ground,
             recipe.looks.palette_name(),
-        )
+        );
+        if let Some(own) = &recipe.looks.mineral {
+            style.weights[DICE_KINDS..].copy_from_slice(&own.rock_forms());
+        }
+        style
     }
 
     /// The style from a seed, a wildness (0 to 1), a strangeness (-1 to 1)
@@ -954,12 +958,14 @@ impl KeepOut {
                 Some(cz as usize * n + cx as usize)
             }
         };
-        // The water and the riverbeds.
+        // The water, the riverbeds, and the lava: a flow goes round a rock or
+        // over it, so none stands in it.
         let size = h.size;
         for z in 0..size {
             for x in 0..size {
                 let i = z * size + x;
-                let wet = !zone.water.owner.is_empty() && zone.water.owner[i] != 0;
+                let wet = !zone.water.owner.is_empty() && zone.water.owner[i] != 0
+                    || zone.lava.cover.get(i).is_some_and(|c| *c > 40);
                 let bed = zone.riverbed[i] > 96;
                 if wet || bed {
                     let (wx, wz) = (
@@ -1000,6 +1006,12 @@ impl KeepOut {
         for f in &zone.water.falls {
             for p in &f.path {
                 stamp(p[0], p[2], f.width_m * 0.5 + 14.0);
+            }
+        }
+        // The slot canyons, with their walls.
+        for s in &zone.slots {
+            for (q, half) in s.path.iter().zip(&s.half_m).step_by(2) {
+                stamp(q[0], q[2], half + 9.0);
             }
         }
         // The start point and the obstacles.

@@ -17,6 +17,7 @@
 //! sky shows, also where a coarse ring of the terrain is off the ground.
 
 use crate::cave_light::{crystal_look, BAKED_LIGHT_MAX};
+use crate::caves::forms::Crystal;
 use crate::caves::mouths::{along, porch_m, way_in, EdgeMap, CUT_M};
 use crate::caves::{Caves, Fill, Mat};
 use crate::HeightMap;
@@ -499,6 +500,7 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     let raw = surface(&field, origin);
     let mut out = apply_ground_rules(input, key, &raw);
     out.wall_indices = out.indices.len();
+    shade_behind_crystals(input, key, &mut out);
     add_crystals(input, key, &mut out);
     add_gours(input, key, &mut out);
     out
@@ -639,6 +641,48 @@ fn gour_vertex(
 /// `ChunkMesh::baked`.
 const CRYSTAL_LIT_MAX: f32 = 0.12;
 
+/// How far from its foot a crystal leaves the rock, in metres.
+fn leaves_rock(caves: &Caves, c: &Crystal) -> f32 {
+    (0..60)
+        .map(|k| k as f32 * 0.25)
+        .find(|t| caves.wall_value([0, 1, 2].map(|i| c.foot[i] + c.dir[i] * t)) <= 0.0)
+        .unwrap_or(0.0)
+        .min(c.len_m * 0.8)
+}
+
+/// Makes the rock dark round the place where a crystal leaves it, and the
+/// crystal is dark there too, as in the corner of a room. Without this, a
+/// group on a far wall that points at the eye seemed to hang in the air.
+fn shade_behind_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
+    let lo = chunk_origin(key);
+    // The darkest one counts: a group of crystals was a black hole.
+    let mut dark = vec![1.0f32; out.positions.len()];
+    for c in input.caves.systems.iter().flat_map(|s| &s.extra.crystals) {
+        let reach = 2.2 * c.radius_m + 1.2;
+        let far = reach + c.len_m;
+        if (0..3).any(|a| c.foot[a] + far < lo[a] || c.foot[a] - far > lo[a] + CHUNK_M + VOXEL_M) {
+            continue;
+        }
+        let t = leaves_rock(input.caves, c);
+        let at = [0, 1, 2].map(|i| c.foot[i] + c.dir[i] * t);
+        for (k, p) in out.positions.iter().enumerate() {
+            let d =
+                ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
+            if d < reach {
+                dark[k] = dark[k].min(1.0 - 0.6 * smoothstep(reach, 0.8 * c.radius_m, d));
+            }
+        }
+    }
+    for (k, f) in dark.into_iter().enumerate().filter(|(_, f)| *f < 1.0) {
+        for v in out.colours[k][..3].iter_mut().chain(&mut out.baked[k][..3]) {
+            *v *= f;
+        }
+    }
+}
+
+/// How light a crystal is where it leaves the rock (its point is 1).
+const CRYSTAL_ROOT: f32 = 0.22;
+
 /// Adds the exact faces of the crystals whose middle is in the chunk.
 fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
     for sys in &input.caves.systems {
@@ -649,12 +693,15 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
             }
             let (colour, glow) = crystal_look(input.caves, sys.index, c);
             let sky = input.caves.sky_visibility(input.ground, mid);
+            let out_m = leaves_rock(input.caves, c);
             for (tri, n) in c.faces() {
                 for p in tri {
                     // The light is in the crystal: more toward the point.
                     let v = [p[0] - c.foot[0], p[1] - c.foot[1], p[2] - c.foot[2]];
-                    let along = (v[0] * c.dir[0] + v[1] * c.dir[1] + v[2] * c.dir[2]) / c.len_m;
-                    let k = 0.25 + 0.75 * along.clamp(0.0, 1.0);
+                    let along = v[0] * c.dir[0] + v[1] * c.dir[1] + v[2] * c.dir[2];
+                    let k = CRYSTAL_ROOT
+                        + (1.0 - CRYSTAL_ROOT) * (along - out_m) / (c.len_m * 0.9 - out_m);
+                    let k = k.clamp(0.0, 1.0);
                     // The light of the crystals around, with a soft limit:
                     // without it a group of big crystals was a white patch.
                     let near = baked(input, p, n, 1.0);
@@ -665,7 +712,7 @@ fn add_crystals(input: &ChunkInput, key: ChunkKey, out: &mut ChunkMesh) {
                     out.indices.push(out.positions.len() as u32);
                     out.positions.push(p);
                     out.normals.push(n);
-                    let c2 = colour.map(|v| v * (0.45 + 0.55 * k));
+                    let c2 = colour.map(|v| v * (0.1 + 0.9 * k));
                     out.colours.push([c2[0], c2[1], c2[2], sky]);
                     out.grounds.push([c2[0], c2[1], c2[2], ALL_ROCK_M]);
                     // A hue over 1 tells the shader that this is a crystal.

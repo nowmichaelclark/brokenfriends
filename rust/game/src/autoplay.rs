@@ -1092,6 +1092,7 @@ impl BfAutoplay {
                 smoke_fronts: &smoke_fronts,
                 water: Some(&zone.water),
                 caves: t.cave_world().map(|c| c.as_ref()),
+                slots: &zone.slots,
             };
             build(kind, &ctx)
         };

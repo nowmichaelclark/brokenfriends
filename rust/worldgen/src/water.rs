@@ -28,6 +28,9 @@ pub struct WaterParams {
     /// The chance that a lake is full (part 1), so it spills at its
     /// spill cell. The other lakes get a part from `lake_part_min` to 1.
     pub full_lake_chance: f32,
+    /// The drainage cells (sorted) whose basin has a low lake: the round holes
+    /// (`holes.rs`). `generate` fills it.
+    pub low_lakes: Vec<u32>,
     /// The part of the shallow basins that keep their hollow and become
     /// ponds (0 to 1).
     pub pond_part: f32,
@@ -101,6 +104,7 @@ impl Default for WaterParams {
         Self {
             lake_part_min: 0.2,
             full_lake_chance: 0.25,
+            low_lakes: Vec::new(),
             pond_part: 0.3,
             pond_min_depth_m: 0.6,
             pond_min_area_m2: 60.0,
@@ -176,6 +180,10 @@ pub enum Look {
     CopperBlue,
     /// Thin black oil: dark as tar, but the bear swims in it as in water.
     DarkOil,
+    /// Clear water with a metal in it, in its colour (`chemistry.rs`).
+    Solution([u8; 3]),
+    /// The same, with fine grains that make it cloudy.
+    Cloud([u8; 3]),
 }
 
 /// All looks of the plain world, in the order of the weight tables.
@@ -206,6 +214,23 @@ impl Look {
             Look::CraterBlue => "crater_blue",
             Look::CopperBlue => "copper_blue",
             Look::DarkOil => "dark_oil",
+            Look::Solution(_) => "solution",
+            Look::Cloud(_) => "cloud",
+        }
+    }
+
+    /// A number of its own for each look, for the checksums.
+    pub(crate) fn number(self) -> u32 {
+        let rgb = |c: [u8; 3]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
+        match self {
+            Look::PinkBrine => 8,
+            Look::AcidYellow => 9,
+            Look::CraterBlue => 10,
+            Look::CopperBlue => 11,
+            Look::DarkOil => 12,
+            Look::Solution(c) => 0x0100_0000 + rgb(c),
+            Look::Cloud(c) => 0x0200_0000 + rgb(c),
+            plain => LOOKS.iter().position(|l| *l == plain).unwrap_or(0) as u32,
         }
     }
 
@@ -228,12 +253,13 @@ impl Look {
             Look::Glow => 0.05,
             Look::PinkBrine => 0.15,
             Look::AcidYellow | Look::CraterBlue | Look::DarkOil => 0.1,
-            Look::CopperBlue => 0.0,
+            Look::CopperBlue | Look::Solution(_) => 0.0,
+            Look::Cloud(_) => 0.1,
         }
     }
 
     /// The deep colour (sRGB, 0 to 1).
-    fn colour(self) -> [f32; 3] {
+    pub(crate) fn colour(self) -> [f32; 3] {
         match self {
             Look::ClearSpring => [0.10, 0.36, 0.40],
             Look::SiltyBrown => [0.36, 0.27, 0.15],
@@ -248,6 +274,7 @@ impl Look {
             Look::CraterBlue => [0.30, 0.66, 0.66],
             Look::CopperBlue => [0.05, 0.34, 0.60],
             Look::DarkOil => [0.075, 0.055, 0.04],
+            Look::Solution(c) | Look::Cloud(c) => c.map(|v| f32::from(v) / 255.0),
         }
     }
 
@@ -268,6 +295,8 @@ impl Look {
             Look::CraterBlue => (0.4, 1.0),
             Look::CopperBlue => (1.5, 3.5),
             Look::DarkOil => (0.3, 0.6),
+            Look::Solution(_) => (1.2, 3.2),
+            Look::Cloud(_) => (0.4, 1.0),
         }
     }
 
@@ -342,6 +371,15 @@ pub struct Water {
     pub spacing: f32,
     /// The bodies, in the order of their numbers.
     pub bodies: Vec<WaterBody>,
+    /// The terraces of hot springs (`terraces.rs`). Their pools are ponds.
+    pub terraces: Vec<crate::terraces::Terrace>,
+    /// The cones of the lava flows (x, y, z): smoke stands over them
+    /// (`lava.rs`).
+    pub vents: Vec<[f32; 3]>,
+    /// Where a dust devil can dance (x, y, z), and how high it is (`dunes.rs`).
+    pub devils: Vec<[f32; 4]>,
+    /// The colour of its dust.
+    pub dust: [f32; 3],
     /// For each sample: 0 if dry, else the index of the body plus 1.
     /// It is empty if the zone has no water.
     pub owner: Vec<u16>,
@@ -432,6 +470,9 @@ pub fn choose_ponds(
 /// lake with part 1 is full: it spills at its spill cell.
 pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     let key = basin.spill_cell;
+    if params.low_lakes.binary_search(&basin.floor_cell).is_ok() {
+        return 0.25 + 0.2 * rand(key, seed, 3);
+    }
     if rand(key, seed, 2) < params.full_lake_chance {
         1.0
     } else {
@@ -723,6 +764,82 @@ pub(crate) fn look_values(look: Look, key: u32, seed: u32) -> LookValues {
         density: d0 + (d1 - d0) * rand(key, seed, 15),
         // Most water is cool. A few bodies are warm.
         temperature: t * t,
+    }
+}
+
+/// Water less deep than this does not show (the shader fades it out).
+const FILM_M: f32 = 0.12;
+/// A film of water is a fault this far from the shore, in samples.
+const FILM_FAR: u32 = 8;
+
+/// Digs out the wide, flat shelves of the lakes and the ponds. Over a shelf
+/// the water is a film of some centimetres that does not show: the lake
+/// looked like dry ground with a shore line (seeded 62 at (-426, 811)). The
+/// ground now goes down slowly from the shore.
+pub(crate) fn deepen_shelves(water: &Water, heights: &mut HeightMap) {
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    // Few lakes have such a shelf: a sample of it has the same water on all
+    // four sides.
+    let far = FILM_FAR as usize;
+    let mut films = vec![0u32; water.bodies.len()];
+    for z in (far..n - far).step_by(3) {
+        for x in (far..n - far).step_by(3) {
+            let i = z * n + x;
+            let id = water.owner[i];
+            if id != 0
+                && water.bodies[id as usize - 1].kind != WaterKind::River
+                && water.bodies[id as usize - 1].level - heights.data[i] < FILM_M
+                && [i - far, i + far, i - far * n, i + far * n]
+                    .iter()
+                    .all(|&j| water.owner[j] == id)
+            {
+                films[id as usize - 1] += 1;
+            }
+        }
+    }
+    for (b, _) in water.bodies.iter().zip(&films).filter(|(_, &f)| f > 0) {
+        let id = b.number as u16 + 1;
+        // The distance to the shore, in steps over the sides.
+        let mut wet = Vec::new();
+        for z in b.min.1 as usize..=b.max.1 as usize {
+            for x in b.min.0 as usize..=b.max.0 as usize {
+                if water.owner[z * n + x] == id {
+                    wet.push(z * n + x);
+                }
+            }
+        }
+        let mut dist: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+        let around = |i: usize| [i.wrapping_sub(1), i + 1, i.wrapping_sub(n), i + n];
+        let mut front: Vec<usize> = Vec::new();
+        for &i in &wet {
+            if around(i).iter().any(|&j| water.owner.get(j) != Some(&id)) {
+                dist.insert(i, 0);
+                front.push(i);
+            }
+        }
+        let mut step = 0;
+        while !front.is_empty() {
+            step += 1;
+            let mut next = Vec::new();
+            for &i in &front {
+                for j in around(i) {
+                    if water.owner.get(j) == Some(&id) && !dist.contains_key(&j) {
+                        dist.insert(j, step);
+                        next.push(j);
+                    }
+                }
+            }
+            front = next;
+        }
+        for i in wet {
+            let d = (dist.get(&i).copied().unwrap_or(0) as f32 - 2.0).max(0.0) * water.spacing;
+            // A slope of 5%, and a hollow of half a metre in the middle.
+            let deep = (0.05 * d).min(0.5);
+            heights.data[i] = heights.data[i].min(b.level - deep);
+        }
     }
 }
 
@@ -1208,7 +1325,7 @@ impl Water {
             eat(b.kind as u32);
             eat(b.level.to_bits());
             eat(b.wet_samples);
-            eat(b.look as u32);
+            eat(b.look.number());
             eat(b.clarity_m.to_bits());
             eat(b.density.to_bits());
         }
@@ -1754,6 +1871,25 @@ mod zone_tests {
             }
             let (sx, sz) = zone.start_point();
             println!("  start ({sx}, {sz})");
+        }
+    }
+
+    #[test]
+    fn a_wide_flat_shelf_gets_deeper_and_a_steep_pond_stays() {
+        let (water, steep) = crate::water_mesh::tests::pond();
+        let mut h = steep.clone();
+        crate::water::deepen_shelves(&water, &mut h);
+        assert_eq!(h, steep, "a deep pond does not change");
+        for (y, &o) in h.data.iter_mut().zip(&water.owner) {
+            if o != 0 {
+                *y = 0.95;
+            }
+        }
+        let film = h.clone();
+        crate::water::deepen_shelves(&water, &mut h);
+        assert!(h.sample_world(0.0, 0.0) < 0.75, "the middle is deeper");
+        for (i, &o) in water.owner.iter().enumerate() {
+            assert!(o != 0 || h.data[i] == film.data[i], "dry ground stays");
         }
     }
 }

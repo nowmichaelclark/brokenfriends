@@ -12,6 +12,7 @@ use super::autoplay_places as places;
 use super::camera::CameraCounts;
 use super::physics_check::{Spot, SpotKind};
 use bf_worldgen::cave_mesh::CaveWorld;
+use bf_worldgen::caves::MouthFront;
 use bf_worldgen::water::Water;
 use bf_worldgen::HeightMap;
 use serde::Serialize;
@@ -292,6 +293,12 @@ pub enum TaskKind {
     Cave,
     /// Go into the curtain of the tallest fall (S-204).
     Fall,
+    /// Go through a waterfall into the cave behind it, and out again.
+    Veil,
+    /// Swim to the cave in the shore of a lake, go in, and out again.
+    Grotto,
+    /// Walk through a slot canyon from one side of the ridge to the other.
+    Slot,
     /// A part of a wander run: a teleport and random input.
     Wander(u32),
     /// The same in a chamber of a cave (S-171).
@@ -312,6 +319,9 @@ impl TaskKind {
             TaskKind::Swim => "swim".into(),
             TaskKind::Cave => "cave".into(),
             TaskKind::Fall => "fall".into(),
+            TaskKind::Veil => "veil".into(),
+            TaskKind::Grotto => "grotto".into(),
+            TaskKind::Slot => "slot".into(),
             TaskKind::Wander(i) => format!("wander_{}", i + 1),
             TaskKind::WanderCave(i) => format!("wander_cave_{}", i + 1),
             TaskKind::WanderClimb(i) => format!("wander_climb_{}", i + 1),
@@ -325,7 +335,14 @@ pub fn tour_tasks() -> Vec<TaskKind> {
     v.extend((0..bf_worldgen::obstacles::KIND_COUNT as u8).map(TaskKind::Obstacle));
     v.push(TaskKind::Smoke);
     v.push(TaskKind::Limbs);
-    v.extend([TaskKind::Swim, TaskKind::Cave, TaskKind::Fall]);
+    v.extend([
+        TaskKind::Swim,
+        TaskKind::Cave,
+        TaskKind::Fall,
+        TaskKind::Veil,
+        TaskKind::Grotto,
+        TaskKind::Slot,
+    ]);
     v
 }
 
@@ -346,6 +363,11 @@ pub fn wander_tasks(minutes: f32) -> Vec<TaskKind> {
         })
         .collect()
 }
+
+/// The veil task starts this far in front of the mouth, and goes this far into
+/// the cave, in metres.
+const VEIL_FROM_M: f32 = 14.0;
+const VEIL_IN_M: f32 = 22.0;
 
 /// An obstacle that `BfObstacles::go_to_next` chose.
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +397,8 @@ pub struct Ctx<'a> {
     pub water: Option<&'a Water>,
     /// The caves of the zone. `None`: no cave tasks.
     pub caves: Option<&'a CaveWorld>,
+    /// The slot canyons of the zone.
+    pub slots: &'a [bf_worldgen::slots::Slot],
 }
 
 /// The things that must happen in a task. They do not fail the build:
@@ -877,7 +901,7 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
             match ctx
                 .caves
                 .zip(ctx.water)
-                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M))
+                .and_then(|(c, w)| places::cave_way(c.into(), w, SAFE_RADIUS_M, MouthFront::Ground))
             {
                 Some(way) => {
                     let mouth = way.points[0];
@@ -903,6 +927,82 @@ pub fn build(kind: TaskKind, ctx: &Ctx) -> Task {
                 None => task.note = "no way into a cave".into(),
             }
         }
+        TaskKind::Veil | TaskKind::Grotto => match ctx.caves.zip(ctx.water).and_then(|(c, w)| {
+            let front = match kind {
+                TaskKind::Veil => MouthFront::Fall,
+                _ => MouthFront::Lake,
+            };
+            places::cave_way(c.into(), w, SAFE_RADIUS_M, front)
+        }) {
+            Some(way) => {
+                let (a, b) = (way.points[0], way.points[2.min(way.points.len() - 1)]);
+                let into = places::norm([b[0] - a[0], b[2] - a[2]]);
+                let (x, z) = (a[0] - into[0] * VEIL_FROM_M, a[2] - into[1] * VEIL_FROM_M);
+                let level = ctx
+                    .water
+                    .and_then(|w| w.at(ctx.heights, x, z))
+                    .map_or(f32::MIN, |w| w.level);
+                let from = [x, ctx.heights.sample_world(x, z).max(level), z];
+                let mut run = 0.0;
+                let inside: Vec<[f32; 3]> = way
+                    .points
+                    .windows(2)
+                    .take_while(|w| {
+                        run += (w[1][0] - w[0][0]).hypot(w[1][2] - w[0][2]);
+                        run < VEIL_IN_M
+                    })
+                    .map(|w| w[1])
+                    .collect();
+                task.note = format!(
+                    "mouth at ({:.0}, {:.0}), from ({:.0}, {:.0})",
+                    a[0], a[2], x, z
+                );
+                let out: Vec<_> = inside.iter().rev().copied().chain([a, from]).collect();
+                let follow = |points| Leg::Follow {
+                    points,
+                    jog: true,
+                    near: 1.5,
+                    max_s: 30.0,
+                };
+                task.legs = vec![
+                    Leg::TeleportTo(from),
+                    Leg::Idle { seconds: 0.5 },
+                    follow(std::iter::once(a).chain(inside).collect()),
+                    Leg::Idle { seconds: 1.0 },
+                    follow(out),
+                ];
+                task.expect.events = vec!["cave_enter", "cave_leave"];
+                task.expect.arrive = true;
+            }
+            None => task.note = "no such cave".into(),
+        },
+        TaskKind::Slot => match ctx.slots.first() {
+            Some(slot) => {
+                let long = slot.path.len();
+                let points: Vec<[f32; 3]> = slot.path[2..long - 2]
+                    .iter()
+                    .map(|q| [q[0], ctx.heights.sample_world(q[0], q[2]), q[2]])
+                    .collect();
+                let (a, m) = (points[0], points[points.len() / 2]);
+                task.note = format!(
+                    "from ({:.0}, {:.0}) by ({:.0}, {:.0})",
+                    a[0], a[2], m[0], m[2]
+                );
+                task.legs = vec![
+                    Leg::TeleportTo(a),
+                    Leg::Idle { seconds: 0.5 },
+                    Leg::Follow {
+                        max_s: 2.0 * points.len() as f32 / 1.6 + 15.0,
+                        points,
+                        jog: true,
+                        near: 1.5,
+                    },
+                    Leg::Idle { seconds: 1.0 },
+                ];
+                task.expect.arrive = true;
+            }
+            None => task.note = "no slot canyon".into(),
+        },
         TaskKind::Fall => match ctx
             .water
             .and_then(|w| places::tallest_fall(w, SAFE_RADIUS_M))
@@ -1015,6 +1115,10 @@ fn kind_salt(kind: TaskKind) -> u64 {
         TaskKind::Swim => 6,
         TaskKind::Cave => 7,
         TaskKind::Fall => 8,
+        TaskKind::Veil => 9,
+        // The obstacles have the numbers from 10.
+        TaskKind::Grotto => 900,
+        TaskKind::Slot => 901,
         TaskKind::Wander(i) => 1000 + u64::from(i),
         TaskKind::WanderCave(i) => 5000 + u64::from(i),
         TaskKind::WanderClimb(i) => 9000 + u64::from(i),
@@ -1968,7 +2072,7 @@ mod tests {
     #[test]
     fn the_tour_has_all_tasks() {
         let tasks = tour_tasks();
-        assert_eq!(tasks.len(), 8 + bf_worldgen::obstacles::KIND_COUNT);
+        assert_eq!(tasks.len(), 11 + bf_worldgen::obstacles::KIND_COUNT);
         let h = wall_zone();
         let o = ObstacleInfo {
             kind: "gust".into(),
@@ -1984,6 +2088,7 @@ mod tests {
             smoke_fronts: &[(1.0, 700.0)],
             water: None,
             caves: None,
+            slots: &[],
         };
         for kind in tasks {
             let task = build(kind, &ctx);
@@ -1991,7 +2096,15 @@ mod tests {
                 // The wall zone has no drop that a bear can walk to.
                 continue;
             }
-            if matches!(kind, TaskKind::Swim | TaskKind::Cave | TaskKind::Fall) {
+            if matches!(
+                kind,
+                TaskKind::Swim
+                    | TaskKind::Cave
+                    | TaskKind::Fall
+                    | TaskKind::Veil
+                    | TaskKind::Grotto
+                    | TaskKind::Slot
+            ) {
                 // No water and no cave here: the note says so.
                 assert!(task.legs.is_empty() && task.note.starts_with("no "));
                 continue;

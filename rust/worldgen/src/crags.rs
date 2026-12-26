@@ -64,7 +64,7 @@ impl Default for CragParams {
 const FIN_M: f32 = 1.2;
 
 /// The side of a cell of the coarse maps, in samples.
-const CELL: usize = 8;
+pub(crate) const CELL: usize = 8;
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -217,6 +217,13 @@ fn room(
             w * r * smooth(p.start_gap_m, p.start_gap_m + p.fade_m, from_start)
         })
         .collect()
+}
+
+/// How much room there is for dry ground in each coarse cell (0 to 1): none
+/// near water, near the mouth of a cave and near the start point.
+pub(crate) fn far_and_dry(zone: &Zone, caves: Option<&Caves>, p: &CragParams) -> Vec<f32> {
+    let n = zone.heights.size.div_ceil(CELL);
+    room(zone, zone.start_point(), caves, p, &vec![true; n * n])
 }
 
 /// Cuts ledges in the steep dry slopes of a zone. Call it once, after the

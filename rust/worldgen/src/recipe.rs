@@ -604,8 +604,34 @@ impl ZoneRecipe {
         scatter::fix(&mut scatter);
         smoke::fix(&mut smoke);
         looks::fix(&mut looks);
-        highlands.water.mineral = mineral_water(looks.palette_name());
-        caves::with_mineral(&mut caves, looks.palette_name());
+        highlands.water.mineral = match &looks.mineral {
+            Some(own) => Some(own.water()),
+            None => mineral_water(looks.palette_name()),
+        };
+        crate::dunes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        let ground = &looks.ground;
+        highlands.dunes.dust = [0, 1, 2].map(|k| 0.5 * (ground.flat2[k] + ground.sand[k]));
+        crate::holes::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
+        crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
+        // Loose rock has the colours of the cliff that it fell from.
+        let ground = &looks.ground;
+        let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| 0.65 * a[k] + 0.35 * b[k]);
+        scatter.rock_tones = [ground.rock, ground.band];
+        scatter.pebble_tones = [mix(ground.rock, ground.sand), mix(ground.sand, ground.band)];
+        scatter.plants = crate::plants::of_world(&draw, ground.flat);
+        scatter.reeds = crate::plants::of_shores(&scatter.plants);
+        if scatter.reeds[0].is_some() {
+            scatter.reed.chance = 0.9;
+        }
+        let land = crate::stones::Land {
+            lava: highlands.lava.flows > 0,
+            dunes: highlands.dunes.height_m > 0.0,
+            slots: highlands.slots.most > 0,
+            holes: highlands.holes.most > 0,
+        };
+        scatter.stones = crate::stones::of_world(&draw, land);
+        caves::with_mineral(&mut caves, looks.palette_name(), looks.mineral.as_ref());
 
         Self {
             version: RECIPE_VERSION,
@@ -661,6 +687,9 @@ impl ZoneRecipe {
                 .collect();
             s += ": ";
             s += &parts.join(", ");
+        }
+        if let Some(own) = &self.looks.mineral {
+            s += &format!(", {}", own.name());
         }
         s
     }
@@ -1041,9 +1070,12 @@ mod tests {
         for seed in [1, 7, 42] {
             let r = ZoneRecipe::seeded(seed, 0, 0, &base);
             // The caves of a seeded zone differ from the base only in the
-            // chances of the special forms.
+            // chances of the special forms and in the caves over water.
             let caves = CaveParams {
                 forms: base.caves.forms.clone(),
+                veils_max: base.caves.veils_max,
+                grottos_max: base.caves.grottos_max,
+                groves_max: base.caves.groves_max,
                 ..r.caves.clone()
             };
             assert_eq!(caves, base.caves);

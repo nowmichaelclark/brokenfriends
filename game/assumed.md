@@ -365,7 +365,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   dev menu line makes the zone again at once.
 - **Music in the game** (R33). `BfMusic` in `main.tscn` plays Ballad Falls
   seed 1 with no request, at -8 dB, from the start. The seed, the request
-  and the volume are exports. Mikey picks the loop or the mood by ear.
+  and the volume are exports. Mikey picks by ear.
 - **Falls after the playtest** (2026-12-20). A fall under 8 m is a weir
   on its rock, at most 12 times as wide as its drop; a fall into a lower
   lake ends on it. Mikey: do low wide falls still read as a fence?
@@ -378,8 +378,8 @@ Each line is a choice that a session made because the plans did not answer it. M
   42 has none yet (its great fall is 5 m high). Mikey says by eye if wide falls are too rare
   or too common, and if a fall should drop more over a cliff.
 - **The water look** (2026-12-20, `water-look.md`). Each lake keeps its own look; a feeder river's colour mixes in near the mouth (3 river widths). The plume size, the wash and the depth colours are guesses. Mikey says by eye.
-- **Cave water** (2026-12-20, `cave-water.md`). Moods, chances, looks, bank rule: guesses. Mikey says by eye and in play.
+- **Cave water** (`cave-water.md`): all guesses. Mikey says by eye and in play.
 - **The nature wave** (2026-12-23, PR #74). Alien rocks (knots, ribs, lattices) only in wild worlds; wide rocks may shrink to half size; white crystals; a round pool at every fall; a river starts as a trickle. Mikey: colour bands on rocks, the white of falls, how dark a mouth is?
 - **Rock forms** (`rocks.md`): mix, sizes and places are guesses. Mikey: which worlds feel right?
-- **Mineral worlds** (`mineral-worlds.md`): share (1 in 4), colours, sizes. Mikey: too bright?
+- **Mineral worlds** (`mineral-worlds.md`): share (1 in 4), colours, sizes. Lava does not hurt the bear. Mikey: too bright? Should lava burn? Planets in the sky? Living plants?
 - **Giant places** (2026-12-24, `giant-places.md`): all guesses. Mikey: too striped? Stars too bright?

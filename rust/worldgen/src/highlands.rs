@@ -98,6 +98,16 @@ pub struct HighlandsParams {
     /// first grid has no flat place. The seeded recipe turns it on
     /// (`plan/variety.md`). Off, the plain zones keep their start.
     pub fine_start: bool,
+    /// The impact craters (`craters.rs`). The plain zones have none.
+    pub craters: crate::craters::CraterParams,
+    /// The sand dunes (`dunes.rs`). The plain zones have none.
+    pub dunes: crate::dunes::DuneParams,
+    /// The lava flows (`lava.rs`). The plain zones have none.
+    pub lava: crate::lava::LavaParams,
+    /// The round holes with a lake (`holes.rs`). The plain zones have none.
+    pub holes: crate::holes::HoleParams,
+    /// The slot canyons (`slots.rs`). The plain zones have none.
+    pub slots: crate::slots::SlotParams,
 }
 
 impl Default for HighlandsParams {
@@ -140,6 +150,11 @@ impl Default for HighlandsParams {
             bed_spike_ring_m: 6.0,
             crags: CragParams::default(),
             fine_start: false,
+            craters: Default::default(),
+            dunes: Default::default(),
+            lava: Default::default(),
+            holes: Default::default(),
+            slots: Default::default(),
         }
     }
 }
@@ -163,6 +178,19 @@ pub struct Zone {
     pub lakebed: Vec<u8>,
     /// The lakes and ponds (S-160).
     pub water: Water,
+    /// The impact craters, the largest first (`craters.rs`).
+    pub craters: Vec<crate::craters::Crater>,
+    /// The plain that the dunes lie on (`dunes.rs`).
+    pub sand_plain: Option<crate::dunes::SandPlain>,
+    /// How deep the sand of the dunes is, for each sample: 255 is half a metre
+    /// and more. Empty in a zone with no dunes (`dunes.rs`).
+    pub dunes: Vec<u8>,
+    /// The lava flows (`lava.rs`).
+    pub lava: crate::lava::Lava,
+    /// The round holes with a lake (`holes.rs`).
+    pub holes: Vec<crate::holes::Hole>,
+    /// The slot canyons (`slots.rs`).
+    pub slots: Vec<crate::slots::Slot>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -315,9 +343,16 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let world = |i: usize| (i as f32 - half) * spacing;
 
     // Steps 1 and 2: the base terrain.
-    let base = HeightMap::from_fn(size, spacing, |x, z| {
+    let mut base = HeightMap::from_fn(size, spacing, |x, z| {
         base_height(world(x), world(z), seed, params)
     });
+    let sand_plain = crate::dunes::sand_plain(&base, seed, &params.dunes);
+    if let Some(plain) = &sand_plain {
+        crate::dunes::stamp(&mut base, plain);
+    }
+    let craters = crate::craters::craters(&base, seed, &params.craters);
+    crate::craters::stamp(&mut base, &craters);
+    let base = base;
     let (lo, hi) = base.min_max();
     let mid = (lo + hi) * 0.5;
     let half_range = ((hi - lo) * 0.5).max(1e-3);
@@ -353,7 +388,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         h + e.height * length + detail.value * params.detail_height_m
     });
 
-    let eroded = remove_spikes(eroded, params.max_bend_m);
+    let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    let holes = crate::holes::holes(&eroded, seed, &params.holes);
+    crate::holes::cut(&mut eroded, &holes);
+    let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
     let step = params.drainage_step.max(1);
@@ -362,6 +400,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let coarse: Vec<f32> = (0..csize * csize)
         .map(|i| eroded.get(((i % csize) * step) as isize, ((i / csize) * step) as isize))
         .collect();
+    // The lakes in the round holes stand low.
+    let mut own = params.clone();
+    own.water.low_lakes = crate::holes::cells(&holes, csize, cell_m);
+    let params = &own;
     let PartialFill {
         mut fill,
         lake,
@@ -804,6 +846,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.falls,
         &params.water,
     );
+    crate::water::deepen_shelves(&water, &mut heights);
+    crate::holes::cut_ways(&mut heights, &water, &holes);
 
     Zone {
         seed,
@@ -813,6 +857,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         riverbed,
         lakebed,
         water,
+        craters,
+        sand_plain,
+        dunes: Vec::new(),
+        lava: Default::default(),
+        holes,
+        slots: Vec::new(),
     }
 }
 
@@ -990,6 +1040,30 @@ impl Zone {
         }
     }
 
+    /// How much sand of a dune lies at a world position, 0 to 1.
+    pub fn dune_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.dunes.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.dunes[index(wz) * size + index(wx)]) / 255.0
+    }
+
+    /// How much of a world position is under lava, 0 to 1.
+    pub fn lava_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.lava.cover.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.lava.cover[index(wz) * size + index(wx)]) / 255.0
+    }
+
     /// Gives the ground types at a world position (the nearest sample).
     pub fn ground_at(&self, wx: f32, wz: f32) -> Ground {
         let half = self.heights.size as f32 * 0.5;
@@ -1092,8 +1166,19 @@ impl Zone {
                     c = mix(c, palette.high.0, palette.high.1 * up);
                     c = mix(c, palette.low.0, palette.low.1 * down);
                 }
+                if let Some(deep) = self.dunes.get(z * size + x) {
+                    let own = mix(dust, sand, 0.25);
+                    c = mix(c, own, 0.85 * f32::from(*deep) / 255.0);
+                }
                 c = mix(c, lake, g.lake * (1.0 - g.rock));
                 c = mix(c, sand, g.sand);
+                if let Some(on) = self.lava.cover.get(z * size + x).filter(|v| **v > 0) {
+                    // Young basalt, with a skin like dull silver here and
+                    // there, and rust where it is older.
+                    let own = mix([0.16, 0.145, 0.14], [0.27, 0.25, 0.25], patches.max(0.0));
+                    let own = mix(own, rust, 0.12);
+                    c = mix(c, own, f32::from(*on) / 255.0);
+                }
                 let mut tone = light[x];
                 if bare > 0.0 {
                     let layer = layers[(u as i32).rem_euclid(4096) as usize];
@@ -1106,6 +1191,9 @@ impl Zone {
         self.water.damp_shores(&self.heights, &mut out);
         if palette.seam_part > 0.0 {
             crate::mineral_water::paint_crusts(&self.water, &self.heights, self.seed, &mut out);
+            let white = [0.97, 0.94, 0.88];
+            let stone = [0, 1, 2].map(|c| 0.15 * palette.seams[0][c] + 0.85 * white[c]);
+            crate::terraces::paint(&self.water, &self.heights, stone, &mut out);
         }
         self.wet_falls(&mut out);
         out
@@ -1268,6 +1356,9 @@ pub const KNOBS: &[Knob] = &[
     },
 ];
 
+/// The part of the seeded zones with impact craters.
+const CRATER_CHANCE: f32 = 0.3;
+
 /// Makes the `HighlandsParams` of a zone from the base, the dials and the
 /// draws. The water part (`params.water`) is the job of `water::seeded`.
 pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsParams {
@@ -1282,6 +1373,9 @@ pub fn seeded(base: &HighlandsParams, dials: &Dials, draw: &Draw) -> HighlandsPa
     p.shallow_basin_m = v(6, base.shallow_basin_m);
     p.crags.share = v(7, base.crags.share);
     p.fine_start = base.fine_start || dials.wobble > 0.0;
+    if dials.wobble > 0.0 {
+        p.craters.chance = p.craters.chance.max(CRATER_CHANCE);
+    }
     p
 }
 

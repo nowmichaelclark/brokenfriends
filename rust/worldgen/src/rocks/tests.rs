@@ -137,6 +137,32 @@ fn no_form_stands_in_water_or_at_the_start() {
 }
 
 #[test]
+fn no_form_stands_in_a_lava_flow() {
+    let mut zone = small_zone(3);
+    let first = place(&zone, None, &[], &seeded(3));
+    // Lava where the first form stands.
+    let (size, spacing) = (zone.heights.size, zone.heights.spacing);
+    let at = first.forms[0].origin;
+    let far = |i: usize, c: f32| ((i as f32 - size as f32 * 0.5) * spacing - c).abs();
+    zone.lava.cover = (0..size * size)
+        .map(|i| {
+            let near = far(i % size, at[0]).max(far(i / size, at[2])) < 12.0;
+            if near {
+                255
+            } else {
+                0
+            }
+        })
+        .collect();
+    let rocks = place(&zone, None, &[], &seeded(3));
+    assert!(!rocks.forms.is_empty());
+    for f in &rocks.forms {
+        let lava = zone.lava_at(f.origin[0], f.origin[2]);
+        assert!(lava == 0.0, "form {} stands in lava", f.number);
+    }
+}
+
+#[test]
 fn the_rocks_follow_the_wildness_and_the_ground() {
     // A wilder zone never tries fewer forms in a lower temper, and the
     // soft rock is the steep rock of the ground.

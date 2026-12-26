@@ -7,7 +7,7 @@
 use crate::cave_mesh::CaveWorld;
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
-use bf_worldgen::caves::Caves;
+use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
@@ -134,6 +134,11 @@ pub fn default_recipe_seeded(args: &[String]) -> bool {
         .any(|a| a.starts_with("--bf-test=") || a.starts_with("--bf-autoplay"))
 }
 
+/// The pool in front of a mouth behind a waterfall is calm: this far to the
+/// sides of the mouth, and this far out, in metres.
+const CALM_SIDE_M: f32 = 2.5;
+const CALM_OUT_M: f32 = 35.0;
+
 /// Makes the zone, the caves and the obstacles from one recipe (S-219).
 /// All values come from the recipe: nothing here calls `XParams::default()`.
 /// `pad_cells` is the band and the ring of the cave mouths, in samples.
@@ -158,6 +163,9 @@ fn make_world(
     }
     // The ledges come after all water and all caves, so they move none.
     bf_worldgen::crags::cut_ledges(&mut zone, caves.as_ref(), &recipe.highlands.crags);
+    bf_worldgen::dunes::lay_dunes(&mut zone, caves.as_ref(), &recipe.highlands.dunes);
+    bf_worldgen::slots::cut_slots(&mut zone, caves.as_ref(), &recipe.highlands.slots);
+    bf_worldgen::lava::lay_lava(&mut zone, caves.as_ref(), &recipe.highlands.lava);
     if caves.is_some() {
         // The streams cut the ground: no obstacle stands where they let the
         // water in.
@@ -935,6 +943,120 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the honeycomb of the salt flats, or the cracks of the frost, to
+    /// the light terrain shader, if the world has them.
+    fn set_salt_cells(terrain: &Gd<Node3D>, ground_name: &str) {
+        use bf_worldgen::salt_cells::{cells_of, tile, TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let (strength, tile_m) = cells_of(ground_name);
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        give("salt_cells", strength.to_variant());
+        if strength == 0.0 {
+            return;
+        }
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = TILE.get_or_init(tile).as_slice();
+        let (n, bytes) = (TILE_PX as i32, PackedByteArray::from(bytes));
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            give(
+                "salt_map",
+                ImageTexture::create_from_image(&image).to_variant(),
+            );
+            give("salt_map_m", tile_m.to_variant());
+        }
+    }
+
+    /// Gives the ripples of the sand to the light terrain shader, if the world
+    /// has dunes. `wind` is the way of the wind.
+    fn set_ripples(terrain: &Gd<Node3D>, wind: Option<[f32; 2]>) {
+        use bf_worldgen::dunes::{ripples, RIPPLE_TILE_M, RIPPLE_TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        let Some([x, z]) = wind else {
+            give("ripple_wind", Vector2::ZERO.to_variant());
+            return;
+        };
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = PackedByteArray::from(TILE.get_or_init(ripples).as_slice());
+        let n = RIPPLE_TILE_PX as i32;
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("ripple_map", map.to_variant());
+            give("ripple_map_m", RIPPLE_TILE_M.to_variant());
+            give("ripple_wind", Vector2::new(x, z).to_variant());
+        }
+    }
+
+    /// Gives the cracks of the lava to the light terrain shader, if the world
+    /// has lava.
+    fn set_lava(terrain: &Gd<Node3D>, lava: &bf_worldgen::lava::Lava, size: usize, world_m: f32) {
+        use bf_worldgen::lava::{tile, TILE_M, TILE_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `lava_world_m` is 0 in a world with no lava.
+        let (cells, bytes) = lava.heat_map(size);
+        let bytes = PackedByteArray::from(bytes.as_slice());
+        let image = (cells > 0).then(|| {
+            Image::create_from_data(cells as i32, cells as i32, false, Format::R8, &bytes)
+        });
+        let Some(mut image) = image.flatten() else {
+            give("lava_world_m", 0.0.to_variant());
+            return;
+        };
+        image.generate_mipmaps();
+        let map = ImageTexture::create_from_image(&image);
+        give("lava_heat", map.to_variant());
+        give("lava_world_m", world_m.to_variant());
+        static TILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let bytes = PackedByteArray::from(TILE.get_or_init(tile).as_slice());
+        let n = TILE_PX as i32;
+        if let Some(mut image) = Image::create_from_data(n, n, false, Format::RGBA8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("lava_map", map.to_variant());
+            give("lava_map_m", TILE_M.to_variant());
+        }
+    }
+
+    /// Gives the layers of the steep walls to the light terrain shader, if the
+    /// world has slot canyons.
+    fn set_wall_layers(terrain: &Gd<Node3D>, seed: u32, on: bool) {
+        use bf_worldgen::slots::{wall_layers, LAYERS_M, LAYERS_PX};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `wall_map_m` is 0 in a world with none.
+        give("wall_map_m", 0.0.to_variant());
+        if !on {
+            return;
+        }
+        let bytes = PackedByteArray::from(wall_layers(seed).as_slice());
+        let n = LAYERS_PX as i32;
+        if let Some(mut image) = Image::create_from_data(1, n, false, Format::RGB8, &bytes) {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("wall_map", map.to_variant());
+            give("wall_map_m", LAYERS_M.to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1030,9 +1152,29 @@ impl BfTerrain {
             if surface.level > y + 3.0 && world.caves.in_cave(&zone.heights, [x, y + 0.2, z]) {
                 return None;
             }
+            let mut surface = surface;
+            if self.before_hidden_mouth(x, y, z) {
+                surface.flow = [0.0; 2];
+            }
             return Some(surface);
         }
         self.water_at(x, z)
+    }
+
+    /// `true` on the way over the pool to a mouth behind a waterfall. The rock
+    /// over the mouth throws the water forward, so the pool is calm there: no
+    /// current, and no push of the curtain. Without this, the bear never got in.
+    fn before_hidden_mouth(&self, x: f32, y: f32, z: f32) -> bool {
+        let mut mouths = self.cave_world.iter().flat_map(|w| w.caves.mouths());
+        mouths.any(|m| {
+            let (dx, dz) = (x - m.pos[0], z - m.pos[2]);
+            let out = -(dx * m.facing[0] + dz * m.facing[1]);
+            let side = (dx * m.facing[1] - dz * m.facing[0]).abs();
+            m.front == MouthFront::Fall
+                && (y - m.pos[1]).abs() < 2.0 * m.radius_m
+                && side < m.radius_m + CALM_SIDE_M
+                && (-10.0..CALM_OUT_M).contains(&out)
+        })
     }
 
     /// Gives the push of a waterfall at a place (S-165), if the place is
@@ -1045,6 +1187,9 @@ impl BfTerrain {
     ) -> Option<bf_worldgen::waterfalls::FallPush> {
         let zone = self.zone.as_ref()?;
         if zone.water.falls.is_empty() {
+            return None;
+        }
+        if self.before_hidden_mouth(x, y, z) {
             return None;
         }
         zone.water.fall_push_at(x, y, z)
@@ -1235,6 +1380,11 @@ impl BfTerrain {
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
         self.send_looks(&recipe.looks);
+        if let Some(mut air) = self.atmosphere() {
+            let seeded = recipe.mode == bf_worldgen::recipe::Mode::Seeded;
+            air.bind_mut()
+                .set_sky_of(seeded.then_some(recipe.world_seed));
+        }
         let start = Instant::now();
         let map = &zone.heights;
         let size = map.size as i32;
@@ -1276,6 +1426,7 @@ impl BfTerrain {
         }
         let heights = Image::create_from_data(size, size, false, Format::RF, &bytes);
 
+        let wind_of_dunes = (!zone.dunes.is_empty()).then(|| bf_worldgen::dunes::wind(zone.seed));
         // The colour image: red, green, blue. Alpha is the edge value of the
         // cave mouths (`bf_worldgen::caves::mouths`): the light shader cuts
         // the ground where it is under one half.
@@ -1288,7 +1439,14 @@ impl BfTerrain {
             .zip(colours.iter())
             .enumerate()
         {
-            dst.copy_from_slice(&[c[0], c[1], c[2], edge.map_or(255, |e| e[i])]);
+            // The sand of the dunes takes up to 90 from it: the shader draws
+            // ripples there. No dune comes near a mouth.
+            let sand = zone
+                .dunes
+                .get(i)
+                .map_or(0, |d| (u16::from(*d) * 90 / 255) as u8);
+            let edge = edge.map_or(255, |e| e[i]).min(255 - sand);
+            dst.copy_from_slice(&[c[0], c[1], c[2], edge]);
         }
         let colour_map = Image::create_from_data(size, size, false, Format::RGBA8, &bytes);
         let (Some(heights), Some(colour_map)) = (heights, colour_map) else {
@@ -1330,6 +1488,10 @@ impl BfTerrain {
         );
 
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
+        Self::set_salt_cells(&terrain, recipe.looks.palette_name());
+        Self::set_ripples(&terrain, wind_of_dunes);
+        Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
+        Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

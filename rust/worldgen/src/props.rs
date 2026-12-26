@@ -69,7 +69,13 @@ impl MeshData {
     /// Adds a triangle. The corners run counter-clockwise as seen from
     /// outside (the front). The method stores them in the clockwise
     /// order of the engine and gives the triangle one normal.
-    fn push_triangle(&mut self, a: [f32; 3], b: [f32; 3], c: [f32; 3], colour: [f32; 4]) {
+    pub(crate) fn push_triangle(
+        &mut self,
+        a: [f32; 3],
+        b: [f32; 3],
+        c: [f32; 3],
+        colour: [f32; 4],
+    ) {
         let n = normalize(cross(sub(b, a), sub(c, a)));
         for p in [a, c, b] {
             self.positions.push(p);
@@ -79,23 +85,23 @@ impl MeshData {
     }
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
+pub(crate) fn scale(a: [f32; 3], k: f32) -> [f32; 3] {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -103,11 +109,11 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn length(a: [f32; 3]) -> f32 {
+pub(crate) fn length(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
 }
 
-fn normalize(a: [f32; 3]) -> [f32; 3] {
+pub(crate) fn normalize(a: [f32; 3]) -> [f32; 3] {
     let l = length(a);
     if l < 1.0e-9 {
         [0.0, 1.0, 0.0]
@@ -143,7 +149,7 @@ impl Rng {
 /// Makes a sphere of radius 1 from an icosahedron (20 triangles). Each
 /// step of `subdivide` cuts each triangle into 4. The triangles run
 /// counter-clockwise as seen from outside.
-fn icosphere(subdivide: u32) -> (Vec<[f32; 3]>, Vec<[usize; 3]>) {
+pub(crate) fn icosphere(subdivide: u32) -> (Vec<[f32; 3]>, Vec<[usize; 3]>) {
     let t = (1.0 + 5.0f32.sqrt()) * 0.5;
     let mut verts: Vec<[f32; 3]> = [
         [-1.0, t, 0.0],

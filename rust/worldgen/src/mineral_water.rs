@@ -5,10 +5,12 @@
 //! blue. This part gives the lakes, the ponds and the rivers of such a world
 //! new looks, and their shores a crust of the mineral.
 
+use crate::cave_water::{CaveLook, CaveTable};
 use crate::heightmap::HeightMap;
 use crate::looks::Rgb;
 use crate::noise::gradient_noise;
 use crate::water::{look_values, rand, Look, Water, WaterKind};
+use crate::waterfalls::THICK_VISCOSITY;
 
 /// The largest tar pool, in square metres. Larger water, and a river, is thin
 /// oil.
@@ -18,9 +20,9 @@ const TAR_MOST_M2: f32 = 400.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MineralWater {
     /// In lakes and ponds.
-    still: [(Look, f32); 3],
+    pub(crate) still: [(Look, f32); 3],
     /// In rivers.
-    river: [(Look, f32); 3],
+    pub(crate) river: [(Look, f32); 3],
 }
 
 /// The water of a world, by the name of its ground colours.
@@ -68,6 +70,23 @@ pub fn mineral_water(ground_name: &str) -> Option<MineralWater> {
     Some(MineralWater { still, river })
 }
 
+/// The water in the caves of a world.
+pub fn mineral_cave_water(ground_name: &str) -> Option<CaveTable> {
+    //  clear turq milky rust silty mud sulph glowG glowB brine copper oil
+    let weights = match ground_name {
+        "salt pan" => [0.8, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 2.0, 0.0, 0.0],
+        "teal salt" => [0.8, 1.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2, 0.6, 0.0, 0.0],
+        "sulphur" => [0.3, 1.5, 0.3, 0.4, 0.0, 0.1, 1.8, 0.2, 0.0, 0.0, 0.0, 0.0],
+        "copper" => [0.6, 0.4, 0.0, 0.6, 0.0, 0.0, 0.0, 0.1, 0.2, 0.0, 2.0, 0.0],
+        "olivine" => [1.5, 1.2, 0.8, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+        "graphite" => [0.7, 0.0, 0.0, 0.0, 0.1, 0.1, 0.0, 0.0, 0.3, 0.0, 0.0, 2.0],
+        "rainbow strata" => [1.0, 0.4, 0.0, 1.5, 0.6, 0.0, 0.0, 0.2, 0.2, 0.0, 0.0, 0.0],
+        "violet" => [1.0, 1.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.2, 0.0, 0.0],
+        _ => return None,
+    };
+    Some(CaveLook::table(None, &weights))
+}
+
 impl MineralWater {
     /// Gives the bodies their new looks. Water that glows stays.
     pub(crate) fn fill(&self, water: &mut Water, seed: u32) {
@@ -101,6 +120,13 @@ impl MineralWater {
             b.viscosity = look.viscosity();
             b.density = v.density;
         }
+        // The falls were found before: they take the water of their river.
+        for f in &mut water.falls {
+            let b = &water.bodies[f.body as usize];
+            f.colour = b.deep_colour;
+            f.glow = b.look.glows();
+            f.thick = b.viscosity >= THICK_VISCOSITY;
+        }
     }
 }
 
@@ -117,6 +143,8 @@ fn crust_of(look: Look) -> Option<Rgb> {
         Look::CopperBlue => Some([0.40, 0.70, 0.62]),
         Look::RustOrange => Some([0.58, 0.28, 0.13]),
         Look::BlackTar | Look::DarkOil => Some([0.07, 0.06, 0.06]),
+        // The metal is paler in a dry crust than in the water.
+        Look::Solution(_) | Look::Cloud(_) => Some(look.colour().map(|v| 0.9 - 0.55 * (0.9 - v))),
         _ => None,
     }
 }
@@ -197,6 +225,22 @@ mod tests {
         for p in crate::looks::PALETTES {
             let own = mineral_water(p.name);
             assert_eq!(own.is_some(), p.ground.seam_part > 0.0, "{}", p.name);
+            assert_eq!(own.is_some(), mineral_cave_water(p.name).is_some());
+        }
+    }
+
+    #[test]
+    fn a_fall_has_the_colour_of_its_river() {
+        for name in ["salt pan", "graphite"] {
+            let mut p = crate::highlands::HighlandsParams::default();
+            p.water.mineral = mineral_water(name);
+            let zone = crate::highlands::generate(8, 2048, 1.0, &p);
+            assert!(zone.water.falls.len() > 3);
+            for f in &zone.water.falls {
+                let b = &zone.water.bodies[f.body as usize];
+                assert_eq!(f.colour, b.deep_colour, "fall {} in {name}", f.number);
+                assert_eq!(f.thick, b.viscosity >= THICK_VISCOSITY);
+            }
         }
     }
 

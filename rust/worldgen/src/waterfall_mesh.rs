@@ -47,6 +47,10 @@ use std::collections::BTreeMap;
 /// The kinds of effect cards (`UV2.x` of the effects surface).
 pub const KIND_MIST: f32 = 2.0;
 pub const KIND_SPLASH: f32 = 3.0;
+/// A part of a dust devil or of a geyser: the kind plus up to 0.45 for its place
+/// in the column, from the ground to the top.
+pub const KIND_DEVIL: f32 = 4.0;
+pub const KIND_GEYSER: f32 = 4.5;
 /// `UV2.x` of a card has this added for a glowing fall.
 pub const GLOW_KIND_FLAG: f32 = 10.0;
 /// The flags in `CUSTOM0.w`.
@@ -659,10 +663,11 @@ pub fn river_draws(water: &Water, x: f32, z: f32, reach: i32) -> bool {
 }
 
 /// How far the edge of the sheet goes on past its width into the bank, for
-/// each side and row, and `true` if it meets the ground there. Free water
-/// has no bank. The reach changes slowly along the sheet, so one row never
-/// sticks out alone.
-fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, bool)>; 2] {
+/// each side and row, and how much the edge shows there: 1 where it meets the
+/// ground. Free water has no bank. Both change slowly along the sheet, so one
+/// row never sticks out alone: rows that met the ground between rows that did
+/// not showed as loose white tiles beside the fall.
+fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, f32)>; 2] {
     const STEPS: usize = 7;
     [(-1.0f32, 0), (1.0, runs.len() - 1)].map(|(side, j)| {
         let need: Vec<Option<f32>> = ks
@@ -682,18 +687,24 @@ fn bank_reach(fr: &Frame, runs: &[Vec<Drop>], ks: &[usize]) -> [Vec<(f32, bool)>
         let mut reach: Vec<f32> = need.iter().map(|n| n.unwrap_or(0.0)).collect();
         let far = |a: usize, b: usize| {
             let arc = (ks[b] - ks[a]) as f32 * STEP_M;
-            0.8 * arc.hypot(runs[j][ks[a]].y - runs[j][ks[b]].y)
+            arc.hypot(runs[j][ks[a]].y - runs[j][ks[b]].y)
         };
-        for r in 1..reach.len() {
-            reach[r] = reach[r].min(reach[r - 1] + far(r - 1, r));
-        }
-        for r in (1..reach.len()).rev() {
-            reach[r - 1] = reach[r - 1].min(reach[r] + far(r - 1, r));
-        }
-        need.iter()
-            .zip(reach)
-            .map(|(n, m)| (m, n.is_some_and(|n| m > n - 0.1)))
-            .collect()
+        let slow = |v: &mut [f32], rise: f32| {
+            for r in 1..v.len() {
+                v[r] = v[r].min(v[r - 1] + rise * far(r - 1, r));
+            }
+            for r in (1..v.len()).rev() {
+                v[r - 1] = v[r - 1].min(v[r] + rise * far(r - 1, r));
+            }
+        };
+        slow(&mut reach, 0.8);
+        let mut shows: Vec<f32> = need
+            .iter()
+            .zip(&reach)
+            .map(|(n, m)| f32::from(u8::from(n.is_some_and(|n| *m > n - 0.1))))
+            .collect();
+        slow(&mut shows, 0.7);
+        reach.into_iter().zip(shows).collect()
     })
 }
 
@@ -803,9 +814,9 @@ pub fn sheet_of(
             let mut edge = f32::from(j > 0 && j < columns - 1);
             // The side of water on rock goes on into the bank.
             if edge == 0.0 {
-                let (more, meets) = banks[usize::from(j > 0)][r];
+                let (more, shows) = banks[usize::from(j > 0)][r];
                 n += u.signum() * more;
-                edge = f32::from(u8::from(meets));
+                edge = shows;
             }
             let ([x, z], _) = c.place(s, n);
             if r == 0 || (r == last && f.feature.of_river()) {
@@ -1156,6 +1167,84 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap,
     }
 }
 
+/// The most clouds of steam over one terrace, and their half width in metres.
+const STEAM_MOST: usize = 12;
+const STEAM_M: (f32, f32) = (2.0, 4.2);
+
+/// Adds the steam over the pools of a hot spring (`terraces.rs`): the
+/// highest pools are the hottest.
+fn add_steam(t: &mut TileFalls, terrace: &crate::terraces::Terrace, water: &Water) {
+    let half = water.size as f32 * 0.5;
+    let mut pools: Vec<(f32, [f32; 2], u32)> = water
+        .bodies
+        .iter()
+        .filter(|b| b.temperature >= crate::terraces::HOT)
+        .map(|b| {
+            let mid = |a: u32, c: u32| ((a + c) as f32 * 0.5 - half) * water.spacing;
+            let at = [mid(b.min.0, b.max.0), mid(b.min.1, b.max.1)];
+            (b.level, at, b.number)
+        })
+        .filter(|(_, at, _)| {
+            (at[0] - terrace.at[0]).hypot(at[1] - terrace.at[1]) < terrace.radius_m
+        })
+        .collect();
+    pools.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (k, (level, at, number)) in pools.iter().take(STEAM_MOST).enumerate() {
+        let r = |salt: u32| rand(*number, k as u32, salt);
+        let size = (STEAM_M.0 + (STEAM_M.1 - STEAM_M.0) * r(41)) * (1.0 - 0.03 * k as f32);
+        let to = [at[0] + 2.0 * (r(42) - 0.5), at[1] + 2.0 * (r(43) - 0.5)];
+        let life = (r(44) + k as f32 * 0.618).fract();
+        let place = [to[0], level + size * 0.35, to[1]];
+        t.effects.card(place, [1.0; 3], size, KIND_MIST, life);
+        // The highest pool throws its water up from time to time.
+        if k == 0 {
+            let high = GEYSER_M.0 + (GEYSER_M.1 - GEYSER_M.0) * r(45);
+            let from = [at[0], *level, at[1]];
+            add_column(t, from, high, [1.0; 3], KIND_GEYSER, r(46));
+        }
+    }
+}
+
+/// The cards of a dust devil and of a geyser.
+const COLUMN_CARDS: u32 = 12;
+/// How high a geyser throws its water, in metres, from and to.
+const GEYSER_M: (f32, f32) = (7.0, 15.0);
+
+/// Adds a column of cards. The shader moves them all with one seed: `size` of a
+/// card at the top gives the height of the column.
+fn add_column(t: &mut TileFalls, at: [f32; 3], high: f32, tint: [f32; 3], kind: f32, seed: f32) {
+    for k in 0..COLUMN_CARDS {
+        let part = k as f32 / COLUMN_CARDS as f32;
+        t.effects.card(at, tint, high, kind + 0.45 * part, seed);
+    }
+}
+
+/// The clouds of smoke over one cone, and how far they stand over each other,
+/// in metres.
+const SMOKE_CARDS: u32 = 9;
+const SMOKE_STEP_M: f32 = 2.6;
+
+/// Adds the smoke over the cone of a lava flow: a column that leans, gets wider
+/// and loses the light of the lava with the height.
+fn add_smoke(t: &mut TileFalls, vent: [f32; 3], id: u32) {
+    let (lean_z, lean_x) = crate::detmath::sin_cos(rand(id, 0, 51) * std::f32::consts::TAU);
+    for k in 0..SMOKE_CARDS {
+        let part = k as f32 / (SMOKE_CARDS - 1) as f32;
+        let up = 0.6 + SMOKE_STEP_M * k as f32;
+        let size = 1.6 + 5.2 * part;
+        let lit = (1.0 - 4.0 * part).max(0.0);
+        let tint = [0.20 + 0.75 * lit, 0.19 + 0.20 * lit, 0.185];
+        let life = (rand(id, 0, 52) + k as f32 * 0.618).fract();
+        let lean = 0.45 * up;
+        let at = [
+            vent[0] + lean_x * lean + rand(id, k, 53) - 0.5,
+            vent[1] + up,
+            vent[2] + lean_z * lean + rand(id, k, 54) - 0.5,
+        ];
+        t.effects.card(at, tint, size, KIND_MIST, life);
+    }
+}
+
 /// Makes the meshes of all falls, one for each tile that has a fall.
 pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<TileFalls> {
     let corner = water.size as f32 * 0.5 * water.spacing;
@@ -1177,11 +1266,46 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
         add_effects(t, f, &s, heights, p);
         t.falls += 1;
     }
+    for terrace in &water.terraces {
+        let tile = terrace.at.map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        add_steam(t, terrace, water);
+    }
+    for (k, vent) in water.vents.iter().enumerate() {
+        let tile = [vent[0], vent[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        add_smoke(t, *vent, k as u32);
+    }
+    for (k, d) in water.devils.iter().enumerate() {
+        let tile = [d[0], d[2]].map(|v| ((v + corner) / p.tile_m).floor() as i32);
+        let tile = (tile[0], tile[1]);
+        let t = tiles.entry(tile).or_insert_with(|| TileFalls {
+            tile,
+            ..TileFalls::default()
+        });
+        let seed = rand(k as u32, 0, 61);
+        add_column(
+            t,
+            [d[0], d[1], d[2]],
+            d[3],
+            water.dust.map(linear),
+            KIND_DEVIL,
+            seed,
+        );
+    }
     let mut out: Vec<TileFalls> = tiles.into_values().collect();
     for t in &mut out {
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
-        for (s, grow) in [(&t.curtain, 0.5f32), (&t.effects, 16.0)] {
+        for (s, grow) in [(&t.curtain, 0.5f32), (&t.effects, 34.0)] {
             for v in &s.positions {
                 for k in 0..3 {
                     lo[k] = lo[k].min(v[k] - grow);
@@ -1267,6 +1391,31 @@ mod tests {
                 f.number
             );
         }
+    }
+
+    #[test]
+    fn the_side_of_a_sheet_has_no_loose_tiles() {
+        let z = zone(5);
+        let p = FallParams::default();
+        let mut seen = 0;
+        for f in &z.water.falls {
+            let Some(s) = sheet_of(f, &z.water, &z.heights, &p) else {
+                continue;
+            };
+            let last = s.rows.len() - 1;
+            for r in 2..last {
+                // The inner column: the steps of the edge follow its water.
+                for (j, k) in [(0, 1), (s.columns - 1, s.columns - 2)] {
+                    let (a, b) = ((r - 1) * s.columns, r * s.columns);
+                    let arc = (s.rows[r] - s.rows[r - 1])
+                        .hypot(s.positions[a + k][1] - s.positions[b + k][1]);
+                    let jump = (s.edge[a + j] - s.edge[b + j]).abs();
+                    assert!(jump <= 0.7 * arc + 0.35, "{jump} in {arc} m");
+                    seen += usize::from(s.edge[b + j] > 0.5);
+                }
+            }
+        }
+        assert!(seen > 50, "only {seen} rows meet the bank");
     }
 
     #[test]

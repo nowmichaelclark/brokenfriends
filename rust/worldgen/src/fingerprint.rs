@@ -162,7 +162,7 @@ fn hash_water(w: &Water) -> u64 {
     for b in &w.bodies {
         h.u32(b.number);
         h.u32(b.kind as u32);
-        h.u32(b.look as u32);
+        h.u32(b.look.number());
         h.f32s(&[b.level, b.spill, b.area_m2, b.max_depth_m, b.fill_part]);
         h.f32s(&[
             b.clarity_m,
@@ -346,7 +346,8 @@ fn hash_scatter(zone: &Zone, obstacles: &[Obstacle]) -> u64 {
     let excl = exclusions(zone, obstacles, &params);
     let (sx, sz) = zone.start_point();
     let mut h = Fnv::default();
-    for class in Class::ALL {
+    // The plain worlds have no reeds.
+    for class in [Class::Rock, Class::Pebble, Class::Shrub] {
         let chunk = params.chunk_m(class);
         // The chunk edge nearest to the start point is the corner of the
         // 2 by 2 block.
@@ -436,6 +437,9 @@ pub fn game_zone_of(recipe: &crate::recipe::ZoneRecipe) -> GameZone {
     let caves = Caves::generate(&zone, &recipe.smoke, &recipe.caves);
     crate::joins::join_cave_water(&mut zone, &caves, &recipe.caves);
     crate::crags::cut_ledges(&mut zone, Some(&caves), &recipe.highlands.crags);
+    crate::dunes::lay_dunes(&mut zone, Some(&caves), &recipe.highlands.dunes);
+    crate::slots::cut_slots(&mut zone, Some(&caves), &recipe.highlands.slots);
+    crate::lava::lay_lava(&mut zone, Some(&caves), &recipe.highlands.lava);
     // The streams cut the ground: no obstacle stands where they let the
     // water in.
     zone.water.settle(&zone.heights);

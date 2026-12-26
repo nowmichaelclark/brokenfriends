@@ -38,7 +38,7 @@ use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{
     ArrayMesh, CollisionShape3D, ConvexPolygonShape3D, DisplayServer, INode3D, Material, MultiMesh,
-    MultiMeshInstance3D, Node3D, StandardMaterial3D, StaticBody3D,
+    MultiMeshInstance3D, Node3D, Shader, ShaderMaterial, StandardMaterial3D, StaticBody3D,
 };
 use godot::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +58,51 @@ const AABB_MARGIN_M: f32 = 4.0;
 /// edge does not go and come all the time. In chunk sizes.
 const KEEP_EXTRA: f32 = 0.35;
 
+/// The way that a plant bends: from the bear at `bear_at` (its feet). The
+/// fungus of the caves has it too.
+pub(crate) const PUSH_ASIDE: &str = r"
+uniform vec3 bear_at = vec3(0.0, -10000.0, 0.0);
+// 1: it floats, so all of it moves away.
+uniform float loose = 0.0;
+vec3 push_aside(vec3 at, float high) {
+	vec2 way = at.xz - bear_at.xz;
+	float far = length(way);
+	float near = (1.0 - smoothstep(0.08, 0.6, far)) * step(abs(at.y - bear_at.y - 0.3), 1.0);
+	at.xz += way / max(far, 0.02) * near * 0.32 * clamp(high * 3.0 + loose, 0.0, 1.0);
+	return at;
+}
+";
+
+/// The plants and the dead shrubs: the colours of the mesh, a slow wind, and
+/// the bear that pushes them aside.
+const PLANT_SHADER: &str = r"
+shader_type spatial;
+render_mode world_vertex_coords, specular_disabled;
+// How far the wind moves a place 1 m over the ground, in metres.
+uniform float wind_m = 0.045;
+// A plant is in the ground at this distance, so none jumps into view.
+uniform float far_m = 100000.0;
+//PUSH
+void vertex() {
+	vec3 foot = MODEL_MATRIX[3].xyz;
+	float high = max(VERTEX.y - foot.y, 0.0);
+	float gust = 0.6 + 0.4 * sin(TIME * 0.31 + foot.x * 0.03 + foot.z * 0.02);
+	float turn = foot.x * 1.3 + foot.z * 0.9;
+	vec2 wind = vec2(sin(TIME * 1.7 + turn), 0.6 * cos(TIME * 1.3 + turn));
+	VERTEX.xz += wind * gust * wind_m * min(high * high, 5.0);
+	VERTEX = push_aside(VERTEX, high);
+	float seen = 1.0 - smoothstep(0.7, 1.0, distance(foot, CAMERA_POSITION_WORLD) / far_m);
+	VERTEX = mix(foot, VERTEX, seen);
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 1.0;
+}
+";
+
+/// The wind on a living plant and on dead wood (`wind_m`).
+const WIND_M: (f32, f32) = (0.045, 0.012);
+
 /// The time between two looks for new chunks, in seconds.
 const REFRESH_SECONDS: f64 = 0.1;
 
@@ -74,23 +119,18 @@ fn instance_matrix(inst: &Instance) -> Mat3 {
         * Mat3::from_diagonal(Vec3::from_array(inst.scale))
 }
 
-/// Gives the colour of a prop (red, green, blue). It is the ground
-/// colour of rust or ash rock, made light or dark by the shade.
-fn instance_colour(class: Class, inst: &Instance) -> [f32; 3] {
-    let mix = |a: [f32; 3], b: [f32; 3]| {
-        [
-            a[0] + (b[0] - a[0]) * inst.tone,
-            a[1] + (b[1] - a[1]) * inst.tone,
-            a[2] + (b[2] - a[2]) * inst.tone,
-        ]
-    };
+/// Gives the colour of a prop (red, green, blue). It is the colour of rust or
+/// ash rock, made light or dark by the shade.
+fn instance_colour(class: Class, inst: &Instance, params: &ScatterParams) -> [f32; 3] {
+    let mix = |[a, b]: [[f32; 3]; 2]| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * inst.tone);
     let base = match class {
-        // The same bands as the ground rock (`Zone::ground_colours`).
-        Class::Rock => mix([0.50, 0.31, 0.20], [0.50, 0.42, 0.36]),
-        // Pebbles are paler than the rock, like the dust on them.
-        Class::Pebble => mix([0.62, 0.50, 0.38], [0.66, 0.60, 0.52]),
+        Class::Rock => mix(params.rock_tones),
+        Class::Pebble => mix(params.pebble_tones),
+        // A plant has its colours in its mesh.
+        Class::Shrub if params.plants[usize::from(inst.variant) % 2].is_some() => [1.0; 3],
         // Dead wood: grey-brown.
         Class::Shrub => [0.33, 0.27, 0.21],
+        Class::Reed => [1.0; 3],
     };
     [
         base[0] * inst.shade,
@@ -102,7 +142,13 @@ fn instance_colour(class: Class, inst: &Instance) -> [f32; 3] {
 /// Writes one prop in the buffer of a MultiMesh: 12 numbers for the
 /// transform (3 rows of 4, the origin is the last column) and 4 for the
 /// colour. `centre` is the place of the node of the chunk.
-fn pack_instance(class: Class, inst: &Instance, centre: Vec3, out: &mut Vec<f32>) {
+fn pack_instance(
+    class: Class,
+    inst: &Instance,
+    params: &ScatterParams,
+    centre: Vec3,
+    out: &mut Vec<f32>,
+) {
     let m = instance_matrix(inst);
     let o = Vec3::from_array(inst.pos) - centre;
     out.extend_from_slice(&[
@@ -110,7 +156,7 @@ fn pack_instance(class: Class, inst: &Instance, centre: Vec3, out: &mut Vec<f32>
         m.x_axis.y, m.y_axis.y, m.z_axis.y, o.y, //
         m.x_axis.z, m.y_axis.z, m.z_axis.z, o.z,
     ]);
-    let c = instance_colour(class, inst);
+    let c = instance_colour(class, inst, params);
     out.extend_from_slice(&[c[0], c[1], c[2], 1.0]);
 }
 
@@ -241,6 +287,11 @@ pub struct BfScatter {
     #[init(val = 110.0)]
     shrub_range_m: f32,
 
+    /// How far the reeds and the leaves of the lakes are drawn, in metres.
+    #[export]
+    #[init(val = 55.0)]
+    reed_range_m: f32,
+
     /// If this is on, rocks cast shadows (the shadow range of the sun
     /// still limits it).
     #[export]
@@ -291,7 +342,14 @@ pub struct BfScatter {
     meshes: Vec<Vec<Gd<ArrayMesh>>>,
     /// The corners of the collision hull of each rock shape.
     rock_hulls: Vec<Vec<Vec3>>,
+    /// The plants that the shrub meshes show now.
+    grown: [Option<bf_worldgen::plants::Plant>; 2],
+    /// The stones that the rock meshes show now.
+    cut: [Option<bf_worldgen::stones::Stone>; 2],
     material: Option<Gd<StandardMaterial3D>>,
+    /// One for each variant of the shrub.
+    plants: Vec<Gd<ShaderMaterial>>,
+    bear: Option<Gd<Node3D>>,
     pool: Vec<BodySlot>,
     assigned: HashMap<RockKey, usize>,
     since_refresh: f64,
@@ -332,8 +390,11 @@ impl INode3D for BfScatter {
         if self.built_params.as_ref() != Some(&params) {
             // A setting changed (the Inspector or the dev menu).
             self.clear_all();
+            self.grow_plants(&params);
+            self.cut_stones(&params);
             self.built_params = Some(params);
         }
+        self.tell_bear();
         let Some((x, z)) = self.camera_xz() else {
             return;
         };
@@ -389,6 +450,8 @@ impl BfScatter {
                     }));
             }
         }
+        self.grow_plants(&params);
+        self.cut_stones(&params);
         self.built_params = Some(params);
         self.zone_ready = true;
     }
@@ -475,6 +538,7 @@ impl BfScatter {
             Class::Rock => self.rock_range_m,
             Class::Pebble => self.pebble_range_m,
             Class::Shrub => self.shrub_range_m,
+            Class::Reed => self.reed_range_m,
         };
         own.min(self.view_distance()).max(0.0)
     }
@@ -501,29 +565,103 @@ impl BfScatter {
         let mut material = StandardMaterial3D::new_gd();
         material.set_roughness(1.0);
         material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        let shapes: [Vec<MeshData>; 3] = [
+        let shapes: [Vec<MeshData>; 4] = [
             (0..Class::Rock.variants()).map(rock_mesh).collect(),
             (0..Class::Pebble.variants()).map(pebble_mesh).collect(),
             (0..Class::Shrub.variants()).map(shrub_mesh).collect(),
+            // `grow_plants` makes the reeds.
+            Vec::new(),
         ];
-        self.rock_hulls = shapes[0]
-            .iter()
-            .map(|m| {
-                m.unique_points()
-                    .iter()
-                    .map(|p| Vec3::from_array(*p))
-                    .collect()
-            })
-            .collect();
+        self.rock_hulls = shapes[0].iter().map(hull_of).collect();
         self.meshes = shapes
             .iter()
             .map(|list| {
                 list.iter()
-                    .map(|data| make_mesh(data, &material))
+                    .map(|data| make_mesh(data, &material.clone().upcast()))
                     .collect::<Vec<_>>()
             })
             .collect();
         self.material = Some(material);
+    }
+
+    /// Tells the plants where the bear is.
+    fn tell_bear(&mut self) {
+        if self.bear.as_ref().is_none_or(|b| !b.is_instance_valid()) {
+            let tree = self.base().get_tree();
+            self.bear = tree
+                .get_first_node_in_group(crate::bear::BEAR_GROUP)
+                .and_then(|n| n.try_cast().ok());
+        }
+        let Some(bear) = &self.bear else {
+            return;
+        };
+        let at = bear.get_global_position().to_variant();
+        for material in &mut self.plants {
+            material.set_shader_parameter("bear_at", &at);
+        }
+    }
+
+    /// Makes the meshes of the plants of this world, if they changed.
+    fn grow_plants(&mut self, params: &ScatterParams) {
+        if self.grown == params.plants && !self.plants.is_empty() {
+            return;
+        }
+        self.grown = params.plants;
+        if self.plants.is_empty() {
+            let mut shader = Shader::new_gd();
+            shader.set_code(&PLANT_SHADER.replace("//PUSH", PUSH_ASIDE));
+            self.plants = (0..Class::Shrub.variants() + Class::Reed.variants())
+                .map(|_| {
+                    let mut material = ShaderMaterial::new_gd();
+                    material.set_shader(&shader);
+                    material
+                })
+                .collect();
+        }
+        let shapes = params.plants.iter().zip(&mut self.plants).zip(0u8..);
+        let shapes = shapes.map(|((plant, material), variant)| {
+            let (data, wind) = match plant {
+                Some(plant) => (bf_worldgen::plants::plant_mesh(plant), WIND_M.0),
+                None => (shrub_mesh(variant), WIND_M.1),
+            };
+            material.set_shader_parameter("wind_m", &wind.to_variant());
+            make_mesh(&data, &material.clone().upcast())
+        });
+        self.meshes[Class::Shrub.index()] = shapes.collect();
+        let shores = self.plants.iter_mut().skip(params.plants.len());
+        let shapes = params.reeds.iter().zip(shores).zip([0.0f32, 1.0]);
+        let shapes = shapes.filter_map(|((plant, material), loose)| {
+            material.set_shader_parameter("wind_m", &WIND_M.0.to_variant());
+            material.set_shader_parameter("loose", &loose.to_variant());
+            material.set_shader_parameter("far_m", &self.reed_range_m.to_variant());
+            let data = bf_worldgen::plants::plant_mesh(plant.as_ref()?);
+            Some(make_mesh(&data, &material.clone().upcast()))
+        });
+        self.meshes[Class::Reed.index()] = shapes.collect();
+    }
+
+    /// Makes the rock shapes of this world, if they changed.
+    fn cut_stones(&mut self, params: &ScatterParams) {
+        let Some(material) = &self.material else {
+            return;
+        };
+        if self.cut == params.stones {
+            return;
+        }
+        self.cut = params.stones;
+        let shapes = params.stones.iter().zip(0u8..);
+        let shapes: Vec<MeshData> = shapes
+            .map(|(stone, variant)| match stone {
+                Some(stone) => bf_worldgen::stones::stone_mesh(stone),
+                None => rock_mesh(variant),
+            })
+            .collect();
+        self.rock_hulls = shapes.iter().map(hull_of).collect();
+        let material: Gd<Material> = material.clone().upcast();
+        self.meshes[Class::Rock.index()] = shapes
+            .iter()
+            .map(|data| make_mesh(data, &material))
+            .collect();
     }
 
     /// Looks for chunks to make and chunks to free.
@@ -626,7 +764,7 @@ impl BfScatter {
             let (mut y_lo, mut y_hi) = (f32::INFINITY, f32::NEG_INFINITY);
             let mut n = 0;
             for inst in instances.iter().filter(|i| i.variant == variant) {
-                pack_instance(class, inst, centre, &mut buffer);
+                pack_instance(class, inst, &params, centre, &mut buffer);
                 y_lo = y_lo.min(inst.pos[1]);
                 y_hi = y_hi.max(inst.pos[1] + inst.scale[1] * 1.3 + 0.3);
                 n += 1;
@@ -854,8 +992,21 @@ fn is_headless() -> bool {
     DisplayServer::singleton().get_name() == "headless"
 }
 
+/// The corners of the collision hull of a stone.
+fn hull_of(data: &MeshData) -> Vec<Vec3> {
+    let points = data.unique_points();
+    points.into_iter().map(Vec3::from_array).collect()
+}
+
 /// Makes a mesh from the data of a shape.
-fn make_mesh(data: &MeshData, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh> {
+fn make_mesh(data: &MeshData, material: &Gd<Material>) -> Gd<ArrayMesh> {
+    let mut mesh = plain_mesh(data);
+    mesh.surface_set_material(0, material);
+    mesh
+}
+
+/// Makes the mesh of a prop with no material.
+pub(crate) fn plain_mesh(data: &MeshData) -> Gd<ArrayMesh> {
     let positions: PackedVector3Array = data
         .positions
         .iter()
@@ -878,7 +1029,6 @@ fn make_mesh(data: &MeshData, material: &Gd<StandardMaterial3D>) -> Gd<ArrayMesh
     arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
     let mut mesh = ArrayMesh::new_gd();
     mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
-    mesh.surface_set_material(0, &material.clone().upcast::<Material>());
     mesh
 }
 
@@ -901,7 +1051,13 @@ mod tests {
     #[test]
     fn a_prop_is_packed_as_rows_with_the_origin_last() {
         let mut out = Vec::new();
-        pack_instance(Class::Rock, &inst(), Vec3::new(100.0, 0.0, -50.0), &mut out);
+        pack_instance(
+            Class::Rock,
+            &inst(),
+            &ScatterParams::default(),
+            Vec3::new(100.0, 0.0, -50.0),
+            &mut out,
+        );
         assert_eq!(out.len(), 16);
         // No turn: the basis is the scale. The origin is relative to the chunk.
         assert_eq!(&out[0..4], &[2.0, 0.0, 0.0, 10.0]);
@@ -931,7 +1087,7 @@ mod tests {
             shade: 0.5,
             ..inst()
         };
-        let c = instance_colour(Class::Rock, &ash);
+        let c = instance_colour(Class::Rock, &ash, &ScatterParams::default());
         assert!((c[0] - 0.25).abs() < 1e-5 && (c[1] - 0.21).abs() < 1e-5);
     }
 

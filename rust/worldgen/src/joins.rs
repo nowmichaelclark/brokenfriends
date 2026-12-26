@@ -958,6 +958,9 @@ pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinRe
         f.course = Course::along(&f.path, &f.widths, CUT_DEPTH_M, zone.seed ^ f.number);
         zone.water.falls.push(f);
     }
+    if let Some(look) = p.forms.terraces {
+        crate::terraces::build(zone, caves, look);
+    }
     report
 }
 

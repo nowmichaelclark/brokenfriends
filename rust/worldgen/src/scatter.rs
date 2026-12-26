@@ -20,6 +20,9 @@
 //! - **Dead shrubs** stand on gentle soil, in patches. They avoid rock,
 //!   sand and lake beds.
 //!
+//! - **Reeds** stand in belts along the lakes of living worlds, with their
+//!   feet in the shallow water, and flat leaves float further out.
+//!
 //! No prop stands in an exclusion circle: the start point (not for
 //! pebbles) and the places of obstacles (R23).
 
@@ -29,6 +32,7 @@ use crate::noise::{gradient_noise, hash01};
 use crate::obstacles::{Kind, Obstacle};
 use crate::props::{PEBBLE_VARIANTS, ROCK_VARIANTS, SHRUB_VARIANTS};
 use crate::recipe::{value, Dial, Dials, Draw, Knob};
+use crate::water::{WaterBody, WaterKind};
 
 /// The classes of props.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,24 +40,27 @@ pub enum Class {
     Rock,
     Pebble,
     Shrub,
+    /// The plants of the lake shores: reeds, and leaves on the water.
+    Reed,
 }
 
 impl Class {
     /// All classes.
-    pub const ALL: [Class; 3] = [Class::Rock, Class::Pebble, Class::Shrub];
+    pub const ALL: [Class; 4] = [Class::Rock, Class::Pebble, Class::Shrub, Class::Reed];
 
-    /// Gives the number of the class, from 0 to 2.
+    /// Gives the number of the class, from 0 to 3.
     pub fn index(self) -> usize {
         match self {
             Class::Rock => 0,
             Class::Pebble => 1,
             Class::Shrub => 2,
+            Class::Reed => 3,
         }
     }
 
     /// Gives the name for logs.
     pub fn name(self) -> &'static str {
-        ["rock", "pebble", "shrub"][self.index()]
+        ["rock", "pebble", "shrub", "reed"][self.index()]
     }
 
     /// Gives the number of mesh shapes of the class.
@@ -62,13 +69,14 @@ impl Class {
             Class::Rock => ROCK_VARIANTS,
             Class::Pebble => PEBBLE_VARIANTS,
             Class::Shrub => SHRUB_VARIANTS,
+            Class::Reed => 2,
         }
     }
 
     /// A number that makes the random numbers of a class different from
     /// the ones of the other classes.
     fn salt(self) -> u32 {
-        [0x1A2B_3C4D, 0x5E6F_7081, 0x92A3_B4C5][self.index()]
+        [0x1A2B_3C4D, 0x5E6F_7081, 0x92A3_B4C5, 0x36D7_1E88][self.index()]
     }
 }
 
@@ -94,6 +102,8 @@ pub struct ScatterParams {
     pub rock: ClassParams,
     pub pebble: ClassParams,
     pub shrub: ClassParams,
+    /// The chance is 0 in a world with no living plants.
+    pub reed: ClassParams,
     /// Multiplies all chances. 0 makes no props.
     pub density: f32,
     /// No rock and no shrub stands nearer to the start point than this,
@@ -105,6 +115,15 @@ pub struct ScatterParams {
     /// turns it on (`plan/variety.md`). Off, the plain zones keep their
     /// props.
     pub drop_bad_fit: bool,
+    /// The two colours of the loose rocks, and of the pebbles: rust and ash.
+    pub rock_tones: [[f32; 3]; 2],
+    pub pebble_tones: [[f32; 3]; 2],
+    /// The plant that stands in place of each variant of the dead shrub.
+    pub plants: [Option<crate::plants::Plant>; 2],
+    /// The reed, and the leaf that floats.
+    pub reeds: [Option<crate::plants::Plant>; 2],
+    /// The shape of each variant of the rock.
+    pub stones: [Option<crate::stones::Stone>; 2],
 }
 
 impl Default for ScatterParams {
@@ -131,9 +150,23 @@ impl Default for ScatterParams {
                 size_min_m: 0.30,
                 size_max_m: 1.10,
             },
+            reed: ClassParams {
+                cell_m: 1.1,
+                cells_per_chunk: 16,
+                chance: 0.0,
+                size_min_m: 0.6,
+                size_max_m: 1.25,
+            },
             density: 1.0,
             clear_start_m: 6.0,
             drop_bad_fit: false,
+            // The same bands as the ground rock (`Zone::ground_colours`).
+            rock_tones: [[0.50, 0.31, 0.20], [0.50, 0.42, 0.36]],
+            // Pebbles are paler than the rock, like the dust on them.
+            pebble_tones: [[0.62, 0.50, 0.38], [0.66, 0.60, 0.52]],
+            plants: [None; 2],
+            reeds: [None; 2],
+            stones: [None; 2],
         }
     }
 }
@@ -145,6 +178,7 @@ impl ScatterParams {
             Class::Rock => &self.rock,
             Class::Pebble => &self.pebble,
             Class::Shrub => &self.shrub,
+            Class::Reed => &self.reed,
         }
     }
 
@@ -234,7 +268,7 @@ fn slope_limit(class: Class) -> f32 {
     match class {
         Class::Rock => 0.9,
         Class::Pebble => 0.8,
-        Class::Shrub => 0.55,
+        Class::Shrub | Class::Reed => 0.55,
     }
 }
 
@@ -243,7 +277,7 @@ fn sink_part(class: Class) -> f32 {
     match class {
         Class::Rock => 0.18,
         Class::Pebble => 0.35,
-        Class::Shrub => 0.0,
+        Class::Shrub | Class::Reed => 0.0,
     }
 }
 
@@ -253,6 +287,7 @@ fn clump_m(class: Class) -> f32 {
         Class::Rock => 80.0,
         Class::Pebble => 7.0,
         Class::Shrub => 120.0,
+        Class::Reed => 17.0,
     }
 }
 
@@ -269,6 +304,116 @@ fn slope_at(zone: &Zone, x: f32, z: f32) -> f32 {
     (dx * dx + dz * dz).sqrt()
 }
 
+/// Life that needs clean still water stands in this body.
+fn has_reeds(body: &WaterBody) -> bool {
+    use crate::water::Look::*;
+    let still = matches!(body.kind, WaterKind::Lake | WaterKind::Pond);
+    let clean = matches!(
+        body.look,
+        ClearSpring | SiltyBrown | MilkyAlkaline | RustOrange | GreenAlgae | GreyMud | Glow
+    );
+    still && clean && body.temperature < 0.6
+}
+
+/// The plants of the lake shores in one chunk: variant 0 is a reed, variant 1
+/// is a leaf that floats.
+fn reeds(
+    zone: &Zone,
+    params: &ScatterParams,
+    exclusions: &[Exclusion],
+    cx: i32,
+    cz: i32,
+) -> Vec<Instance> {
+    let cp = &params.reed;
+    let chance = cp.chance * params.density.max(0.0);
+    let (n, cell) = (cp.cells_per_chunk, cp.cell_m);
+    let chunk = cell * n as f32;
+    let (x0, z0) = (cx as f32 * chunk, cz as f32 * chunk);
+    let mut out = Vec::new();
+    if chance <= 0.0 {
+        return out;
+    }
+    // Most chunks have no shore.
+    let body = |x: f32, z: f32| zone.water.body_at(x, z).filter(|b| has_reeds(b));
+    let steps = (chunk / 2.0).ceil() as i32 + 1;
+    let near = (-1..=steps)
+        .any(|j| (-1..=steps).any(|i| body(x0 + i as f32 * 2.0, z0 + j as f32 * 2.0).is_some()));
+    if !near {
+        return out;
+    }
+    let seed = zone.seed ^ Class::Reed.salt();
+    let ground = |x: f32, z: f32| zone.heights.sample_world(x, z);
+    let level_at = |x: f32, z: f32| {
+        let here = zone.water.at(&zone.heights, x, z)?;
+        has_reeds(here.body).then_some(here.level)
+    };
+    for j in 0..n {
+        for i in 0..n {
+            let (gx, gz) = (cx * n + i, cz * n + j);
+            let roll = rand(gx, gz, seed, 0);
+            if roll >= chance {
+                continue;
+            }
+            let x = (gx as f32 + 0.1 + 0.8 * rand(gx, gz, seed, 1)) * cell;
+            let z = (gz as f32 + 0.1 + 0.8 * rand(gx, gz, seed, 3)) * cell;
+            // The belts have open shore between them.
+            let clump = |salt: u32| {
+                let m = clump_m(Class::Reed);
+                gradient_noise(x / m, z / m, seed ^ salt).value
+            };
+            let (belt, leaves) = (clump(0x11), clump(0x22));
+            if belt < 0.02 && leaves < 0.12 {
+                continue;
+            }
+            // The level of the lake here, or a little way off on the bank.
+            const OFF: [(f32, f32); 5] =
+                [(0.0, 0.0), (1.4, 0.0), (-1.4, 0.0), (0.0, 1.4), (0.0, -1.4)];
+            let Some(level) = OFF.iter().find_map(|(dx, dz)| level_at(x + dx, z + dz)) else {
+                continue;
+            };
+            let floor = ground(x, z);
+            let deep = level - floor;
+            let reed = belt >= 0.02
+                && (-0.22..0.8).contains(&deep)
+                && roll < chance * smoothstep(0.02, 0.25, belt);
+            let leaf = !reed
+                && leaves >= 0.12
+                && (0.3..2.6).contains(&deep)
+                && roll < 0.55 * chance * smoothstep(0.12, 0.35, leaves);
+            if !reed && !leaf {
+                continue;
+            }
+            if slope_at(zone, x, z) > slope_limit(Class::Reed)
+                || exclusions
+                    .iter()
+                    .any(|e| (x - e.x).powi(2) + (z - e.z).powi(2) < e.radius * e.radius)
+            {
+                continue;
+            }
+            let u = rand(gx, gz, seed, 2);
+            let size = cp.size_min_m + (cp.size_max_m - cp.size_min_m) * u;
+            let turn = |salt: u32| rand(gx, gz, seed, salt) * 2.0 - 1.0;
+            let (y, scale, lean) = if reed {
+                // The feet of a reed are in the mud, its head is in the air.
+                let high = size + 0.6 * deep.max(0.0);
+                (floor - 0.03, [size, high, size], 0.09)
+            } else {
+                (level + 0.03, [size, 1.0, size], 0.0)
+            };
+            out.push(Instance {
+                pos: [x, y, z],
+                yaw: std::f32::consts::TAU * rand(gx, gz, seed, 4),
+                tilt: [turn(5) * lean, turn(6) * lean],
+                scale,
+                variant: u8::from(leaf),
+                tone: 0.0,
+                shade: 0.85 + 0.3 * rand(gx, gz, seed, 12),
+            });
+        }
+    }
+    out
+}
+
 /// Gives the props of one chunk of one class. The chunk (`cx`, `cz`)
 /// covers the world from `cx * chunk_m` to `(cx + 1) * chunk_m` on the X
 /// axis, and the same on the Z axis. The result is in the order of the
@@ -281,8 +426,14 @@ pub fn chunk_instances(
     cx: i32,
     cz: i32,
 ) -> Vec<Instance> {
+    if class == Class::Reed {
+        return reeds(zone, params, exclusions, cx, cz);
+    }
     let cp = params.class(class);
-    let chance = cp.chance * params.density.max(0.0);
+    // Living plants stand closer together than dead shrubs.
+    let alive = class == Class::Shrub && params.plants[1].is_some();
+    let closer = if alive { 1.5 } else { 1.0 };
+    let chance = cp.chance * params.density.max(0.0) * closer;
     let mut out = Vec::new();
     if chance <= 0.0 {
         return out;
@@ -333,7 +484,7 @@ pub fn chunk_instances(
                     0.8 + 0.4 * rand(gx, gz, seed, 8),
                     0.7 + 0.5 * rand(gx, gz, seed, 9),
                 ),
-                Class::Shrub => (
+                Class::Shrub | Class::Reed => (
                     0.8 + 0.6 * rand(gx, gz, seed, 7),
                     0.8 + 0.6 * rand(gx, gz, seed, 7),
                     1.0,
@@ -380,7 +531,7 @@ pub fn chunk_instances(
                         * (0.2 + 1.6 * clump)
                         * (1.0 - 0.7 * ground.lake)
                 }
-                Class::Shrub => {
+                Class::Shrub | Class::Reed => {
                     if ground.rock >= 0.5
                         || ground.sand >= 0.5
                         || ground.lake >= 0.5
@@ -391,6 +542,13 @@ pub fn chunk_instances(
                     (0.1 + 1.7 * clump) * (1.0 - ground.rock)
                 }
             };
+            // Sand buries the stones, and little grows on a dune.
+            // Nothing lies or grows on young lava.
+            let factor = factor * (1.0 - 0.92 * zone.dune_at(x, z)) * (1.0 - zone.lava_at(x, z));
+            // No boulder closes a slot canyon.
+            if class == Class::Rock && zone.slots.iter().any(|s| s.floor_near(x, z, 1.5)) {
+                continue;
+            }
             if chance_roll >= chance * factor.min(MAX_FACTOR) {
                 continue;
             }
@@ -448,7 +606,7 @@ pub fn chunk_instances(
             let lean = match class {
                 Class::Rock => 0.12,
                 Class::Pebble => 0.3,
-                Class::Shrub => 0.08,
+                Class::Shrub | Class::Reed => 0.08,
             };
             let variant = ((rand(gx, gz, seed, 10) * class.variants() as f32) as u8)
                 .min(class.variants() - 1);
@@ -541,6 +699,9 @@ mod recipe_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The plain worlds have no reeds.
+    const ON_LAND: [Class; 3] = [Class::Rock, Class::Pebble, Class::Shrub];
     use crate::highlands::{generate, HighlandsParams};
     use crate::obstacles::{place_obstacles, ObstacleParams};
 
@@ -567,7 +728,7 @@ mod tests {
         let a = test_zone(7);
         let b = test_zone(7);
         let c = test_zone(8);
-        for class in Class::ALL {
+        for class in ON_LAND {
             let ia = all(&a, &p, &[], class);
             assert!(!ia.is_empty(), "{} has no props", class.name());
             assert_eq!(ia, all(&b, &p, &[], class), "{}", class.name());
@@ -590,7 +751,7 @@ mod tests {
     fn props_stay_in_their_chunk_and_their_cell() {
         let p = ScatterParams::default();
         let zone = test_zone(5);
-        for class in Class::ALL {
+        for class in ON_LAND {
             let chunk = p.chunk_m(class);
             let k = (384.0 / chunk).ceil() as i32 + 1;
             for cz in -k..=k {
@@ -623,7 +784,7 @@ mod tests {
     fn the_sizes_are_inside_the_limits() {
         let p = ScatterParams::default();
         let zone = test_zone(7);
-        for class in Class::ALL {
+        for class in ON_LAND {
             let cp = p.class(class);
             for inst in all(&zone, &p, &[], class) {
                 let size = match class {
@@ -683,7 +844,7 @@ mod tests {
             radius: 40.0,
             pebbles: true,
         };
-        for class in Class::ALL {
+        for class in ON_LAND {
             for inst in all(&zone, &p, &[circle], class) {
                 let d =
                     ((inst.pos[0] - circle.x).powi(2) + (inst.pos[2] - circle.z).powi(2)).sqrt();
@@ -748,7 +909,7 @@ mod tests {
             ..ScatterParams::default()
         };
         let base = ScatterParams::default();
-        for class in Class::ALL {
+        for class in ON_LAND {
             assert!(all(&zone, &none, &[], class).is_empty());
             let a = all(&zone, &base, &[], class).len();
             let b = all(&zone, &more, &[], class).len();
@@ -767,5 +928,34 @@ mod tests {
             let _ = chunk_instances(&zone, &p, &[], Class::Pebble, cx, 0);
         }
         assert!(start.elapsed().as_secs_f32() < 1.0);
+    }
+
+    #[test]
+    fn reeds_stand_in_shallow_water_and_leaves_float() {
+        let recipe = crate::recipe::ZoneRecipe::seeded(40, 0, 0, &crate::recipe::Base::default());
+        let params = &recipe.scatter;
+        assert!(params.reeds[0].is_some());
+        let zone = crate::fingerprint::game_zone_of(&recipe).zone;
+        let n = (zone.heights.world_size() * 0.5 / params.chunk_m(Class::Reed)) as i32;
+        let (mut reeds, mut leaves) = (0, 0);
+        for cz in -n..n {
+            for cx in -n..n {
+                for i in chunk_instances(&zone, params, &[], Class::Reed, cx, cz) {
+                    let [x, y, z] = i.pos;
+                    let floor = zone.heights.sample_world(x, z);
+                    let here = zone.water.at(&zone.heights, x, z);
+                    if i.variant == 0 {
+                        reeds += 1;
+                        assert!((y - floor).abs() < 0.05, "a reed at {x} {z}");
+                        assert!(here.is_none_or(|w| w.depth < 1.0));
+                    } else {
+                        leaves += 1;
+                        let level = here.expect("a leaf floats").level;
+                        assert!((y - level - 0.03).abs() < 0.01, "a leaf at {x} {z}");
+                    }
+                }
+            }
+        }
+        assert!(reeds > 1000 && leaves > 700, "{reeds} {leaves}");
     }
 }

@@ -227,7 +227,20 @@ fn colours(kind: Kind, rock: Rock, recipe: &ZoneRecipe, r: &mut Rng) -> [[f32; 3
         .map(|m| m.crystal())
         .or_else(|| crate::caves::forms::mineral_crystal(recipe.looks.palette_name()))
         .map(|m| m.colours.map(|c| c.map(|v| v.max(0.0).sqrt())));
-    let pick = |r: &mut Rng, list: &[[[f32; 3]; 2]]| list[r.int(0, list.len() as u32 - 1) as usize];
+    // Of two that the seed picks, the one that stands out from the ground.
+    let far = |c: &[[f32; 3]; 2]| -> f32 {
+        let of = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f32>();
+        of(c[0], ground.flat) + of(c[1], ground.flat) + 0.5 * of(c[1], ground.rock)
+    };
+    let pick = |r: &mut Rng, list: &[[[f32; 3]; 2]]| {
+        let n = list.len() as u32 - 1;
+        let (a, b) = (list[r.int(0, n) as usize], list[r.int(0, n) as usize]);
+        if far(&a) > far(&b) {
+            a
+        } else {
+            b
+        }
+    };
     match kind {
         Kind::Beams => {
             let own = pick(
@@ -246,8 +259,8 @@ fn colours(kind: Kind, rock: Rock, recipe: &ZoneRecipe, r: &mut Rng) -> [[f32; 3
                 &[
                     // Rock crystal, amethyst, citrine, smoky, rose.
                     [[0.88, 0.92, 0.95], [0.66, 0.76, 0.84]],
-                    [[0.72, 0.55, 0.88], [0.42, 0.26, 0.62]],
-                    [[0.94, 0.78, 0.42], [0.78, 0.52, 0.20]],
+                    [[0.66, 0.44, 0.86], [0.36, 0.18, 0.58]],
+                    [[0.96, 0.74, 0.30], [0.80, 0.46, 0.12]],
                     [[0.62, 0.54, 0.48], [0.30, 0.25, 0.23]],
                     [[0.93, 0.74, 0.76], [0.80, 0.54, 0.58]],
                 ],

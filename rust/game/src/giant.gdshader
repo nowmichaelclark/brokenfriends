@@ -68,13 +68,16 @@ void fragment() {
 	// Veils: clouds inside the crystal move with the eye.
 	vec3 v = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 	float veil = texture(detail, (world_pos.xy + world_pos.zz * vec2(0.6, 0.2) - v.xy * 2.5) * 0.045).r;
-	c = mix(c, mix(own, vec3(1.0), 0.45), clear * 0.55 * smoothstep(0.52, 0.68, veil));
+	c = mix(c, own * 1.35 + 0.03, clear * 0.45 * smoothstep(0.5, 0.75, veil));
 	c = mix(c, mix(own, vec3(0.75, 0.82, 0.88), 0.7), (0.55 * clear + 0.5 * metal) * rim * rim * rim);
 
 	// The edge: a thin light line that never gets thinner than a pixel.
 	float w = max(edge_m, px * 0.8);
 	float lit = (1.0 - smoothstep(0.35 * w, w, edge)) * clamp(1.6 * edge_m / w, 0.25, 1.0);
-	c = mix(c, min(c * 1.7 + 0.06, vec3(1.0)), lit * mix(0.45, 0.85, max(clear, metal)));
+	vec3 pale = min(mix(c * 1.6, vec3(1.0), 0.16), vec3(1.0));
+	c = mix(c, pale, lit * mix(0.4, 0.8, max(clear, metal)));
+	// Each flat face has its own tone, also in the shade and in the smog.
+	c *= 0.82 + 0.34 * dot(normalize(world_nrm), normalize(vec3(0.62, 0.45, -0.64)));
 
 	ALBEDO = clamp(c, 0.0, 0.92);
 	if (cave > 0.5) {

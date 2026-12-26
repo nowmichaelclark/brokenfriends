@@ -42,9 +42,9 @@ const STONE: [V3; 6] = [
     [0.38, 0.46, 0.54],
 ];
 /// The sides of a drum, near and far.
-const SIDES: [usize; 2] = [13, 7];
+const SIDES: [usize; 2] = [11, 6];
 /// The rings of a cut end, as a part of the radius.
-const RINGS: [f32; 4] = [1.0, 0.86, 0.58, 0.28];
+const RINGS: [f32; 3] = [1.0, 0.84, 0.44];
 
 impl Drum {
     fn distance(&self, p: V3) -> f32 {

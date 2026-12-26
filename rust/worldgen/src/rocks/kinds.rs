@@ -144,6 +144,7 @@ pub(crate) fn build(kind: Kind, cx: &Ctx, r: &mut Rng) -> Option<Draft> {
         Kind::Chimneys => chimneys(cx, r),
         Kind::Blades => blades(cx, r),
         Kind::Logs => logs(cx, r),
+        Kind::Towers => towers(cx, r),
         _ => None,
     }
 }
@@ -1311,6 +1312,134 @@ fn chimneys(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
             warp: 0.8,
             rough: 0.9,
             flute: 0.35,
+            strata: 0.0,
+            joints: 0.0,
+        },
+        feet,
+        ..Draft::default()
+    })
+}
+
+/// The depth where a group of towers stands, in metres.
+const TOWER_DEPTH_M: (f32, f32) = (0.4, 2.8);
+
+/// How deep the lake is at a place where towers can grow: still water that is
+/// not hot and not oil.
+fn lake_depth(zone: &Zone, x: f32, z: f32) -> Option<f32> {
+    use crate::water::{Look, WaterKind};
+    let here = zone.water.at(&zone.heights, x, z)?;
+    let b = here.body;
+    let still = b.kind != WaterKind::River && b.area_m2 > 250.0;
+    // Lime needs water that is full of it.
+    let lime = matches!(
+        b.look,
+        Look::MilkyAlkaline
+            | Look::PinkBrine
+            | Look::CopperBlue
+            | Look::Solution(_)
+            | Look::Cloud(_)
+    );
+    let depth = here.level - zone.heights.sample_world(x, z);
+    (still && lime && b.temperature < 0.6 && (TOWER_DEPTH_M.0..TOWER_DEPTH_M.1).contains(&depth))
+        .then_some(depth)
+}
+
+/// The radius of a place with springs, in metres.
+const SPRING_M: f32 = 32.0;
+
+/// The places in the shallow part of the lakes where springs come up, on a grid
+/// of 5 m.
+pub(super) fn shallows(zone: &Zone, span: f32) -> Vec<(f32, f32)> {
+    let n = (span / 5.0) as i32;
+    let all: Vec<(f32, f32)> = (-n..=n)
+        .flat_map(|j| (-n..=n).map(move |i| (i as f32 * 5.0, j as f32 * 5.0)))
+        .filter(|(x, z)| lake_depth(zone, *x, *z).is_some())
+        .collect();
+    if all.is_empty() {
+        return all;
+    }
+    // The springs come up in a few places.
+    let mut r = Rng::new(zone.seed, 0x7FA5);
+    let springs: Vec<(f32, f32)> = (0..3)
+        .map(|_| all[r.int(0, all.len() as u32 - 1) as usize])
+        .collect();
+    let near = |p: &(f32, f32)| {
+        springs
+            .iter()
+            .any(|s| super::flat(p.0 - s.0, p.1 - s.1) < SPRING_M)
+    };
+    all.into_iter().filter(near).collect()
+}
+
+/// Towers of lime that stand in a lake, as the tufa of Mono Lake: a spring with
+/// calcium comes up through a salt lake that is full of carbonate, and lime
+/// falls out where they meet. They grow only under water, so they show that the
+/// lake was higher. The real ones are to 9 m high and knobbly, not smooth.
+fn towers(cx: &Ctx, r: &mut Rng) -> Option<Draft> {
+    let depth = lake_depth(cx.zone, cx.x, cx.z)?;
+    let k = cx.style.size_scale.clamp(0.8, 1.4);
+    let area = r.range(2.5, 5.0) * k;
+    if cx.room < area + 1.0 {
+        return None;
+    }
+    let y = site(cx.zone, cx.x, cx.z, area).centre;
+    let turn = dir(r.range(0.0, TAU));
+    let big = r.range(3.0, 7.5) * k;
+    let (mut parts, mut feet) = (Vec::new(), Vec::new());
+    let mut top: f32 = 0.0;
+    for i in 0..r.int(3, 7) {
+        let over = if i == 0 {
+            big
+        } else {
+            big * r.range(0.25, 0.8)
+        };
+        let h = depth + over;
+        let r0 = (h * r.range(0.17, 0.25)).clamp(0.7, 2.1);
+        let far = if i == 0 {
+            0.0
+        } else {
+            area * r.range(0.35, 1.0)
+        };
+        let d = dir(r.range(0.0, TAU));
+        let (px, pz) = (d[0] * far, d[1] * far);
+        let g = cx.g(turn, y, px, pz);
+        let r1 = (r0 * r.range(0.2, 0.35)).max(0.4);
+        feet.push([px, pz]);
+        parts.push(Part::Cone {
+            c: [px, g - SKIRT_M, pz],
+            h: h + SKIRT_M,
+            r0,
+            r1,
+        });
+        // The knobs: lime grows out in lumps, one over the other.
+        for _ in 0..(4.0 + 2.2 * h).min(16.0) as usize {
+            let t = r.range(0.0, 0.95);
+            let d = dir(r.range(0.0, TAU));
+            let wall = r0 + (r1 - r0) * t;
+            let lump = (wall * r.range(0.3, 0.6)).clamp(0.3, 0.8);
+            let tall = lump * r.range(1.1, 2.6);
+            parts.push(Part::Ellipsoid {
+                c: [px + d[0] * wall * 0.9, g + h * t, pz + d[1] * wall * 0.9],
+                r: [lump, tall, lump],
+            });
+            top = top.max(g + h * t + tall);
+        }
+        top = top.max(g + h);
+    }
+    Some(Draft {
+        y,
+        turn,
+        parts,
+        blend: 0.16,
+        fillet: 0.8,
+        reach: area + 2.4,
+        top,
+        size: 2.5,
+        thin: 0.36,
+        fabric: Fabric {
+            warp: 0.5,
+            rough: 1.0,
+            flute: 0.0,
             strata: 0.0,
             joints: 0.0,
         },

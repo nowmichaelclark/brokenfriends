@@ -63,6 +63,13 @@ so only pools under 400 m² are tar. The rest is thin black oil.
   hundreds of metres. They stand in lines from east to west and lean to the
   noon sun. Ours are of sulphur or salt: 5 to 20 m, in sulphur and salt worlds.
 
+- **Lake towers.** In many seeded worlds, springs come up in the shallow
+  part of a lake that is full of lime, and knobbly pale towers stand in it, 3 to
+  10 m high, in up to three places. The tufa towers of Mono Lake grow under water
+  where a spring with calcium meets carbonate, to 9 m high. They show since the
+  lake went down
+  ([Mono Lake Committee](https://monolake.org/learn/aboutmonolake/naturalhistory/tufa/)).
+
 ## The terraces (`terraces.rs`)
 
 Hot water that comes up through limestone loses gas and gets less able to hold

@@ -132,8 +132,16 @@ fn no_form_stands_in_water_or_at_the_start() {
     for f in &rocks.forms {
         let d = ((f.origin[0] - sx).powi(2) + (f.origin[2] - sz).powi(2)).sqrt();
         assert!(d > f.reach_m + 40.0, "form {} near the start", f.number);
-        assert!(zone.water.body_at(f.origin[0], f.origin[2]).is_none());
+        let wet = zone.water.body_at(f.origin[0], f.origin[2]);
+        if f.kind == Kind::Towers {
+            // A tower stands in a lake or a pond, never in a river.
+            assert!(wet.is_some_and(|b| b.kind != crate::water::WaterKind::River));
+        } else {
+            assert!(wet.is_none());
+        }
     }
+    let towers = rocks.forms.iter().filter(|f| f.kind == Kind::Towers);
+    assert!(towers.count() > 0, "no towers in the lakes");
 }
 
 #[test]

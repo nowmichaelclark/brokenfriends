@@ -674,7 +674,7 @@ pub const RULES: &[RuleSpec] = &[
     RuleSpec {
         id: "rock_wet",
         what: "Rock forms: the vertices at the foot of a form (less than 1 m over \
-               the ground) that stand in water, for each form",
+               the ground) that stand in water, for each form (not the towers of a lake)",
         unit: "vertices",
         limit: 0.0,
         gate_count: 0,

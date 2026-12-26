@@ -831,7 +831,12 @@ pub fn sheet_of(
             // leaves its water out, the sheet is the water.
             if !w.air && w.lying > 0.0 {
                 let off = fr.level(x, z).is_none_or(|l| (l - w.y).abs() > 0.8);
-                if off || (f.feature.of_river() && !river_draws(water, x, z, 1)) {
+                // Past the shore of a pool there is no water to be: with some
+                // there, tiles in the colour of the river lay along the shore.
+                let shore = fr.level(x, z).is_none() && j % (columns - 1) == 0;
+                if shore {
+                    edge = 0.0;
+                } else if off || (f.feature.of_river() && !river_draws(water, x, z, 1)) {
                     w.lying = 0.0;
                 }
                 if off {

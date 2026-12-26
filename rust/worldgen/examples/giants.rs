@@ -99,16 +99,21 @@ impl Raster {
                     1.0 / v[2],
                 ]
             });
-            let area =
-                (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[2][0] - s[0][0]) * (s[1][1] - s[0][1]);
+            let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1])
+                - (s[2][0] - s[0][0]) * (s[1][1] - s[0][1]);
             if area.abs() < 1e-6 {
                 continue;
             }
             let lo = |k: usize, m: usize| {
-                s.iter().map(|v| v[k]).fold(f32::MAX, f32::min).max(0.0).min(m as f32) as usize
+                s.iter()
+                    .map(|v| v[k])
+                    .fold(f32::MAX, f32::min)
+                    .max(0.0)
+                    .min(m as f32) as usize
             };
             let hi = |k: usize, m: usize| {
-                (s.iter().map(|v| v[k]).fold(f32::MIN, f32::max) + 1.0).clamp(0.0, m as f32) as usize
+                (s.iter().map(|v| v[k]).fold(f32::MIN, f32::max) + 1.0).clamp(0.0, m as f32)
+                    as usize
             };
             for y in lo(1, H)..hi(1, H) {
                 for x in lo(0, W)..hi(0, W) {
@@ -126,9 +131,8 @@ impl Raster {
                     if z >= self.z[i] {
                         continue;
                     }
-                    let b = [0, 1, 2].map(|m| {
-                        (0..3).map(|n| w[n] * s[n][2] * t[n].1[m]).sum::<f32>() * z
-                    });
+                    let b = [0, 1, 2]
+                        .map(|m| (0..3).map(|n| w[n] * s[n][2] * t[n].1[m]).sum::<f32>() * z);
                     let at = [0, 1, 2].map(|m| (0..3).map(|n| b[n] * p[n][m]).sum::<f32>());
                     self.z[i] = z;
                     let c = paint(b, at);
@@ -142,7 +146,13 @@ impl Raster {
 
 const SUN: V3 = [0.45, 0.62, 0.64];
 
-fn draw(v: &View, h: &HeightMap, giants: &[Giant], ground: V3, water: &(dyn Fn(f32, f32) -> Option<f32> + Sync)) -> Vec<[f32; 3]> {
+fn draw(
+    v: &View,
+    h: &HeightMap,
+    giants: &[Giant],
+    ground: V3,
+    water: &(dyn Fn(f32, f32) -> Option<f32> + Sync),
+) -> Vec<[f32; 3]> {
     let mut r = Raster::new(v);
     let sun = norm(SUN);
     // The land, finer near the eye.
@@ -170,14 +180,23 @@ fn draw(v: &View, h: &HeightMap, giants: &[Giant], ground: V3, water: &(dyn Fn(f
                         _ => [x, y, z],
                     }
                 };
-                let q = [p(x, z), p(x + step, z), p(x + step, z + step), p(x, z + step)];
+                let q = [
+                    p(x, z),
+                    p(x + step, z),
+                    p(x + step, z + step),
+                    p(x, z + step),
+                ];
                 for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
                     let mut n = norm(cross(sub(t[1], t[0]), sub(t[2], t[0])));
                     if n[1] < 0.0 {
                         n = n.map(|v| -v);
                     }
                     let l = 0.32 + 0.75 * dot(n, sun).max(0.0);
-                    let c = if flat { [60.0, 105.0, 130.0] } else { ground.map(|v| v * 210.0 * l) };
+                    let c = if flat {
+                        [60.0, 105.0, 130.0]
+                    } else {
+                        ground.map(|v| v * 210.0 * l)
+                    };
                     r.tri(t, |_, _| c);
                 }
             }
@@ -211,7 +230,13 @@ fn draw(v: &View, h: &HeightMap, giants: &[Giant], ground: V3, water: &(dyn Fn(f
 }
 
 /// The best of 16 places round a giant: the eye sees most of it.
-fn look(g: &Giant, h: &dyn Fn(f32, f32) -> f32, d: f32, up: f32, free: &dyn Fn(V3) -> bool) -> View {
+fn look(
+    g: &Giant,
+    h: &dyn Fn(f32, f32) -> f32,
+    d: f32,
+    up: f32,
+    free: &dyn Fn(V3) -> bool,
+) -> View {
     let aim = [g.origin[0], g.origin[1] + 0.42 * g.top_m, g.origin[2]];
     let mut best = (f32::MIN, 0.0);
     for i in 0..24 {
@@ -232,7 +257,10 @@ fn look(g: &Giant, h: &dyn Fn(f32, f32) -> f32, d: f32, up: f32, free: &dyn Fn(V
             best = (score, a);
         }
     }
-    let (x, z) = (g.origin[0] + d * best.1.cos(), g.origin[2] + d * best.1.sin());
+    let (x, z) = (
+        g.origin[0] + d * best.1.cos(),
+        g.origin[2] + d * best.1.sin(),
+    );
     let eye = [x, h(x, z) + up, z];
     let v = norm(sub(aim, eye));
     View {
@@ -247,7 +275,10 @@ fn main() {
     let word = args.get(2).cloned().unwrap_or_default();
     let most: usize = word.parse().unwrap_or(usize::MAX);
     let mut tiles: Vec<Vec<[f32; 3]>> = Vec::new();
-    for seed in args[1].split(',').map(|s| s.parse::<u32>().expect("a seed")) {
+    for seed in args[1]
+        .split(',')
+        .map(|s| s.parse::<u32>().expect("a seed"))
+    {
         let recipe = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
         let gz = bf_worldgen::fingerprint::game_zone_of(&recipe);
         let t = std::time::Instant::now();
@@ -260,7 +291,10 @@ fn main() {
         println!(
             "Seed {seed}: {}; {}; {} giants, {tris} triangles, {} rocks, {ms:.0} ms with the rocks",
             recipe.looks.palette_name(),
-            gz.zone.geology.as_ref().map_or(String::new(), |g| g.describe()),
+            gz.zone
+                .geology
+                .as_ref()
+                .map_or(String::new(), |g| g.describe()),
             giants.len(),
             rocks.forms.len(),
         );
@@ -271,7 +305,43 @@ fn main() {
             let top = |x: f32, z: f32| {
                 h.sample_world(x, z) + gz.zone.water.at(h, x, z).map_or(0.0, |w| w.depth)
             };
-            let far = look(g, &top, (2.2 * g.top_m).max(1.7 * g.reach_m).clamp(60.0, 200.0), 12.0, &free);
+            let far = look(
+                g,
+                &top,
+                (2.2 * g.top_m).max(1.7 * g.reach_m).clamp(60.0, 200.0),
+                12.0,
+                &free,
+            );
+            if g.cave {
+                // A view in the hall: from the air the farthest from the
+                // middle that sees it.
+                let c = &gz.caves;
+                let mut best = (0.0f32, g.origin);
+                for a in 0..48 {
+                    let (s, k) = (a as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
+                    for d in 1..60 {
+                        let p = [
+                            g.origin[0] + k * d as f32,
+                            g.origin[1],
+                            g.origin[2] + s * d as f32,
+                        ];
+                        if c.cave_value(p) > -0.8 {
+                            break;
+                        }
+                        if g.distance(p) > 1.2 && d as f32 > best.0 {
+                            best = (d as f32, p);
+                        }
+                    }
+                }
+                let v = norm(sub(g.origin, best.1));
+                println!(
+                    "     inside {seed},{:.0},{:.0},{:.0},0,{:.1},1",
+                    best.1[0],
+                    best.1[2],
+                    (-v[0]).atan2(-v[2]).to_degrees(),
+                    best.1[1]
+                );
+            }
             let near = look(g, &top, 0.62 * g.reach_m + 7.0, 0.7, &free);
             let say = |v: &View| {
                 let y = v.eye[1] - h.sample_world(v.eye[0], v.eye[2]);
@@ -282,10 +352,11 @@ fn main() {
             };
             let d = ((g.origin[0] - sx).powi(2) + (g.origin[2] - sz).powi(2)).sqrt();
             println!(
-                "  {i} {}{} at {:.0},{:.0} ({d:.0} m from the start): {:.0} m wide, {:.0} m high, {} solids, {} triangles; far {} near {}",
+                "  {i} {}{} at {:.0},{:.0},{:.0} ({d:.0} m from the start): {:.0} m wide, {:.0} m high, {} solids, {} triangles; far {} near {}",
                 g.kind.name(),
-                if g.bridge { " bridge" } else { "" },
+                if g.bridge { " bridge" } else if g.cave { " hall" } else { "" },
                 g.origin[0],
+                g.origin[1],
                 g.origin[2],
                 2.0 * g.reach_m,
                 g.top_m,
@@ -294,14 +365,17 @@ fn main() {
                 say(&far),
                 say(&near)
             );
-            let kind = word.is_empty() || most < usize::MAX || g.kind.name() == word;
+            let kind = !g.cave && (word.is_empty() || most < usize::MAX || g.kind.name() == word);
             if word == "list" || !kind || shown >= most {
                 continue;
             }
             shown += 1;
             let ground = recipe.looks.ground.flat;
             let water = |x: f32, z: f32| {
-                gz.zone.water.at(h, x, z).map(|w| h.sample_world(x, z) + w.depth)
+                gz.zone
+                    .water
+                    .at(h, x, z)
+                    .map(|w| h.sample_world(x, z) + w.depth)
             };
             tiles.extend(
                 [far, near]

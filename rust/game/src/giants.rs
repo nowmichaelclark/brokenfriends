@@ -28,6 +28,9 @@ const GIANT_SHADER: &str = include_str!("giant.gdshader");
 /// The time between two looks for bodies, in seconds.
 const BODY_SECONDS: f64 = 0.25;
 
+/// How far away the crystals of a hall in a cave show, in metres.
+const HALL_VIEW_M: f32 = 110.0;
+
 /// The nodes of one giant.
 struct Placed {
     mesh: Gd<MeshInstance3D>,
@@ -120,15 +123,15 @@ impl BfGiants {
         };
         let view = self.view_distance();
         // One material for each kind and its clearness.
-        let mut materials: Vec<(Kind, f32, Gd<ShaderMaterial>)> = Vec::new();
+        let mut materials: Vec<(Kind, f32, bool, Gd<ShaderMaterial>)> = Vec::new();
         for (i, g) in rocks.giants.list.iter().enumerate() {
             let known = materials
                 .iter()
-                .find(|m| m.0 == g.kind && m.1 == g.clear)
-                .map(|m| m.2.clone());
+                .find(|m| m.0 == g.kind && m.1 == g.clear && m.2 == g.cave)
+                .map(|m| m.3.clone());
             let material = known.unwrap_or_else(|| {
                 let m = self.material(g, &sun);
-                materials.push((g.kind, g.clear, m.clone()));
+                materials.push((g.kind, g.clear, g.cave, m.clone()));
                 m
             });
             self.add_giant(i, g, &material, view);
@@ -165,6 +168,7 @@ impl BfGiants {
         m.set_shader_parameter("clear_part", &g.clear.to_variant());
         m.set_shader_parameter("bands", &bands.to_variant());
         m.set_shader_parameter("fibres", &fibres.to_variant());
+        m.set_shader_parameter("cave", &f32::from(u8::from(g.cave)).to_variant());
         m.set_shader_parameter("edge_m", &self.edge_m.to_variant());
         m
     }
@@ -181,11 +185,17 @@ impl BfGiants {
         let mut node = MeshInstance3D::new_alloc();
         node.set_name(&format!("Giant_{}_{i}", g.kind.name()));
         node.set_mesh(&make_mesh(&data, material));
-        node.set_cast_shadows_setting(ShadowCastingSetting::ON);
+        node.set_cast_shadows_setting(if g.cave {
+            ShadowCastingSetting::OFF
+        } else {
+            ShadowCastingSetting::ON
+        });
         node.add_to_group(VIEW_RANGED_GROUP);
-        node.set_meta(VIEW_MAX_META, &0.0f32.to_variant());
+        // The rock hides a hall from far away.
+        let max_m = if g.cave { HALL_VIEW_M } else { 0.0 };
+        node.set_meta(VIEW_MAX_META, &max_m.to_variant());
         node.set_meta(VIEW_MARGIN_META, &g.reach_m.to_variant());
-        node.set_visibility_range_end(ranged_end(view, 0.0, g.reach_m));
+        node.set_visibility_range_end(ranged_end(view, max_m, g.reach_m));
         self.base_mut().add_child(&node);
         self.placed.push(Placed {
             mesh: node,
@@ -240,7 +250,9 @@ impl BfGiants {
 
 fn make_mesh(data: &GiantMesh, material: &Gd<ShaderMaterial>) -> Gd<ArrayMesh> {
     let v3 = |list: &[[f32; 3]]| -> PackedVector3Array {
-        list.iter().map(|p| Vector3::new(p[0], p[1], p[2])).collect()
+        list.iter()
+            .map(|p| Vector3::new(p[0], p[1], p[2]))
+            .collect()
     };
     let v2 = |list: &[[f32; 2]]| -> PackedVector2Array {
         list.iter().map(|p| Vector2::new(p[0], p[1])).collect()

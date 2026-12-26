@@ -1309,7 +1309,7 @@ pub fn place(
     } else {
         Giants::default()
     };
-    for g in &giants.list {
+    for g in giants.list.iter().filter(|g| !g.cave) {
         keep.close(g.origin[0], g.origin[2], g.reach_m);
     }
     place_in(zone, caves, obstacles, style, keep, giants)

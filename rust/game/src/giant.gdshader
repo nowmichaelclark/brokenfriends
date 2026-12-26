@@ -18,6 +18,9 @@ uniform float bands = 0.0;
 uniform float fibres = 0.0;
 // The width of the light line at an edge, in metres.
 uniform float edge_m = 0.11;
+// In a cave (1): no sun, and the little light that the cave has.
+uniform float cave = 0.0;
+uniform float cave_glow = 0.16;
 // The big shadows of the hills on the ground, as in `terrain_light.gdshader`.
 uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sun_map_m = 2048.0;
@@ -35,7 +38,7 @@ void vertex() {
 	// A giant stands high over the ground: the hills shade its foot more.
 	float ground_sun = textureLod(sun_map, world_pos.xz / sun_map_m + 0.5, 0.0).r;
 	float away = smoothstep(70.0, 100.0, distance(world_pos, CAMERA_POSITION_WORLD));
-	sun = mix(1.0, ground_sun, away * 0.6);
+	sun = mix(1.0, ground_sun, away * 0.6) * (1.0 - cave);
 }
 
 void fragment() {
@@ -74,8 +77,13 @@ void fragment() {
 	c = mix(c, min(c * 1.7 + 0.06, vec3(1.0)), lit * mix(0.45, 0.85, max(clear, metal)));
 
 	ALBEDO = clamp(c, 0.0, 0.92);
-	// A little of the light goes through.
-	BACKLIGHT = vec3(0.0);
+	if (cave > 0.5) {
+		// Each face has its own tone, as the crystals of the cave mesh.
+		vec3 nw = normalize(world_nrm);
+		float tone = 0.45 + 0.75 * max(dot(nw, normalize(vec3(0.55, 0.62, -0.35))), 0.0) + 0.2 * nw.y;
+		float dist = distance(world_pos, CAMERA_POSITION_WORLD);
+		EMISSION = c * cave_glow * tone * (1.0 - smoothstep(30.0, 90.0, dist));
+	}
 	ROUGHNESS = 1.0;
 }
 

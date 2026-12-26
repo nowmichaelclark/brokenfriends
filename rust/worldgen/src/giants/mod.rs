@@ -19,6 +19,7 @@
 //!
 //! The plain worlds have none.
 
+mod hall;
 pub mod kinds;
 pub mod solid;
 
@@ -136,6 +137,8 @@ pub struct Giant {
     pub kind: Kind,
     /// A bridge over a gorge.
     pub bridge: bool,
+    /// A hall in a cave: no sun, and only near by to see.
+    pub cave: bool,
     /// The middle, on the ground.
     pub origin: V3,
     pub solids: Vec<Solid>,
@@ -340,9 +343,9 @@ impl Checks<'_> {
             let m = scale(add(s.lo, s.hi), 0.5);
             return s.distance([self.start[0], self.start[1] + 1.5, self.start[2]]) > START_FREE_M
                 && (s.lo[1] > g(m) + 4.0 || self.keep.room(m[0], m[2]) > 1.0)
-                && self.caves.is_none_or(|c| {
-                    c.cave_value([m[0], m[1].min(g(m) - 1.0), m[2]]) > 1.0
-                });
+                && self
+                    .caves
+                    .is_none_or(|c| c.cave_value([m[0], m[1].min(g(m) - 1.0), m[2]]) > 1.0);
         }
         if s.rings[0].iter().any(|p| p[1] > g(*p) - 0.3) {
             return false;
@@ -503,6 +506,7 @@ pub fn place(
             Some(Giant {
                 kind,
                 bridge: bridge.is_some(),
+                cave: false,
                 origin: [at[0], y, at[1]],
                 solids,
                 reach_m: reach,
@@ -592,6 +596,34 @@ pub fn place(
                 ];
                 list.extend(make(at, 90, Some(ends), false));
             }
+        }
+    }
+    // A crystal hall, in a world with crystals that grow in water or a cleft.
+    let clear = |k: Kind| matches!(k, Kind::Beams | Kind::Quartz | Kind::Cubes | Kind::Slabs);
+    let own = kinds
+        .iter()
+        .position(|(k, rock)| clear(*k) && *rock != Rock::Ironstone);
+    if let (Some(ki), Some(caves)) = (own, caves) {
+        let mut r = Rng::new(seed ^ 0xCA7E, 5);
+        let under = |p: V3| p[1] < h.sample_world(p[0], p[2]) - 4.0;
+        if let Some((at, solids)) = hall::hall(kinds[ki].0, caves, &under, &mut r) {
+            let reach = solids
+                .iter()
+                .flat_map(Solid::points)
+                .map(|p| dist([p[0], p[2]], [at[0], at[2]]))
+                .fold(0.0, f32::max);
+            let top = solids.iter().map(|s| s.hi[1]).fold(f32::MIN, f32::max) - at[1];
+            list.push(Giant {
+                kind: kinds[ki].0,
+                bridge: false,
+                cave: true,
+                origin: at,
+                solids,
+                reach_m: reach,
+                top_m: top,
+                colours: looks[ki],
+                clear: kinds[ki].0.clear(kinds[ki].1),
+            });
         }
     }
     Giants { list }
@@ -697,3 +729,6 @@ fn gorge(
     }
     best.map(|b| b.1)
 }
+
+#[cfg(test)]
+mod tests;

@@ -209,6 +209,35 @@ pub(crate) fn bridge(kind: Kind, ends: [V3; 2], r: &mut Rng) -> Vec<Solid> {
     out
 }
 
+/// A crystal from wall to wall of a cave (`hall.rs`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn beam(
+    kind: Kind,
+    f: &Frame,
+    foot: V3,
+    from: f32,
+    to: f32,
+    thick: f32,
+    taper: f32,
+    tint: f32,
+) -> Solid {
+    let section = match kind {
+        Kind::Quartz => ngon(6, 1.2 * thick, 1.2 * thick),
+        Kind::Cubes => rect(1.1 * thick, thick),
+        _ => blade(1.9 * thick, 0.9 * thick),
+    };
+    prism(
+        f,
+        foot,
+        &section,
+        from,
+        to,
+        taper,
+        End::Cut([0.0, 0.0]),
+        tint,
+    )
+}
+
 /// Gypsum in warm still water: few huge blades with no order. Each next one
 /// crosses one that is there, so the field is a climb from blade to blade.
 fn beams(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
@@ -238,11 +267,23 @@ fn beams(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let more = r.int(5, 7);
     for i in 0..more {
         // Which blade it crosses, and where.
-        let on = if i < 2 { 0 } else { r.int(0, axes.len() as u32 - 1) as usize };
+        let on = if i < 2 {
+            0
+        } else {
+            r.int(0, axes.len() as u32 - 1) as usize
+        };
         let (a, y, g, l, th, on_way) = axes[on];
-        let e = if i == 0 { r.range(0.62, 0.78) } else { r.range(0.35, 0.85) };
+        let e = if i == 0 {
+            r.range(0.62, 0.78)
+        } else {
+            r.range(0.35, 0.85)
+        };
         let x = g.at([a[0], y, a[1]], e * l, [0.0, 0.0]);
-        let steep = if i % 3 == 1 { r.range(48.0, 66.0) } else { r.range(24.0, 42.0) };
+        let steep = if i % 3 == 1 {
+            r.range(48.0, 66.0)
+        } else {
+            r.range(24.0, 42.0)
+        };
         let (s, c) = sin_cos(deg(steep));
         let side = if r.f() < 0.5 { 1.0 } else { -1.0 };
         let way = turn(on_way, side * deg(r.range(55.0, 140.0)));
@@ -339,12 +380,13 @@ fn quartz(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         let end = if i > 1 && r.f() < 0.24 {
             End::Cut([r.range(-0.35, 0.35), r.range(-0.5, 0.1)])
         } else {
-            End::Point(
-                radius * sharp,
-                [r.range(-0.35, 0.35), r.range(-0.35, 0.35)],
-            )
+            End::Point(radius * sharp, [r.range(-0.35, 0.35), r.range(-0.35, 0.35)])
         };
-        let len = if matches!(end, End::Cut(_)) { len * 0.6 } else { len };
+        let len = if matches!(end, End::Cut(_)) {
+            len * 0.6
+        } else {
+            len
+        };
         out.push(rooted(
             cx,
             &f,
@@ -454,7 +496,11 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     // Solid cubes grown into it, each with smaller ones on its corners.
     let mut grown: Vec<([f32; 2], f32, f32)> = vec![([0.0, 0.0], half, y + high)];
     for i in 0..r.int(18, 25) {
-        let on = if i < 5 { 0 } else { r.int(0, grown.len() as u32 - 1) as usize };
+        let on = if i < 5 {
+            0
+        } else {
+            r.int(0, grown.len() as u32 - 1) as usize
+        };
         let (c, h, top) = grown[on];
         let u = r.range(0.36, 0.74);
         let own = (h * u).max(0.9 * k);
@@ -471,10 +517,18 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         let g = cx.level(at[0], at[1]);
         // Its top is a step under the top that it grew on, or in the ground.
         // Some grow over it: the heap is a stair to a high top.
-        let over = if i % 3 == 0 { own * r.range(0.5, 1.3) } else { -own * r.range(0.3, 1.3) };
+        let over = if i % 3 == 0 {
+            own * r.range(0.5, 1.3)
+        } else {
+            -own * r.range(0.3, 1.3)
+        };
         let t = (top + over).min(g + own * 3.4).max(g + own * 0.7);
         // It leans a little out of the order of the others.
-        let w = if r.f() < 0.3 { turn(way, r.range(0.25, 0.8)) } else { way };
+        let w = if r.f() < 0.3 {
+            turn(way, r.range(0.25, 0.8))
+        } else {
+            way
+        };
         out.push(block(
             at,
             [own, own * r.range(0.86, 1.14)],
@@ -495,7 +549,16 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let foot = [at[0], cx.ground(at[0], at[1]) + 0.35 * own, at[1]];
     let sec = rect(own, own);
     let from = root(cx, &f, foot, &sec).min(-0.9 * own);
-    out.push(prism(&f, foot, &sec, from, 1.1 * own, 1.0, End::Cut([0.0, 0.0]), 0.3));
+    out.push(prism(
+        &f,
+        foot,
+        &sec,
+        from,
+        1.1 * own,
+        1.0,
+        End::Cut([0.0, 0.0]),
+        0.3,
+    ));
     out
 }
 
@@ -542,37 +605,52 @@ fn veins(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
             // Teeth: each piece broke at its own height.
             let tooth = 0.82 + 0.3 * u(2);
             let (h0, h1) = (shape(d) * tooth, shape(e) * tooth * (0.92 + 0.16 * u(6)));
-            let piece = |a: f32, b: f32, off: f32, th: f32, y: Option<f32>, h: [f32; 2], tint: f32| {
-                let (p, q) = (point(a, off), point(b, off));
-                let ring = |k: f32, y: [f32; 2]| {
-                    let t = th * k;
-                    let n = [-way[1] * t, way[0] * t];
-                    vec![
-                        [p[0] - n[0], y[0], p[1] - n[1]],
-                        [p[0] + n[0], y[0], p[1] + n[1]],
-                        [q[0] + n[0], y[1], q[1] + n[1]],
-                        [q[0] - n[0], y[1], q[1] - n[1]],
-                    ]
+            let piece =
+                |a: f32, b: f32, off: f32, th: f32, y: Option<f32>, h: [f32; 2], tint: f32| {
+                    let (p, q) = (point(a, off), point(b, off));
+                    let ring = |k: f32, y: [f32; 2]| {
+                        let t = th * k;
+                        let n = [-way[1] * t, way[0] * t];
+                        vec![
+                            [p[0] - n[0], y[0], p[1] - n[1]],
+                            [p[0] + n[0], y[0], p[1] + n[1]],
+                            [q[0] + n[0], y[1], q[1] + n[1]],
+                            [q[0] - n[0], y[1], q[1] - n[1]],
+                        ]
+                    };
+                    let (gp, gq) = (cx.ground(p[0], p[1]), cx.ground(q[0], q[1]));
+                    let mut low = f32::MAX;
+                    for c in ring(1.0, [0.0, 0.0]) {
+                        low = low.min(cx.ground(c[0], c[2]));
+                    }
+                    let foot = y.map_or([low - 1.5; 2], |y| [gp + y, gq + y]);
+                    let head = [gp + h[0], gq + h[1]];
+                    outward(Solid::new(
+                        vec![ring(1.0, foot), ring(0.62, head)],
+                        None,
+                        tint,
+                    ))
                 };
-                let (gp, gq) = (cx.ground(p[0], p[1]), cx.ground(q[0], q[1]));
-                let mut low = f32::MAX;
-                for c in ring(1.0, [0.0, 0.0]) {
-                    low = low.min(cx.ground(c[0], c[2]));
-                }
-                let foot = y.map_or([low - 1.5; 2], |y| [gp + y, gq + y]);
-                let head = [gp + h[0], gq + h[1]];
-                outward(Solid::new(vec![ring(1.0, foot), ring(0.62, head)], None, tint))
-            };
             let th = thick * (0.85 + 0.3 * u(3));
             if thin_at(d) && i > 0 && e < 0.45 * long {
                 if h0.min(h1) > 9.0 && u(4) < 0.7 && !thin_at(e) {
                     let y = h0.min(h1) * (0.45 + 0.2 * u(5));
-                    out.push(piece(d - 0.4, e + 0.4, 0.0, 0.8 * th, Some(y), [h0, h1], u(8)).bridging());
+                    out.push(
+                        piece(d - 0.4, e + 0.4, 0.0, 0.8 * th, Some(y), [h0, h1], u(8)).bridging(),
+                    );
                 }
             } else {
                 // A thin overlap, so no light comes through.
                 let off = 0.7 * th * (u(7) - 0.5);
-                out.push(piece(d - 0.25, e + 0.25, off, th, None, [h0, h1], 0.7 * u(8)));
+                out.push(piece(
+                    d - 0.25,
+                    e + 0.25,
+                    off,
+                    th,
+                    None,
+                    [h0, h1],
+                    0.7 * u(8),
+                ));
                 // Points of quartz that grew into the open crack: pegs to climb.
                 if u(14) < 0.24 && h0.min(h1) > 5.0 {
                     // One druse: they fan out of one place.
@@ -708,7 +786,16 @@ fn columns(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         let f = Frame::new(turn([c, s], r.range(-1.0, 1.0)), (ls, lc), (0.0, 1.0));
         let foot = [at[0], cx.ground(at[0], at[1]) + 0.35 * col, at[1]];
         let l = r.range(2.0, 7.0) * k;
-        let mut s = prism(&f, foot, &ngon(6, col, col), -l, l, 1.0, End::Cut([0.1, 0.0]), r.f());
+        let mut s = prism(
+            &f,
+            foot,
+            &ngon(6, col, col),
+            -l,
+            l,
+            1.0,
+            End::Cut([0.1, 0.0]),
+            r.f(),
+        );
         // One end is in the ground, so it does not hang on a slope.
         let deep = s.rings[0]
             .iter()
@@ -788,7 +875,10 @@ fn boxwork(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
             let e = [d[0] / l * thin * 0.8, d[1] / l * thin * 0.8];
             let (a, b) = ([a[0] - e[0], a[1] - e[1]], [b[0] + e[0], b[1] + e[1]]);
             // The front edge comes out more or less.
-            let (z0, z1) = (back - depth * (0.75 + 0.5 * u), back + depth * (0.75 + 0.4 * (1.0 - u)));
+            let (z0, z1) = (
+                back - depth * (0.75 + 0.5 * u),
+                back + depth * (0.75 + 0.4 * (1.0 - u)),
+            );
             let q = |p: [f32; 2], s: f32| [p[0] + n[0] * s, p[1] + n[1] * s];
             let ring = |z: f32| {
                 vec![
@@ -862,7 +952,10 @@ fn tufa(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
             (0.0, 0.0)
         } else {
             let s = if n % 2 == 0 { 1.0 } else { -1.0 };
-            (s * (n as f32 * 0.5 + 0.7) * 13.0 * k, r.range(-8.0, 8.0) * k)
+            (
+                s * (n as f32 * 0.5 + 0.7) * 13.0 * k,
+                r.range(-8.0, 8.0) * k,
+            )
         };
         let at = [
             cx.at[0] + cx.way[0] * d + cx.cross[0] * side,
@@ -891,7 +984,11 @@ fn tower(cx: &Ctx, r: &mut Rng, at: [f32; 2], rad: f32, high: f32, out: &mut Vec
         let i = i % N;
         let bulge = 1.12 - 0.62 * u + 0.16 * (hash01(j, 77, seed) - 0.5);
         let n = 1.0 + 0.26 * (hash01(i as i32, j, seed) - 0.5);
-        let q = if inner { (rad * bulge - wall).max(0.7) } else { rad * bulge * n };
+        let q = if inner {
+            (rad * bulge - wall).max(0.7)
+        } else {
+            rad * bulge * n
+        };
         let (s, c) = sin_cos((i as f32 + 0.35 * hash01(i as i32, 5, seed)) / N as f32 * TAU);
         let h = if j == 0 {
             low - 1.5
@@ -932,7 +1029,11 @@ fn tower(cx: &Ctx, r: &mut Rng, at: [f32; 2], rad: f32, high: f32, out: &mut Vec
             let i = (door + 2 + 2 * j as usize + q) % N;
             let step = |c: V3, up: f32| [c[0], c[1] + up, c[2]];
             let (a, b) = (corner(j + 1, i, true), corner(j + 1, i + 1, true));
-            let mid = [at[0] + lean[0] * high * 0.2, a[1], at[1] + lean[1] * high * 0.2];
+            let mid = [
+                at[0] + lean[0] * high * 0.2,
+                a[1],
+                at[1] + lean[1] * high * 0.2,
+            ];
             let toward = |p: V3| {
                 let v = sub(mid, p);
                 let l = (v[0] * v[0] + v[2] * v[2]).sqrt().max(0.1);

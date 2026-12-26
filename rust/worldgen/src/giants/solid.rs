@@ -60,8 +60,7 @@ impl Frame {
     }
 
     pub fn at(&self, foot: V3, along: f32, s: [f32; 2]) -> V3 {
-        [0, 1, 2]
-            .map(|k| foot[k] + self.axis[k] * along + self.side[k] * s[0] + self.up[k] * s[1])
+        [0, 1, 2].map(|k| foot[k] + self.axis[k] * along + self.side[k] * s[0] + self.up[k] * s[1])
     }
 }
 
@@ -163,7 +162,8 @@ impl Solid {
             let mid = |t: f32| add(scale(foot, 1.0 - t), scale(head, t));
             // The corners, a little toward the middle.
             let c = mid(0.5);
-            a.points().any(|p| b.distance(add(scale(p, 0.97), scale(c, 0.03))) < 0.0)
+            a.points()
+                .any(|p| b.distance(add(scale(p, 0.97), scale(c, 0.03))) < 0.0)
                 || (0..=12).any(|i| b.distance(mid(i as f32 / 12.0)) < 0.0)
         };
         half(self, o) || half(o, self)

@@ -23,7 +23,11 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 fn ray(g: &GameZone, from: [f32; 3], w: [f32; 3]) -> [f32; 3] {
     let (h, water, caves) = (&g.zone.heights, &g.zone.water, &g.caves);
     let half = h.world_size() * 0.5 - 2.0;
-    let sky = mix([214.0, 196.0, 170.0], [120.0, 140.0, 165.0], (w[1] * 2.0).clamp(0.0, 1.0));
+    let sky = mix(
+        [214.0, 196.0, 170.0],
+        [120.0, 140.0, 165.0],
+        (w[1] * 2.0).clamp(0.0, 1.0),
+    );
     let mut t = 0.2f32;
     let at = |t: f32| [0, 1, 2].map(|k| from[k] + w[k] * t);
     let mut wet: Option<(f32, f32)> = None;
@@ -37,9 +41,12 @@ fn ray(g: &GameZone, from: [f32; 3], w: [f32; 3]) -> [f32; 3] {
         if wet.is_none() {
             let level = match water.at(h, p[0], p[2]) {
                 Some(b) => Some(b.level),
-                None if y > p[1] => g.zone.swims.iter().map(|s| s.1).find(|l| {
-                    p[1] < *l && p[1] > *l - 1.0 && caves.cave_value(p) < 0.0
-                }),
+                None if y > p[1] => g
+                    .zone
+                    .swims
+                    .iter()
+                    .map(|s| s.1)
+                    .find(|l| p[1] < *l && p[1] > *l - 1.0 && caves.cave_value(p) < 0.0),
                 None => None,
             };
             if level.is_some_and(|l| p[1] < l) {
@@ -54,8 +61,10 @@ fn ray(g: &GameZone, from: [f32; 3], w: [f32; 3]) -> [f32; 3] {
             if v >= 0.0 {
                 let e = 0.4;
                 let n = if !in_air {
-                    let dx = (h.sample_world(p[0] + e, p[2]) - h.sample_world(p[0] - e, p[2])) / (2.0 * e);
-                    let dz = (h.sample_world(p[0], p[2] + e) - h.sample_world(p[0], p[2] - e)) / (2.0 * e);
+                    let dx = (h.sample_world(p[0] + e, p[2]) - h.sample_world(p[0] - e, p[2]))
+                        / (2.0 * e);
+                    let dz = (h.sample_world(p[0], p[2] + e) - h.sample_world(p[0], p[2] - e))
+                        / (2.0 * e);
                     [-dx, 1.0, -dz]
                 } else {
                     [0, 1, 2].map(|k| {
@@ -71,7 +80,11 @@ fn ray(g: &GameZone, from: [f32; 3], w: [f32; 3]) -> [f32; 3] {
                 let up = (n[1] / l).max(0.0);
                 let bed = ((p[1] / 3.1).sin() * 0.5 + (p[1] / 7.7).sin() * 0.5) * 0.5 + 0.5;
                 let rock = mix([150.0, 88.0, 60.0], [196.0, 142.0, 96.0], bed);
-                let c = mix(rock, [205.0, 172.0, 128.0], ((up - 0.72) * 6.0).clamp(0.0, 1.0));
+                let c = mix(
+                    rock,
+                    [205.0, 172.0, 128.0],
+                    ((up - 0.72) * 6.0).clamp(0.0, 1.0),
+                );
                 let dark = if in_air { 0.45 } else { 1.0 };
                 let mut c = c.map(|v| v * (0.38 + 0.8 * light) * dark);
                 if let Some((from, _)) = wet {
@@ -99,9 +112,9 @@ fn main() {
     for view in args[1].split(';').filter(|v| !v.trim().is_empty()) {
         let part: Vec<&str> = view.trim().split(',').collect();
         let seed: u32 = part[0].parse().expect("a seed");
-        let g = zones.entry(seed).or_insert_with(|| {
-            game_zone_of(&ZoneRecipe::seeded(seed, 0, 0, &Base::default()))
-        });
+        let g = zones
+            .entry(seed)
+            .or_insert_with(|| game_zone_of(&ZoneRecipe::seeded(seed, 0, 0, &Base::default())));
         let num = |i: usize, or: f32| part.get(i).map_or(or, |v| v.parse().expect("a number"));
         let (x, z, yaw, pitch, up) = if let Some(k) = part[1].strip_prefix('p') {
             let (k, v) = k.split_once('v').map_or((k, None), |(k, v)| (k, Some(v)));
@@ -112,19 +125,37 @@ fn main() {
                 let yaw = (a[0] - b[0]).atan2(a[1] - b[1]).to_degrees();
                 (a[0], a[1], yaw + num(2, 0.0), num(3, 4.0), num(4, 2.0))
             } else {
-            // From the low side, looking up the hill.
-            let yaw = num(2, 0.0) + (-p.up[0]).atan2(-p.up[1]).to_degrees();
-            let far = num(5, 1.0) * p.reach_m;
-            let (s, c) = yaw.to_radians().sin_cos();
-            (p.at[0] + s * far, p.at[1] + c * far, yaw, num(3, -6.0), num(4, 4.0))
+                // From the low side, looking up the hill.
+                let yaw = num(2, 0.0) + (-p.up[0]).atan2(-p.up[1]).to_degrees();
+                let far = num(5, 1.0) * p.reach_m;
+                let (s, c) = yaw.to_radians().sin_cos();
+                (
+                    p.at[0] + s * far,
+                    p.at[1] + c * far,
+                    yaw,
+                    num(3, -6.0),
+                    num(4, 4.0),
+                )
             }
         } else {
-            (num(1, 0.0), num(2, 0.0), num(3, 0.0), num(4, 0.0), num(5, 1.5))
+            (
+                num(1, 0.0),
+                num(2, 0.0),
+                num(3, 0.0),
+                num(4, 0.0),
+                num(5, 1.5),
+            )
         };
-        println!("{seed},{x:.0},{z:.0},{:.0},{pitch:.0},{up:.0}", yaw.rem_euclid(360.0));
         let h = &g.zone.heights;
         let ground = h.sample_world(x, z);
-        let ground = g.zone.water.at(h, x, z).map_or(ground, |w| w.level);
+        let top = g.zone.water.at(h, x, z).map_or(ground, |w| w.level);
+        // The game counts the height from the ground, also under water.
+        println!(
+            "{seed},{x:.0},{z:.0},{:.0},{pitch:.0},{:.0}",
+            yaw.rem_euclid(360.0),
+            top + up - ground
+        );
+        let ground = top;
         let from = [x, ground + up, z];
         let ((sy, cy), (sp, cp)) = (yaw.to_radians().sin_cos(), pitch.to_radians().sin_cos());
         let g = &*g;

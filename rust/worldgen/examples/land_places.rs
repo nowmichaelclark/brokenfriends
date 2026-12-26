@@ -28,17 +28,25 @@ fn picture(zone: &Zone, at: [f32; 2], px: f32, line_m: f32) -> Vec<[u8; 3]> {
             let mut q = ((dx * 0.6 + dz * 0.45 + 0.66) / l).max(0.0) * 220.0 + 15.0;
             let y = h.sample_world(x, z);
             let step = |a: f32| (a / line_m).floor();
-            if step(y) != step(h.sample_world(x + px, z)) || step(y) != step(h.sample_world(x, z + px)) {
+            if step(y) != step(h.sample_world(x + px, z))
+                || step(y) != step(h.sample_world(x, z + px))
+            {
                 q *= 0.72;
             }
             let way = zone.carves.iter().any(|c| {
-                c.path.iter().any(|p| (p[0] - x).hypot(p[2] - z) < 0.6 * px.max(1.0) + 0.6)
+                c.path
+                    .iter()
+                    .any(|p| (p[0] - x).hypot(p[2] - z) < 0.6 * px.max(1.0) + 0.6)
             });
             let rgb = if way {
                 [255.0, 130.0, 20.0]
             } else if let Some(w) = zone.water.at(h, x, z) {
                 let d = (1.0 - w.depth / 9.0).clamp(0.25, 1.0);
-                [q * 0.2 * d, (60.0 + q * 0.45) * d, (130.0 + q * 0.45) * d.max(0.5)]
+                [
+                    q * 0.2 * d,
+                    (60.0 + q * 0.45) * d,
+                    (130.0 + q * 0.45) * d.max(0.5),
+                ]
             } else {
                 [q, q * 0.97, q * 0.9]
             };
@@ -53,7 +61,10 @@ fn main() {
     let gap = 4;
     let width = (MOST + 1) * (N + gap);
     let mut sheet: Vec<u8> = Vec::new();
-    for seed in args[1].split(',').map(|s| s.parse::<u32>().expect("a seed")) {
+    for seed in args[1]
+        .split(',')
+        .map(|s| s.parse::<u32>().expect("a seed"))
+    {
         let r = ZoneRecipe::seeded_with(seed, 0, 0, &Base::default(), land);
         let t = std::time::Instant::now();
         let zone = generate(r.zone_seed(), 2048, 1.0, &r.highlands);
@@ -75,12 +86,29 @@ fn main() {
                     .map(|m| {
                         let t = 0.33 * m as f32;
                         let p = [a[0] + (a[0] - b[0]) * t, a[2] + (a[2] - b[2]) * t];
-                        zone.water.at(&zone.heights, p[0], p[1]).map_or(0.0, |w| w.level)
+                        zone.water
+                            .at(&zone.heights, p[0], p[1])
+                            .map_or(0.0, |w| w.level)
                     })
                     .collect::<Vec<_>>()
             };
             let n = c.path.len() - 1;
-            println!("  way at {:.1}: {:.1?} {:.1?}", c.path[0][1], level(0, 1), level(n, n - 1));
+            for q in [c.path[0], c.path[n]] {
+                let y = zone.heights.sample_world(q[0], q[2]);
+                let w = zone.water.body_at(q[0], q[2]);
+                print!(
+                    "  end {:.0} {:.0} ground {y:.1} {:?};",
+                    q[0],
+                    q[2],
+                    w.map(|b| (b.kind, b.level, b.spill))
+                );
+            }
+            println!(
+                "  way at {:.1}: {:.1?} {:.1?}",
+                c.path[0][1],
+                level(0, 1),
+                level(n, n - 1)
+            );
         }
         println!("  waters in the rock: {:?}", zone.swims);
         let mut row = vec![picture(&zone, [0.0, 0.0], 2048.0 / N as f32, 50.0)];
@@ -91,7 +119,11 @@ fn main() {
         for y in 0..N + gap {
             for pic in &row {
                 for x in 0..N + gap {
-                    let c = if x < N && y < N { pic[y * N + x] } else { [0; 3] };
+                    let c = if x < N && y < N {
+                        pic[y * N + x]
+                    } else {
+                        [0; 3]
+                    };
                     sheet.extend(c);
                 }
             }

@@ -660,9 +660,42 @@ const SPLASH_LIFT_M: f32 = 0.35;
 /// The foam is gone where the floor is this far above or below the foot.
 const SPLASH_SLOPE_M: f32 = 1.5;
 
-/// The note of the water in a way through the rock that is a part of a lake at
-/// both ends (`Zone::swims`).
-pub const UNDER_ROCK: &str = "a way under the rock";
+/// The water in a way through the rock that is a part of a lake at both ends
+/// (`Zone::swims`). The note of its plan says which look is nearest to the look
+/// of the lake.
+const UNDER_ROCK: [(&str, CaveLook); 9] = [
+    ("a way under the rock (clear)", CaveLook::Clear),
+    ("a way under the rock (turquoise)", CaveLook::Turquoise),
+    ("a way under the rock (milky)", CaveLook::Milky),
+    ("a way under the rock (rust)", CaveLook::Rust),
+    ("a way under the rock (silty)", CaveLook::Silty),
+    ("a way under the rock (mud)", CaveLook::Mud),
+    ("a way under the rock (sulphur)", CaveLook::Sulphur),
+    ("a way under the rock (brine)", CaveLook::Brine),
+    ("a way under the rock (copper)", CaveLook::Copper),
+];
+
+/// The note for the water under the rock of a lake with this colour.
+pub fn under_rock_note(lake: [f32; 3]) -> &'static str {
+    let off = |look: CaveLook| -> f32 {
+        let c = look.colour();
+        (0..3).map(|k| (c[k] - lake[k]).powi(2)).sum()
+    };
+    let near = UNDER_ROCK
+        .iter()
+        .min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
+    near.map_or(UNDER_ROCK[0].0, |n| n.0)
+}
+
+/// The look that a plan asks for, if it is the water of a way under the rock.
+fn under_rock_look(note: &str) -> Option<CaveLook> {
+    UNDER_ROCK.iter().find(|n| n.0 == note).map(|n| n.1)
+}
+
+/// True for the water of a way under the rock.
+pub fn is_under_rock(body: &CaveBody) -> bool {
+    body.note.contains("a way under the rock (")
+}
 
 /// How far down the search for the floor of a cell goes, in metres.
 const FLOOR_SEARCH_M: f32 = 60.0;
@@ -1002,7 +1035,7 @@ impl Gen<'_> {
             return (wet.len() >= 4).then_some((wet, plan.level));
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
-        if plan.note == UNDER_ROCK {
+        if under_rock_look(plan.note).is_some() {
             return self.under_rock(start, plan.level);
         }
         // A basin whose rim is lower than planned gets less water.
@@ -1424,6 +1457,7 @@ impl CaveWater {
                     2 | 3 => CaveLook::GlowBlue,
                     _ => CaveLook::GlowGreen,
                 };
+                let pool_look = under_rock_look(plan.note).unwrap_or(pool_look);
                 for (&c, &f) in &wet {
                     gen.take(c, f, lvl);
                 }

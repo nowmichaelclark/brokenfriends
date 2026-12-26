@@ -182,8 +182,9 @@ pub struct Zone {
     pub land: Option<crate::landform::LandParams>,
     /// The ways through the rock that the land asks the caves for.
     pub carves: Vec<crate::geology::Carve>,
-    /// The height of the water in some of these ways, by their number.
-    pub swims: Vec<(usize, f32)>,
+    /// The water in some of these ways: the number of the way, the height, and
+    /// the colour of the lake that it belongs to.
+    pub swims: Vec<(usize, f32, [f32; 3])>,
     /// The places that the land made for the water (`landform/places.rs`).
     pub places: crate::landform::places::Places,
     /// The start point search also looks on a finer grid when the 20 m
@@ -488,9 +489,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     own.water.no_lakes = crate::holes::cells(&bowls(true), csize, cell_m);
     let params = &own;
     let index = |w: f32| (((w / spacing + half) / step as f32) as usize).min(csize - 1);
-    let keep = places.keep(csize, |i| {
-        ((i * step) as f32 - half) * spacing
-    });
+    let keep = places.keep(csize, |i| ((i * step) as f32 - half) * spacing);
     let PartialFill {
         mut fill,
         lake,
@@ -508,16 +507,20 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut own = params.clone();
     let found = basins.len();
     basins.extend(places.behind_of(&basins, cell_at));
-    let mut links = Vec::new();
     let place_of = |c: usize| [c % csize, c / csize].map(|i| ((i * step) as f32 - half) * spacing);
-    own.water.stands = places.stands_of(&basins, place_of, &mut links);
-    own.water.links = links;
+    own.water.stands = places.stands_of(&basins, place_of);
     let params = &own;
     let surface: Vec<f32> = coarse.iter().zip(&fill).map(|(h, f)| h + f).collect();
     // The wet flow (S-162): a full lake passes its water on at its spill
     // cell, and a closed lake keeps it. The riverbeds and the rivers use
     // this flow.
-    let full = full_lake_plateaus(&basins[..found], csize, seed, &params.water, 0.0005 * cell_m);
+    let full = full_lake_plateaus(
+        &basins[..found],
+        csize,
+        seed,
+        &params.water,
+        0.0005 * cell_m,
+    );
     let routing: Vec<f32> = surface
         .iter()
         .zip(&full)

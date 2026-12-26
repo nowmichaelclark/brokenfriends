@@ -41,9 +41,6 @@ pub struct WaterParams {
     /// The lakes that a place of the land asks for (`landform/places.rs`): the
     /// floor cell of the basin and the part of it that the water fills, sorted.
     pub stands: Vec<(u32, f32)>,
-    /// Two lakes with one water, joined under the ground: the floor cell of the
-    /// one that follows, and of the one that gives the height.
-    pub links: Vec<(u32, u32)>,
     /// The part of the shallow basins that keep their hollow and become
     /// ponds (0 to 1).
     pub pond_part: f32,
@@ -124,7 +121,6 @@ impl Default for WaterParams {
             low_lakes: Vec::new(),
             no_lakes: Vec::new(),
             stands: Vec::new(),
-            links: Vec::new(),
             pond_part: 0.3,
             pond_min_depth_m: 0.6,
             pond_min_area_m2: 60.0,
@@ -493,7 +489,9 @@ pub fn choose_ponds(
 /// lake with part 1 is full: it spills at its spill cell.
 pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     let key = basin.spill_cell;
-    let own = params.stands.binary_search_by_key(&basin.floor_cell, |s| s.0);
+    let own = params
+        .stands
+        .binary_search_by_key(&basin.floor_cell, |s| s.0);
     if let Ok(i) = own {
         return params.stands[i].1;
     }
@@ -552,12 +550,7 @@ pub fn make_water(
     };
 
     let mut found: Vec<Found> = Vec::new();
-    // A lake that follows another one comes after it.
-    let leader = |b: &Basin| params.links.iter().find(|l| l.0 == b.floor_cell);
-    let mut order: Vec<&Candidate> = candidates.iter().collect();
-    order.sort_by_key(|c| leader(c.basin).is_some());
-    let mut levels: Vec<(u32, f32)> = Vec::new();
-    for cand in order {
+    for cand in candidates {
         let b = cand.basin;
         let key = b.spill_cell;
         let (target, part) = match cand.kind {
@@ -638,12 +631,7 @@ pub fn make_water(
         let filled = fill_basins(&window, n, 0.0, Some(&outlets));
         let local = (deepest.1 - z0) * n + (deepest.0 - x0);
         let full_spill = filled[local];
-        let same = leader(b).and_then(|l| levels.iter().find(|v| v.0 == l.1));
-        let target = same.map_or(target, |v| v.1);
         let level = target.min(full_spill - 0.02);
-        if !params.links.is_empty() {
-            levels.push((b.floor_cell, level));
-        }
         let ground = heights.data[deepest.1 * size + deepest.0];
         if level - ground < params.min_depth_m {
             continue;

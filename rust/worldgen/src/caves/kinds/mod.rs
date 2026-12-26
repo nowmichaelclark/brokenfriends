@@ -410,12 +410,12 @@ pub(super) fn build(
         let mut d = Dig::new(&g, geology.rock_at(c.path[0][0], c.path[0][2]), key);
         if small::carve(&mut d, c).is_some() {
             if let Some(mut s) = done(d, CaveKind::Arch, key, made.len()) {
-                if let Some((_, level)) = zone.swims.iter().find(|w| w.0 == i) {
+                if let Some((_, level, colour)) = zone.swims.iter().find(|w| w.0 == i) {
                     s.extra.pools.push(super::forms::PoolPlan {
                         at: c.path[c.path.len() / 2],
                         level: *level,
                         gour: None,
-                        note: crate::cave_water::UNDER_ROCK,
+                        note: crate::cave_water::under_rock_note(*colour),
                     });
                 }
                 add(&mut g, s, made);

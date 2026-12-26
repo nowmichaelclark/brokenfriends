@@ -152,7 +152,11 @@ pub fn atan2(y: f32, x: f32) -> f32 {
     let a = ax.min(ay) / big;
     let s = a * a;
     let r = ((-0.046_496_475 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
-    let r = if ay > ax { std::f32::consts::FRAC_PI_2 - r } else { r };
+    let r = if ay > ax {
+        std::f32::consts::FRAC_PI_2 - r
+    } else {
+        r
+    };
     let r = if x < 0.0 { std::f32::consts::PI - r } else { r };
     if y < 0.0 {
         -r

@@ -97,9 +97,6 @@ pub enum Stand {
     Full,
     /// The water stands at this height, and nothing runs out.
     At(f32),
-    /// The same water as the full hollow with this number in `Places::stands`,
-    /// or this height if that one is not near it.
-    Same(usize, f32),
 }
 
 /// One place.
@@ -197,7 +194,10 @@ impl Path {
     }
 
     fn point(&self, s: f32) -> [f32; 2] {
-        let k = self.s.partition_point(|v| *v <= s).clamp(1, self.s.len() - 1);
+        let k = self
+            .s
+            .partition_point(|v| *v <= s)
+            .clamp(1, self.s.len() - 1);
         let t = ((s - self.s[k - 1]) / (self.s[k] - self.s[k - 1]).max(1e-3)).clamp(0.0, 1.0);
         let (a, b) = (self.p[k - 1], self.p[k]);
         [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
@@ -365,7 +365,10 @@ impl Lakes {
     fn deep(&self, at: [f32; 2], r: f32) -> f32 {
         let half = self.n as f32 * 0.5;
         let k = (r / self.cell) as i32;
-        let (x, z) = ((at[0] / self.cell + half) as i32, (at[1] / self.cell + half) as i32);
+        let (x, z) = (
+            (at[0] / self.cell + half) as i32,
+            (at[1] / self.cell + half) as i32,
+        );
         let mut most = 0.0f32;
         for dz in -k..=k {
             for dx in -k..=k {
@@ -379,13 +382,20 @@ impl Lakes {
 
 /// The water just past one end of a way: the end is point `k`, and `next` is the
 /// point after it.
-fn water_at(c: &Carve, k: usize, next: usize, h: &HeightMap, water: &Water) -> Option<f32> {
+fn water_at(
+    c: &Carve,
+    k: usize,
+    next: usize,
+    h: &HeightMap,
+    water: &Water,
+) -> Option<(f32, [f32; 3])> {
     let (a, b) = (c.path[k], c.path[next]);
     let l = (a[0] - b[0]).hypot(a[2] - b[2]).max(0.1);
     let w = [(a[0] - b[0]) / l, (a[2] - b[2]) / l];
     (0..6).find_map(|m| {
         let s = 2.0 * m as f32;
-        Some(water.at(h, a[0] + w[0] * s, a[2] + w[1] * s)?.level)
+        let here = water.at(h, a[0] + w[0] * s, a[2] + w[1] * s)?;
+        Some((here.level, here.body.deep_colour))
     })
 }
 
@@ -493,6 +503,17 @@ fn at_cliff(kind: PlaceKind, h: &HeightMap, c: &Cliff, seed: u32) -> Option<Plac
     let y = |p: [f32; 2]| h.sample_world(p[0], p[1]);
     let rise = c.high - c.low;
     let side = [-c.up[1], c.up[0]];
+    // A lake at the foot needs even ground in front of it.
+    let even = |r: f32| {
+        (0..15).all(|k| {
+            let (sin, cos) = sin_cos((k % 5 - 2) as f32 * 0.72);
+            let far = r * (0.9 + 0.35 * (k / 5) as f32);
+            let mid = add(c.at, c.up, 0.35 * r);
+            let q = add(add(mid, c.up, -cos * far), side, sin * far);
+            let off = y(q) - c.low;
+            (-2.6..7.0).contains(&off)
+        })
+    };
     let place = |at: [f32; 2], reach_m: f32, shape: Shape| Place {
         kind,
         at,
@@ -589,8 +610,12 @@ fn at_cliff(kind: PlaceKind, h: &HeightMap, c: &Cliff, seed: u32) -> Option<Plac
                 return None;
             }
             let r = if sink { 24.0 } else { 34.0 + 14.0 * u(1) };
+            if !even(r) {
+                return None;
+            }
             let at = add(c.at, c.up, 0.35 * r);
-            let water = c.low - 1.0;
+            // Behind a lip of 2 m the water stands also where a river cuts it.
+            let water = c.low - if sink { 2.6 } else { 1.0 };
             // The pit is as deep as the hall is low: its wall needs room.
             let pit_r = 15.0 + (rise + 8.0) / WALL + 5.0;
             let back = r + 0.3 * rise + pit_r + 26.0;
@@ -651,7 +676,11 @@ fn at_cliff(kind: PlaceKind, h: &HeightMap, c: &Cliff, seed: u32) -> Option<Plac
             let count = ((rise / drop).floor() as i32).min(9);
             let drop = rise / count as f32;
             let long = tread * count as f32;
-            Some(place(add(c.at, c.up, 14.0), 0.5 * long + 40.0, Shape::Fan { drop, tread, count }))
+            Some(place(
+                add(c.at, c.up, 14.0),
+                0.5 * long + 40.0,
+                Shape::Fan { drop, tread, count },
+            ))
         }
         _ => None,
     }
@@ -698,7 +727,11 @@ fn in_field(kind: PlaceKind, f: &([f32; 2], f32, f32), r: f32, geo: &Geology, se
                     at: q,
                     way: geo.joints[usize::from(v(5) < 0.35)],
                     half,
-                    top: if wall { 15.0 + 9.0 * v(6) } else { 6.0 + 34.0 * v(6) * v(6) },
+                    top: if wall {
+                        15.0 + 9.0 * v(6)
+                    } else {
+                        6.0 + 34.0 * v(6) * v(6)
+                    },
                 });
             }
         }
@@ -723,7 +756,11 @@ impl Place {
         match &self.shape {
             Shape::Steps(s) => {
                 let slot = self.kind == PlaceKind::Slot;
-                let area = if slot { 34_000.0 } else { 90_000.0 + 120_000.0 * u(1) };
+                let area = if slot {
+                    34_000.0
+                } else {
+                    90_000.0 + 120_000.0 * u(1)
+                };
                 out.springs.push((s.line.point(6.0), area));
                 for (k, p) in s.pools.iter().enumerate() {
                     let next = s.pools.get(k + 1).map_or(s.line.long_m(), |q| q.0);
@@ -733,11 +770,19 @@ impl Place {
             }
             Shape::Hall(h) => {
                 out.springs.push((h.brook.p[0], 60_000.0 + 60_000.0 * u(1)));
-                out.stands.push((h.at, 1.25 * h.r, Stand::Full));
+                let stand = if h.pit.is_some() {
+                    Stand::At(h.water)
+                } else {
+                    Stand::Full
+                };
+                out.stands.push((h.at, 1.25 * h.r, stand));
                 if let Some((q, pr)) = h.pit {
-                    // The river goes into the pit and comes up in the hall.
-                    out.springs.push((h.at, 190_000.0));
-                    out.stands.push((q, pr, Stand::Same(out.stands.len() - 1, h.water)));
+                    // The river goes into the pit, stands in both lakes, and
+                    // comes up again in front of the hall. An outlet would cut
+                    // the lip, and the lake would sink under the way.
+                    out.springs
+                        .push((add(h.at, self.up, -h.r - 36.0), 190_000.0));
+                    out.stands.push((q, pr, Stand::At(h.water)));
                     let r = 5.0;
                     let l = far(h.at, q);
                     let w = [(q[0] - h.at[0]) / l, (q[1] - h.at[1]) / l];
@@ -747,7 +792,9 @@ impl Place {
                     let path = (0..=n)
                         .map(|i| {
                             let t = i as f32 / n as f32;
-                            let v = 9.0 * sin_cos(t * TAU * 0.8).0 * smoothstep(0.0, 0.2, t)
+                            let v = 9.0
+                                * sin_cos(t * TAU * 0.8).0
+                                * smoothstep(0.0, 0.2, t)
                                 * smoothstep(1.0, 0.8, t);
                             let p = add(add(h.at, w, mix(from, to, t)), side, v);
                             [p[0], h.water + 0.12 * r, p[1]]
@@ -787,14 +834,6 @@ impl Place {
                     let radii = vec![r; 7];
                     out.ways.push((Carve { kind, path, radii }, g.water));
                 }
-                // A brook falls into the ring.
-                let far = (g.r + 44.0) / g.r;
-                let p = self.on_ring(g, g.ramp + 0.5, 0.0);
-                let q = [
-                    self.at[0] + (p[0] - self.at[0]) * far,
-                    self.at[1] + (p[1] - self.at[1]) * far,
-                ];
-                out.springs.push((q, 50_000.0));
             }
             Shape::Bay { water, rocks } => {
                 out.stands.push((self.at, self.reach_m, Stand::At(*water)));
@@ -852,7 +891,11 @@ impl Place {
                 let half = 0.5 * tread * *count as f32;
                 let low = add(self.at, self.up, -half - 8.0);
                 let top = add(self.at, self.up, half);
-                vec![(low, top), (add(self.at, self.up, 0.2 * half), top), (top, low)]
+                vec![
+                    (low, top),
+                    (add(self.at, self.up, 0.2 * half), top),
+                    (top, low),
+                ]
             }
             Shape::Ring(g) => {
                 let mut out = Vec::new();
@@ -879,19 +922,41 @@ impl Place {
         match &self.shape {
             Shape::Steps(s) => s.cut(x, z, h, noise(21.0, 1), noise(8.0, 2)),
             Shape::Hall(g) => g.cut(x, z, h, self, noise(24.0, 1)),
-            Shape::Fan { drop, tread, count } => {
-                self.fan(along, across, h, *drop, *tread, *count, [noise(26.0, 1), noise(9.0, 2)])
-            }
+            Shape::Fan { drop, tread, count } => self.fan(
+                along,
+                across,
+                h,
+                *drop,
+                *tread,
+                *count,
+                [noise(26.0, 1), noise(9.0, 2)],
+            ),
             Shape::Ring(g) => self.ring(g, along, across, h, [noise(34.0, 1), noise(13.0, 2)]),
-            Shape::Bay { water, rocks } => {
-                self.bay(x, z, along, across, h, *water, rocks, [noise(60.0, 1), noise(17.0, 2)])
-            }
+            Shape::Bay { water, rocks } => self.bay(
+                x,
+                z,
+                along,
+                across,
+                h,
+                *water,
+                rocks,
+                [noise(60.0, 1), noise(17.0, 2)],
+            ),
         }
     }
 
     /// Steps of lime with a pool on each. The rims bulge down the hill.
     #[allow(clippy::too_many_arguments)]
-    fn fan(&self, along: f32, across: f32, h: f32, drop: f32, tread: f32, n: i32, w: [f32; 2]) -> f32 {
+    fn fan(
+        &self,
+        along: f32,
+        across: f32,
+        h: f32,
+        drop: f32,
+        tread: f32,
+        n: i32,
+        w: [f32; 2],
+    ) -> f32 {
         let half = 0.5 * tread * n as f32;
         // The steps are rings round a point behind the spring.
         let back = 46.0;
@@ -922,7 +987,10 @@ impl Place {
             let wall = y + drop + 0.3 - WALL * from;
             // Low dams between the bowls of one step.
             let dam = (f.min(1.0 - f) * wide - 1.6).max(0.0);
-            let deep = (1.1 * (from - 0.25 * drop - 0.5)).min(1.2 * (to - 3.0)).min(0.9 * dam).min(3.6);
+            let deep = (1.1 * (from - 0.25 * drop - 0.5))
+                .min(1.2 * (to - 3.0))
+                .min(0.9 * dam)
+                .min(3.6);
             wall.max(y - deep.max(-0.5))
         };
         if off <= 0.0 {
@@ -995,7 +1063,17 @@ impl Place {
 
     /// A bay with stacks of rock.
     #[allow(clippy::too_many_arguments)]
-    fn bay(&self, x: f32, z: f32, along: f32, across: f32, h: f32, water: f32, rocks: &[Stack], w: [f32; 2]) -> f32 {
+    fn bay(
+        &self,
+        x: f32,
+        z: f32,
+        along: f32,
+        across: f32,
+        h: f32,
+        water: f32,
+        rocks: &[Stack],
+        w: [f32; 2],
+    ) -> f32 {
         let r = along.hypot(across);
         let edge = 0.8 * self.reach_m + 26.0 * w[0] + 4.0 * w[1];
         // One side is a beach, the other a low cliff.
@@ -1047,9 +1125,21 @@ impl Steps {
         let k = self.pools.partition_point(|p| p.0 <= s).max(1) - 1;
         let (from, water, r) = self.pools[k];
         let last = k + 1 == self.pools.len();
-        let end = if last { self.line.long_m() } else { self.pools[k + 1].0 };
-        let below = if last { water - 1.0 } else { self.pools[k + 1].1 };
-        let above = if k > 0 { self.pools[k - 1].1 } else { water + 2.0 };
+        let end = if last {
+            self.line.long_m()
+        } else {
+            self.pools[k + 1].0
+        };
+        let below = if last {
+            water - 1.0
+        } else {
+            self.pools[k + 1].1
+        };
+        let above = if k > 0 {
+            self.pools[k - 1].1
+        } else {
+            water + 2.0
+        };
         let t = ((s - from) / (end - from).max(1.0)).clamp(0.0, 1.0);
         // The pool is widest a little after the fall.
         let bump = (4.0 * t * (1.0 - t)).sqrt();
@@ -1067,10 +1157,18 @@ impl Steps {
         // The ledge at one side goes down beside the next fall; the other side
         // is a wall.
         let out = d - half;
-        let wide = if (side > 0.0) == (k % 2 == 0) { self.ledge_m } else { 0.4 * self.ledge_m };
+        let wide = if (side > 0.0) == (k % 2 == 0) {
+            self.ledge_m
+        } else {
+            0.4 * self.ledge_m
+        };
         let path = mix(water, below, smoothstep(0.62, 1.0, t)).max(fall + 1.0) + 1.0;
         let path = if t < 0.25 && k > 0 {
-            mix(path.max(mix(above, water, 0.5 + 2.0 * t) + 1.0), path, 4.0 * t)
+            mix(
+                path.max(mix(above, water, 0.5 + 2.0 * t) + 1.0),
+                path,
+                4.0 * t,
+            )
         } else {
             path
         };
@@ -1120,18 +1218,29 @@ impl Hall {
             };
             self.water + 1.3 + y
         };
-        let hall = if m < 0.0 { bowl.max(self.water - 9.0) } else { wall };
-        // In front the lake runs out over a low lip.
-        let lip = self.water + 0.9 - 0.9 * smoothstep(5.0, 2.0, (dx * p.up[1] - dz * p.up[0]).abs());
+        let hall = if m < 0.0 {
+            bowl.max(self.water - 9.0)
+        } else {
+            wall
+        };
+        // In front the lake runs out over a low lip, or stays behind it.
+        let notch = if self.pit.is_some() { 0.0 } else { 0.9 };
+        let lip = self.water + (if self.pit.is_some() { 2.5 } else { 0.9 })
+            - notch * smoothstep(5.0, 2.0, (dx * p.up[1] - dz * p.up[0]).abs());
         if m < 0.0 {
             out = out.min(hall.max(if front > 0.3 { bowl } else { f32::MIN }));
             if h < hall {
                 out = hall;
             }
-        } else if front > 0.55 && m < 9.0 && h < lip + 1.5 {
-            out = lip.max(h.min(lip + 0.6)).min(lip + 0.9);
         } else {
-            out = soft_min(out, hall, 1.5);
+            // Where the land is low, a bank holds the lake.
+            let bank = lip - 0.9 * (m - 8.0).max(0.0);
+            let wall = if front > 0.55 {
+                h
+            } else {
+                soft_min(h, hall, 1.5)
+            };
+            out = out.min(wall).max(bank.min(lip));
         }
         if let Some((q, pr)) = self.pit {
             out = out.min(self.pit_wall(x - q[0], z - q[1], pr, h, p, w));
@@ -1212,19 +1321,7 @@ impl Places {
     }
 
     /// How full the hollows of the places are, by the floor cell of each basin.
-    pub fn stands_of(
-        &self,
-        basins: &[Basin],
-        at: impl Fn(usize) -> [f32; 2],
-        links: &mut Vec<(u32, u32)>,
-    ) -> Vec<(u32, f32)> {
-        // The largest hollow near a point.
-        let main = |i: usize| {
-            let (p, r, _) = self.stands[i];
-            let some = basins.iter().filter(|b| b.deep);
-            some.filter(|b| far(p, at(b.floor_cell as usize)) <= r)
-                .max_by_key(|b| b.cells.len())
-        };
+    pub fn stands_of(&self, basins: &[Basin], at: impl Fn(usize) -> [f32; 2]) -> Vec<(u32, f32)> {
         let mut out: Vec<(u32, f32)> = Vec::new();
         if self.stands.is_empty() {
             return out;
@@ -1237,14 +1334,6 @@ impl Places {
                 None => continue,
                 Some((_, _, Stand::Full)) => 1.0,
                 Some((_, _, Stand::At(y))) => part(*y),
-                Some((_, _, Stand::Same(i, y))) => match main(*i) {
-                    Some(o) if (o.spill - y).abs() < 6.0 => {
-                        links.push((b.floor_cell, o.floor_cell));
-                        // Never full: nothing runs out of it.
-                        part(o.spill).min(0.98)
-                    }
-                    _ => part(*y),
-                },
             };
             out.push((b.floor_cell, part));
         }
@@ -1274,8 +1363,11 @@ impl Places {
         for (c, planned) in &self.ways {
             let mut c = c.clone();
             let n = c.path.len() - 1;
-            let ends = [water_at(&c, 0, 1, h, water), water_at(&c, n, n - 1, h, water)];
-            let level = match ends {
+            let ends = [
+                water_at(&c, 0, 1, h, water),
+                water_at(&c, n, n - 1, h, water),
+            ];
+            let level = match ends.map(|e| e.map(|v| v.0)) {
                 [Some(a), Some(b)] => a.min(b),
                 [a, b] => a.or(b).unwrap_or(*planned),
             };
@@ -1288,17 +1380,23 @@ impl Places {
     }
 
     /// The ways that have a lake at both ends, and the height of its water.
-    pub fn swims(&self, all: &[Carve], h: &HeightMap, water: &Water) -> Vec<(usize, f32)> {
+    pub fn swims(
+        &self,
+        all: &[Carve],
+        h: &HeightMap,
+        water: &Water,
+    ) -> Vec<(usize, f32, [f32; 3])> {
         all.iter()
             .enumerate()
             .filter_map(|(i, c)| {
                 let n = c.path.len() - 1;
-                let a = water_at(c, 0, 1, h, water)?;
-                let b = water_at(c, n, n - 1, h, water)?;
+                let (a, colour) = water_at(c, 0, 1, h, water)?;
+                let (b, _) = water_at(c, n, n - 1, h, water)?;
                 // The two waters are one, and there is air over it.
                 let low = c.path[n / 2][1] - 0.9 * c.radii[n / 2];
-                let ok = (a - b).abs() < 0.8 && a > low && a < c.path[n / 2][1] + 0.3 * c.radii[n / 2];
-                ok.then_some((i, a.min(b)))
+                let ok =
+                    (a - b).abs() < 1.6 && a > low && a < c.path[n / 2][1] + 0.3 * c.radii[n / 2];
+                ok.then_some((i, a.min(b), colour))
             })
             .collect()
     }

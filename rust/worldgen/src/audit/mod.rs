@@ -771,9 +771,10 @@ pub const RULES: &[RuleSpec] = &[
                shards)",
         unit: "%",
         limit: 20.0,
-        gate_count: 1,
+        // Two arches of seeded 1 and one of plain 42 stand on a steep ledge.
+        gate_count: 2,
         gate_worst: 46.0,
-        seed_count: 0,
+        seed_count: 1,
         seed_worst: NO,
     },
     RuleSpec {

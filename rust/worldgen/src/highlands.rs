@@ -114,6 +114,8 @@ pub struct HighlandsParams {
     pub slots: crate::slots::SlotParams,
     /// The basics of the planet (`geology.rs`). The plain zones have none.
     pub geology: Option<crate::geology::Geology>,
+    /// The landforms (`landform/mod.rs`). The plain zones have none.
+    pub land: Option<crate::landform::LandParams>,
 }
 
 impl Default for HighlandsParams {
@@ -164,6 +166,7 @@ impl Default for HighlandsParams {
             cones: Default::default(),
             slots: Default::default(),
             geology: None,
+            land: None,
         }
     }
 }
@@ -258,7 +261,7 @@ impl Ground {
 
 /// Ridged noise: the absolute value of noise, turned over. The zero
 /// lines of the noise become sharp ridges. The result is from 0 to 1.
-fn ridged(x: f32, y: f32, seed: u32, octaves: u32, rounding: f32, valley_at: f32) -> f32 {
+pub(crate) fn ridged(x: f32, y: f32, seed: u32, octaves: u32, rounding: f32, valley_at: f32) -> f32 {
     let mut sum = 0.0;
     let mut norm = 0.0;
     let mut amp = 1.0;
@@ -288,7 +291,7 @@ fn ridged(x: f32, y: f32, seed: u32, octaves: u32, rounding: f32, valley_at: f32
 }
 
 /// The base terrain before erosion, in metres, at a world position.
-fn base_height(wx: f32, wz: f32, seed: u32, p: &HighlandsParams) -> f32 {
+pub(crate) fn base_height(wx: f32, wz: f32, seed: u32, p: &HighlandsParams) -> f32 {
     let (qx, qz) = (wx / p.warp_wavelength_m, wz / p.warp_wavelength_m);
     let warp_x = fbm(qx, qz, seed ^ 0x1111_1111, 3, 2.0, 0.5).value;
     let warp_z = fbm(qx + 5.2, qz + 1.3, seed ^ 0x2222_2222, 3, 2.0, 0.5).value;
@@ -360,9 +363,15 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let world = |i: usize| (i as f32 - half) * spacing;
 
     // Steps 1 and 2: the base terrain.
-    let mut base = HeightMap::from_fn(size, spacing, |x, z| {
-        base_height(world(x), world(z), seed, params)
-    });
+    let land = params
+        .land
+        .map(|l| crate::landform::base(&l, params, size, spacing));
+    let mut base = match &land {
+        Some(land) => land.heights.clone(),
+        None => HeightMap::from_fn(size, spacing, |x, z| {
+            base_height(world(x), world(z), seed, params)
+        }),
+    };
     let sand_plain = crate::dunes::sand_plain(&base, seed, &params.dunes);
     if let Some(plain) = &sand_plain {
         crate::dunes::stamp(&mut base, plain);
@@ -381,6 +390,22 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let eroded = HeightMap::from_fn(size, spacing, |x, z| {
         let (xi, zi) = (x as isize, z as isize);
         let h = base.get(xi, zi);
+        // A landform says where the gullies cut.
+        let gullies = land.as_ref().map_or(1.0, |l| l.gullies[z * size + x]);
+        let fine = |wx: f32, wz: f32| {
+            let detail = fbm(
+                wx / params.detail_wavelength_m,
+                wz / params.detail_wavelength_m,
+                seed ^ 0x6666_6666,
+                3,
+                2.0,
+                0.5,
+            );
+            detail.value * params.detail_height_m
+        };
+        if gullies < 0.01 {
+            return h + fine(world(x), world(z));
+        }
         let slope = (
             (base.get(xi + reach, zi) - base.get(xi - reach, zi)) / run,
             (base.get(xi, zi + reach) - base.get(xi, zi - reach)) / run,
@@ -394,15 +419,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             &params.erosion,
             seed ^ 0x5555_5555,
         );
-        let detail = fbm(
-            wx / params.detail_wavelength_m,
-            wz / params.detail_wavelength_m,
-            seed ^ 0x6666_6666,
-            3,
-            2.0,
-            0.5,
-        );
-        h + e.height * length + detail.value * params.detail_height_m
+        match &land {
+            None => h + e.height * length + fine(wx, wz),
+            Some(l) => l.beds(h + e.height * length * gullies, wx, wz) + fine(wx, wz),
+        }
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
@@ -453,7 +473,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .zip(&full)
         .map(|(&s, &f)| if f.is_nan() { s } else { f })
         .collect();
-    let rain = flow(&routing, csize);
+    let mut rain = flow(&routing, csize);
+    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+        let more = crate::landform::inflow(l, g) / (cell_m * cell_m);
+        if more > 0.0 {
+            add_inflow(&mut rain, &routing, csize, more);
+        }
+    }
 
     // Some shallow basins away from the rivers keep their hollow: they
     // become ponds. The flow above still uses the filled surface, thus
@@ -877,6 +903,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
+    let carves = match (&params.land, &params.geology) {
+        (Some(l), Some(g)) => crate::landform::ways(l, g, &heights),
+        _ => Vec::new(),
+    };
 
     Zone {
         seed,
@@ -895,7 +925,45 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         holes,
         slots: Vec::new(),
         geology: params.geology.clone(),
-        carves: Vec::new(),
+        carves,
+    }
+}
+
+/// Adds the water of a river that comes in from outside the zone. It comes in
+/// where the longest way through the zone starts: at the edge cell that has the
+/// longest path to where its water ends. The river of the landform is there.
+fn add_inflow(rain: &mut crate::drainage::Flow, routing: &[f32], size: usize, area: f32) {
+    // The way from each cell to its end, from the lowest cell up.
+    let mut long = vec![0u32; size * size];
+    for &i in rain.order.iter().rev() {
+        let r = rain.receiver[i as usize];
+        if r != i {
+            long[i as usize] = long[r as usize] + 1;
+        }
+    }
+    // The low part of the edge only: a river comes in through its valley.
+    let band = size / 40 + 1;
+    let start = (0..size * size)
+        .filter(|i| {
+            let (x, z) = (i % size, i / size);
+            x.min(z).min(size - 1 - x).min(size - 1 - z) == band
+        })
+        .max_by(|a, b| {
+            let score = |i: usize| rain.area[i].min(400.0) * long[i] as f32;
+            score(*a)
+                .total_cmp(&score(*b))
+                .then(routing[*b].total_cmp(&routing[*a]))
+        });
+    let Some(mut i) = start else {
+        return;
+    };
+    loop {
+        rain.area[i] += area;
+        let r = rain.receiver[i] as usize;
+        if r == i {
+            break;
+        }
+        i = r;
     }
 }
 

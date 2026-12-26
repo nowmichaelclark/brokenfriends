@@ -323,7 +323,7 @@ impl Geology {
             other,
             contact: (
                 way(u("geology.contact_way")),
-                -250.0 + 1100.0 * u("geology.contact_at"),
+                120.0 + 900.0 * u("geology.contact_at"),
             ),
             bed_m: 4.0 + 22.0 * u("geology.bed") * u("geology.bed2"),
             dip,

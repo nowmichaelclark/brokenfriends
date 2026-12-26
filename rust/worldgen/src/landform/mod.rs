@@ -1,0 +1,544 @@
+//! The land of a seeded zone has a structure of its own (`plan/bare-worlds.md`).
+//!
+//! The old worlds had one formula, so every hillside looked the same. Here a
+//! zone gets one of 22 landforms, chosen from the basics of its planet
+//! (`geology.rs`): what the rock is, how the crust moved, what wore it and for
+//! how long. Behind the contact the other rock can have a second landform. The
+//! two meet at a wall or a step, they are not averaged.
+//!
+//! The landform makes the base that the erosion, the drainage, the lakes, the
+//! rivers and the falls work on (`highlands.rs`). So the water follows from the
+//! shape. It also sets the values of those steps (`Kind::knobs`).
+
+mod forms;
+mod tools;
+
+use crate::detmath::smoothstep;
+use crate::geology::{Carve, CarveKind, Crust, Geology, Rock, Wear};
+use crate::heightmap::HeightMap;
+use crate::highlands::HighlandsParams;
+use crate::noise::{fbm, hash01};
+use crate::recipe::Draw;
+use forms::{drowned, Form, Land};
+use rayon::prelude::*;
+use tools::{Beds, Grid};
+
+/// The kinds of land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// Young ranges cut by rivers: the land of the plain zones.
+    Ranges,
+    /// Steep limestone towers on a flat plain, or islands in a bay.
+    Towers,
+    /// Round limestone hills with closed hollows between them.
+    Cockpit,
+    /// A forest of stone blades with ways to walk between them.
+    Blades,
+    /// Long parallel walls of sandstone.
+    Fins,
+    /// Table mountains with cliffs and ledges.
+    Tables,
+    /// A deep canyon with loops that nearly meet.
+    Goosenecks,
+    /// Benches of lava with a cliff at each edge.
+    LavaStairs,
+    /// A deep ice valley with side valleys that hang over it.
+    Glacial,
+    /// Ridges of beds that lean, in lines or in rings.
+    Hogbacks,
+    /// Strips of land at different heights between faults.
+    Grabens,
+    /// Channels of one great flood, with dry falls and round lakes.
+    Coulees,
+    /// A valley of lakes, each one behind a dam of lime.
+    LakeStair,
+    /// A ring wall round a deep lake with an island.
+    Caldera,
+    /// Bare granite domes.
+    Domes,
+    /// Gullies in soft mud under a hard cap.
+    Badlands,
+    /// A maze of canyons under water.
+    Maze,
+    /// Round deep lakes with high rims.
+    Rims,
+    /// A plateau that broke into tilted blocks.
+    Chaos,
+    /// Old river beds that stand as walls.
+    Inverted,
+    /// Hulls that the wind cut.
+    Yardangs,
+    /// Double ridges of ice that cross each other.
+    Ridges,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 22] = [
+        Kind::Ranges,
+        Kind::Towers,
+        Kind::Cockpit,
+        Kind::Blades,
+        Kind::Fins,
+        Kind::Tables,
+        Kind::Goosenecks,
+        Kind::LavaStairs,
+        Kind::Glacial,
+        Kind::Hogbacks,
+        Kind::Grabens,
+        Kind::Coulees,
+        Kind::LakeStair,
+        Kind::Caldera,
+        Kind::Domes,
+        Kind::Badlands,
+        Kind::Maze,
+        Kind::Rims,
+        Kind::Chaos,
+        Kind::Inverted,
+        Kind::Yardangs,
+        Kind::Ridges,
+    ];
+
+    /// The words for the report and the dev menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Ranges => "young ranges",
+            Kind::Towers => "stone towers",
+            Kind::Cockpit => "egg-box hills",
+            Kind::Blades => "stone forest",
+            Kind::Fins => "rock fins",
+            Kind::Tables => "table mountains",
+            Kind::Goosenecks => "looping canyon",
+            Kind::LavaStairs => "lava stairs",
+            Kind::Glacial => "ice valleys",
+            Kind::Hogbacks => "hogback ridges",
+            Kind::Grabens => "sunken strips",
+            Kind::Coulees => "flood channels",
+            Kind::LakeStair => "stair of lakes",
+            Kind::Caldera => "ring lake",
+            Kind::Domes => "granite domes",
+            Kind::Badlands => "badlands",
+            Kind::Maze => "drowned maze",
+            Kind::Rims => "rimmed lakes",
+            Kind::Chaos => "broken plateau",
+            Kind::Inverted => "river walls",
+            Kind::Yardangs => "wind hulls",
+            Kind::Ridges => "double ridges",
+        }
+    }
+
+    pub fn by_name(name: &str) -> Option<Self> {
+        let plain = |s: &str| s.to_lowercase().replace([' ', '-', '_'], "");
+        Kind::ALL
+            .into_iter()
+            .find(|k| plain(k.name()) == plain(name) || plain(&format!("{k:?}")) == plain(name))
+    }
+
+    /// True for a landform that is one big shape over the whole zone: it has no
+    /// second landform beside it.
+    fn whole(self) -> bool {
+        matches!(
+            self,
+            Kind::Goosenecks
+                | Kind::Glacial
+                | Kind::LakeStair
+                | Kind::Caldera
+                | Kind::Maze
+                | Kind::Ranges
+        )
+    }
+
+    /// How well a landform fits a rock and the basics of the planet. 0: not at
+    /// all.
+    fn fits(self, rock: Rock, g: &Geology) -> f32 {
+        use Rock::*;
+        let is = |list: &[Rock]| list.contains(&rock);
+        let wear = |w: Wear, by: f32| if g.wear == w { by } else { 1.0 };
+        let crust = |c: Crust, by: f32| if g.crust == c { by } else { 1.0 };
+        let on = |yes: bool, w: f32| if yes { w } else { 0.0 };
+        let lime = is(&[Limestone, Marble]);
+        let goes = lime || is(&[Gypsum]);
+        let flat = g.dip < 0.12;
+        match self {
+            Kind::Ranges => 0.35 * crust(Crust::Pressed, 1.6),
+            Kind::Towers => {
+                on(goes, 1.5) * wear(Wear::Dissolving, 1.8) * (0.3 + 1.4 * g.age * g.wet)
+            }
+            Kind::Cockpit => {
+                on(goes, 1.4) * wear(Wear::Dissolving, 1.7) * (1.2 - 0.7 * g.age)
+            }
+            Kind::Blades => {
+                on(goes || is(&[Salt, Quartzite]), 1.1)
+                    * wear(Wear::Dissolving, 1.5)
+                    * (1.3 - 0.8 * g.wet)
+            }
+            Kind::Fins => {
+                on(is(&[Sandstone]), 2.4)
+                    .max(on(is(&[Ironstone]), 1.0))
+                    * crust(Crust::Pulled, 2.0)
+                    * crust(Crust::Quiet, 1.3)
+            }
+            Kind::Tables => {
+                on(is(&[Sandstone, Quartzite]), 1.6)
+                    .max(on(is(&[Ironstone, Basalt, Limestone]), 0.6))
+                    * on(flat, 1.0)
+            }
+            Kind::Goosenecks => {
+                on(is(&[Sandstone, Limestone, Quartzite, Ironstone]), 0.75)
+                    * on(flat, 1.0)
+                    * crust(Crust::Rising, 3.0)
+                    * wear(Wear::Rivers, 1.8)
+            }
+            Kind::LavaStairs => on(is(&[Basalt]), 2.4) * wear(Wear::Rivers, 1.3),
+            Kind::Glacial => {
+                on(is(&[Granite, Quartzite, Marble, Basalt, Limestone]), 0.3)
+                    * wear(Wear::Glaciers, 14.0)
+            }
+            Kind::Hogbacks => on(rock.bedded(), 0.25) * crust(Crust::Pressed, 9.0),
+            Kind::Grabens => 0.12 * crust(Crust::Pulled, 13.0),
+            Kind::Coulees => {
+                on(is(&[Basalt]), 0.8).max(on(is(&[Sandstone, Ironstone]), 0.2))
+                    * wear(Wear::Flood, 9.0)
+            }
+            Kind::LakeStair => on(goes, 1.3) * (0.2 + 1.5 * g.wet) * wear(Wear::Rivers, 1.6),
+            Kind::Caldera => {
+                on(g.crust == Crust::Volcanic, 1.5) * on(is(&[Basalt, Ironstone, Mudstone]), 1.0)
+            }
+            Kind::Domes => on(is(&[Granite]), 3.4),
+            Kind::Badlands => {
+                on(is(&[Mudstone]), 3.2).max(on(is(&[Ironstone, Gypsum]), 0.5))
+            }
+            Kind::Maze => {
+                on(is(&[Limestone, Sandstone, Ice, Gypsum]), 0.5)
+                    * (0.3 + 1.4 * g.wet)
+                    * crust(Crust::Rising, 1.6)
+                    * wear(Wear::Collapse, 2.0)
+            }
+            Kind::Rims => {
+                on(is(&[Ice, Salt, Gypsum]), 1.2).max(0.08) * wear(Wear::Collapse, 4.0)
+            }
+            Kind::Chaos => {
+                on(is(&[Ice, Salt, Ironstone]), 1.0).max(0.12) * wear(Wear::Collapse, 5.0)
+            }
+            Kind::Inverted => {
+                on(is(&[Sandstone, Ironstone, Mudstone, Gypsum]), 0.35)
+                    * wear(Wear::Wind, 4.0)
+                    * wear(Wear::Flood, 1.6)
+            }
+            Kind::Yardangs => {
+                on(is(&[Salt, Mudstone, Sandstone, Gypsum]), 0.35) * wear(Wear::Wind, 5.0)
+            }
+            Kind::Ridges => on(is(&[Ice]), 3.0).max(on(is(&[Salt]), 0.8)),
+        }
+    }
+
+    /// Sets the steps after the base for this landform.
+    fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
+        // The walls of a landform are its own: no second set of ledges, and the
+        // pass that takes away thin spikes keeps the edges.
+        p.crags.share = 0.0;
+        p.max_bend_m = 3.0;
+        p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);
+        let w = &mut p.water;
+        match self {
+            Kind::Ranges => {
+                p.crags.share = 0.75;
+                p.max_bend_m = 0.5;
+            }
+            Kind::Glacial => {
+                p.crags.share = 0.5;
+                p.max_bend_m = 1.5;
+                p.river_min_area_m2 = 20_000.0;
+                w.wet_min_area_m2 = 26_000.0;
+                w.full_lake_chance = 1.0;
+            }
+            // Streams on the tables and the benches, for the falls.
+            Kind::Tables | Kind::LavaStairs => {
+                p.river_min_area_m2 = 16_000.0;
+                w.wet_min_area_m2 = 20_000.0;
+                w.full_lake_chance = 0.9;
+            }
+            Kind::Towers | Kind::LakeStair | Kind::Caldera => w.full_lake_chance = 1.0,
+            Kind::Cockpit => {
+                w.full_lake_chance = 0.0;
+                w.lake_part_min = 0.1;
+                w.lake_part_max = 0.55;
+                w.dry_chance = 0.55;
+            }
+            Kind::Maze => {
+                w.full_lake_chance = 0.0;
+                w.lake_part_min = 0.24;
+                w.lake_part_max = 0.36;
+            }
+            Kind::Coulees | Kind::Rims => {
+                w.full_lake_chance = 0.25;
+                w.lake_part_min = 0.5;
+            }
+            Kind::Chaos | Kind::Grabens | Kind::Ridges | Kind::Yardangs | Kind::Inverted => {
+                w.full_lake_chance = 0.4;
+                w.lake_part_min = 0.45;
+                w.dry_chance = 0.45 * (1.0 - geo.wet);
+            }
+            Kind::Badlands => {
+                p.max_bend_m = 1.0;
+                p.erosion.strength = 0.24;
+                p.erosion.scale = 0.085;
+            }
+            _ => {}
+        }
+    }
+
+    /// The extra shapes of the other files that may stand in this land.
+    fn extras(self, p: &mut HighlandsParams) {
+        let may = |list: &[Kind]| list.contains(&self);
+        if !may(&[Kind::Ranges]) {
+            // The sand plain and the tower fields flatten what is there.
+            p.dunes.height_m = 0.0;
+            p.karst.fields = 0;
+        }
+        if !may(&[Kind::Ranges, Kind::Inverted, Kind::Ridges]) {
+            p.craters.chance = 0.0;
+        }
+        if !may(&[Kind::Ranges, Kind::Blades, Kind::Fins, Kind::Tables]) {
+            p.holes.most = 0;
+        }
+        if !may(&[Kind::Ranges, Kind::Coulees, Kind::Badlands, Kind::Grabens]) {
+            p.cones.most = 0;
+        }
+        if !may(&[Kind::Ranges, Kind::LavaStairs, Kind::Caldera, Kind::Grabens]) {
+            p.lava.flows = 0;
+        }
+        if !may(&[Kind::Ranges, Kind::Tables, Kind::Hogbacks, Kind::Badlands]) {
+            p.slots.most = 0;
+        }
+    }
+}
+
+/// The landforms of a zone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LandParams {
+    /// The one of most of the zone.
+    pub kind: Kind,
+    /// The one behind the contact of the two rocks, if there is one.
+    pub second: Option<Kind>,
+}
+
+impl LandParams {
+    pub fn describe(&self) -> String {
+        match self.second {
+            Some(b) => format!("{} and {}", self.kind.name(), b.name()),
+            None => self.kind.name().to_string(),
+        }
+    }
+}
+
+/// Chooses the landforms of a zone and sets the values of the terrain steps.
+/// `force` takes this landform in place of the chosen one (for pictures and
+/// tests).
+pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) {
+    let Some(geo) = all.geology.clone() else {
+        return;
+    };
+    let pick = |name: &str, rock: Rock, not: Option<Kind>| {
+        let weights: Vec<f32> = Kind::ALL
+            .iter()
+            .map(|k| {
+                let beside = not.is_some_and(|n| n == *k || k.whole());
+                if beside {
+                    0.0
+                } else {
+                    k.fits(rock, &geo)
+                }
+            })
+            .collect();
+        Kind::ALL[draw.pick(name, &weights)]
+    };
+    let kind = force.unwrap_or_else(|| pick("land.kind", geo.rock, None));
+    let second = (!kind.whole() && geo.contact.1 < 800.0)
+        .then(|| pick("land.second", geo.other, Some(kind)));
+    kind.knobs(all, &geo);
+    kind.extras(all);
+    all.land = Some(LandParams { kind, second });
+}
+
+/// The base of a zone.
+pub struct Base {
+    pub heights: HeightMap,
+    /// How much the gullies of the erosion filter cut at each sample (0 to 1).
+    pub gullies: Vec<f32>,
+    /// Beds that are cut after the erosion.
+    after: Option<Beds>,
+}
+
+impl Base {
+    /// The last step after the erosion: the beds of the soft rocks.
+    pub fn beds(&self, h: f32, x: f32, z: f32) -> f32 {
+        self.after.as_ref().map_or(h, |b| b.cut(h, x, z))
+    }
+}
+
+/// How wide the wall between two landforms is, in metres.
+const CONTACT_M: f32 = 9.0;
+
+/// Makes the base of a zone.
+pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f32) -> Base {
+    let geo = params.geology.as_ref().expect("a land has basics");
+    let half = size as f32 * 0.5 * spacing;
+    let all = Land::new(land.kind, geo, params, half);
+    let main = all.form(land.kind);
+    let second: Option<(Form, Grid)> = land.second.map(|k| {
+        let line = Grid::new(half, |x, z| {
+            geo.contact_m(x, z) + 26.0 * fbm(x / 60.0, z / 60.0, geo.seed ^ 0xC0A, 2, 2.0, 0.5).value
+        });
+        (all.form(k), line)
+    });
+    let mut heights = HeightMap::new(size, spacing);
+    let mut gullies = vec![0.0f32; size * size];
+    let at = |i: usize| (i as f32 - size as f32 * 0.5) * spacing;
+    heights
+        .data
+        .par_chunks_mut(size)
+        .zip(gullies.par_chunks_mut(size))
+        .enumerate()
+        .for_each(|(z, (row, cut))| {
+            for (x, (h, g)) in row.iter_mut().zip(cut).enumerate() {
+                let p = all.spot(at(x), at(z));
+                let side = second.as_ref().map_or(-1e3, |s| s.1.at(p.x, p.z));
+                let v = match &second {
+                    Some((form, _)) if side > -CONTACT_M => {
+                        let mut b = form(p);
+                        b[0] = b[0].min(all.valley(p.x, p.z));
+                        if side >= CONTACT_M {
+                            b
+                        } else {
+                            let a = main(p);
+                            let t = smoothstep(-CONTACT_M, CONTACT_M, side);
+                            [a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t).min(0.3)]
+                        }
+                    }
+                    _ => main(p),
+                };
+                *h = v[0];
+                *g = v[1];
+            }
+        });
+    let mud = [Some(land.kind), land.second].contains(&Some(Kind::Badlands));
+    let after = mud.then(|| Beds::new(6.5, 0.45, [0.0, 0.0], geo.seed ^ 0xAF7));
+    Base {
+        heights,
+        gullies,
+        after,
+    }
+}
+
+/// Finds ways through the thin walls of a zone, for the caves to dig: a window
+/// in a fin, a tunnel through the neck of a river loop, a way for a river that
+/// goes under a hill. The places come from a fixed list of tries for each seed.
+pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
+    let half = h.world_size() * 0.5;
+    // The kind, the most, the thinnest and the thickest wall, the least height
+    // of rock over the way, and the radius.
+    let (kind, most, thick, over, radius) = match land.kind {
+        Kind::Fins | Kind::Blades => (CarveKind::Window, 7, (5.0, 34.0), 14.0, 3.4),
+        Kind::Towers | Kind::Hogbacks | Kind::Chaos | Kind::Yardangs => {
+            (CarveKind::Window, 5, (12.0, 64.0), 13.0, 3.2)
+        }
+        Kind::Goosenecks | Kind::Maze => (CarveKind::Bridge, 3, (20.0, 170.0), 34.0, 7.5),
+        Kind::Cockpit => (CarveKind::Sink, 5, (40.0, 190.0), 24.0, 3.6),
+        Kind::LavaStairs | Kind::Ridges => (CarveKind::Tube, 3, (40.0, 200.0), 12.0, 4.0),
+        Kind::Inverted | Kind::Domes => (CarveKind::Window, 3, (14.0, 80.0), 15.0, 3.2),
+        _ => return Vec::new(),
+    };
+    let seed = geo.seed ^ 0x0CA2_7E00;
+    let mut out: Vec<Carve> = Vec::new();
+    for t in 0..4000 {
+        if out.len() >= most {
+            break;
+        }
+        let u = |s: i32| hash01(t, s, seed);
+        let mid = [(u(1) - 0.5) * 1.5 * half, (u(2) - 0.5) * 1.5 * half];
+        // Across one of the two sets of cracks, or any way.
+        let way = match (u(3) * 3.0) as i32 {
+            0 => [-geo.joints[0][1], geo.joints[0][0]],
+            1 => [-geo.joints[1][1], geo.joints[1][0]],
+            _ => {
+                let (s, c) = crate::detmath::sin_cos(u(4) * std::f32::consts::TAU);
+                [c, s]
+            }
+        };
+        let at = |s: f32| h.sample_world(mid[0] + way[0] * s, mid[1] + way[1] * s);
+        let top = at(0.0);
+        // Out to each side to the foot of the wall: where it is low and level.
+        let foot = |sign: f32| {
+            let mut s = 1.0;
+            while s < thick.1 {
+                let y = at(sign * s);
+                if y < top - over && (at(sign * (s + 2.0)) - y).abs() < 0.9 {
+                    return Some((s, y));
+                }
+                s += 1.0;
+            }
+            None
+        };
+        let (Some(a), Some(b)) = (foot(-1.0), foot(1.0)) else {
+            continue;
+        };
+        let long = a.0 + b.0;
+        // A window is level. A river and a tube go down.
+        let drop = (a.1 - b.1).abs();
+        let level = match kind {
+            CarveKind::Window => drop < 0.22 * long,
+            CarveKind::Bridge => drop < 14.0,
+            _ => (1.0..0.4 * long).contains(&drop),
+        };
+        let place = [mid[0] + way[0] * 0.5 * (b.0 - a.0), mid[1] + way[1] * 0.5 * (b.0 - a.0)];
+        let apart = out.iter().all(|c| {
+            let q = c.path[c.path.len() / 2];
+            (q[0] - place[0]).hypot(q[2] - place[1]) > 90.0
+        });
+        if !(thick.0..thick.1).contains(&long) || !level || !apart {
+            continue;
+        }
+        let r = radius * (0.8 + 0.5 * u(5));
+        // Past the foot at both ends, so that the way comes out in the open.
+        let (from, to) = (-a.0 - 2.0, b.0 + 2.0);
+        let n = (long / 6.0).ceil() as usize + 1;
+        let path: Vec<[f32; 3]> = (0..=n)
+            .map(|i| {
+                let f = i as f32 / n as f32;
+                let s = from + (to - from) * f;
+                // It bends a little on its way.
+                let side = 0.05 * long * (u(6) - 0.5) * 4.0 * f * (1.0 - f);
+                [
+                    mid[0] + way[0] * s - way[1] * side,
+                    a.1 + (b.1 - a.1) * f + 0.75 * r,
+                    mid[1] + way[1] * s + way[0] * side,
+                ]
+            })
+            .collect();
+        // Rock lies over the middle of it.
+        let k = path.len() / 2;
+        if h.sample_world(path[k][0], path[k][2]) < path[k][1] + 1.6 * r {
+            continue;
+        }
+        let radii = vec![r; path.len()];
+        out.push(Carve { kind, path, radii });
+    }
+    out
+}
+
+/// The river that comes into the zone from the land outside: where, and how
+/// much land it drained before, in square metres. Without it the river of a
+/// deep canyon was a brook.
+pub fn inflow(land: &LandParams, _geo: &Geology) -> f32 {
+    match land.kind {
+        Kind::Goosenecks => 1.6e6,
+        Kind::Glacial | Kind::LakeStair => 0.7e6,
+        Kind::Towers | Kind::Hogbacks | Kind::Tables => 0.6e6,
+        _ => 0.0,
+    }
+}
+
+/// True if the towers of the zone stand in a bay.
+pub fn is_bay(land: &LandParams, geo: &Geology) -> bool {
+    drowned(land.kind, geo)
+}

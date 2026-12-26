@@ -31,6 +31,7 @@ pub mod holes;
 mod hot_lakes;
 pub mod joins;
 pub mod karst;
+pub mod landform;
 pub mod lava;
 pub mod looks;
 pub mod mineral_water;

@@ -18,7 +18,7 @@
 //! sheets and the cards with it. Thus the picture and the rule use the
 //! same numbers, and no mesh is made again while the game runs.
 
-use crate::atmosphere::ATMOSPHERE_GROUP;
+use crate::atmosphere::{BfAtmosphere, ATMOSPHERE_GROUP};
 use crate::bear::BEAR_GROUP;
 use crate::smoke_dose::SmokeDose;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
@@ -72,6 +72,9 @@ uniform float samples = 256.0;
 uniform float outer = 0.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
 uniform float haze_density = 0.0025;
+// The glow of the haze toward the sun, as in the fog on the hills.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_scatter = vec3(0.0);
 uniform float bottom_m = 250.0;
 uniform vec4 smoke_color : source_color = vec4(0.16, 0.12, 0.09, 1.0);
 uniform float opacity = 0.92;
@@ -120,7 +123,9 @@ void fragment() {
     float dist = length(VERTEX);
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
-    ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb, haze);
+    vec3 look = (INV_VIEW_MATRIX * vec4(normalize(VERTEX), 0.0)).xyz;
+    vec3 glow = sun_scatter * pow(max(dot(look, sun_dir), 0.0), 8.0);
+    ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb + glow, haze);
     ALPHA = clamp(body * top * near * smoothstep(0.0, 0.2, bend) * opacity, 0.0, 1.0)
         * smoothstep(0.05, 0.3, bf_cave_sky);
 }
@@ -141,6 +146,9 @@ global uniform float bf_cave_sky;
 uniform float samples = 256.0;
 uniform vec4 haze_color : source_color = vec4(0.74, 0.60, 0.42, 1.0);
 uniform float haze_density = 0.0025;
+// The glow of the haze toward the sun, as in the fog on the hills.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_scatter = vec3(0.0);
 uniform vec4 smoke_color : source_color = vec4(0.16, 0.12, 0.09, 1.0);
 uniform float opacity = 0.8;
 uniform float scroll = 0.02;
@@ -150,6 +158,7 @@ uniform float fade_distance = 25.0;
 varying float v_dist;
 varying float v_density;
 varying float v_seed;
+varying vec3 v_look;
 
 void vertex() {
     float idx_f = floor(INSTANCE_CUSTOM.r * samples + 0.5);
@@ -166,6 +175,7 @@ void vertex() {
     vec3 world = centre + (right * VERTEX.x + up * VERTEX.y) * size;
     POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
     v_dist = length((VIEW_MATRIX * vec4(centre, 1.0)).xyz);
+    v_look = world - INV_VIEW_MATRIX[3].xyz;
     v_seed = INSTANCE_CUSTOM.r * 17.0 + INSTANCE_CUSTOM.g * 5.0;
 }
 
@@ -177,7 +187,8 @@ void fragment() {
     float shape = smoothstep(0.3, 0.65, n + (v_density - 0.7) * 0.3) * round_mask;
     float near = smoothstep(10.0, fade_distance * 4.0, v_dist);
     float haze = 1.0 - exp(-v_dist * haze_density);
-    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb, haze);
+    vec3 glow = sun_scatter * pow(max(dot(normalize(v_look), sun_dir), 0.0), 8.0);
+    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb + glow, haze);
     ALPHA = clamp(shape * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky);
 }
 ";
@@ -714,11 +725,19 @@ impl BfSmokeEdge {
             None => self.haze_color,
         };
         let haze_density = self.haze_density;
+        let (sun_dir, glow) = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(ATMOSPHERE_GROUP)
+            .and_then(|n| n.try_cast::<BfAtmosphere>().ok())
+            .map_or((Vector3::UP, Vector3::ZERO), |a| a.bind().sun_glow());
         let (wall, card, size) = (self.wall_opacity, self.card_opacity, self.card_size_m);
         for (i, material) in self.materials.iter_mut().enumerate() {
             material.set_shader_parameter("smoke_color", &smoke.to_variant());
             material.set_shader_parameter("haze_color", &haze.to_variant());
             material.set_shader_parameter("haze_density", &haze_density.to_variant());
+            material.set_shader_parameter("sun_dir", &sun_dir.to_variant());
+            material.set_shader_parameter("sun_scatter", &glow.to_variant());
             material.set_shader_parameter("scroll", &scroll.to_variant());
             material.set_shader_parameter("fade_distance", &fade.to_variant());
             if i < 2 {

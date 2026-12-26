@@ -461,6 +461,40 @@ impl CaveFall {
     pub fn height_m(&self) -> f32 {
         self.top[1] - self.bottom[1]
     }
+
+    /// How far out from the edge the sheet lands (without its bow), and how much
+    /// it bows out, in metres.
+    fn reach_m(&self) -> (f32, f32) {
+        let h = self.height_m().max(0.5);
+        let half = (self.width_m * 0.5).max(0.3);
+        let horiz = (self.bottom[0] - self.top[0]).hypot(self.bottom[2] - self.top[2]);
+        let throw = 1.2 * (2.0 * h / 9.8).sqrt();
+        (
+            horiz.clamp(0.3, throw.max(0.3)),
+            (half * 0.45).clamp(0.2, 2.0),
+        )
+    }
+
+    /// The same fall, with its foot on the floor where the sheet lands. That is
+    /// not always the place that the caves name, and the floor is not level: a
+    /// foot too high hung in the air, with the end of the sheet under it.
+    fn on_the_floor(&self, floor: impl Fn([f32; 3]) -> Option<f32>) -> Self {
+        let mut f = self.clone();
+        if f.pool.is_some() || f.source == FallSource::Sink {
+            return f;
+        }
+        let (reach, bow) = f.reach_m();
+        let out = 0.2 + reach + bow;
+        let at = [
+            f.top[0] + f.dir[0] * out,
+            f.bottom[1],
+            f.top[2] + f.dir[1] * out,
+        ];
+        if let Some(y) = floor(at) {
+            f.bottom[1] = y.min(f.top[1] - 0.5);
+        }
+        f
+    }
 }
 
 /// The water of one place: the body, the level, the depth and the flow.
@@ -1658,7 +1692,7 @@ impl CaveWater {
 /// by a distance. The answer has `cols + 1` values for each row.
 fn over_the_rock(rows: usize, cols: usize, rock: impl Fn(f32, f32, f32) -> f32) -> Vec<f32> {
     const STEP_M: f32 = 0.25;
-    const MOST_M: f32 = 4.0;
+    const MOST_M: f32 = 7.0;
     let w = cols + 1;
     let mut push = vec![0.0f32; (rows + 1) * w];
     for r in 1..=rows {
@@ -2370,11 +2404,7 @@ impl CaveWaterMesh {
             // darker back layer gives it body.
             let d = f.dir;
             let side = [-d[1], d[0]];
-            let horiz =
-                ((f.bottom[0] - f.top[0]).powi(2) + (f.bottom[2] - f.top[2]).powi(2)).sqrt();
-            let throw = 1.2 * (2.0 * h / 9.8).sqrt();
-            let reach = horiz.clamp(0.3, throw.max(0.3));
-            let bow = (half * 0.45).clamp(0.2, 2.0);
+            let (reach, bow) = f.reach_m();
             let thick = (0.25 + half * 0.12).min(0.9);
             // The front of the sheet at a place, moved out by `more`.
             let at = |s: f32, a: f32, more: f32| -> [f32; 3] {
@@ -2434,7 +2464,9 @@ impl CaveWaterMesh {
                     )
                 });
             }
-            let out = 0.2 + reach + bow;
+            // The splash is where the sheet lands, past the rock.
+            let row = (rows as f32 / long).round() as usize;
+            let out = 0.2 + reach + bow + push[row * (COLS + 1) + COLS / 2];
             fx = f.top[0] + d[0] * out;
             fz = f.top[2] + d[1] * out;
         }
@@ -2554,11 +2586,8 @@ impl CaveWater {
             out[b.system].add_body(b, &s);
         }
         for f in &self.falls {
-            out[f.system].add_fall(
-                f,
-                |p| caves.cave_value(p),
-                |p| splash_floor(caves, ground, p),
-            );
+            let floor = |p: [f32; 3]| splash_floor(caves, ground, p);
+            out[f.system].add_fall(&f.on_the_floor(floor), |p| caves.cave_value(p), floor);
         }
         out.retain(|m| !m.positions.is_empty());
         for m in &mut out {

@@ -113,6 +113,19 @@ lines flat clefts in granite, or is the sand of a quartzite hall.
 A world has one to three large systems of different kinds, many small caves, and
 places where one kind breaks into another. A younger process cuts an older cave.
 
+### How the caves are made
+
+- `caves/duct.rs` has one solid, the duct: a line with a width, pushed up from
+  a floor to a roof, with a profile. It makes canyons, halls, bells and pillars.
+- `caves/kinds/dig.rs` has the tools: a passage grows step by step and turns
+  away where the rock over it gets thin. A way out ends where the slope cuts it.
+- `caves/kinds/flow.rs`, `rooms.rs` and `small.rs` have one recipe for each kind.
+  `caves/kinds/mod.rs` picks the kinds from the rock and joins two of them.
+- The old plan (`caves/build.rs`) makes the great halls, in some worlds, and the
+  small caves behind falls and over lakes.
+- Look: `--example cave_kinds` (plan, side, numbers), `--example cave_eyes`
+  (pictures from inside with no game) and `--example cave_costs`.
+
 ## The crystals that shape a space (`caves/crystals`)
 
 - Gypsum beams grow in a pool that stays still and warm for ages: few and huge,

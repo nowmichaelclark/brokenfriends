@@ -25,8 +25,8 @@
 //! values. A system that fails is not made.
 
 use super::{
-    CaveEdge, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind, HookKind, Mouth,
-    MouthCut, MouthFront, MouthKind, NodeKind, RockKind, VoidKind,
+    kinds, CaveEdge, CaveKind, CaveNode, CaveParams, CaveRock, CaveSystem, CaveVoid, EdgeKind,
+    HookKind, Mouth, MouthCut, MouthFront, MouthKind, NodeKind, RockKind, VoidKind,
 };
 use crate::detmath::sin_cos;
 use crate::heightmap::HeightMap;
@@ -48,43 +48,43 @@ const ROOM_STEP_M: f32 = 2.0;
 const LINE_STEP_M: f32 = 8.0;
 
 /// Seeded random numbers: a counter that goes through a hash.
-struct Rng {
-    seed: u32,
+pub(super) struct Rng {
+    pub(super) seed: u32,
     stream: i32,
     n: i32,
 }
 
 impl Rng {
-    fn new(seed: u32, stream: i32) -> Self {
+    pub(super) fn new(seed: u32, stream: i32) -> Self {
         Self { seed, stream, n: 0 }
     }
 
     /// Its own numbers for one step or one try. The step takes nothing from
     /// the numbers of the others, so a try that fails on changed ground does
     /// not move the rest of the caves.
-    fn fork(&self, tag: i32) -> Self {
+    pub(super) fn fork(&self, tag: i32) -> Self {
         Self::new(hash2(tag, self.stream, self.seed), 0)
     }
 
     /// A number from 0 to 1.
-    fn f(&mut self) -> f32 {
+    pub(super) fn f(&mut self) -> f32 {
         self.n += 1;
         hash01(self.n, self.stream, self.seed)
     }
 
-    fn range(&mut self, a: f32, b: f32) -> f32 {
+    pub(super) fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.f()
     }
 
     /// A whole number from 0 to `n - 1`.
-    fn below(&mut self, n: u32) -> u32 {
+    pub(super) fn below(&mut self, n: u32) -> u32 {
         self.n += 1;
         hash2(self.n, self.stream, self.seed) % n.max(1)
     }
 
     /// An index into `weights`, chosen in proportion to the weights.
     /// All weights 0 (or none above 0) gives the first index.
-    fn pick(&mut self, weights: &[f32]) -> usize {
+    pub(super) fn pick(&mut self, weights: &[f32]) -> usize {
         let total: f32 = weights.iter().map(|w| w.max(0.0)).sum();
         let mut u = self.f() * total;
         for (i, w) in weights.iter().enumerate() {
@@ -99,17 +99,17 @@ impl Rng {
 }
 
 /// The ground heights with the helpers that the generator needs.
-struct Land<'a> {
-    h: &'a HeightMap,
-    water: &'a Water,
-    half: f32,
+pub(super) struct Land<'a> {
+    pub(super) h: &'a HeightMap,
+    pub(super) water: &'a Water,
+    pub(super) half: f32,
 }
 
 impl Land<'_> {
     /// True if water (a lake, a pond or a river) is in a disc of radius
     /// `r` around (x, z), or near it. A mouth there would put a water
     /// surface over a hole.
-    fn wet(&self, x: f32, z: f32, r: f32) -> bool {
+    pub(super) fn wet(&self, x: f32, z: f32, r: f32) -> bool {
         // The face of a fall has no wet samples, but its sheet is there, and
         // the ground beside it is a cliff.
         const FALL_M: f32 = 15.0;
@@ -140,7 +140,7 @@ impl Land<'_> {
         false
     }
 
-    fn at(&self, x: f32, z: f32) -> f32 {
+    pub(super) fn at(&self, x: f32, z: f32) -> f32 {
         self.h.sample_world(x, z)
     }
 
@@ -167,7 +167,7 @@ impl Land<'_> {
     }
 
     /// The uphill direction and the slope at a point.
-    fn uphill(&self, x: f32, z: f32) -> ([f32; 2], f32) {
+    pub(super) fn uphill(&self, x: f32, z: f32) -> ([f32; 2], f32) {
         let d = 2.0 * self.h.spacing;
         let gx = (self.at(x + d, z) - self.at(x - d, z)) / (2.0 * d);
         let gz = (self.at(x, z + d) - self.at(x, z - d)) / (2.0 * d);
@@ -180,12 +180,12 @@ impl Land<'_> {
     }
 }
 
-fn dist2(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(super) fn dist2(a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dz) = (a[0] - b[0], a[1] - b[1]);
     (dx * dx + dz * dz).sqrt()
 }
 
-fn rotate(d: [f32; 2], angle: f32) -> [f32; 2] {
+pub(super) fn rotate(d: [f32; 2], angle: f32) -> [f32; 2] {
     let (s, c) = sin_cos(angle);
     [d[0] * c - d[1] * s, d[0] * s + d[1] * c]
 }
@@ -302,6 +302,7 @@ impl Draft {
             relief_m: 0.0,
             kind: NodeKind::Joint,
             mouth_path_m: f32::INFINITY,
+            own: false,
         });
         self.nodes.len() - 1
     }
@@ -322,6 +323,7 @@ impl Draft {
             relief_m: 0.0,
             kind: NodeKind::Chamber,
             mouth_path_m: f32::INFINITY,
+            own: false,
         });
         self.nodes.len() - 1
     }
@@ -785,6 +787,47 @@ fn find_sites(ctx: &Ctx) -> Vec<Site> {
     sites
 }
 
+/// How often a planet has great halls, where its rock goes into water at once.
+const HALLS_CHANCE: f32 = 0.45;
+
+/// The great halls of a planet with a geology: a shorter throat.
+fn great_halls(p: &CaveParams) -> CaveParams {
+    CaveParams {
+        systems_min: 1,
+        systems_max: 1,
+        hall_way_m: (18.0, 80.0),
+        ..p.clone()
+    }
+}
+
+/// The caves behind a waterfall and in the shore of a lake: a few small rooms,
+/// not a system of halls.
+fn hidden_caves(p: &CaveParams) -> CaveParams {
+    CaveParams {
+        hall_way_m: (12.0, 40.0),
+        link_way_min_m: 14.0,
+        depth_min_m: 18.0,
+        depth_max_m: 80.0,
+        link_drop_m: 30.0,
+        hall_width_min_m: 18.0,
+        chamber_width_min_m: 14.0,
+        chamber_width_max_m: 44.0,
+        chamber_height_min_m: 7.0,
+        chamber_height_max_m: 26.0,
+        room_small_max_m: 22.0,
+        room_large_min_m: 34.0,
+        tier_min_m: 3.0,
+        tier_max_m: 10.0,
+        cavern_chance: 0.0,
+        lobes_max: 2,
+        drop_chance: 0.0,
+        sinkhole_chance: 0.25,
+        extra_mouth_reach_m: 140.0,
+        entrance_weights: [0.4, 0.4, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ..p.clone()
+    }
+}
+
 /// Makes all systems of a zone. Gives the systems, the number of roof
 /// faults and the places for water hooks.
 pub(crate) fn build(
@@ -793,6 +836,12 @@ pub(crate) fn build(
     deep: f32,
     p: &CaveParams,
 ) -> (Vec<CaveSystem>, usize, Vec<HookDraft>) {
+    // A planet with a geology has many kinds of caves (`kinds/`). The plan of
+    // this file is then only one of them.
+    let planet = zone.geology.as_ref();
+    let (old, hidden) = (great_halls(p), hidden_caves(p));
+    let all_p = p;
+    let p = if planet.is_some() { &old } else { p };
     let (sx, sz) = zone.start_point();
     let mut ctx = Ctx {
         land: Land {
@@ -814,6 +863,11 @@ pub(crate) fn build(
     let mut rng = Rng::new(ctx.seed, -1);
     let span = p.systems_max.saturating_sub(p.systems_min) + 1;
     let want = (p.systems_min + rng.below(span)) as usize;
+    let want = match (planet, all_p.only_kind) {
+        (None, _) => want,
+        (Some(_), Some(kind)) => (kind == CaveKind::Halls) as usize,
+        (Some(g), None) => (rng.f() < HALLS_CHANCE * (0.4 + g.rock.soluble())) as usize,
+    };
     let mut systems = Vec::new();
     let mut hooks = Vec::new();
     let mut faults = 0;
@@ -869,7 +923,14 @@ pub(crate) fn build(
     }
     // The caves behind the falls and in the shores come last: the other
     // systems stay as they are.
-    for front in [MouthFront::Fall, MouthFront::Lake] {
+    let p = if planet.is_some() { &hidden } else { p };
+    ctx.p = p;
+    let fronts = if all_p.only_kind.is_some() {
+        &[][..]
+    } else {
+        &[MouthFront::Fall, MouthFront::Lake][..]
+    };
+    for &front in fronts {
         let (most, mut sites) = match front {
             MouthFront::Fall if p.veils_max > 0 => (p.veils_max, veil_sites(&ctx)),
             MouthFront::Lake if p.grottos_max > 0 => (p.grottos_max, grotto_sites(&ctx)),
@@ -907,6 +968,9 @@ pub(crate) fn build(
                 ctx.all_mouths.truncate(saved_mouths);
             }
         }
+    }
+    if let Some(g) = planet {
+        kinds::build(zone, g, safe, deep, all_p, &ctx.all_mouths, &mut systems);
     }
     let ways: Vec<_> = systems.iter().flat_map(|s| ways_of(&s.edges)).collect();
     for s in &mut systems {
@@ -1153,7 +1217,7 @@ fn build_system(
         let (rx, hy) = ctx.chamber_size(rng, p.hall_width_min_m, shrink);
         let rt = ctx.tunnel_radius(rng, hy).max(r0 * 0.8);
         let dir = rotate(up, rng.range(-1.2, 1.2));
-        let length = rng.range(60.0, 180.0);
+        let length = rng.range(p.hall_way_m.0, p.hall_way_m.1);
         let door_xz = [inner[0] + dir[0] * length, inner[2] + dir[1] * length];
         let c_xz = [
             door_xz[0] + dir[0] * 0.7 * rx,
@@ -1235,7 +1299,7 @@ fn build_system(
             let rt = ctx.tunnel_radius(rng, hy.min(pc.half_height_m));
             let dir = rotate([1.0, 0.0], rng.range(0.0, std::f32::consts::TAU));
             let fall = pc.floor_y - floor_want;
-            let mut length = (fall / rng.range(0.35, p.steep_slope)).clamp(40.0, 300.0);
+            let mut length = (fall / rng.range(0.35, p.steep_slope)).clamp(p.link_way_min_m, 300.0);
             if cavern {
                 // A cavern needs room beside the chamber before it.
                 length = length.max(0.3 * (pc.radius_m + rx) + 20.0);
@@ -1484,11 +1548,48 @@ fn build_system(
             path,
             radii,
             length_m,
+            own: false,
         });
     }
-    // The distance to the nearest mouth for each node (Dijkstra).
     let mut nodes = d.nodes;
-    for m in &d.mouths {
+    let (lowest, highest) = measure(p, &mut nodes, &edges, &d.mouths, &d.voids);
+    let lobes = d.lobes.iter().map(|l| l.0).collect();
+    Some((
+        CaveSystem {
+            index,
+            key: hash2(site.key as i32, 78, ctx.seed),
+            nodes,
+            edges,
+            mouths: d.mouths,
+            rocks: d.rocks,
+            voids: d.voids,
+            cuts: d.cuts,
+            lobes,
+            cavern: d.cavern,
+            drop: d.drop,
+            lowest_y: lowest,
+            highest_y: highest,
+            extra: Default::default(),
+            kind: CaveKind::Halls,
+            air: Vec::new(),
+            stones: Vec::new(),
+        },
+        faults,
+        d.hooks,
+    ))
+}
+
+/// The last step of all kinds of systems: writes the distance to the nearest
+/// mouth in each node, and gives the lowest and the highest cave air.
+pub(super) fn measure(
+    p: &CaveParams,
+    nodes: &mut [CaveNode],
+    edges: &[CaveEdge],
+    mouths: &[Mouth],
+    voids: &[CaveVoid],
+) -> (f32, f32) {
+    // The distance to the nearest mouth for each node (Dijkstra).
+    for m in mouths {
         nodes[m.node].mouth_path_m = 0.0;
     }
     let mut done = vec![false; nodes.len()];
@@ -1498,7 +1599,7 @@ fn build_system(
             .min_by(|&a, &b| nodes[a].mouth_path_m.total_cmp(&nodes[b].mouth_path_m));
         let Some(i) = next else { break };
         done[i] = true;
-        for e in &edges {
+        for e in edges {
             let other = if e.a == i {
                 e.b
             } else if e.b == i {
@@ -1520,13 +1621,13 @@ fn build_system(
 
     let mut lowest = f32::INFINITY;
     let mut highest = f32::NEG_INFINITY;
-    for n in &nodes {
+    for n in nodes.iter() {
         if n.kind == NodeKind::Chamber {
             lowest = lowest.min(n.floor_y);
             highest = highest.max(n.pos[1] + n.half_height_m);
         }
     }
-    for e in &edges {
+    for e in edges {
         if e.kind == EdgeKind::Inside {
             continue;
         }
@@ -1535,31 +1636,11 @@ fn build_system(
             highest = highest.max(q[1] + r);
         }
     }
-    for v in &d.voids {
+    for v in voids {
         lowest = lowest.min(v.base[1]);
         highest = highest.max(v.base[1] + v.height_m);
     }
-    let lobes = d.lobes.iter().map(|l| l.0).collect();
-    Some((
-        CaveSystem {
-            index,
-            key: hash2(site.key as i32, 78, ctx.seed),
-            nodes,
-            edges,
-            mouths: d.mouths,
-            rocks: d.rocks,
-            voids: d.voids,
-            cuts: d.cuts,
-            lobes,
-            cavern: d.cavern,
-            drop: d.drop,
-            lowest_y: lowest,
-            highest_y: highest,
-            extra: Default::default(),
-        },
-        faults,
-        d.hooks,
-    ))
+    (lowest, highest)
 }
 
 /// Gives the floor (y) and the half width of the air of a chamber at
@@ -2070,7 +2151,7 @@ fn others_at(d: &Draft, ci: usize, x: f32, z: f32) -> (f32, f32) {
 }
 
 /// The distance from a point to a segment, on all three axes.
-fn seg_dist(q: [f32; 3], a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn seg_dist(q: [f32; 3], a: [f32; 3], b: [f32; 3]) -> f32 {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let aq = [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
     let l2 = (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]).max(1e-6);

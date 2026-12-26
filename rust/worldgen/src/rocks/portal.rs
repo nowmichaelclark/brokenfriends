@@ -302,6 +302,10 @@ pub fn place(
     let busy = exclusions(zone, obstacles, &ScatterParams::default());
     let mut out: Vec<Portal> = Vec::new();
     for (si, sys) in caves.systems.iter().enumerate() {
+        // The mouths of the other kinds have the shape of their own cave.
+        if sys.kind != crate::caves::CaveKind::Halls {
+            continue;
+        }
         for (mi, m) in sys.mouths.iter().enumerate() {
             let seed = hash2(si as i32 * 97 + mi as i32, 0x0907, zone.seed ^ 0x9027);
             let mut r = Rng::new(seed, 3);

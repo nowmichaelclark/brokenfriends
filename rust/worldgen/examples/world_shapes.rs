@@ -2,14 +2,16 @@
 //! one row for each seed, with the land from above, the caves from above and
 //! the caves from the side. No plants, no loose rocks, no sky.
 //!
-//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain | a landform, like towers]`
+//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain | LAND | CAVE]`
+//! With the name of a landform (`towers`) all worlds have that land, with the
+//! name of a kind of cave (`maze`) only caves of that kind.
 //!
 //! The land has the light from the north-west, blue water and lines each 50 m.
 //! The caves have the colour of their depth under the ground: yellow is near
 //! the ground, red deeper, violet the deepest. White dots are the mouths. The
 //! words of each row go to the terminal.
 
-use bf_worldgen::caves::NodeKind;
+use bf_worldgen::caves::{CaveKind, NodeKind};
 use bf_worldgen::landform::Kind;
 use bf_worldgen::recipe::{Base, ZoneRecipe};
 use rayon::prelude::*;
@@ -44,17 +46,20 @@ fn main() {
     let land = args
         .get(2)
         .filter(|_| !plain)
-        .map(|n| Kind::by_name(n).unwrap_or_else(|| panic!("no landform {n}")));
+        .and_then(|n| Kind::by_name(n));
     let mut sheet: Vec<u8> = Vec::new();
     let gap = 6;
     let width = 3 * N + 2 * gap;
     for &seed in &seeds {
         let base = Base::default();
-        let recipe = if plain {
+        let mut recipe = if plain {
             ZoneRecipe::plain(seed, &base)
         } else {
             ZoneRecipe::seeded_with(seed, 0, 0, &base, land)
         };
+        recipe.caves.only_kind = args
+            .get(2)
+            .and_then(|a| CaveKind::ALL.into_iter().find(|k| k.name() == a));
         let t0 = std::time::Instant::now();
         let zone = bf_worldgen::fingerprint::game_zone_of(&recipe);
         let secs = t0.elapsed().as_secs_f32();
@@ -115,7 +120,7 @@ fn main() {
             for (k, _) in air.iter().enumerate().filter(|a| *a.1) {
                 volume += f64::from(PX * PX * PY);
                 let depth = g - (low + k as f32 * PY);
-                plan[i] = ramp(depth / 260.0);
+                plan[i] = ramp(depth / 160.0);
                 if k < N {
                     let c = (N - 1 - k) * N + x;
                     cut[c] += 1.0;
@@ -125,7 +130,7 @@ fn main() {
             // The highest air of the column wins; dark under several floors.
             if let Some(top) = air.iter().rposition(|a| *a) {
                 let depth = g - (low + top as f32 * PY);
-                plan[i] = ramp(depth / 260.0);
+                plan[i] = ramp(depth / 160.0);
             }
         }
         for m in caves.systems.iter().flat_map(|s| &s.mouths) {
@@ -153,7 +158,7 @@ fn main() {
                 let c = row * N + x;
                 line.push(if cut[c] > 0.0 {
                     let light = (0.45 + 0.09 * cut[c].sqrt()).min(1.0);
-                    ramp(deep[c] / cut[c] / 260.0).map(|v| v * light)
+                    ramp(deep[c] / cut[c] / 160.0).map(|v| v * light)
                 } else if y < *top {
                     [44.0; 3]
                 } else {
@@ -171,8 +176,11 @@ fn main() {
                 .filter(|n| n.kind == NodeKind::Chamber)
                 .count();
             println!(
-                "  system {}: {} mouths, {rooms} rooms, {:.0} m of ways, {:.0} m deep",
+                "  {:>2} {:9} at {:4.0} {:4.0}: {} mouths, {rooms} rooms, {:.0} m of ways, {:.0} m deep",
                 s.index,
+                s.kind.name(),
+                s.mouths[0].pos[0],
+                s.mouths[0].pos[2],
                 s.mouths.len(),
                 s.edges.iter().map(|e| e.length_m).sum::<f32>(),
                 s.highest_mouth_y() - s.lowest_y,

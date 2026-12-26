@@ -637,6 +637,10 @@ const LAKE_DEPTH_M: f32 = 10.5;
 /// The first flood crosses a lip this much lower than its rim.
 const SPILL_TOLERANCE_M: f32 = 0.25;
 
+/// A room of the kinds of a planet (`caves/kinds`) holds a pool only if its
+/// half width is this large, and less often than a chamber of the halls.
+const OWN_POOL_MIN_M: f32 = 4.5;
+const OWN_POOL_PART: f32 = 0.5;
 const N4: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const N8: [(i32, i32); 8] = [
     (1, 0),
@@ -1328,6 +1332,12 @@ impl CaveWater {
                 let node = sys.nodes[ci];
                 let is_lobe = sys.lobes.contains(&ci);
                 let p = if is_lobe { ch.pit } else { ch.pool };
+                // A maze has a hundred small rooms: most of them are dry.
+                let p = match node.own {
+                    true if node.radius_m < OWN_POOL_MIN_M => 0.0,
+                    true => p * OWN_POOL_PART,
+                    false => p,
+                };
                 if !rng.at(node.pos).chance(p) {
                     continue;
                 }

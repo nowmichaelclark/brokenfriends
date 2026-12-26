@@ -1,0 +1,1068 @@
+//! The tools that the recipes of the kinds use: they dig passages, rooms,
+//! shafts and ways out, and keep rock over them.
+//!
+//! All heights here are heights of a floor. A passage grows step by step and
+//! turns away where the rock over it gets thin, so a recipe always gives a
+//! cave that fits its hill. Where a passage goes out into the day, it becomes
+//! a mouth.
+
+use super::super::build::{dist2, Land, Rng};
+use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
+use super::super::forms::{PoolPlan, Sponge};
+use super::super::{
+    CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
+};
+use super::Place;
+use crate::detmath::sin_cos;
+use crate::geology::{Geology, Rock};
+use crate::noise::hash2;
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+pub(super) type V3 = [f32; 3];
+
+/// The rock over a cave of these kinds, away from its mouths, in metres. The
+/// obstacles dig up to 0.55 m into the ground later.
+pub(super) const ROOF_M: f32 = 5.0;
+/// Under water the roof is this thick.
+const WET_ROOF_M: f32 = 14.0;
+/// From the open air to the place with a full roof: a longer way is a trench.
+const THIN_MAX_M: f32 = 30.0;
+/// The roof of a mouth is this part of the height of its passage.
+const LIP_PART: f32 = 0.56;
+/// The open part of the way in is at most so many widths long.
+const OPEN_WIDTHS: f32 = 2.0;
+const OPEN_LEAST_M: f32 = 6.0;
+/// The ground is cut where the cave air is nearer than this.
+const CRUST_M: f32 = 1.7;
+/// How far the heading of a way out swings to both sides.
+const SWING: f32 = 0.32;
+/// The step of a way out, in metres.
+const STEP_M: f32 = 3.0;
+
+/// The lowest ground in square cells, for fast roof checks.
+pub(super) struct LowMap {
+    half: f32,
+    fine: (f32, usize, Vec<f32>),
+    coarse: (f32, usize, Vec<f32>),
+}
+
+impl LowMap {
+    pub fn new(land: &Land) -> Self {
+        let make = |cell: f32| {
+            let n = (2.0 * land.half / cell).ceil() as usize;
+            let mut low = vec![f32::MAX; n * n];
+            let h = land.h;
+            for (i, y) in h.data.iter().enumerate() {
+                let x = (((i % h.size) as f32 * h.spacing) / cell) as usize;
+                let z = (((i / h.size) as f32 * h.spacing) / cell) as usize;
+                let c = &mut low[z.min(n - 1) * n + x.min(n - 1)];
+                *c = c.min(*y);
+            }
+            (cell, n, low)
+        };
+        Self {
+            half: land.half,
+            fine: make(4.0f32.max(land.h.spacing)),
+            coarse: make(20.0),
+        }
+    }
+
+    /// The lowest ground in a square of half side `r`, or a little lower.
+    pub fn at(&self, x: f32, z: f32, r: f32) -> f32 {
+        let (cell, n, low) = if r > 26.0 { &self.coarse } else { &self.fine };
+        let i = |v: f32| (((v + self.half) / cell).floor().max(0.0) as usize).min(n - 1);
+        let mut out = f32::MAX;
+        // One metre more: the ground between two samples of two cells.
+        let r = r + 1.0;
+        for iz in i(z - r)..=i(z + r) {
+            for ix in i(x - r)..=i(x + r) {
+                out = out.min(low[iz * n + ix]);
+            }
+        }
+        out
+    }
+}
+
+/// The ground of the zone, and what the caves made so far took of it.
+pub(super) struct Ground<'a> {
+    pub land: Land<'a>,
+    pub low: LowMap,
+    pub safe: f32,
+    pub deep: f32,
+    pub start: [f32; 2],
+    /// All mouths (x, z, radius).
+    pub mouths: Vec<[f32; 3]>,
+    pub geology: &'a Geology,
+    pub params: &'a CaveParams,
+    /// The height of the lowest level where the water stood.
+    pub level_y: f32,
+}
+
+impl Ground<'_> {
+    pub fn safe_at(&self, x: f32, z: f32, r: f32) -> bool {
+        x.hypot(z) + r <= self.safe
+    }
+
+    pub fn deep_at(&self, x: f32, z: f32, r: f32) -> bool {
+        x.hypot(z) + r <= self.deep
+    }
+
+    /// The nearest height where the water stood still. All systems of a world
+    /// share these levels.
+    pub fn level_near(&self, y: f32) -> f32 {
+        let step = self.geology.stand_m;
+        self.level_y + ((y - self.level_y) / step).round().max(0.0) * step
+    }
+}
+
+/// The cross-section of a passage at one point.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Sect {
+    pub half: f32,
+    pub high: f32,
+    pub prof: [f32; 4],
+    pub lean: [f32; 2],
+    pub round: f32,
+}
+
+impl Sect {
+    /// Straight walls and a flat roof.
+    pub fn slot(half: f32, high: f32) -> Self {
+        Self {
+            half,
+            high,
+            prof: [1.0; 4],
+            lean: [0.0; 2],
+            round: 0.4 * half.min(high * 0.5),
+        }
+    }
+
+    /// Nearly round: a tube that water filled.
+    pub fn oval(half: f32, high: f32) -> Self {
+        Self {
+            prof: [0.62, 1.0, 0.95, 0.5],
+            round: 0.5 * half.min(high * 0.5),
+            ..Self::slot(half, high)
+        }
+    }
+
+    pub fn prof(mut self, prof: [f32; 4]) -> Self {
+        self.prof = prof;
+        self
+    }
+
+    pub fn round(mut self, m: f32) -> Self {
+        self.round = m;
+        self
+    }
+
+    pub fn lean(mut self, lean: [f32; 2]) -> Self {
+        self.lean = lean;
+        self
+    }
+
+    /// The radius of the ball that fits in it, for the graph.
+    pub fn r(&self) -> f32 {
+        let wide = self.half * (self.prof[0].max(self.prof[1]));
+        wide.min(self.high * 0.5)
+    }
+}
+
+/// A point of a passage: the floor and the section there.
+pub(super) type Step = (V3, Sect);
+
+/// The way in from the open air: the first place with a full roof.
+#[derive(Clone, Copy)]
+pub(super) struct Door {
+    pub node: usize,
+    pub at: V3,
+    /// The heading into the hill.
+    pub way: f32,
+}
+
+pub(super) fn dir(a: f32) -> [f32; 2] {
+    let (s, c) = sin_cos(a);
+    [c, s]
+}
+
+/// The heading of a direction on the ground.
+pub(super) fn heading(d: [f32; 2]) -> f32 {
+    // A small search: the caves use no `atan2` from the standard library.
+    let mut best = (f32::MIN, 0.0);
+    for i in 0..256 {
+        let a = i as f32 * std::f32::consts::TAU / 256.0;
+        let u = dir(a);
+        let dot = u[0] * d[0] + u[1] * d[1];
+        if dot > best.0 {
+            best = (dot, a);
+        }
+    }
+    best.1
+}
+
+pub(super) fn go(p: V3, a: f32, m: f32) -> V3 {
+    let d = dir(a);
+    [p[0] + d[0] * m, p[1], p[2] + d[1] * m]
+}
+
+pub(super) fn up(p: V3, m: f32) -> V3 {
+    [p[0], p[1] + m, p[2]]
+}
+
+pub(super) fn flat(a: V3, b: V3) -> f32 {
+    dist2([a[0], a[2]], [b[0], b[2]])
+}
+
+/// One cave system while a recipe digs it.
+pub(super) struct Dig<'a> {
+    pub on: &'a Ground<'a>,
+    pub rock: Rock,
+    pub nodes: Vec<CaveNode>,
+    pub edges: Vec<CaveEdge>,
+    pub mouths: Vec<Mouth>,
+    pub air: Vec<AirForm>,
+    pub stones: Vec<Stone>,
+    pub extra: CaveExtra,
+    /// How smooth the walls are, next to the usual rock (1).
+    pub rough: f32,
+    pub seed: u32,
+}
+
+impl<'a> Dig<'a> {
+    pub fn new(on: &'a Ground<'a>, rock: Rock, seed: u32) -> Self {
+        Self {
+            on,
+            rock,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            mouths: Vec::new(),
+            air: Vec::new(),
+            stones: Vec::new(),
+            extra: CaveExtra::default(),
+            rough: 1.0,
+            seed,
+        }
+    }
+
+    /// The bumps of a wall of this rock in a passage of this size.
+    pub fn skin(&self, half: f32, high: f32) -> Skin {
+        // The big bumps and the ridges as parts of the size, the layers in
+        // metres.
+        let (bumps, rough, layers): (f32, f32, f32) = match self.rock {
+            Rock::Limestone => (0.16, 0.12, 0.9),
+            Rock::Marble => (0.2, 0.05, 0.0),
+            Rock::Gypsum => (0.1, 0.1, 0.5),
+            Rock::Salt => (0.12, 0.05, 0.3),
+            Rock::Sandstone => (0.13, 0.05, 1.0),
+            Rock::Quartzite => (0.07, 0.1, 1.3),
+            Rock::Mudstone => (0.14, 0.08, 0.2),
+            Rock::Basalt => (0.1, 0.07, 0.3),
+            Rock::Granite => (0.08, 0.1, 0.0),
+            Rock::Ironstone => (0.13, 0.15, 0.4),
+            Rock::Ice => (0.13, 0.02, 0.0),
+        };
+        let s = half.min(high * 0.5);
+        let mut k = Skin {
+            bumps: (bumps * s).min(2.5) * self.rough,
+            rough: (rough * s).min(1.4) * self.rough,
+            layers: layers.min(0.25 * s) * self.rough,
+        };
+        // A narrow way stays open: 1 m voxels.
+        let all = k.bumps + k.rough + 0.5 * k.layers;
+        let most = if s < 1.6 { 0.22 * s } else { 0.4 * s };
+        if all > most {
+            let f = most / all;
+            k = Skin {
+                bumps: k.bumps * f,
+                rough: k.rough * f,
+                layers: k.layers * f,
+            };
+        }
+        k
+    }
+
+    // ---- the ground ----
+
+    pub fn ground(&self, p: V3) -> f32 {
+        self.on.land.at(p[0], p[2])
+    }
+
+    /// The rock over a passage at a point.
+    pub fn cover(&self, p: V3, s: &Sect) -> f32 {
+        let wide = s.half * s.prof.iter().copied().fold(0.0, f32::max);
+        let lean = s.lean[0].hypot(s.lean[1]) * s.high;
+        self.on.low.at(p[0], p[2], wide + lean + 1.0) - p[1] - s.high
+    }
+
+    /// True if a passage fits here with a roof of `roof` metres.
+    pub fn fits_with(&self, p: V3, s: &Sect, roof: f32) -> bool {
+        let skin = self.skin(s.half, s.high);
+        let cover = self.cover(p, s) - skin.bumps - 0.5 * skin.layers;
+        cover >= roof
+            && self.on.deep_at(p[0], p[2], s.half + 8.0)
+            && (cover >= WET_ROOF_M || !self.wet(p, s.half + 2.0))
+    }
+
+    pub fn fits(&self, p: V3, s: &Sect) -> bool {
+        self.fits_with(p, s, ROOF_M)
+    }
+
+    /// Water near a point (the sheets of a fall too).
+    pub fn wet(&self, p: V3, r: f32) -> bool {
+        self.on.land.wet(p[0], p[2], r)
+    }
+
+    // ---- the graph ----
+
+    fn node(&mut self, n: CaveNode) -> usize {
+        self.nodes.push(n);
+        self.nodes.len() - 1
+    }
+
+    /// A point where ways meet, `r` over the floor.
+    pub fn joint(&mut self, floor: V3, s: &Sect) -> usize {
+        let r = s.r();
+        self.node(CaveNode {
+            pos: up(floor, r),
+            radius_m: r,
+            half_height_m: 0.0,
+            floor_y: floor[1] + r,
+            relief_m: 0.0,
+            kind: NodeKind::Joint,
+            mouth_path_m: f32::INFINITY,
+            own: false,
+        })
+    }
+
+    /// A room with no air yet (`add`).
+    pub fn room(&mut self, floor: V3, half: f32, high: f32) -> usize {
+        self.node(CaveNode {
+            pos: up(floor, high * 0.4),
+            radius_m: half,
+            half_height_m: high * 0.6,
+            floor_y: floor[1],
+            relief_m: 0.0,
+            kind: NodeKind::Chamber,
+            mouth_path_m: f32::INFINITY,
+            own: true,
+        })
+    }
+
+    /// A round room: a ball that a flat floor cuts at `cut` of its half
+    /// height under the middle.
+    pub fn ball(&mut self, c: V3, r: f32, flat: f32, cut: f32) -> usize {
+        self.node(CaveNode {
+            pos: c,
+            radius_m: r,
+            half_height_m: r * flat,
+            floor_y: c[1] - cut * r * flat,
+            relief_m: 0.0,
+            kind: NodeKind::Chamber,
+            mouth_path_m: f32::INFINITY,
+            own: false,
+        })
+    }
+
+    /// Adds air to a room: a line from `a` to `b` (the same point: round).
+    pub fn add(&mut self, node: usize, a: V3, b: V3, s: Sect) {
+        let skin = self.skin(s.half, s.high);
+        self.air.push(AirForm {
+            duct: Duct {
+                a,
+                b,
+                half: [s.half; 2],
+                high: [s.high; 2],
+                prof: s.prof,
+                lean: s.lean,
+                round: s.round,
+            },
+            owner: AirOwner::Room(node),
+            skin,
+            relief_m: 0.0,
+        });
+    }
+
+    /// The relief of the floors of a room.
+    pub fn rough_floor(&mut self, node: usize, m: f32) {
+        self.nodes[node].relief_m = m;
+        for f in &mut self.air {
+            if f.owner == AirOwner::Room(node) {
+                f.relief_m = m;
+            }
+        }
+    }
+
+    /// Links a room with a joint in it.
+    pub fn inside(&mut self, a: usize, b: usize) {
+        let path = vec![self.nodes[a].pos, self.nodes[b].pos];
+        self.edge(a, b, path, vec![1.0; 2], EdgeKind::Inside, false);
+    }
+
+    fn edge(
+        &mut self,
+        a: usize,
+        b: usize,
+        path: Vec<V3>,
+        radii: Vec<f32>,
+        kind: EdgeKind,
+        own: bool,
+    ) -> usize {
+        let length_m = path
+            .windows(2)
+            .map(|w| {
+                let v = [w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]];
+                (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+            })
+            .sum::<f32>()
+            .max(0.01);
+        self.edges.push(CaveEdge {
+            a,
+            b,
+            radius_start_m: radii[0],
+            radius_end_m: radii[radii.len() - 1],
+            noise_seed: hash2(self.edges.len() as i32, 5, self.seed),
+            kind,
+            path,
+            radii,
+            length_m,
+            own,
+        });
+        self.edges.len() - 1
+    }
+
+    /// Digs a passage from node `a` to node `b` along the steps.
+    pub fn way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
+        let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
+        let radii = steps.iter().map(|(_, s)| s.r()).collect();
+        let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
+        self.along(e, steps);
+        e
+    }
+
+    /// Digs a long passage as a row of edges, each of `every` steps. Gives
+    /// the joints with their floors, the far end last.
+    pub fn chain(&mut self, from: usize, steps: &[Step], every: usize) -> Vec<(usize, V3)> {
+        let mut out = Vec::new();
+        let (mut node, mut i) = (from, 0);
+        while i + 1 < steps.len() {
+            let k = (i + every).min(steps.len() - 1);
+            let next = self.joint(steps[k].0, &steps[k].1);
+            self.way(node, next, &steps[i..=k]);
+            out.push((next, steps[k].0));
+            (node, i) = (next, k);
+        }
+        out
+    }
+
+    /// Adds more air along the edge `e`.
+    pub fn along(&mut self, e: usize, steps: &[Step]) {
+        let n = steps.len().saturating_sub(1).max(1) as f32;
+        for (i, w) in steps.windows(2).enumerate() {
+            let ((a, s), (b, t)) = (w[0], w[1]);
+            let skin = self.skin(s.half.min(t.half), s.high.min(t.high));
+            self.air.push(AirForm {
+                duct: Duct {
+                    a,
+                    b,
+                    half: [s.half, t.half],
+                    high: [s.high, t.high],
+                    prof: s.prof,
+                    lean: s.lean,
+                    round: s.round.min(t.round),
+                },
+                owner: AirOwner::Way(e, i as f32 / n, (i + 1) as f32 / n),
+                skin,
+                relief_m: 0.0,
+            });
+        }
+    }
+
+    /// A round tunnel (capsules) between two nodes.
+    pub fn tube(&mut self, a: usize, b: usize, ra: f32, rb: f32) {
+        let path = vec![self.nodes[a].pos, self.nodes[b].pos];
+        self.edge(a, b, path, vec![ra, rb], EdgeKind::Tunnel, false);
+    }
+
+    /// An upright shaft: from the node `low` (floor at `floor`) up to `top_y`.
+    /// Gives the node at its top.
+    pub fn shaft(&mut self, low: usize, floor: V3, top_y: f32, s: Sect) -> usize {
+        let high = top_y - floor[1];
+        let s = Sect { high, ..s };
+        let r = s.half * s.prof[3].min(s.prof[2]);
+        let top = [
+            floor[0] + s.lean[0] * high,
+            top_y - r.min(high * 0.4),
+            floor[2] + s.lean[1] * high,
+        ];
+        let n = self.node(CaveNode {
+            pos: top,
+            radius_m: r,
+            half_height_m: 0.0,
+            floor_y: top[1],
+            relief_m: 0.0,
+            kind: NodeKind::Joint,
+            mouth_path_m: f32::INFINITY,
+            own: false,
+        });
+        let from = self.nodes[low].pos;
+        let foot = [floor[0], from[1].max(floor[1] + 0.5), floor[2]];
+        let path = vec![top, foot, from];
+        let radii = vec![r, s.half * s.prof[0], self.nodes[low].radius_m.min(s.half)];
+        let e = self.edge(n, low, path, radii, EdgeKind::Shaft, true);
+        let mut skin = self.skin(s.half, s.half * 2.0);
+        skin.layers *= 0.5;
+        self.air.push(AirForm {
+            duct: Duct {
+                a: floor,
+                b: floor,
+                half: [s.half; 2],
+                high: [high; 2],
+                prof: s.prof,
+                lean: s.lean,
+                round: s.round,
+            },
+            owner: AirOwner::Way(e, 1.0, 0.0),
+            skin,
+            relief_m: 0.0,
+        });
+        n
+    }
+
+    // ---- the day ----
+
+    fn mouth_free(&self, x: f32, z: f32, r: f32) -> bool {
+        let near = |m: &[f32; 3]| dist2([m[0], m[1]], [x, z]) < m[2] + r + 9.0;
+        !self.on.mouths.iter().any(near)
+            && !self
+                .mouths
+                .iter()
+                .any(|m| near(&[m.pos[0], m.pos[2], m.radius_m]))
+            && dist2(self.on.start, [x, z]) > r + 34.0
+    }
+
+    /// A hole in the ground over a shaft: a pit. `floor` is the floor under
+    /// it, `half` its half width at the ground. Gives false if it does not
+    /// fit (water, a mouth beside it, a steep slope).
+    pub fn pit(&mut self, low: usize, floor: V3, s: Sect) -> bool {
+        let r = s.half * s.prof[3];
+        let (x, z) = (floor[0], floor[2]);
+        if !self.on.safe_at(x, z, r + 10.0) || !self.mouth_free(x, z, r) || self.wet(floor, r + 3.0)
+        {
+            return false;
+        }
+        let y = self.ground(floor);
+        let (_, slope) = self.on.land.uphill(x, z);
+        if slope > 1.3 || y - floor[1] < 4.0 {
+            return false;
+        }
+        let top = y + 1.5 + slope * (r + 2.0);
+        let node = self.shaft(low, floor, top, s);
+        self.nodes[node].pos = [x, y + r, z];
+        self.mouths.push(Mouth {
+            pos: [x, y, z],
+            kind: MouthKind::Sinkhole,
+            radius_m: r,
+            node,
+            facing: [0.0, 0.0],
+            exempt_radius_m: r * 1.4 + 5.0 + slope * 3.0,
+            front: MouthFront::Ground,
+        });
+        if let Some(e) = self.edges.last_mut() {
+            e.path[0] = [x, y + r, z];
+        }
+        true
+    }
+
+    /// The steps of a way out from `from`, or `None`. The way keeps its roof
+    /// until the slope cuts it.
+    /// Its roof comes down toward the day, so the opening is no long trench.
+    fn way_out(&self, from: V3, way: f32, s: &Sect, max_m: f32, fall: f32) -> Option<Vec<Step>> {
+        let low = Sect {
+            high: (s.high * LIP_PART).max(2.8).min(s.high),
+            ..*s
+        };
+        let mut open = 0.0;
+        let mut out: Vec<Step> = Vec::new();
+        let (mut p, mut thin) = (from, 0.0);
+        let n = (max_m / STEP_M).ceil() as i32;
+        // A long way out swings a little: it is no pipe.
+        let phase = (from[0] * 0.37 + from[2] * 0.61).rem_euclid(TAU);
+        let heading = way;
+        for i in 0..=n {
+            let bend =
+                sin_cos(phase + i as f32 * 0.19).0 + 0.6 * sin_cos(i as f32 * 0.53 - phase).0;
+            let way = heading + SWING * bend;
+            let g = self.ground(p);
+            if g <= p[1] + 0.2 && i > 0 {
+                // Out. The ground in front stays low, so it is no hollow.
+                let q = go(p, way, 5.0 + s.half * 0.5);
+                if self.ground(q) > p[1] + 1.0 || !self.on.safe_at(p[0], p[2], s.half + 12.0) {
+                    return None;
+                }
+                if !self.mouth_free(p[0], p[2], s.half.min(6.0)) || self.wet(p, s.half + 3.0) {
+                    return None;
+                }
+                out.push((go(p, way, 1.0), low));
+                let n = out.len();
+                for (i, st) in out.iter_mut().enumerate() {
+                    let t = ((n - 1 - i) as f32 / 4.0).min(1.0);
+                    st.1.high = low.high + (s.high - low.high) * t;
+                }
+                return Some(out);
+            }
+            // No roof here, or a crust that the mouth takes away: only a short
+            // part of the way may be so.
+            if g < p[1] + low.high + CRUST_M {
+                open += STEP_M;
+                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M) {
+                    return None;
+                }
+            }
+            if !self.on.safe_at(p[0], p[2], s.half + 8.0) {
+                return None;
+            }
+            if self.cover(p, s) < ROOF_M {
+                thin += STEP_M;
+                if thin > THIN_MAX_M || self.wet(p, s.half + 2.0) {
+                    return None;
+                }
+            } else if thin > 6.0 {
+                // Under the next hill again: no.
+                return None;
+            }
+            out.push((p, *s));
+            p = go(p, way, STEP_M);
+            p[1] += fall * STEP_M;
+        }
+        None
+    }
+
+    /// Digs a way out to the day from `node` with its floor at `from`. It
+    /// tries the headings in their order.
+    pub fn exit(&mut self, node: usize, from: V3, ways: &[f32], s: Sect, max_m: f32) -> bool {
+        for &w in ways {
+            for fall in [-0.03, -0.25] {
+                if let Some(steps) = self.way_out(from, w, &s, max_m, fall) {
+                    self.open(node, &steps, w);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Digs more ways out, of different forms, until the system has `goal`
+    /// mouths: a large cave is a way through its hill. `most_m` is the longest
+    /// of them.
+    pub fn more_doors(&mut self, rng: &mut Rng, goal: usize, most_m: f32) {
+        // From the joints nearest to the day first.
+        let mut spots: Vec<(f32, usize, V3)> = (0..self.nodes.len())
+            .filter(|n| self.mouths.iter().all(|m| m.node != *n))
+            .map(|n| {
+                let c = &self.nodes[n];
+                let y = if c.kind == NodeKind::Chamber {
+                    c.floor_y
+                } else {
+                    c.pos[1] - c.radius_m
+                };
+                let p = [c.pos[0], y, c.pos[2]];
+                let near = |m: f32| {
+                    (0..8)
+                        .map(|k| self.ground(go(p, k as f32 * 0.785, m)) - y)
+                        .fold(f32::MAX, f32::min)
+                };
+                let day = near(25.0).min(near(50.0) + 15.0).min(near(90.0) + 40.0);
+                (day + 12.0 * rng.f(), n, p)
+            })
+            .collect();
+        spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (k, &(_, node, p)) in spots.iter().take(40).enumerate() {
+            if self.mouths.len() >= goal {
+                break;
+            }
+            let apart = self
+                .mouths
+                .iter()
+                .all(|m| dist2([m.pos[0], m.pos[2]], [p[0], p[2]]) > 24.0);
+            if !apart {
+                continue;
+            }
+            let form = (k as u32 + rng.below(4)) % 4;
+            let s = match form {
+                0 => {
+                    Sect::slot(rng.range(1.2, 1.7), rng.range(4.0, 8.0)).prof([1.0, 1.0, 0.85, 0.5])
+                }
+                1 => Sect::slot(rng.range(3.0, 5.0), rng.range(2.8, 3.6)).round(1.0),
+                2 => Sect::oval(rng.range(1.7, 3.2), rng.range(3.2, 5.2)),
+                // From above.
+                _ => Sect::slot(rng.range(1.8, 4.2), 10.0).prof([1.1, 1.0, 0.9, 0.95]),
+            };
+            if form == 3 && self.ground(p) - p[1] < 55.0 {
+                self.pit(node, p, s);
+                continue;
+            }
+            let at = rng.range(0.0, TAU);
+            let ways: Vec<f32> = (0..7).map(|k| at + k as f32 * 0.9).collect();
+            // The day side first: the shortest way wins.
+            for m in [30.0, 60.0, most_m] {
+                if m <= most_m && self.exit(node, p, &ways, s, m) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Makes the mouth of a way out.
+    fn open(&mut self, node: usize, steps: &[Step], way: f32) {
+        let (last, s) = steps[steps.len() - 1];
+        let end = self.joint(last, &s);
+        let mut back: Vec<Step> = steps.to_vec();
+        back.reverse();
+        // The mouth is the edge from the outside in.
+        self.way(end, node, &back);
+        // On the ground where the slope meets the floor.
+        let foot = back
+            .iter()
+            .position(|(p, _)| self.ground(*p) > p[1] + 0.35 * s.high)
+            .unwrap_or(1);
+        let foot = back[foot].0;
+        let covered = back
+            .iter()
+            .find(|(p, s)| self.cover(*p, s) >= ROOF_M)
+            .map_or(back[back.len() - 1].0, |q| q.0);
+        let reach = flat(foot, covered).max(flat(foot, last));
+        let d = dir(way);
+        self.mouths.push(Mouth {
+            pos: [foot[0], self.ground(foot), foot[2]],
+            kind: MouthKind::Hillside,
+            radius_m: s.r().min(9.0),
+            node: end,
+            facing: [-d[0], -d[1]],
+            exempt_radius_m: reach + s.half + 6.0,
+            front: MouthFront::Ground,
+        });
+    }
+
+    /// A mouth at the open end `node` of a way that is there already.
+    pub fn open_end(&mut self, node: usize, q: V3, s: &Sect, facing: [f32; 2], reach: f32) {
+        self.mouths.push(Mouth {
+            pos: [q[0], self.ground(q), q[2]],
+            kind: MouthKind::Hillside,
+            radius_m: s.r().min(9.0),
+            node,
+            facing,
+            exempt_radius_m: reach,
+            front: MouthFront::Ground,
+        });
+    }
+
+    /// The way in at a place on a slope: goes into the hill until the roof
+    /// is full, and `throat` metres on.
+    pub fn door(&mut self, at: &Place, s: Sect, throat: f32) -> Option<Door> {
+        self.door_at(at, at.y - 0.4, s, throat)
+    }
+
+    pub fn door_at(&mut self, at: &Place, y: f32, s: Sect, throat: f32) -> Option<Door> {
+        let way = heading(at.up);
+        let mut p = [at.x, y, at.z];
+        let mut m = 0.0;
+        while !self.fits(p, &s) {
+            p = go(p, way, 2.0);
+            m += 2.0;
+            if m > THIN_MAX_M {
+                return None;
+            }
+        }
+        let first = p;
+        let mut m = 0.0;
+        while m < throat {
+            let q = go(p, way, 2.0);
+            if !self.fits(q, &s) {
+                break;
+            }
+            p = q;
+            m += 2.0;
+        }
+        let steps = self.way_out(
+            first,
+            way + std::f32::consts::PI,
+            &s,
+            THIN_MAX_M + 12.0,
+            -0.02,
+        )?;
+        let node = self.joint(p, &s);
+        let steps: Vec<Step> = if flat(first, p) > 1.0 {
+            std::iter::once((p, s)).chain(steps).collect()
+        } else {
+            steps
+        };
+        self.open(node, &steps, way + std::f32::consts::PI);
+        Some(Door { node, at: p, way })
+    }
+
+    /// Goes on from a door until a bigger section fits. Gives the new end.
+    pub fn deeper(&mut self, d: Door, small: Sect, need: &Sect, max_m: f32) -> Option<Door> {
+        if self.fits(d.at, need) {
+            return Some(d);
+        }
+        for turn in [0.0, 0.5, -0.5] {
+            let mut p = d.at;
+            let mut m = 0.0;
+            while m < max_m {
+                p = go(p, d.way + turn, 2.0);
+                m += 2.0;
+                if !self.fits(p, &small) {
+                    break;
+                }
+                if self.fits(p, need) {
+                    let node = self.joint(p, &small);
+                    self.way(d.node, node, &[(d.at, small), (p, small)]);
+                    return Some(Door {
+                        node,
+                        at: p,
+                        way: d.way + turn,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    // ---- growth ----
+
+    /// Grows a passage from `from`: `next(i)` gives the section, the turn of
+    /// the heading and the rise of the floor for the step `i`. It turns away
+    /// where it does not fit, and ends where nothing fits.
+    pub fn grow(
+        &self,
+        from: V3,
+        mut way: f32,
+        n: usize,
+        step: f32,
+        mut next: impl FnMut(usize) -> (Sect, f32, f32),
+    ) -> (Vec<Step>, f32) {
+        let mut out: Vec<Step> = Vec::new();
+        let mut p = from;
+        for i in 0..=n {
+            let (s, turn, rise) = next(i);
+            if i == 0 {
+                out.push((p, s));
+                continue;
+            }
+            way += turn;
+            let found = [0.0f32, 0.35, -0.35, 0.8, -0.8, 1.3, -1.3]
+                .iter()
+                .find_map(|t| {
+                    let mut q = go(p, way + t, step);
+                    q[1] += rise;
+                    let far = go(q, way + t, step * 0.8);
+                    (self.fits(q, &s) && self.fits(far, &s)).then_some((q, way + t))
+                });
+            let Some((q, w)) = found else { break };
+            (p, way) = (q, w);
+            out.push((p, s));
+        }
+        (out, way)
+    }
+
+    // ---- things that stand and lie in a room ----
+
+    /// A block of rock: its middle, half its sizes, its heading and tilt.
+    pub fn block(&mut self, c: V3, mut half: V3, turn: f32, tilt: f32) {
+        half.sort_by(|a, b| b.total_cmp(a));
+        let (sy, cy) = sin_cos(turn);
+        let (st, ct) = sin_cos(tilt);
+        let e = [cy * ct, st, sy * ct];
+        let u = [-cy * st, ct, -sy * st];
+        let w = [
+            e[1] * u[2] - e[2] * u[1],
+            e[2] * u[0] - e[0] * u[2],
+            e[0] * u[1] - e[1] * u[0],
+        ];
+        self.stones.push(Stone {
+            shape: StoneShape::Block {
+                c,
+                axes: [e, w, u],
+                half,
+            },
+            skin: Skin {
+                bumps: 0.12 * half[2],
+                rough: 0.1 * half[2],
+                layers: 0.0,
+            },
+        });
+    }
+
+    /// Blocks that lie on a round floor of radius `r`. A pile is higher in
+    /// the middle by `heap` metres.
+    pub fn rubble(&mut self, rng: &mut Rng, c: V3, r: f32, n: usize, size: (f32, f32), heap: f32) {
+        for _ in 0..n {
+            let a = rng.range(0.0, std::f32::consts::TAU);
+            let t = rng.f().max(rng.f() * 0.8);
+            let big = size.0 + (size.1 - size.0) * rng.f() * rng.f();
+            let q = go(c, a, t * r);
+            let y = c[1] + heap * (1.0 - t) + big * rng.range(0.0, 0.35);
+            let half = [big, big * rng.range(0.6, 0.95), big * rng.range(0.4, 0.75)];
+            self.block(
+                [q[0], y, q[2]],
+                half,
+                rng.range(0.0, TAU),
+                rng.range(-0.5, 0.5),
+            );
+        }
+    }
+
+    /// A solid of rock with the shape of a duct.
+    pub fn pillar(&mut self, a: V3, b: V3, s: Sect) {
+        let mut skin = self.skin(s.half, s.half * 2.0);
+        skin.bumps = skin.bumps.min(0.18 * s.half);
+        self.stones.push(Stone {
+            shape: StoneShape::Duct(Duct {
+                a,
+                b,
+                half: [s.half; 2],
+                high: [s.high; 2],
+                prof: s.prof,
+                lean: s.lean,
+                round: s.round,
+            }),
+            skin,
+        });
+    }
+
+    pub fn pool(&mut self, at: V3, level: f32) {
+        self.extra.pools.push(PoolPlan {
+            at,
+            level,
+            gour: None,
+            note: "a pool of a kind",
+        });
+    }
+
+    /// Rock like a sponge round a room: `lanes` stay open.
+    pub fn sponge(&mut self, at: V3, rx: f32, hy: f32, cell: f32, lanes: Vec<(V3, V3, f32)>) {
+        let u = |k: i32| hash2(k, self.stones.len() as i32, self.seed) as f32 / u32::MAX as f32;
+        self.extra.sponges.push(Arc::new(Sponge {
+            at,
+            rx,
+            hy,
+            cell_m: cell,
+            level: 0.55,
+            mix: 0.3,
+            shift: [u(1) * 40.0, u(2) * 40.0, u(3) * 40.0],
+            lanes,
+            seed: self.seed ^ 0x590,
+        }));
+    }
+
+    /// Takes away the blocks that hang in the air: a block stays if it goes
+    /// into the rock, or lies on one that stays.
+    pub fn drop_the_loose_blocks(&mut self) {
+        let air: Vec<(V3, V3, Duct)> = self
+            .air
+            .iter()
+            .map(|f| {
+                let (lo, hi) = f.duct.bounds();
+                (lo, hi, f.duct)
+            })
+            .collect();
+        let points = |s: &StoneShape| -> Vec<V3> {
+            let StoneShape::Block { c, axes, half } = s else {
+                return Vec::new();
+            };
+            let at = |k: [f32; 3]| {
+                [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
+            };
+            let mut out = Vec::with_capacity(14);
+            for a in [-0.9, 0.9] {
+                out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
+                for b in [-0.75, 0.75] {
+                    out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
+                }
+            }
+            out
+        };
+        let mut held: Vec<bool> = Vec::with_capacity(self.stones.len());
+        for s in &self.stones {
+            let (c, r) = s.shape.ball();
+            let near: Vec<&Duct> = air
+                .iter()
+                .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
+                .map(|f| &f.2)
+                .collect();
+            let in_rock = |p: &V3| {
+                p[1] < self.ground(*p) - 0.2
+                    && near.iter().all(|d| {
+                        let (wall, floor) = d.parts(*p);
+                        wall.max(floor) > 0.15
+                    })
+            };
+            let block = matches!(s.shape, StoneShape::Block { .. });
+            held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
+        }
+        // From the ones that the rock holds to the ones that lie on them.
+        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
+        let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
+        while let Some(i) = open.pop() {
+            for k in 0..held.len() {
+                if held[k] {
+                    continue;
+                }
+                let ((a, ra), (b, rb)) = (balls[i], balls[k]);
+                let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+                let far = ra + rb;
+                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
+                    continue;
+                }
+                let on = &self.stones[i].shape;
+                if points(&self.stones[k].shape)
+                    .iter()
+                    .any(|p| on.dist(*p) < 0.1)
+                {
+                    held[k] = true;
+                    open.push(k);
+                }
+            }
+        }
+        let mut k = 0;
+        self.stones.retain(|_| {
+            k += 1;
+            held[k - 1]
+        });
+    }
+
+    /// Takes away the stones that close a way.
+    pub fn free_the_ways(&mut self) {
+        let mut ways: Vec<(V3, f32)> = Vec::new();
+        for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
+            for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
+                let n = (flat(w[0], w[1]).max((w[0][1] - w[1][1]).abs()) / 1.5)
+                    .ceil()
+                    .max(1.0);
+                for k in 0..=n as i32 {
+                    let t = k as f32 / n;
+                    let q = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
+                    ways.push((q, (0.55 * r[0].min(r[1])).clamp(0.9, 1.8)));
+                }
+            }
+        }
+        // A shaft stays open down to the pile under it.
+        for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Shaft) {
+            let (top, foot) = (e.path[0], e.path[1]);
+            let mut y = foot[1] + 4.0;
+            while y < top[1] {
+                ways.push(([foot[0], y, foot[2]], (0.8 * e.radii[0]).min(1.8)));
+                y += 1.5;
+            }
+        }
+        self.stones.retain(|s| {
+            let (c, r) = s.shape.ball();
+            !ways.iter().any(|(q, free)| {
+                let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+                let far = r + free;
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < far * far && s.shape.dist(*q) < *free
+            })
+        });
+    }
+}

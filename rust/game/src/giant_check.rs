@@ -156,6 +156,16 @@ impl BfGiantCheck {
             a.top = a.top.max(pos.y - walk.from.y);
         }
         a.t = Some(t + delta);
+        if arg("--bf-giant-trace").is_some() && (t / 4.0).floor() != ((t + delta) / 4.0).floor() {
+            godot_print!(
+                "trace {} {}: {t:.0} s, {:.1} m up, {:.1} m from the middle, {d:.2} m off a face, {:?}",
+                g.kind.name(),
+                walk.giant,
+                pos.y - walk.from.y,
+                to.length(),
+                state.get("state"),
+            );
+        }
         if t < CLIMB_S {
             return;
         }
@@ -192,6 +202,43 @@ fn walks(terrain: &BfTerrain) -> (Vec<Giant>, Vec<Walk>) {
             continue;
         }
         seen.push(g.kind);
+        // The ways up: the feet of the long solids that lean toward the
+        // middle, and three sides.
+        let mut feet: Vec<[f32; 3]> = Vec::new();
+        for s in &g.solids {
+            let mid = |r: &Vec<[f32; 3]>| {
+                [0, 1, 2].map(|k| r.iter().map(|p| p[k]).sum::<f32>() / r.len() as f32)
+            };
+            let (a, b) = (mid(&s.rings[0]), mid(&s.rings[s.rings.len() - 1]));
+            let flat = (b[0] - a[0]).hypot(b[2] - a[2]);
+            let off = |p: [f32; 3]| (p[0] - g.origin[0]).hypot(p[2] - g.origin[2]);
+            if flat > 9.0
+                && b[1] - a[1] > 0.15 * flat
+                && b[1] - a[1] < 0.6 * flat
+                && off(b) < off(a)
+            {
+                feet.push(a);
+            }
+        }
+        for a in feet.iter().take(3) {
+            let away = [a[0] - g.origin[0], a[2] - g.origin[2]];
+            let l = away[0].hypot(away[1]).max(0.1);
+            for k in 0..60 {
+                let m = k as f32 * 0.5;
+                let (x, z) = (
+                    a[0] + away[0] / l * (m - 4.0),
+                    a[2] + away[1] / l * (m - 4.0),
+                );
+                let y = zone.heights.sample_world(x, z);
+                if g.distance([x, y + 0.4, z]) > 0.8 {
+                    out.push(Walk {
+                        giant: i,
+                        from: Vector3::new(x, y + 0.3, z),
+                    });
+                    break;
+                }
+            }
+        }
         for side in 0..3 {
             let (s, c) = (side as f32 * std::f32::consts::TAU / 3.0).sin_cos();
             let mut d = g.reach_m + 5.0;

@@ -4,7 +4,7 @@
 //! The places and the solids come with the rock forms of the zone
 //! (`Rocks::giants`). Each giant is one mesh with flat faces, some hundred to
 //! some thousand triangles, so it needs no second mesh for far away. The body
-//! is a `ConcavePolygonShape3D` of the same triangles: what the bear sees is
+//! is a `ConvexPolygonShape3D` for each of its solids: what the bear sees is
 //! what it stands on. A body is there while the bear is near.
 
 use crate::bear::{BEAR_GROUP, GRIP_META, SOFT_META};
@@ -18,7 +18,7 @@ use bf_worldgen::giants::{Giant, Kind};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, INode3D, ImageTexture, Material,
+    ArrayMesh, CollisionShape3D, ConvexPolygonShape3D, INode3D, ImageTexture, Material,
     MeshInstance3D, Node3D, Shader, ShaderMaterial, StaticBody3D,
 };
 use godot::prelude::*;
@@ -38,7 +38,10 @@ const HALL_VIEW_M: f32 = 110.0;
 struct Placed {
     mesh: Gd<MeshInstance3D>,
     body: Option<Gd<StaticBody3D>>,
-    faces: PackedVector3Array,
+    /// The corners of each solid. A solid is convex, so it pushes the bear out
+    /// from any side. (With the triangles as one shape the bear slipped into a
+    /// column through the seam between two.)
+    solids: Vec<PackedVector3Array>,
     centre: [f32; 2],
     reach: f32,
 }
@@ -106,7 +109,7 @@ impl BfGiants {
     /// Called when the terrain shows a new zone.
     #[func]
     fn on_zone_changed(&mut self) {
-        for mut p in self.placed.drain(..) {
+        for p in self.placed.drain(..) {
             p.mesh.free();
             if let Some(b) = p.body {
                 b.free();
@@ -204,10 +207,17 @@ impl BfGiants {
         self.placed.push(Placed {
             mesh: node,
             body: None,
-            faces: data
-                .positions
+            solids: g
+                .solids
                 .iter()
-                .map(|p| Vector3::new(p[0], p[1], p[2]))
+                .map(|s| {
+                    s.rings
+                        .iter()
+                        .flatten()
+                        .chain(&s.apex)
+                        .map(|p| Vector3::new(p[0], p[1], p[2]))
+                        .collect()
+                })
                 .collect(),
             centre: [g.origin[0], g.origin[2]],
             reach: g.reach_m,
@@ -237,15 +247,17 @@ impl BfGiants {
             let p = &self.placed[i];
             let d = ((p.centre[0] - at.x).powi(2) + (p.centre[1] - at.z).powi(2)).sqrt() - p.reach;
             if d < range && p.body.is_none() {
-                let mut shape = ConcavePolygonShape3D::new_gd();
-                shape.set_faces(&p.faces);
-                let mut collision = CollisionShape3D::new_alloc();
-                collision.set_shape(&shape);
                 let mut body = StaticBody3D::new_alloc();
                 body.set_name(&format!("GiantBody{i}"));
                 body.set_meta(GRIP_META, &self.grip.to_variant());
                 body.set_meta(SOFT_META, &0.0f32.to_variant());
-                body.add_child(&collision);
+                for points in &p.solids {
+                    let mut shape = ConvexPolygonShape3D::new_gd();
+                    shape.set_points(points);
+                    let mut collision = CollisionShape3D::new_alloc();
+                    collision.set_shape(&shape);
+                    body.add_child(&collision);
+                }
                 self.base_mut().add_child(&body);
                 self.placed[i].body = Some(body);
             } else if d > range * 1.3 {

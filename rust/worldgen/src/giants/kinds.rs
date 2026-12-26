@@ -177,7 +177,7 @@ pub(crate) fn bridge(kind: Kind, ends: [V3; 2], r: &mut Rng) -> Vec<Solid> {
     let drop = |p: V3| [p[0], p[1] - 0.55 * w, p[2]];
     let (a, b) = (drop(ends[0]), drop(ends[1]));
     // It goes past the rims into the rock.
-    let more = 5.0 + w;
+    let more = 7.0 + 1.5 * w;
     let mut out = vec![prism(
         &f,
         a,
@@ -196,16 +196,19 @@ pub(crate) fn bridge(kind: Kind, ends: [V3; 2], r: &mut Rng) -> Vec<Solid> {
     let (s, c) = sin_cos(deg(r.range(9.0, 18.0)));
     let g = Frame::new([way[0] / l, way[1] / l], (s, c), (0.0, 1.0));
     let thin: Vec<[f32; 2]> = section.iter().map(|q| [q[0] * 0.62, q[1] * 0.62]).collect();
-    out.push(prism(
-        &g,
-        add(mid, [0.0, 0.7 * w, 0.0]),
-        &thin,
-        -0.62 * len,
-        0.5 * len,
-        0.8,
-        End::Cut([0.3, 0.2]),
-        r.range(0.4, 0.9),
-    ));
+    out.push(
+        prism(
+            &g,
+            add(mid, [0.0, 0.7 * w, 0.0]),
+            &thin,
+            -0.62 * len,
+            0.5 * len,
+            0.8,
+            End::Cut([0.3, 0.2]),
+            r.range(0.4, 0.9),
+        )
+        .resting(),
+    );
     out
 }
 
@@ -350,14 +353,28 @@ fn quartz(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let lean = r.range(0.0, TAU);
     let big = r.range(4.2, 6.8) * k;
     let tall = big * r.range(6.0, 8.0);
-    let many = r.int(13, 18);
+    let many = r.int(17, 23);
     // Long points or short ones: one habit for the cluster.
     let sharp = r.range(1.3, 2.4);
+    // The ways up: columns that fell lean from the ground on the root. The
+    // first one ends at the side where the middle column leans away from the
+    // bear, so it can climb on to the top. The fan has a gap over each of
+    // them, because its columns hang over a bear that stands under them.
+    let ways: Vec<[f32; 2]> = [PI, PI - 2.0, PI + 2.0][..r.int(2, 3) as usize]
+        .iter()
+        .map(|a| {
+            let (s, c) = sin_cos(lean + a + r.range(-0.2, 0.2));
+            [c, s]
+        })
+        .collect();
     for i in 0..many {
         let u = i as f32 / (many - 1) as f32;
         // The golden angle spreads them.
         let a = lean + i as f32 * 2.4 + r.range(-0.25, 0.25);
         let (s, c) = sin_cos(a);
+        if i > 0 && ways.iter().any(|w| c * w[0] + s * w[1] > 0.83) {
+            continue;
+        }
         let tilt = if i == 0 {
             r.range(4.0, 14.0)
         } else {
@@ -395,6 +412,30 @@ fn quartz(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
             len.max(radius * (sharp + 1.2)),
             r.range(0.82, 0.98),
             end,
+            r.f(),
+        ));
+    }
+    for [c, s] in ways {
+        let q = big * r.range(0.26, 0.36);
+        let high = big * r.range(0.9, 1.5);
+        let (ls, lc) = sin_cos(deg(r.range(14.0, 24.0)));
+        let long = high / ls;
+        let at = [
+            cx.at[0] + c * (long * lc + 0.4 * big),
+            cx.at[1] + s * (long * lc + 0.4 * big),
+        ];
+        // Down the slope it is longer.
+        let drop = cx.ground(cx.at[0], cx.at[1]) - cx.ground(at[0], at[1]);
+        let long = (long + drop / ls).clamp(0.6 * long, 1.6 * long);
+        let f = Frame::new([-c, -s], (ls, lc), (0.0, 1.0));
+        out.push(rooted(
+            cx,
+            &f,
+            at,
+            &ngon(6, q, q),
+            long,
+            0.96,
+            End::Cut([0.1, 0.2]),
             r.f(),
         ));
     }

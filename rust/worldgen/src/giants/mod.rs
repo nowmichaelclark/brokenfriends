@@ -281,8 +281,8 @@ fn colours(kind: Kind, rock: Rock, recipe: &ZoneRecipe, r: &mut Rng) -> [[f32; 3
             _ => [[0.92, 0.90, 0.88], [0.78, 0.74, 0.72]],
         },
         Kind::Columns => [
-            mix(ground.rock, [0.20, 0.20, 0.22], 0.55),
-            mix(ground.rock, [0.36, 0.34, 0.33], 0.5),
+            mix(ground.rock, [0.27, 0.26, 0.28], 0.6),
+            mix(ground.rock, [0.52, 0.49, 0.46], 0.65),
         ],
         Kind::Boxwork => [
             mix(ground.band, [0.62, 0.42, 0.26], 0.55),
@@ -506,7 +506,7 @@ pub fn place(
             if solids.is_empty() || solids.first().map(|s| s.lo) != first {
                 return None;
             }
-            if (solids.len() as f32) < 0.7 * all as f32 {
+            if bridge.is_none() && (solids.len() as f32) < 0.7 * all as f32 {
                 return None;
             }
             let y = h.sample_world(at[0], at[1]);

@@ -28,7 +28,10 @@ use std::f32::consts::TAU;
 /// The rise of the walls of a place, in metres for each metre.
 const WALL: f32 = 4.0;
 /// Two places are at least this far apart, from edge to edge, in metres.
-const APART_M: f32 = 30.0;
+const APART_M: f32 = 26.0;
+/// The middle of a place is at most this far from the middle of the zone: past
+/// it is the wall of smoke.
+const OUT_M: f32 = 590.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlaceKind {
@@ -229,6 +232,8 @@ pub struct Places {
     /// Hollows with a water of their own: a point of the deep part, how far
     /// from it the hollow may start, and the height of the water.
     pub stands: Vec<([f32; 2], f32, Stand)>,
+    /// More points of the same water, behind a dam of rock.
+    pub behind: Vec<[f32; 2]>,
     /// Ways through the rock that hold water up to this height.
     pub ways: Vec<(Carve, f32)>,
 }
@@ -262,8 +267,7 @@ fn soft_min(a: f32, b: f32, k: f32) -> f32 {
 
 /// Finds the cliffs of a map.
 fn cliffs(h: &HeightMap, seed: u32) -> Vec<Cliff> {
-    let half = h.world_size() * 0.5;
-    let room = half - 260.0;
+    let room = OUT_M;
     (0..2600)
         .into_par_iter()
         .filter_map(|t| {
@@ -271,6 +275,9 @@ fn cliffs(h: &HeightMap, seed: u32) -> Vec<Cliff> {
             let at = [(2.0 * u(1) - 1.0) * room, (2.0 * u(2) - 1.0) * room];
             let y = |p: [f32; 2]| h.sample_world(p[0], p[1]);
             let low = y(at);
+            if at[0].hypot(at[1]) > room {
+                return None;
+            }
             // Even ground at the foot.
             let even = (0..6).all(|k| {
                 let (s, c) = sin_cos(k as f32 / 6.0 * TAU);
@@ -307,12 +314,15 @@ fn cliffs(h: &HeightMap, seed: u32) -> Vec<Cliff> {
 /// Finds free even fields of this radius: the middle, and the lowest and the
 /// highest ground of the edge.
 fn fields(h: &HeightMap, seed: u32, r: f32, uneven: f32) -> Vec<([f32; 2], f32, f32)> {
-    let room = h.world_size() * 0.5 - r - 90.0;
+    let room = OUT_M - 0.3 * r;
     (0..700)
         .into_par_iter()
         .filter_map(|t| {
             let u = |k: i32| hash01(t, k, seed ^ 0xF1E1);
             let at = [(2.0 * u(1) - 1.0) * room, (2.0 * u(2) - 1.0) * room];
+            if at[0].hypot(at[1]) > room {
+                return None;
+            }
             let (mut lo, mut hi) = (f32::MAX, f32::MIN);
             for k in 0..28 {
                 let (s, c) = sin_cos(k as f32 / 28.0 * TAU);
@@ -325,13 +335,56 @@ fn fields(h: &HeightMap, seed: u32, r: f32, uneven: f32) -> Vec<([f32; 2], f32, 
         .collect()
 }
 
-/// Chooses the places of a zone. `free` says if the land leaves a place free.
+/// How deep the water could stand at each place of a coarse grid.
+struct Lakes {
+    n: usize,
+    cell: f32,
+    deep: Vec<f32>,
+}
+
+impl Lakes {
+    fn of(h: &HeightMap) -> Self {
+        const CELL_M: f32 = 8.0;
+        let n = (h.world_size() / CELL_M) as usize;
+        let half = h.world_size() * 0.5;
+        let at = |i: usize| (i as f32 + 0.5) * CELL_M - half;
+        let low: Vec<f32> = (0..n * n)
+            .map(|i| h.sample_world(at(i % n), at(i / n)))
+            .collect();
+        let full = crate::drainage::fill_basins(&low, n, 0.0, None);
+        let deep = full.iter().zip(&low).map(|(f, l)| f - l).collect();
+        Self {
+            n,
+            cell: CELL_M,
+            deep,
+        }
+    }
+
+    /// The deepest water that could stand near a point.
+    fn deep(&self, at: [f32; 2], r: f32) -> f32 {
+        let half = self.n as f32 * 0.5;
+        let k = (r / self.cell) as i32;
+        let (x, z) = ((at[0] / self.cell + half) as i32, (at[1] / self.cell + half) as i32);
+        let mut most = 0.0f32;
+        for dz in -k..=k {
+            for dx in -k..=k {
+                let c = [x + dx, z + dz].map(|v| v.clamp(0, self.n as i32 - 1) as usize);
+                most = most.max(self.deep[c[1] * self.n + c[0]]);
+            }
+        }
+        most
+    }
+}
+
+/// Chooses the places of a zone.
 pub fn choose(h: &HeightMap, geo: &Geology) -> Places {
+    let lakes = Lakes::of(h);
     let seed = geo.seed ^ 0x91AC_E500;
     let u = |k: i32| hash01(k, 0x91, seed);
     let mut out = Places::default();
     let want = 4 + (3.0 * u(1)) as usize;
-    let cliffs = cliffs(h, seed);
+    let mut cliffs = cliffs(h, seed);
+    cliffs.retain(|c| lakes.deep(add(c.at, c.up, 20.0), 30.0) < 2.5);
     let mut weights: Vec<f32> = PlaceKind::ALL
         .iter()
         .map(|k| k.fits(geo.rock, geo))
@@ -382,6 +435,7 @@ pub fn choose(h: &HeightMap, geo: &Geology) -> Places {
                 (150.0, 26.0)
             };
             let mut some = fields(h, own, r, uneven);
+            some.retain(|f| lakes.deep(f.0, r) < 5.0);
             some.sort_by(|a, b| {
                 let v = |f: &([f32; 2], f32, f32)| (f.2 - f.1) + far(f.0, [0.0, 0.0]) / 25.0;
                 v(a).total_cmp(&v(b))
@@ -686,6 +740,10 @@ impl Place {
             Shape::Ring(g) => {
                 let whole = g.r * g.long + 2.0 * g.half;
                 out.stands.push((self.at, whole, Stand::At(g.water)));
+                let (a, b) = (g.dams[0], g.dams[1]);
+                for t in [0.5 * (a + b), 0.5 * (a + b + 1.0)] {
+                    out.behind.push(self.on_ring(g, t, 0.0));
+                }
                 // The way through each dam.
                 for (i, d) in g.dams.iter().enumerate() {
                     let r = 4.6 + 1.6 * hash01(i as i32, 0x98, self.seed);
@@ -765,9 +823,9 @@ impl Place {
         let back = 46.0;
         let (a, b) = (half + back - along, across);
         let round = a.hypot(b);
-        let wide = 34.0;
         let v0 = (round - back) / tread;
         let k0 = v0.floor();
+        let wide = 25.0 + 24.0 * hash01(k0 as i32, 4, self.seed);
         // Each step has bowls side by side, set off from the step before.
         let turn = b / round.max(1.0) * (round + 20.0);
         let u = turn / wide + 0.5 * k0.rem_euclid(2.0) + 0.3 * hash01(k0 as i32, 3, self.seed);
@@ -790,8 +848,8 @@ impl Place {
             let wall = y + drop + 0.3 - WALL * from;
             // Low dams between the bowls of one step.
             let dam = (f.min(1.0 - f) * wide - 1.6).max(0.0);
-            let deep = (1.1 * (from - 0.25 * drop - 0.5)).min(1.2 * (to - 2.2)).min(0.9 * dam).min(3.6);
-            wall.max(y - deep.max(-0.35))
+            let deep = (1.1 * (from - 0.25 * drop - 0.5)).min(1.2 * (to - 3.0)).min(0.9 * dam).min(3.6);
+            wall.max(y - deep.max(-0.5))
         };
         if off <= 0.0 {
             made
@@ -1024,7 +1082,7 @@ impl Hall {
         let y = if y > ledge {
             y
         } else {
-            (ledge - 0.1 * (deep - (top - ledge) / WALL)).max(y + WALL * 4.5)
+            (ledge - 0.1 * (deep - (top - ledge) / WALL)).min(y + WALL * 4.5)
         };
         let y = y.max(self.water - 6.0);
         // A shore at the foot of the ledge.
@@ -1114,6 +1172,21 @@ impl Places {
         out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
         out.dedup_by_key(|s| s.0);
         out
+    }
+
+    /// The hollows whose water is on both sides of a dam: the same basin once
+    /// more, with the floor cell at the other side.
+    pub fn behind_of(&self, basins: &[Basin], cell_at: impl Fn([f32; 2]) -> usize) -> Vec<Basin> {
+        let twin = |p: &[f32; 2]| {
+            let cell = cell_at(*p) as u32;
+            let has = |b: &&Basin| b.deep && b.cells.binary_search(&cell).is_ok();
+            let b = basins.iter().find(has)?;
+            (b.floor_cell != cell).then(|| Basin {
+                floor_cell: cell,
+                ..b.clone()
+            })
+        };
+        self.behind.iter().filter_map(twin).collect()
     }
 
     /// The ways that have a lake at both ends, and the height of its water.

@@ -147,6 +147,8 @@ pub fn flow(surface: &[f32], size: usize) -> Flow {
 const RECORD_MIN_DEPTH: f32 = 0.2;
 /// A hollow that the land asks for is at least this deep, in metres.
 const KEEP_MIN_DEPTH: f32 = 1.2;
+/// And only so much of it is filled up with soil, in metres.
+const KEEP_FILL_M: f32 = 0.6;
 
 /// One closed basin that the partial fill found (S-160). Water bodies
 /// (`crate::water`) come from these records.
@@ -286,7 +288,13 @@ pub fn partial_fill_basins(
             if deepest < shallow && !kept[id] {
                 surface[i] = filled[i];
             } else {
-                let level = filled[i] - deepest * (1.0 - floor_part);
+                // A hollow that the land asks for keeps its shape.
+                let part = if kept[id] {
+                    floor_part.min(KEEP_FILL_M / deepest)
+                } else {
+                    floor_part
+                };
+                let level = filled[i] - deepest * (1.0 - part);
                 if level > surface[i] {
                     surface[i] = level;
                     lake[i] = true;

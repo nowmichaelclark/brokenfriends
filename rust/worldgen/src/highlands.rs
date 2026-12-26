@@ -498,8 +498,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         params.lake_floor_part,
         keep.as_deref(),
     );
+    let mut basins = basins;
     let cell_at = |p: [f32; 2]| index(p[1]) * csize + index(p[0]);
     let mut own = params.clone();
+    let found = basins.len();
+    basins.extend(places.behind_of(&basins, cell_at));
     own.water.stands = places.stands_of(&basins, |c| {
         [c % csize, c / csize].map(|i| ((i * step) as f32 - half) * spacing)
     });
@@ -508,7 +511,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // The wet flow (S-162): a full lake passes its water on at its spill
     // cell, and a closed lake keeps it. The riverbeds and the rivers use
     // this flow.
-    let full = full_lake_plateaus(&basins, csize, seed, &params.water, 0.0005 * cell_m);
+    let full = full_lake_plateaus(&basins[..found], csize, seed, &params.water, 0.0005 * cell_m);
     let routing: Vec<f32> = surface
         .iter()
         .zip(&full)
@@ -526,7 +529,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // become ponds. The flow above still uses the filled surface, thus
     // the rivers do not change.
     let cell_area = cell_m * cell_m;
-    let ponds = choose_ponds(&basins, cell_area, seed, &params.water, |c| {
+    let ponds = choose_ponds(&basins[..found], cell_area, seed, &params.water, |c| {
         rain.area[c as usize] * cell_area >= params.river_min_area_m2
     });
     for &p in &ponds {

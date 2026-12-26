@@ -1104,9 +1104,11 @@ impl Zone {
         let seed = self.seed;
         let light = shape_light(&self.heights);
         // The tone of the thin rock layers, from low to high.
-        let layers: Vec<f32> = (0..4096)
-            .map(|i| gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value)
-            .collect();
+        let mut sums = vec![0.0f64];
+        for i in 0..LAYERS {
+            let own = gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value;
+            sums.push(sums[i] + f64::from(own));
+        }
         // Some layers have a mineral of their own.
         let minerals = crate::looks::Minerals::new(palette, seed);
         // The height where the lowest and the highest ground start.
@@ -1182,7 +1184,16 @@ impl Zone {
                 }
                 let mut tone = light[x];
                 if bare > 0.0 {
-                    let layer = layers[(u as i32).rem_euclid(4096) as usize];
+                    // The mean over the height that the sample covers: on a
+                    // steep face one sample goes over some layers, and the
+                    // tone of one of them made a grid of stripes.
+                    let h = |x: usize, z: usize| self.heights.data[z * size + x];
+                    let (x1, z1) = ((x + 1).min(size - 1), (z + 1).min(size - 1));
+                    let rise = 0.5
+                        * ((h(x1, z) - h(x.saturating_sub(1), z)).abs()
+                            + (h(x, z1) - h(x, z.saturating_sub(1))).abs());
+                    let wide = (rise / 2.3 * 16.0).max(1.0);
+                    let layer = mean_layer(&sums, u - 0.5 * wide, wide);
                     tone *= 1.0 + layer * 0.22 * bare;
                 }
 
@@ -1200,6 +1211,22 @@ impl Zone {
         self.wet_falls(&mut out);
         out
     }
+}
+
+/// The number of thin rock layers before they repeat.
+const LAYERS: usize = 4096;
+
+/// The mean tone of the layers from `from` over `wide` layers, from the sums of
+/// the tones up to each layer.
+fn mean_layer(sums: &[f64], from: f32, wide: f32) -> f32 {
+    let upto = |u: f32| {
+        let whole = u.floor();
+        let i = (whole as i64).rem_euclid(LAYERS as i64) as usize;
+        let turns = ((whole as i64) - i as i64) / LAYERS as i64;
+        let part = f64::from(u - whole) * (sums[i + 1] - sums[i]);
+        turns as f64 * sums[LAYERS] + sums[i] + part
+    };
+    ((upto(from + wide) - upto(from)) / f64::from(wide)) as f32
 }
 
 /// The spray of a fall wets the rock this far to each side of the water:

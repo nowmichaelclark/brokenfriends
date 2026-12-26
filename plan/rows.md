@@ -221,7 +221,6 @@ Where: Mikey's laptop.
 - Banks: ribs stay on cliffs over 6 m (`bank_ribs`), and sharp crests where a wall between two waters has no room (`rim_crest`, 40% fewer since `round_rims`).
 - Shadows: done on 2026-12-24 (`sun_map.rs`): soft hill shadows at any distance, no teeth. Left: the small plants and the obstacles past 100 m do not read the map.
 - Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
-- Water in caves: two waters meet in a line with steps of 1 m (plain seed 401 near (88, 164, 45)).
 - Caves: the shadow of the terrain edge on the wall of a mouth has small teeth, the texels of the shadow map (the steps of 1 m are gone); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
 - The bear: it climbs down into the edge of a rock deep in a cave, falls 0.74 m through it and is put back (plain seed 42, wander, at (27.3, -204.3, 335.5)); do it with the climbing.
 - The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).

@@ -2262,10 +2262,13 @@ impl CaveWaterMesh {
             } else {
                 v.flow
             };
+            // Under the lowest opacity (0.22) the shader fades the light too.
+            let mut colour = water_colour(b, v.depth_m);
+            colour[3] *= v.full;
             self.vertex(
                 v.pos,
                 [0.0, 1.0, 0.0],
-                water_colour(b, v.depth_m),
+                colour,
                 [v.shore_m, flags(v.foam, glow, v.sky, 0.0)],
                 uv2,
             );

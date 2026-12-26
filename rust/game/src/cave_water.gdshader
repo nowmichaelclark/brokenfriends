@@ -161,10 +161,13 @@ void fragment() {
 		float spec = pow(clamp(dot(reflect(-to_eye, n), to_eye), 0.0, 1.0), 60.0);
 		emission += vec3(1.0, 0.95, 0.85) * glint * spec * (1.0 - smoothstep(glint_m * 0.3, glint_m, cam_dist)) * cave_light;
 		// The bright line of the shore: thin, broken, gone in the deep.
-		float line = smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
+		// Water that ends in open air has an opacity under the lowest one of
+		// `water_colour`: it fades with no shore.
+		float full = clamp(COLOR.a / 0.22, 0.0, 1.0);
+		float line = full * smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
 		emission += lit * shore_line * line * (0.4 + pattern) * (0.3 + 0.7 * COLOR.a);
 		alpha = clamp(max(COLOR.a, froth) + fresnel * fresnel_alpha + line * 0.12, 0.0, 1.0);
-		alpha *= smoothstep(0.0, shore_fade_m, lap);
+		alpha *= smoothstep(0.0, shore_fade_m, lap) * full;
 		if (glow > 0.5) {
 			// The light is in the water: stronger where it is deep, in slow
 			// clouds, with small sparks. The shore stays dark.

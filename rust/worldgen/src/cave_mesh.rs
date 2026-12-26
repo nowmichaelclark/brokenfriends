@@ -985,7 +985,7 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         out.grounds.push([c[0], c[1], c[2], ALL_ROCK_M]);
         // No minerals: at 4 m a glow would be a large flat patch.
         out.uvs.push([0.0, 0.0]);
-        let own = f32::from(own_colour(input.caves, pos).is_some());
+        let own = rock_side(input.caves, pos, own_colour(input.caves, pos).is_some());
         out.baked.push(baked(input, pos, nrm, own));
     }
     for tri in raw.indices.chunks_exact(3) {
@@ -999,6 +999,19 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         }
     }
     out
+}
+
+/// What the shader has to know of the rock of a vertex: 1 for a form with its
+/// own colour, 0.4 for the other rock of a planet.
+fn rock_side(caves: &Caves, pos: [f32; 3], own: bool) -> f32 {
+    let other = |w: &crate::caves::grain::GrainWorld| w.geology.contact_m(pos[0], pos[2]) > 0.0;
+    if own {
+        1.0
+    } else if caves.grain.as_ref().is_some_and(other) {
+        0.4
+    } else {
+        0.0
+    }
 }
 
 /// Gives the rock colour of a cave vertex: the colour of its rock layer,
@@ -1027,6 +1040,11 @@ pub fn rock_look(
     let (a, b) = (colour_of(layer), colour_of(layer + 1));
     let wall = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * edge);
     let flat = ((nrm[1] - 0.5) / 0.35).clamp(0.0, 1.0);
+    // On a planet the shader draws the beds: only the shade comes from here.
+    let (wall, ridge) = match caves.grain {
+        Some(_) => (p.rock_colour, 0.6),
+        None => (wall, ridge),
+    };
     let base = own_colour(caves, pos)
         .unwrap_or([0, 1, 2].map(|k| wall[k] + (p.rock_colour[k] - wall[k]) * flat * 0.8));
     let fold = 0.88 + 0.12 * ridge;
@@ -1312,7 +1330,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             mineral(pos, sky, p)
         });
         out.baked
-            .push(baked(input, pos, nrm, f32::from(own.is_some())));
+            .push(baked(input, pos, nrm, rock_side(input.caves, pos, own.is_some())));
     }
     out.indices.reserve(raw.indices.len());
     for tri in raw.indices.chunks_exact(3) {

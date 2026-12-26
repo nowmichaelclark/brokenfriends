@@ -28,6 +28,7 @@
 mod build;
 mod duct;
 mod field;
+pub mod grain;
 pub mod forms;
 mod kinds;
 mod landing;
@@ -991,6 +992,8 @@ pub struct Caves {
     shapes: Vec<field::Shape>,
     grid: field::Grid,
     noise_seed: u32,
+    /// How the rock breaks, in a world with a geology.
+    pub grain: Option<grain::GrainWorld>,
 }
 
 /// Gives the radius inside which the smoke front never comes, minus
@@ -1015,7 +1018,8 @@ impl Caves {
         let (mut systems, roof_faults, drafts) = build::build(zone, safe, reach, params);
         forms::add_forms(&mut systems, zone.seed, params);
         let noise_seed = zone.seed ^ 0xCA7E_5EED;
-        let shapes = field::make_shapes(&systems, params);
+        let grain = zone.geology.as_ref().map(grain::GrainWorld::new);
+        let shapes = field::make_shapes(&systems, params, grain.as_ref());
         let grid = field::Grid::new(&shapes, half, params.grid_cell_m);
         let mut caves = Self {
             seed: zone.seed,
@@ -1029,17 +1033,18 @@ impl Caves {
             shapes,
             grid,
             noise_seed,
+            grain,
         };
         // The bumps of the walls are only known now: each crystal and each
         // terrace must end in the rock.
         if forms::settle(&mut caves) {
-            caves.shapes = field::make_shapes(&caves.systems, params);
+            caves.shapes = field::make_shapes(&caves.systems, params, caves.grain.as_ref());
             caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
         }
         if zone.geology.is_some() {
             kinds::name_the_holes(&mut caves, &zone.heights);
             if kinds::thicken_the_crust(&mut caves, &zone.heights) {
-                caves.shapes = field::make_shapes(&caves.systems, params);
+                caves.shapes = field::make_shapes(&caves.systems, params, caves.grain.as_ref());
                 caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
             }
         }

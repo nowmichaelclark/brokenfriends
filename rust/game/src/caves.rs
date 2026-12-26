@@ -31,6 +31,7 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
+use bf_worldgen::geology::Rock;
 use bf_worldgen::caves::{sees_mouth, Caves, Tour, TOUR_REACH_M};
 use bf_worldgen::looks::GroundPalette;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
@@ -140,6 +141,105 @@ pub const ROCK_FAMILIES: [RockFamily; 6] = [
         weight: 0.1,
     },
 ];
+
+/// How the caves in a rock of a planet look.
+struct RockTones {
+    /// The colours of the hard and the soft beds (sRGB).
+    hard: [f32; 3],
+    soft: [f32; 3],
+    /// How flat the faces are, the beds, the cracks (0 to 1), and the cracks
+    /// for each side of a block.
+    breaks: [f32; 4],
+    /// Speckles, veins, the shine of ice, drips (0 to 1).
+    look: [f32; 4],
+}
+
+/// The lightness (linear) that the rocks of the caves lie round, and how much
+/// of the true difference stays (1: all).
+const ROCK_MIDDLE: f32 = 0.15;
+const ROCK_CONTRAST: f32 = 0.55;
+
+fn luma(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The look of each rock. The colours are those of clean stone.
+fn rock_tones(rock: Rock) -> RockTones {
+    let (hard, soft, breaks, look) = match rock {
+        Rock::Limestone => (
+            [0.70, 0.65, 0.54],
+            [0.45, 0.41, 0.36],
+            [0.7, 1.0, 0.45, 0.8],
+            [0.1, 0.0, 0.0, 0.5],
+        ),
+        Rock::Marble => (
+            [0.80, 0.80, 0.78],
+            [0.42, 0.47, 0.52],
+            [0.35, 0.0, 0.0, 1.0],
+            [0.0, 0.85, 0.15, 0.0],
+        ),
+        Rock::Gypsum => (
+            [0.82, 0.77, 0.68],
+            [0.52, 0.44, 0.38],
+            [0.8, 0.9, 0.6, 1.3],
+            [0.0, 0.0, 0.1, 0.0],
+        ),
+        Rock::Salt => (
+            [0.82, 0.60, 0.48],
+            [0.58, 0.33, 0.26],
+            [0.0, 0.7, 0.0, 1.0],
+            [0.0, 0.0, 0.1, 0.4],
+        ),
+        Rock::Sandstone => (
+            [0.76, 0.48, 0.28],
+            [0.48, 0.24, 0.15],
+            [0.75, 1.0, 0.3, 0.5],
+            [0.15, 0.0, 0.0, 0.35],
+        ),
+        Rock::Quartzite => (
+            [0.70, 0.58, 0.58],
+            [0.38, 0.29, 0.34],
+            [1.0, 0.9, 1.0, 0.8],
+            [0.1, 0.0, 0.0, 0.0],
+        ),
+        Rock::Mudstone => (
+            [0.54, 0.49, 0.40],
+            [0.42, 0.31, 0.32],
+            [0.2, 0.9, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 0.6],
+        ),
+        Rock::Basalt => (
+            [0.32, 0.34, 0.39],
+            [0.19, 0.18, 0.20],
+            [0.85, 0.25, 0.0, 1.0],
+            [0.25, 0.0, 0.0, 0.4],
+        ),
+        Rock::Granite => (
+            [0.62, 0.56, 0.53],
+            [0.44, 0.40, 0.40],
+            [1.0, 0.0, 0.9, 1.0],
+            [0.8, 0.0, 0.0, 0.0],
+        ),
+        Rock::Ironstone => (
+            [0.40, 0.18, 0.12],
+            [0.66, 0.43, 0.20],
+            [0.6, 0.6, 0.0, 1.0],
+            [0.3, 0.0, 0.0, 0.7],
+        ),
+        Rock::Ice => (
+            [0.66, 0.84, 0.94],
+            [0.30, 0.55, 0.76],
+            [0.2, 0.5, 0.0, 1.0],
+            [0.0, 0.25, 1.0, 0.0],
+        ),
+    };
+    RockTones {
+        hard,
+        soft,
+        breaks,
+        look,
+    }
+}
 
 /// Gives the three colour families of a zone: a seeded choice by the
 /// weights, with no family two times.
@@ -921,6 +1021,7 @@ impl BfCaves {
             t.recipe().map(|r| r.looks.ground)
         });
         self.set_families(world.caves.seed, ground);
+        self.set_rocks(&world.caves, ground);
         self.set_stars(&world.caves);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
@@ -1280,6 +1381,56 @@ impl BfCaves {
 
     fn haze_end_now(&self) -> f32 {
         self.haze_now().1
+    }
+
+    /// Gives the rocks of a planet to the materials: their colours, their
+    /// beds and their cracks (`caves/grain.rs`).
+    fn set_rocks(&mut self, caves: &Caves, ground: Option<GroundPalette>) {
+        let Some(w) = &caves.grain else {
+            for mut m in [self.material(), self.far_material()] {
+                m.set_shader_parameter("planet", &0.0f32.to_variant());
+            }
+            return;
+        };
+        let g = &w.geology;
+        let looks = [g.rock, g.other].map(rock_tones);
+        let v3 = |c: [f32; 3]| Vector3::new(c[0], c[1], c[2]);
+        // The cliffs outside have the colours of the world: a part of them
+        // goes into the rock.
+        let tone = |c: [f32; 3], part: f32| {
+            let mut c = srgb_to_linear(c);
+            if let Some(p) = ground {
+                let p = srgb_to_linear(p.rock);
+                let even = luma(c) / luma(p).max(1e-3);
+                c = [0, 1, 2].map(|k| c[k] + (p[k] * even - c[k]) * part);
+            }
+            // A white rock is lighter than a black one, but not as much as in
+            // the sun: the caves are dim.
+            let l = luma(c).max(1e-3);
+            let to = ROCK_MIDDLE * (l / ROCK_MIDDLE).powf(ROCK_CONTRAST);
+            c.map(|v| v * to / l)
+        };
+        let hard: PackedVector3Array = looks.iter().map(|l| v3(tone(l.hard, 0.35))).collect();
+        let soft: PackedVector3Array = looks.iter().map(|l| v3(tone(l.soft, 0.35))).collect();
+        let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
+        let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
+        let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();
+        let beds: PackedVector4Array = w.beds.iter().map(|b| v4(*b)).collect();
+        let (d, j) = (g.dip_dir, g.joints);
+        for mut m in [self.material(), self.far_material()] {
+            m.set_shader_parameter("planet", &1.0f32.to_variant());
+            m.set_shader_parameter("rock_hard", &hard.to_variant());
+            m.set_shader_parameter("rock_soft", &soft.to_variant());
+            m.set_shader_parameter("rock_break", &how.to_variant());
+            m.set_shader_parameter("rock_look", &look.to_variant());
+            m.set_shader_parameter("beds", &beds.to_variant());
+            let lie = v4([w.bed_m, w.dip[0], w.dip[1], w.block_m]);
+            m.set_shader_parameter("bed_lie", &lie.to_variant());
+            let fold = v4([d[0], d[1], w.fold[0], w.fold[1]]);
+            m.set_shader_parameter("bed_fold", &fold.to_variant());
+            let ways = v4([j[0][0], j[0][1], j[1][0], j[1][1]]);
+            m.set_shader_parameter("crack_ways", &ways.to_variant());
+        }
     }
 
     /// Gives the three rock colour families of the zone to the materials. A

@@ -9,9 +9,10 @@
 //! the same bits, and two chunks agree at their shared samples.
 
 use super::duct::{AirOwner, Duct, StoneShape};
+use super::grain::{Grain, GrainWorld};
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::noise3::{fbm3, noise3};
-use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
+use super::{CaveKind, CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
 use rayon::prelude::*;
@@ -20,6 +21,8 @@ use std::sync::Arc;
 /// The cave value is never larger than this, in metres. Values far
 /// inside the rock do not matter for meshes or queries.
 pub(crate) const FAR_M: f32 = 6.0;
+/// The grain counts to this depth in the air, past its own height.
+const GRAIN_DEEP_M: f32 = 3.0;
 /// The side of the small blocks of a fill, in samples.
 const FILL_BLOCK: usize = 9;
 /// A safe upper limit for the slope of the air value along a ray. The
@@ -124,6 +127,8 @@ pub(crate) struct Bumps {
     pub n: f32,
     pub ridge: f32,
     pub layer: f32,
+    /// How far a floor is moved up, in parts of its step height.
+    pub tread: f32,
 }
 
 impl Bumps {
@@ -133,6 +138,7 @@ impl Bumps {
         Self {
             ridge: 0.0,
             layer: 0.0,
+            tread: 0.0,
             ..self
         }
     }
@@ -161,6 +167,13 @@ pub(crate) struct Shape {
     pub layer_m: f32,
     /// A chamber: the height of the large bumps of its floor.
     pub relief_m: f32,
+    /// How the rock breaks here (`grain.rs`), and the height of a step of
+    /// the floor. The layers then follow the grain.
+    pub grain: Grain,
+    pub tread_m: f32,
+    /// The smooth join with the shapes before it, in metres. Hard rocks have
+    /// sharp corners. It is never more than `CaveParams::smooth_m`.
+    pub join_m: f32,
     /// The rough bumps, the layers and the floor bumps together never
     /// move the value more than this (with `noise_m`: the bound).
     pub detail_m: f32,
@@ -278,7 +291,8 @@ impl Shape {
         let a = self.noise_m * b.n;
         let rough = self.rough_m * b.ridge;
         let wall = wall - a + rough + self.layer_m * b.layer;
-        let floor = floor - a * FLOOR_BUMPS + rough * FLOOR_ROUGH - self.relief_m * b.n;
+        let floor = floor - a * FLOOR_BUMPS + rough * FLOOR_ROUGH - self.relief_m * b.n
+            + self.tread_m * b.tread;
         wall.max(floor)
     }
 
@@ -415,7 +429,11 @@ impl Shape {
 }
 
 /// Makes the SDF shapes from the cave graph.
-pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Shape> {
+pub(crate) fn make_shapes(
+    systems: &[CaveSystem],
+    params: &CaveParams,
+    world: Option<&GrainWorld>,
+) -> Vec<Shape> {
     let k = params.smooth_m;
     let rough_of = |part: f32, size: f32| (part * size).min(params.rough_max_m).max(0.0);
     let mut shapes = Vec::new();
@@ -448,6 +466,9 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 rough_m: rough,
                 layer_m: layer,
                 relief_m: n.relief_m,
+                grain: Grain::Soft,
+                tread_m: 0.0,
+                join_m: params.smooth_m,
                 detail_m: detail,
                 reach_m: reach,
                 lip: 1.0,
@@ -506,6 +527,9 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     rough_m: rough,
                     layer_m: layer,
                     relief_m: 0.0,
+                    grain: Grain::Soft,
+                    tread_m: 0.0,
+                    join_m: params.smooth_m,
                     detail_m: detail,
                     reach_m: reach,
                     lip: 1.0 + (rb - ra).abs() / seg,
@@ -572,6 +596,9 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 rough_m: rough,
                 layer_m: layer,
                 relief_m: 0.0,
+                grain: Grain::Soft,
+                tread_m: 0.0,
+                join_m: params.smooth_m,
                 detail_m: detail,
                 reach_m: reach,
                 lip: 1.0,
@@ -603,6 +630,9 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 rough_m: rough,
                 layer_m: layer,
                 relief_m: 0.0,
+                grain: Grain::Soft,
+                tread_m: 0.0,
+                join_m: params.smooth_m,
                 detail_m: detail,
                 reach_m: reach,
                 lip: (1.0 + ((r1 - r0) / h).powi(2)).sqrt(),
@@ -641,6 +671,9 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     rough_m: rough,
                     layer_m: layer,
                     relief_m: 0.0,
+                    grain: Grain::Soft,
+                    tread_m: 0.0,
+                    join_m: params.smooth_m,
                     detail_m: detail,
                     reach_m: reach,
                     lip,
@@ -790,7 +823,91 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
         ducts(sys, params, &mut shapes);
         forms::shapes(sys, params, &mut shapes);
     }
+    if let Some(w) = world {
+        for s in &mut shapes {
+            dress(s, w, systems[s.system as usize].kind, params);
+        }
+    }
     shapes
+}
+
+/// Gives a shape the grain of the rock at its middle.
+fn dress(s: &mut Shape, w: &GrainWorld, kind: CaveKind, params: &CaveParams) {
+    if matches!(s.owner, Owner::Carve) || s.mat != Mat::Wall {
+        return;
+    }
+    let (x, z) = ((s.lo[0] + s.hi[0]) * 0.5, (s.lo[2] + s.hi[2]) * 0.5);
+    s.grain = match kind {
+        CaveKind::LavaTube => Grain::Lining,
+        _ => GrainWorld::of(w.geology.rock_at(x, z)),
+    };
+    if s.grain == Grain::Soft {
+        return;
+    }
+    let join: f32 = match s.grain {
+        Grain::Slabs | Grain::Blocks | Grain::Columns => 0.6,
+        Grain::Beds => 0.9,
+        Grain::Knobs | Grain::Cups => 1.4,
+        _ => 2.0,
+    };
+    s.join_m = join.min(params.smooth_m);
+    // The round balls and tubes of a kind, and the halls of the old plan, have
+    // the ridges of the old walls. The grain takes their place.
+    if !matches!(s.form, Form::Duct(_)) {
+        let small = match s.form {
+            Form::Chamber { hy, .. } => hy,
+            Form::Tube { ra, rb, .. } => ra.min(rb),
+            _ => 0.0,
+        };
+        if small <= 0.0 || s.is_rock() {
+            s.grain = Grain::Soft;
+            return;
+        }
+        s.layer_m = grain_depth(s.grain, small);
+        s.rough_m = 0.0;
+        let hard = !matches!(s.grain, Grain::Cups | Grain::Flutes | Grain::Lining);
+        if hard {
+            s.noise_m *= 0.6;
+        }
+    }
+    if !s.is_rock() {
+        let narrow = match s.form {
+            Form::Duct(d) => d.half[0].min(d.half[1]).min(d.high[0].min(d.high[1]) * 0.4),
+            Form::Tube { .. } => 0.0,
+            _ => f32::MAX,
+        };
+        s.tread_m = (0.45 * narrow).min(GrainWorld::tread_m(s.grain));
+    }
+    let detail = (s.rough_m + 0.5 * s.layer_m).max(
+        s.relief_m + 0.5 * s.tread_m + FLOOR_ROUGH * s.rough_m - (1.0 - FLOOR_BUMPS) * s.noise_m,
+    );
+    let more = detail - s.detail_m;
+    s.detail_m = detail;
+    if more > 0.0 {
+        s.reach_m += more;
+        s.lo = s.lo.map(|v| v - more);
+        s.hi = s.hi.map(|v| v + more);
+        if let Some((_, r)) = &mut s.ball {
+            *r += more;
+        }
+    }
+}
+
+/// How far the grain moves a wall in all, for a way that is `small` metres
+/// from its middle to its wall.
+pub(crate) fn grain_depth(grain: Grain, small: f32) -> f32 {
+    let (part, most) = match grain {
+        Grain::Soft => (0.25, 0.9),
+        Grain::Beds => (0.5, 2.2),
+        Grain::Slabs => (0.6, 2.8),
+        Grain::Blocks => (0.6, 2.6),
+        Grain::Columns => (0.6, 2.4),
+        Grain::Lining => (0.3, 1.3),
+        Grain::Cups => (0.5, 1.7),
+        Grain::Flutes => (0.5, 1.9),
+        Grain::Knobs => (0.6, 2.2),
+    };
+    (part * small).min(most)
 }
 
 /// The shapes of the ducts of air and of the stones of a system
@@ -828,6 +945,9 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
             rough_m: k.rough,
             layer_m: k.layers,
             relief_m: f.relief_m,
+            grain: Grain::Soft,
+            tread_m: 0.0,
+            join_m: params.smooth_m,
             detail_m: detail,
             reach_m: reach,
             lip: f.duct.lip(),
@@ -879,6 +999,9 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
             rough_m: k.rough,
             layer_m: k.layers,
             relief_m: 0.0,
+            grain: Grain::Soft,
+            tread_m: 0.0,
+            join_m: params.smooth_m,
             detail_m: detail,
             reach_m: reach,
             lip,
@@ -1028,7 +1151,49 @@ impl Caves {
         // The layers push out more in some places than in others, so a
         // column does not look like a stack of discs.
         let layer = layer_curve(y - y.floor()) * (0.55 + 0.45 * r1);
-        Bumps { n, ridge, layer }
+        Bumps {
+            n,
+            ridge,
+            layer,
+            tread: 0.0,
+        }
+    }
+
+    /// The noise values for the shape `s`: with the grain of its rock. `parts`
+    /// is what [`Shape::parts`] gives at `p`. `last` keeps the wall value of
+    /// the last grain, because the shapes at a point mostly share it.
+    #[inline]
+    fn grained(
+        &self,
+        s: &Shape,
+        p: [f32; 3],
+        parts: (f32, f32),
+        n: Bumps,
+        last: &mut Option<(Grain, f32)>,
+    ) -> Bumps {
+        let Some(w) = self.grain.as_ref().filter(|_| s.grain != Grain::Soft) else {
+            return n;
+        };
+        // Far from its surface the grain changes nothing that shows.
+        let deep = -(GRAIN_DEEP_M + s.bumps_m());
+        if parts.0.max(parts.1) < deep {
+            return Bumps { layer: 0.0, ..n };
+        }
+        let bed = w.bed_base(p[0], p[2]);
+        let layer = match *last {
+            Some((g, v)) if g == s.grain => v,
+            _ => {
+                let v = w.wall(s.grain, p, n.n, bed);
+                *last = Some((s.grain, v));
+                v
+            }
+        };
+        let tread = if s.tread_m > 0.0 && parts.1 > deep {
+            w.tread(s.grain, p, parts.1 + p[1], bed)
+        } else {
+            0.0
+        };
+        Bumps { layer, tread, ..n }
     }
 
     /// Gives the number of the rock layer at a point, the place in the
@@ -1049,12 +1214,12 @@ impl Caves {
 
     #[inline]
     fn cave_from_mode(&self, p: [f32; 3], ids: &[u32], fill: Fill) -> f32 {
-        let k = self.params.smooth_m;
         let mut acc: Option<f32> = None;
         let mut rock: Option<f32> = None;
         let mut sharp: Option<f32> = None;
         let mut carve: Option<f32> = None;
         let mut noise: Option<Bumps> = None;
+        let mut last = None;
         for &i in ids {
             let s = &self.shapes[i as usize];
             if s.outside_box(p) {
@@ -1083,6 +1248,11 @@ impl Caves {
                     b
                 }
             });
+            let n = if fill == Fill::Far {
+                n
+            } else {
+                self.grained(s, p, parts, n, &mut last)
+            };
             if s.is_rock() {
                 // The sponge is the walls of its room, also from far away.
                 let exact = matches!(s.mat, Mat::Crystal | Mat::Travertine);
@@ -1113,7 +1283,7 @@ impl Caves {
             }
             acc = Some(match acc {
                 None => d,
-                Some(a) => smin(a, d, k),
+                Some(a) => smin(a, d, s.join_m),
             });
         }
         let air = acc.map_or(FAR_M, |a| a.clamp(-DEEP_M, FAR_M));
@@ -1511,7 +1681,8 @@ impl Caves {
                 continue;
             }
             let n = *noise.get_or_insert_with(|| self.bumps(p));
-            let d = s.value(p, n);
+            let parts = s.parts(p);
+            let d = s.value_of(parts, self.grained(s, p, parts, n, &mut None));
             if d < 0.0 && best.is_none_or(|(bd, _)| d < bd) {
                 let r = ChamberRef {
                     system: s.system as usize,
@@ -1536,6 +1707,7 @@ impl Caves {
             return 0.0;
         }
         let n = self.bumps(p);
+        let mut last = None;
         let mut path = f32::INFINITY;
         for &i in ids {
             let s = &self.shapes[i as usize];
@@ -1551,7 +1723,8 @@ impl Caves {
             if b >= s.reach_m {
                 continue;
             }
-            let d = s.value(p, n);
+            let parts = s.parts(p);
+            let d = s.value_of(parts, self.grained(s, p, parts, n, &mut last));
             path = path.min(s.path_at(p) + d.max(0.0));
         }
         let sky = if path.is_finite() {

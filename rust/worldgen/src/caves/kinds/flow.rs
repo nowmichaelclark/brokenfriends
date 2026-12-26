@@ -138,9 +138,8 @@ pub(super) fn stream(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         return None;
     }
     // A room of fallen blocks where two ways meet.
-    for k in 0..stops.len() {
+    for (k, &(n, q, w)) in stops.iter().enumerate() {
         let rng = &mut r.fork(500 + k as i32);
-        let (n, q, w) = stops[k];
         if k % 3 == 1 && rng.f() < 0.8 {
             let (h, high) = (rng.range(7.0, 13.0), rng.range(8.0, 15.0));
             let s = Sect::slot(h, high).prof([1.0, 1.0, 0.8, 0.35]).round(2.0);
@@ -510,7 +509,8 @@ pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Opti
         way += 0.8 * meander(i, STEP, 0.75, 150.0, phase);
         // At a fall the lava ate into its bed: a step of a few metres.
         let sunk = d.on.low.at(at[0], at[2], half) - at[1] - high;
-        let ate = if size != Size::Small && (i + shift) % every == 0 && sunk < cover + 16.0 {
+        let ate = if size != Size::Small && (i + shift).is_multiple_of(every) && sunk < cover + 16.0
+        {
             r.range(4.0, 8.5)
         } else {
             0.0

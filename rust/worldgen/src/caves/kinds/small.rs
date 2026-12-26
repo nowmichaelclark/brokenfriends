@@ -24,7 +24,7 @@ pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
             (c, node) = (door.at, door.node);
         }
         for t in 0..count {
-            let rng = &mut r.fork(t as i32 + if side < 0.0 { 100 } else { 0 });
+            let rng = &mut r.fork(t + if side < 0.0 { 100 } else { 0 });
             if made >= count {
                 break;
             }

@@ -887,6 +887,9 @@ pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     Some(())
 }
 
+/// One slit: its steps, its joints and its height.
+type Slit = (Vec<Step>, Vec<(usize, V3)>, f32);
+
 /// Tall slits side by side along a cliff, with wedged blocks to climb on.
 pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
     let g = d.on.geology;
@@ -906,7 +909,7 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
     let count = size.of([1, 3, 6]);
     let lean = rotate(into, 0.0).map(|v| v * r.range(-0.12, 0.12));
     let mut last = (door.node, door.at);
-    let mut made: Vec<(Vec<Step>, Vec<(usize, V3)>, f32)> = Vec::new();
+    let mut made: Vec<Slit> = Vec::new();
     for k in 0..count {
         let rng = &mut r.fork(k);
         let want = tall * rng.range(0.75, 1.2);

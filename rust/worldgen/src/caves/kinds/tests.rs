@@ -24,9 +24,12 @@ fn worlds() -> &'static Vec<(Zone, Caves)> {
     WORLDS.get_or_init(|| SEEDS.iter().map(|s| make(*s, None)).collect())
 }
 
+/// A kind and the worlds with this kind alone.
+type Found = (CaveKind, Vec<(Zone, Caves)>);
+
 /// Two seeds with places for each kind.
-fn each_kind() -> &'static Vec<(CaveKind, Vec<(Zone, Caves)>)> {
-    static KINDS: OnceLock<Vec<(CaveKind, Vec<(Zone, Caves)>)>> = OnceLock::new();
+fn each_kind() -> &'static Vec<Found> {
+    static KINDS: OnceLock<Vec<Found>> = OnceLock::new();
     KINDS.get_or_init(|| {
         let zones: Vec<_> = [1, 5]
             .iter()

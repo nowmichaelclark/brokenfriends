@@ -44,7 +44,7 @@ fn main() {
         }
         let caves = caves.expect("three tries");
         let t = Instant::now();
-        let world = CaveWorld::new(caves.into(), zone.heights.clone(), zone.ground_colours());
+        let world = CaveWorld::new(caves, zone.heights.clone(), zone.ground_colours());
         let world_ms = ms(t);
         let params = CaveMeshParams::default();
         let input = ChunkInput {

@@ -138,7 +138,7 @@ fn main() {
                 continue;
             }
             for k in 0..16 {
-                let a = k as f32 * 0.3927;
+                let a = k as f32 * std::f32::consts::FRAC_PI_8;
                 for up in [0.0f32, 0.18] {
                     let l = (1.0 + up * up).sqrt();
                     let d = [a.cos() / l, up / l, a.sin() / l];

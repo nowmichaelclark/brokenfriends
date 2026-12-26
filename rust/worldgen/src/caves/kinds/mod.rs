@@ -188,7 +188,7 @@ fn places(g: &Ground) -> Vec<Place> {
 /// True if this kind can open at such a place.
 fn suits(kind: CaveKind, p: &Place) -> bool {
     use CaveKind::*;
-    let hill = p.slope > 0.45 && p.behind > 14.0;
+    let hill = p.slope > 0.6 && p.behind > 14.0;
     match kind {
         Vent | BellPit | Slit => p.slope < 0.7,
         Ice => p.slope < 0.7,

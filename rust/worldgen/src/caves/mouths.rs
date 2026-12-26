@@ -14,7 +14,7 @@
 //!   the line. Past the line it goes on under the terrain (a skirt), so no
 //!   sky shows where a coarse ring is higher or lower than the ground.
 
-use super::{CaveSystem, Caves, Mouth, NodeKind};
+use super::{CaveKind, CaveSystem, Caves, Mouth, NodeKind};
 use crate::heightmap::HeightMap;
 
 /// The ground is cut where the cave air is nearer to it than this, in
@@ -146,6 +146,44 @@ pub fn porch_m(radius_m: f32) -> f32 {
     3.0 * radius_m + 6.0
 }
 
+/// Where the crust over a way in is thin but whole, its bumps would cut the
+/// ground into a row of small holes. A cut with no open air in it goes away.
+fn heal_the_crust(value: &mut [f32], nx: usize) {
+    let mut seen = vec![false; value.len()];
+    for first in 0..value.len() {
+        if seen[first] || value[first] >= 0.0 {
+            continue;
+        }
+        let mut cut = vec![first];
+        seen[first] = true;
+        let mut open = false;
+        let mut k = 0;
+        while k < cut.len() {
+            let i = cut[k];
+            k += 1;
+            // The cave air is over the ground here.
+            open |= value[i] < -CUT_M;
+            let near = [
+                (i % nx > 0).then(|| i - 1),
+                (i % nx + 1 < nx).then_some(i + 1),
+                i.checked_sub(nx),
+                (i + nx < value.len()).then_some(i + nx),
+            ];
+            for j in near.into_iter().flatten() {
+                if !seen[j] && value[j] < 0.0 {
+                    seen[j] = true;
+                    cut.push(j);
+                }
+            }
+        }
+        if !open {
+            for i in cut {
+                value[i] = 0.3 - value[i];
+            }
+        }
+    }
+}
+
 /// The samples around one mouth.
 struct Patch {
     x0: usize,
@@ -177,6 +215,10 @@ impl Patch {
                 ];
                 value.push(caves.cave_value(p) - CUT_M);
             }
+        }
+        let own = caves.systems.iter().any(|s| s.kind != CaveKind::Halls);
+        if own {
+            heal_the_crust(&mut value, nx);
         }
         // One light blur (1, 2, 1): a bump of one sample makes no tooth.
         for (step, n) in [(1usize, nx), (nx, nz)] {

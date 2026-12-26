@@ -16,6 +16,7 @@ use super::Place;
 use crate::detmath::sin_cos;
 use crate::geology::{Geology, Rock};
 use crate::noise::hash2;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 pub(super) type V3 = [f32; 3];
@@ -28,9 +29,12 @@ const WET_ROOF_M: f32 = 14.0;
 /// From the open air to the place with a full roof: a longer way is a trench.
 const THIN_MAX_M: f32 = 30.0;
 /// The roof of a mouth is this part of the height of its passage.
-const LIP_PART: f32 = 0.62;
+const LIP_PART: f32 = 0.56;
 /// The open part of the way in is at most so many widths long.
-const OPEN_WIDTHS: f32 = 2.4;
+const OPEN_WIDTHS: f32 = 2.0;
+const OPEN_LEAST_M: f32 = 7.0;
+/// The ground is cut where the cave air is nearer than this.
+const CRUST_M: f32 = 1.7;
 /// How far the heading of a way out swings to both sides.
 const SWING: f32 = 0.32;
 /// The step of a way out, in metres.
@@ -583,7 +587,7 @@ impl<'a> Dig<'a> {
         let (mut p, mut thin) = (from, 0.0);
         let n = (max_m / STEP_M).ceil() as i32;
         // A long way out swings a little: it is no pipe.
-        let phase = (from[0] * 0.37 + from[2] * 0.61).rem_euclid(6.28);
+        let phase = (from[0] * 0.37 + from[2] * 0.61).rem_euclid(TAU);
         let heading = way;
         for i in 0..=n {
             let bend =
@@ -607,10 +611,11 @@ impl<'a> Dig<'a> {
                 }
                 return Some(out);
             }
-            // No roof here: only a short part of the way may be so.
-            if g < p[1] + low.high {
+            // No roof here, or a crust that the mouth takes away: only a short
+            // part of the way may be so.
+            if g < p[1] + low.high + CRUST_M {
                 open += STEP_M;
-                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(7.0) {
+                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M) {
                     return None;
                 }
             }
@@ -697,7 +702,7 @@ impl<'a> Dig<'a> {
                 self.pit(node, p, s);
                 continue;
             }
-            let at = rng.range(0.0, 6.28);
+            let at = rng.range(0.0, TAU);
             let ways: Vec<f32> = (0..7).map(|k| at + k as f32 * 0.9).collect();
             // The day side first: the shortest way wins.
             for m in [30.0, 60.0, most_m] {
@@ -902,7 +907,7 @@ impl<'a> Dig<'a> {
             self.block(
                 [q[0], y, q[2]],
                 half,
-                rng.range(0.0, 6.28),
+                rng.range(0.0, TAU),
                 rng.range(-0.5, 0.5),
             );
         }

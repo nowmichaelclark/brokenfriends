@@ -41,7 +41,7 @@ use crate::heightmap::HeightMap;
 use crate::noise::gradient_noise;
 use crate::water::Water;
 use crate::water_mesh::linear;
-use crate::waterfalls::Waterfall;
+use crate::waterfalls::{FallFeature, Waterfall};
 use std::collections::BTreeMap;
 
 /// The kinds of effect cards (`UV2.x` of the effects surface).
@@ -822,6 +822,11 @@ pub fn sheet_of(
             if r == 0 || (r == last && f.feature.of_river()) {
                 edge = 0.0;
             }
+            // A spring comes up between the stones: first in the middle, and
+            // wider with each step.
+            if matches!(f.feature, FallFeature::Spring | FallFeature::Seep) {
+                edge *= smooth(((s - fr.from) / SPRING_UP_M - 0.55 * u * u).clamp(0.0, 1.0));
+            }
             // Foam lies on the water that is there. Where the river mesh
             // leaves its water out, the sheet is the water.
             if !w.air && w.lying > 0.0 {
@@ -1086,6 +1091,9 @@ fn room(heights: &HeightMap, at: [f32; 3], out: [f32; 2], most: f32) -> f32 {
     }
     most
 }
+
+/// The water of a spring comes up over this way, in metres.
+const SPRING_UP_M: f32 = 6.5;
 
 /// Adds the splash and the mist where the water lands.
 fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap, p: &FallParams) {

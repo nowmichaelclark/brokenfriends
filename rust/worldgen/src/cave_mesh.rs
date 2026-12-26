@@ -888,6 +888,9 @@ pub fn far_chunks(caves: &Caves, min_width_m: f32) -> Vec<ChunkKey> {
 /// The rock at the edge of a mouth shows as if it were this deep, in
 /// metres (`ChunkMesh::grounds`).
 const BARE_LIP_M: f32 = 2.0;
+/// The light of a lip goes over into the light of the wall down to this depth
+/// under the ground, in metres.
+const ROUND_LIP_M: f32 = 2.6;
 /// How far beside a rim vertex the open air of a lip is looked for, in metres.
 const LIP_LOOK_M: f32 = 2.2;
 
@@ -1209,6 +1212,21 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
                 .fold(0.0, f32::max);
             s + (1.0 - s) * flat
         };
+        // The light goes over a lip as over a worn round edge. With the true
+        // normals it changed from full sun to shade in one triangle, and the
+        // triangles showed as a row of teeth.
+        let round = 1.0 - smoothstep(0.0, ROUND_LIP_M, h - pos[1]);
+        let round_nrm = if d <= ring && round > 0.0 {
+            let n = terrain_normal(g, pos[0], pos[2]);
+            unit([0, 1, 2].map(|k| nrm[k] + (n[k] - nrm[k]) * 0.8 * round))
+        } else {
+            nrm
+        };
+        let sky = if d <= ring {
+            sky + (1.0 - sky) * round
+        } else {
+            sky
+        };
         let top = colour_at(pos[0], pos[2]);
         let c = if on_ground {
             p.rock_colour
@@ -1229,7 +1247,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         }
         remap[i] = out.positions.len() as u32;
         out.positions.push(pos);
-        out.normals.push(nrm);
+        out.normals.push(round_nrm);
         out.colours.push([c[0], c[1], c[2], sky]);
         // The lip is bare rock: the wear at the edge takes the soil away.
         // So the crease of the lip lies in one colour, and the line of the

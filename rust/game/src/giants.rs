@@ -25,6 +25,9 @@ use godot::prelude::*;
 
 const GIANT_SHADER: &str = include_str!("giant.gdshader");
 
+/// The group that holds the `BfGiants` node.
+pub const GIANTS_GROUP: &str = "bf_giants";
+
 /// The time between two looks for bodies, in seconds.
 const BODY_SECONDS: f64 = 0.25;
 
@@ -76,6 +79,7 @@ pub struct BfGiants {
 #[godot_api]
 impl INode3D for BfGiants {
     fn ready(&mut self) {
+        self.base_mut().add_to_group(GIANTS_GROUP);
         let mut shader = Shader::new_gd();
         shader.set_code(GIANT_SHADER);
         self.shader = Some(shader);
@@ -208,6 +212,11 @@ impl BfGiants {
             centre: [g.origin[0], g.origin[2]],
             reach: g.reach_m,
         });
+    }
+
+    /// Makes the bodies near the bear now (a test that moves the bear).
+    pub fn bodies_now(&mut self) {
+        self.update_bodies();
     }
 
     /// Gives a body to each giant near the bear and frees the far ones.

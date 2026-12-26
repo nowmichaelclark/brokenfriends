@@ -158,8 +158,8 @@ impl<'a> Land<'a> {
             Grid::with_cell(half, 2.0, move |x, z| {
                 let s = seed ^ (0x30B << k);
                 8.0 * gradient_noise(x / 88.0, z / 88.0, s).value
-                    + 2.8 * gradient_noise(x / 25.0, z / 25.0, s ^ 7).value
-                    + 1.3 * gradient_noise(x / 9.0, z / 9.0, s ^ 9).value
+                    + 2.2 * gradient_noise(x / 25.0, z / 25.0, s ^ 7).value
+                    + 0.8 * gradient_noise(x / 9.0, z / 9.0, s ^ 9).value
             })
         });
         let stream = river_of(kind, geo).map(|(bends, half_m, deep)| {
@@ -1276,8 +1276,8 @@ impl<'a> Land<'a> {
             let a = crack(u, space[0], self.seed ^ 0x172, |r| (6.0 + 22.0 * r * r) * swell);
             let b = crack(v, space[1], self.seed ^ 0x173, |r| (5.0 + 30.0 * r * r) * swell);
             // Some parts of a canyon never opened: dead ends.
-            let shut_a = hash01((u / space[0]).round() as i32, b.block, self.seed ^ 0x178) < 0.2;
-            let shut_b = hash01(a.block, (v / space[1]).round() as i32, self.seed ^ 0x179) < 0.2;
+            let shut_a = hash01(a.line, b.block, self.seed ^ 0x178) < 0.2;
+            let shut_b = hash01(a.block, b.line, self.seed ^ 0x179) < 0.2;
             let wall_a = if shut_a { a.wall.max(b.wall.min(9.0)) } else { a.wall };
             let wall_b = if shut_b { b.wall.max(a.wall.min(9.0)) } else { b.wall };
             // Thin side cracks cut the blocks, but not to the water.

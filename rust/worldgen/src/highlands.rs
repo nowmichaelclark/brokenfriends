@@ -426,6 +426,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    if params
+        .land
+        .is_some_and(|l| l.kind != crate::landform::Kind::Ranges)
+    {
+        crate::landform::dress(&mut eroded);
+    }
     let holes = crate::holes::holes(&eroded, seed, &params.holes);
     crate::holes::cut(&mut eroded, &holes);
     let towers = crate::karst::towers(&eroded, seed, &params.karst);

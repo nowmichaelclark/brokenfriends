@@ -311,6 +311,8 @@ pub struct Crack {
     pub wall: f32,
     /// The number of the block between two cracks.
     pub block: i32,
+    /// The number of the nearest crack.
+    pub line: i32,
 }
 
 /// `wide` gives the width of a crack from its random number.
@@ -320,9 +322,14 @@ pub fn crack(v: f32, space: f32, seed: u32, wide: impl Fn(f32) -> f32) -> Crack 
     let at = |i: i32| (i as f32 + 0.5 + 0.62 * (hash01(i, 11, seed) - 0.5)) * space;
     let mut wall = f32::MAX;
     let mut block = k;
+    let mut line = k;
     for i in k - 1..=k + 1 {
         let c = at(i);
-        wall = wall.min((v - c).abs() - 0.5 * wide(hash01(i, 12, seed)));
+        let own = (v - c).abs() - 0.5 * wide(hash01(i, 12, seed));
+        if own < wall {
+            wall = own;
+            line = i;
+        }
         if v >= c {
             block = i + 1;
         }
@@ -331,7 +338,7 @@ pub fn crack(v: f32, space: f32, seed: u32, wide: impl Fn(f32) -> f32) -> Crack 
     if v < at(k - 1) {
         block = k - 1;
     }
-    Crack { wall, block }
+    Crack { wall, block, line }
 }
 
 /// The cell of a net of random polygons that a place is in.

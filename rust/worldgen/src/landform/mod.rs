@@ -236,13 +236,16 @@ impl Kind {
         // The walls of a landform are its own: no second set of ledges, and the
         // pass that takes away thin spikes keeps the edges.
         p.crags.share = 0.0;
-        p.max_bend_m = 3.0;
+        p.max_bend_m = 2.4;
+        // Even floors: rough ones give ragged shores.
+        p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);
         let w = &mut p.water;
         match self {
             Kind::Ranges => {
                 p.crags.share = 0.75;
                 p.max_bend_m = 0.5;
+                p.detail_height_m /= 0.4;
             }
             Kind::Glacial => {
                 p.crags.share = 0.5;
@@ -380,8 +383,10 @@ impl Base {
     }
 }
 
-/// How wide the wall between two landforms is, in metres.
-const CONTACT_M: f32 = 9.0;
+/// The wall between two landforms reaches at most this far to each side of the
+/// contact, in metres, and rises this much for each metre.
+const CONTACT_M: f32 = 42.0;
+const CONTACT_RISE: f32 = 4.0;
 
 /// Makes the base of a zone.
 pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f32) -> Base {
@@ -415,7 +420,8 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
                             b
                         } else {
                             let a = main(p);
-                            let t = smoothstep(-CONTACT_M, CONTACT_M, side);
+                            let wide = ((a[0] - b[0]).abs() / CONTACT_RISE).clamp(6.0, CONTACT_M);
+                            let t = smoothstep(-wide, wide, side);
                             [a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t).min(0.3)]
                         }
                     }
@@ -432,6 +438,70 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
         gullies,
         after,
         inflow: all.inlet.get().map(|at| (*at, inflow_m2(land.kind))),
+    }
+}
+
+/// A crest of one sample may stand over both its neighbours by this much, and a
+/// wall rises at most this much from one sample to the next, in metres for each
+/// metre.
+const CREST_M: f32 = 1.7;
+const DROP_M: f32 = 8.0;
+/// A sample that is this much off the mean of its neighbours is at an edge, and
+/// is made a little round.
+const EDGE_M: f32 = 0.7;
+/// So is a square of four samples that is twisted by this much.
+const TWIST_M: f32 = 1.3;
+
+/// Makes the walls of a landform fit for a mesh of 1 m: edges that run across
+/// the grid get no teeth, no crest is one sample thin, and no wall is sheer.
+pub fn dress(map: &mut HeightMap) {
+    let (n, spacing) = (map.size, map.spacing);
+    let (crest, drop) = (CREST_M * spacing, DROP_M * spacing);
+    for pass in 0..5 {
+        let old = map.data.clone();
+        let changed: usize = map
+            .data
+            .par_chunks_mut(n)
+            .enumerate()
+            .filter(|(z, _)| *z > 0 && *z + 1 < n)
+            .map(|(z, row)| {
+                let (up, here, low) = (
+                    &old[(z - 1) * n..z * n],
+                    &old[z * n..(z + 1) * n],
+                    &old[(z + 1) * n..(z + 2) * n],
+                );
+                let mut changed = 0;
+                for x in 1..n - 1 {
+                    let h = here[x];
+                    let (a, b, c, d) = (here[x - 1], here[x + 1], up[x], low[x]);
+                    let side = a + b + c + d;
+                    let mut to = h;
+                    let (p, q, r, s) = (up[x - 1], up[x + 1], low[x - 1], low[x + 1]);
+                    let twist = (h - a - c + p)
+                        .abs()
+                        .max((h - b - c + q).abs())
+                        .max((h - a - d + r).abs())
+                        .max((h - b - d + s).abs());
+                    if pass < 3 && ((0.25 * side - h).abs() > EDGE_M || twist > TWIST_M) {
+                        let corner = p + q + r + s;
+                        to = 0.25 * h + 0.125 * side + 0.0625 * corner;
+                    }
+                    if pass > 1 {
+                        let (e, f) = (p.max(s), q.max(r));
+                        let over = a.max(b).min(c.max(d)).min(e).min(f) + crest;
+                        to = to.min(over).min(a.min(b).min(c).min(d) + drop);
+                    }
+                    if to != h {
+                        row[x] = to;
+                        changed += 1;
+                    }
+                }
+                changed
+            })
+            .sum();
+        if changed == 0 {
+            break;
+        }
     }
 }
 

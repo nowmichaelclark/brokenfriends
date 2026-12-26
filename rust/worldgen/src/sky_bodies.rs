@@ -1,4 +1,6 @@
-//! What hangs in the sky of a world (`plan/mineral-worlds.md`): a giant planet
+//! Not used: Mikey does not want planets in the sky (`plan/decisions.md`, R33).
+//!
+//! What hangs in the sky of a world: a giant planet
 //! with bands and maybe a ring, or some small moons.
 //!
 //! A big moon of a giant planet turns the same face to it, as Io does to

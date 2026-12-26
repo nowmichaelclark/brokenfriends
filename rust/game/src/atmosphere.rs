@@ -11,7 +11,6 @@ use godot::builtin::{Aabb, Color, Vector2, Vector3};
 use godot::classes::directional_light_3d::ShadowMode;
 use godot::classes::environment::{AmbientSource, BgMode, FogMode, ReflectionSource, ToneMapper};
 use godot::classes::gpu_particles_3d::DrawOrder;
-use godot::classes::image::Format;
 use godot::classes::light_3d::Param;
 use godot::classes::particle_process_material::EmissionShape;
 use godot::classes::rendering_server::ShadowQuality;
@@ -20,7 +19,6 @@ use godot::classes::{
     ParticleProcessMaterial, ProceduralSkyMaterial, QuadMesh, RenderingServer, Shader,
     ShaderMaterial, Sky, WorldEnvironment,
 };
-use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
 
 /// The group that holds the `BfAtmosphere` node. Other nodes find it there.
@@ -153,12 +151,6 @@ pub struct BfAtmosphere {
     #[export]
     #[init(val = 4.0)]
     sun_disc_degrees: f32,
-
-    /// How bright the planet and the moons in the sky are. The smog takes
-    /// `fog_sky_affect` of it away.
-    #[export]
-    #[init(val = 1.7)]
-    sky_bodies_light: f32,
 
     /// The strength of the ambient light from the sky (0 to 1).
     #[export]
@@ -416,40 +408,6 @@ impl BfAtmosphere {
         self.dust = Some(particles);
         self.dust_process = Some(process);
         self.dust_mesh = Some(mesh);
-    }
-
-    /// Gives the fog colour and density to the environment. The smoke
-    /// of the zone edge changes both.
-    /// Hangs the planet and the moons of a world in the sky (`sky_bodies.rs`).
-    /// A plain world (`None`) has an empty sky.
-    pub fn set_sky_of(&mut self, world_seed: Option<u32>) {
-        use bf_worldgen::sky_bodies::{bodies, paint, way, HIGH_PX, WIDE_PX};
-        let (around, up) = self.sun_angles(self.looks().map_or(0.0, |l| l.sun_shift_deg));
-        // The smog takes the blue light first.
-        let (haze, light) = (self.sky_horizon_now(), self.sky_bodies_light);
-        let most = haze.r.max(haze.g).max(haze.b).max(0.01);
-        let tint = |v: f32| light * v / most;
-        let light = Color::from_rgb(tint(haze.r), tint(haze.g), tint(haze.b));
-        let Some(sky) = &mut self.sky_material else {
-            return;
-        };
-        let all = world_seed.map_or(Vec::new(), |s| bodies(s, around));
-        let picture = (!all.is_empty()).then(|| {
-            let bytes = PackedByteArray::from(paint(&all, way(around, up)).as_slice());
-            Image::create_from_data(WIDE_PX as i32, HIGH_PX as i32, false, Format::RGB8, &bytes)
-        });
-        match picture.flatten() {
-            Some(image) => {
-                if let Some(map) = ImageTexture::create_from_image(&image) {
-                    sky.set_sky_cover(&map);
-                }
-                sky.set_sky_cover_modulate(light);
-            }
-            None if sky.get_sky_cover().is_some() => {
-                sky.set_sky_cover(Gd::<godot::classes::Texture2D>::null_arg())
-            }
-            None => {}
-        }
     }
 
     /// Sets the looks of a new zone and applies them.

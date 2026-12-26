@@ -1380,11 +1380,6 @@ impl BfTerrain {
         self.cave_world = caves;
         self.recipe = Some(recipe.clone());
         self.send_looks(&recipe.looks);
-        if let Some(mut air) = self.atmosphere() {
-            let seeded = recipe.mode == bf_worldgen::recipe::Mode::Seeded;
-            air.bind_mut()
-                .set_sky_of(seeded.then_some(recipe.world_seed));
-        }
         let start = Instant::now();
         let map = &zone.heights;
         let size = map.size as i32;

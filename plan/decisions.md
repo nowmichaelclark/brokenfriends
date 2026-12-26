@@ -41,17 +41,15 @@ version" are still valid.
 | R30 | A steep river step that is not a fall is a white cascade (S-248). Other cascade colours can come later. | Mikey, 2026-11-29 |
 | R31 | The status pages of Broken Friends and Ballad Falls have the same shape: "Phase", "Next session", "Waits on Mikey", then the work tables. Both projects keep a "Decided against" list (here, below). Both status pages are called `QUEUE.md` (here `plan/QUEUE.md`, was `STATE.md`). Each project keeps its own row numbers. There is no handoff file: "Next session" and the commit messages carry what the next session needs. | Mikey, 2026-11-30 |
 | R32 | Sessions do not stop on safe prompts or on checks that do not apply. `.claude/settings.json` allows the repo's checks and tests, read-only git and gh, commit, push and opening a PR; a force push still asks. The `/cycle start` conductor tells Mikey at once when a session shows no activity for about 15 minutes, because it probably waits on a prompt. A session does not wait for a run that does not apply: when CI was green on an earlier commit and the commits since then change only docs, it stops waiting and says why. Same in Ballad Falls. | Mikey, 2026-11-30; 2026-12-01 |
+| R33 | Landscape first: plain worlds that are interesting to move, climb and swim in, from real geology. Decoration is not variety; small things stay. | Mikey, 2026-12-26 |
 
 ## Decided against
 
-Ideas that Mikey said no to, so that no session opens them again. Each
-line has the idea, the reason and Mikey's name with the date. A Bird's-eye
-or Tune session adds a line when Mikey says no to an inbox line, a row or a
-proposal. Ballad Falls keeps the same list in its `ROADMAP.md`.
+Ideas that Mikey said no to, so that no session opens them again.
 
 | Idea | Why not | Signed |
 |---|---|---|
-| (none yet) | | |
+| Planets, a red sun, giant skeletons | Decoration | Mikey, 2026-12-26 |
 
 ## Proposed, Mikey must decide
 

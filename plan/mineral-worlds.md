@@ -189,18 +189,6 @@ these worlds each steep wall shows its beds: a tile of layers in
 `terrain_light.gdshader`, by the height. The bot walks through one (the task
 `slot` of the tour).
 
-## The sky (`sky_bodies.rs`)
-
-A big moon of a giant planet turns the same face to it. So the giant stands
-still over one place of the land: Jupiter is about 19 degrees wide from Io (from
-its radius and the orbit), nearly 40 times our moon. One seeded world in three has a giant with
-bands, 15 to 32 degrees wide, and half of these have a ring. Four in ten have
-one to three small moons, and the others have an empty sky. The sun of the world
-lights them, so the phase is right: a thin crescent near the sun, nearly full
-far from it. The smog takes most of their light, and the blue part first. The
-picture goes by the world seed, so all zones of a world have the same sky. Plain
-worlds have none.
-
 ## The plants (`plants.rs`)
 
 Seven in ten seeded worlds have living plants in place of one or both of the dead

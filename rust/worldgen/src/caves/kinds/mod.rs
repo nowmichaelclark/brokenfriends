@@ -153,6 +153,13 @@ pub(super) struct Place {
     pub key: u32,
 }
 
+impl Place {
+    /// Flat land: a cave starts here from a hole in the ground.
+    pub fn flat(&self) -> bool {
+        self.slope < 0.35
+    }
+}
+
 /// The places are on a grid with this step, in metres.
 const PLACE_STEP_M: f32 = 9.0;
 
@@ -197,8 +204,9 @@ fn suits(kind: CaveKind, p: &Place) -> bool {
         Cracks => p.slope > 0.6 && p.behind > 24.0,
         Shelter | Beads | TwoDoors => p.slope > 0.6 && p.behind > 16.0,
         Arch => p.slope > 0.5 && p.behind > 8.0,
-        Blocks => p.slope > 0.4 && p.behind > 10.0,
-        _ => hill,
+        Blocks => p.flat() || p.slope > 0.4 && p.behind > 10.0,
+        // The other kinds go in at a slope, or down from flat land.
+        _ => hill || p.flat(),
     }
 }
 
@@ -246,8 +254,8 @@ fn small_weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
         (TwoDoors, 0.8),
         (Shelter, 0.8),
         (Arch, 1.2),
-        (Slit, 0.6),
-        (BellPit, 0.6),
+        (Slit, 0.4),
+        (BellPit, 0.4),
     ];
     match rock {
         Rock::Limestone | Rock::Marble => {
@@ -316,6 +324,7 @@ fn done(mut d: Dig, kind: CaveKind, key: u32, index: usize) -> Option<CaveSystem
     if d.mouths.is_empty() {
         return None;
     }
+    d.free_the_sponges();
     d.free_the_ways();
     d.drop_the_loose_blocks();
     let mut nodes = d.nodes;

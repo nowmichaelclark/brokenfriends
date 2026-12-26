@@ -16,6 +16,9 @@ pub(super) fn meander(i: usize, step: f32, amp: f32, long: f32, phase: f32) -> f
 
 /// Moves a place along its slope to the height `y`, if that is near.
 pub(super) fn to_height(d: &Dig, p: &Place, y: f32) -> Place {
+    if p.flat() {
+        return *p;
+    }
     let s = if p.y < y { 1.0 } else { -1.0 };
     for k in 0..30 {
         let m = s * k as f32 * 1.5;

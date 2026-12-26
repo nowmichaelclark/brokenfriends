@@ -694,7 +694,7 @@ fn grotto_sites(ctx: &Ctx) -> Vec<Site> {
                 let r = (high * GROTTO_ARCH_PART).min(GROTTO_RADIUS_MAX_M) * part;
                 let r = r.max(2.4);
                 // The floor of a wide mouth falls more on the way to the face.
-                let want = b.level + VEIL_FLOOR_M + 0.02 * r + 0.45 * r;
+                let want = b.level + VEIL_FLOOR_M + 0.1 + 0.03 * r + 0.45 * r;
                 let Some(s) = (0..24)
                     .map(|k| k as f32 * 0.25)
                     .find(|s| land.at(fx + up[0] * s, fz + up[1] * s) >= want)

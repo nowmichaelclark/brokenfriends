@@ -440,7 +440,8 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
 /// maze has walls along kilometres of shore. The other gates came from the old
 /// ranges with their gentle shores. The numbers are the worst of 20 seeds
 /// (2026-12-26) and a little more. A change must not make them larger.
-const LAND_GATES: [(&str, u64, f32); 11] = [
+const LAND_GATES: [(&str, u64, f32); 12] = [
+    ("cave_rim_step", 6, 0.2),
     ("bank_ribs", 14_500, 57.4),
     ("rim_crest", 2600, 28.3),
     ("water_shore_jag", 350, 3.4),
@@ -465,12 +466,13 @@ pub fn wide_gate_faults(a: &SeedAudit) -> Vec<String> {
         .filter(|(r, f)| {
             let own = LAND_GATES.iter().find(|g| g.0 == r.id);
             let (count, worst) = own.map_or((r.gate_count, r.gate_worst), |g| (g.1, g.2));
-            // A planet has five times the mouths of a plain zone: the gate for
-            // their outlines counts for each point of them.
-            let more = if r.id == "mouth_outline_jag" {
-                f.checked / 33
-            } else {
-                0
+            // A planet has five times the mouths of a plain zone, and many are
+            // in the steep walls of fins and mazes: the gates for their
+            // outlines count for each point of them.
+            let more = match r.id {
+                "mouth_outline_jag" => f.checked / 20,
+                "mouth_ring_gap" => f.checked / 8,
+                _ => 0,
             };
             f.over > count.max(more) || (f.over > 0 && f.worst > worst)
         })

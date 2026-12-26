@@ -16,7 +16,7 @@ use super::Place;
 use crate::detmath::sin_cos;
 use crate::geology::{Geology, Rock};
 use crate::noise::hash2;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 pub(super) type V3 = [f32; 3];
@@ -191,7 +191,7 @@ pub(super) fn heading(d: [f32; 2]) -> f32 {
     // A small search: the caves use no `atan2` from the standard library.
     let mut best = (f32::MIN, 0.0);
     for i in 0..256 {
-        let a = i as f32 * std::f32::consts::TAU / 256.0;
+        let a = i as f32 * TAU / 256.0;
         let u = dir(a);
         let dot = u[0] * d[0] + u[1] * d[1];
         if dot > best.0 {
@@ -763,7 +763,41 @@ impl<'a> Dig<'a> {
         self.door_at(at, at.y - 0.4, s, throat)
     }
 
+    /// The way in from flat land: a hole that fell in, with a pile of rock at
+    /// its foot. The cave starts at the foot.
+    fn drop_in(&mut self, at: &Place, s: Sect, throat: f32) -> Option<Door> {
+        let mut r = Rng::new(self.seed, 77);
+        let way = r.range(0.0, TAU);
+        let roof = ROOF_M + 3.0 + r.range(0.0, 26.0) + throat * 0.4;
+        let hole = Sect::slot(r.range(1.8, 3.2) + 3.6 * r.f() * r.f(), 10.0);
+        // Straight walls: the bear climbs out again.
+        let hole = hole.prof([1.0, r.range(0.85, 1.1), 1.0, r.range(1.0, 1.25)]);
+        for part in [1.0, 0.65, 0.35] {
+            let deep = s.high + (roof * part).max(ROOF_M + 2.0);
+            let floor = [at.x, at.y - deep, at.z];
+            if !self.fits(floor, &s) {
+                continue;
+            }
+            let node = self.joint(floor, &s);
+            if !self.pit(node, floor, hole) {
+                return None;
+            }
+            let side = go(floor, way + PI, hole.half * 0.4);
+            let n = 4 + (hole.half * 2.0) as usize;
+            self.rubble(&mut r, side, hole.half * 1.1, n, (0.8, 2.4), 1.6);
+            return Some(Door {
+                node,
+                at: floor,
+                way,
+            });
+        }
+        None
+    }
+
     pub fn door_at(&mut self, at: &Place, y: f32, s: Sect, throat: f32) -> Option<Door> {
+        if at.flat() {
+            return self.drop_in(at, s, throat);
+        }
         let way = heading(at.up);
         let mut p = [at.x, y, at.z];
         let mut m = 0.0;
@@ -784,20 +818,14 @@ impl<'a> Dig<'a> {
             p = q;
             m += 2.0;
         }
-        let steps = self.way_out(
-            first,
-            way + std::f32::consts::PI,
-            &s,
-            THIN_MAX_M + 12.0,
-            -0.02,
-        )?;
+        let steps = self.way_out(first, way + PI, &s, THIN_MAX_M + 12.0, -0.02)?;
         let node = self.joint(p, &s);
         let steps: Vec<Step> = if flat(first, p) > 1.0 {
             std::iter::once((p, s)).chain(steps).collect()
         } else {
             steps
         };
-        self.open(node, &steps, way + std::f32::consts::PI);
+        self.open(node, &steps, way + PI);
         Some(Door { node, at: p, way })
     }
 
@@ -898,7 +926,7 @@ impl<'a> Dig<'a> {
     /// the middle by `heap` metres.
     pub fn rubble(&mut self, rng: &mut Rng, c: V3, r: f32, n: usize, size: (f32, f32), heap: f32) {
         for _ in 0..n {
-            let a = rng.range(0.0, std::f32::consts::TAU);
+            let a = rng.range(0.0, TAU);
             let t = rng.f().max(rng.f() * 0.8);
             let big = size.0 + (size.1 - size.0) * rng.f() * rng.f();
             let q = go(c, a, t * r);
@@ -1030,6 +1058,22 @@ impl<'a> Dig<'a> {
             k += 1;
             held[k - 1]
         });
+    }
+
+    /// Keeps all the ways through a sponge open, also the ones that came after
+    /// it.
+    pub fn free_the_sponges(&mut self) {
+        for s in &mut self.extra.sponges {
+            let mut new = Sponge::clone(s);
+            for e in self.edges.iter().filter(|e| e.own) {
+                for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
+                    if flat(w[0], s.at).min(flat(w[1], s.at)) < s.rx + 14.0 {
+                        new.lanes.push((w[0], w[1], r[0].max(r[1]) + 1.2));
+                    }
+                }
+            }
+            *s = Arc::new(new);
+        }
     }
 
     /// Takes away the stones that close a way.

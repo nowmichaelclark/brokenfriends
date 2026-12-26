@@ -157,7 +157,7 @@ fn air_from_the_mouth(zone: &Zone, caves: &Caves, s: &CaveSystem) -> HashSet<[i3
 fn a_bear_reaches_each_room_of_each_kind_from_the_first_mouth() {
     for (kind, zones) in each_kind() {
         for (zone, caves) in zones {
-            for s in caves.systems.iter().take(2) {
+            for s in caves.systems.iter().filter(|s| s.kind == *kind).take(2) {
                 let seen = air_from_the_mouth(zone, caves, s);
                 for (i, n) in s.nodes.iter().enumerate() {
                     if s.mouths.iter().any(|m| m.node == i) {
@@ -203,8 +203,9 @@ fn the_ground_has_no_hole_away_from_a_mouth() {
 /// The numbers that tell the kinds apart: the mean half size of the ways to
 /// the side and up, the height of the system against its width, the loops for
 /// each way, and the part of its floor that is in rooms.
-fn numbers(caves: &Caves) -> Option<[f32; 5]> {
-    let s = caves.systems.first()?;
+fn numbers(caves: &Caves, kind: CaveKind) -> Option<[f32; 5]> {
+    // Not the ways that the land asked for.
+    let s = caves.systems.iter().rev().find(|s| s.kind == kind)?;
     let ways: Vec<_> = s
         .edges
         .iter()
@@ -249,7 +250,7 @@ fn two_kinds_differ_in_their_numbers() {
     let mut list = Vec::new();
     println!("kind        wide   high   deep   ways m   rooms m2");
     for (kind, zones) in each_kind() {
-        let found: Vec<[f32; 5]> = zones.iter().filter_map(|z| numbers(&z.1)).collect();
+        let found: Vec<[f32; 5]> = zones.iter().filter_map(|z| numbers(&z.1, *kind)).collect();
         assert!(!found.is_empty(), "{} never comes", kind.name());
         let n = found.len() as f32;
         let mean = [0, 1, 2, 3, 4].map(|i| found.iter().map(|f| f[i]).sum::<f32>() / n);

@@ -222,7 +222,7 @@ Where: Mikey's laptop.
 - Shadows: done on 2026-12-24 (`sun_map.rs`): soft hill shadows at any distance, no teeth. Left: the small plants and the obstacles past 100 m do not read the map.
 - Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
 - Water in caves: two waters meet in a line with steps of 1 m (plain seed 401 near (88, 164, 45)).
-- Caves: the shadow of the terrain edge on the wall of a mouth has teeth (plain seed 42, `cave_mouth_above`); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
+- Caves: the shadow of the terrain edge on the wall of a mouth has small teeth, the texels of the shadow map (the steps of 1 m are gone); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
 - The bear: it climbs down into the edge of a rock deep in a cave, falls 0.74 m through it and is put back (plain seed 42, wander, at (27.3, -204.3, 335.5)); do it with the climbing.
 - The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).
 - Sky: a far mountain in the smog cuts a ragged grey patch out of the sky (seed 19; not seen again in 5 views on 2026-12-23; maybe `fog_sky_affect` in `atmosphere.rs` [unverified]).

@@ -175,6 +175,8 @@ pub struct Zone {
     pub seed: u32,
     /// The basics of the planet (`geology.rs`). The plain zones have none.
     pub geology: Option<crate::geology::Geology>,
+    /// The ways through the rock that the land asks the caves for.
+    pub carves: Vec<crate::geology::Carve>,
     /// The start point search also looks on a finer grid when the 20 m
     /// grid has no flat place (`HighlandsParams::fine_start`).
     pub fine_start: bool,
@@ -893,6 +895,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         holes,
         slots: Vec::new(),
         geology: params.geology.clone(),
+        carves: Vec::new(),
     }
 }
 

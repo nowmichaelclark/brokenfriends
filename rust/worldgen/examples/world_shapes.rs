@@ -143,13 +143,13 @@ fn main() {
             line.extend(vec![[0.0; 3]; gap]);
             line.extend(&plan[row * N..(row + 1) * N]);
             line.extend(vec![[0.0; 3]; gap]);
-            for x in 0..N {
+            for (x, top) in ridge.iter().enumerate() {
                 let y = low + (N - 1 - row) as f32 * PY;
                 let c = row * N + x;
                 line.push(if cut[c] > 0.0 {
                     let light = (0.45 + 0.09 * cut[c].sqrt()).min(1.0);
                     ramp(deep[c] / cut[c] / 260.0).map(|v| v * light)
-                } else if y < ridge[x] {
+                } else if y < *top {
                     [44.0; 3]
                 } else {
                     [120.0, 130.0, 140.0]

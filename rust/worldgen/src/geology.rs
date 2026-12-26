@@ -216,6 +216,30 @@ fn rocks_of(palette: &str) -> &'static [(Rock, f32)] {
     }
 }
 
+/// Why the land asks for a way through its rock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CarveKind {
+    /// A river broke through the thin neck of its own bend.
+    Bridge,
+    /// A soft bed fell out of a fin of rock: a window, and in time an arch.
+    Window,
+    /// A long tube under a chain of pits.
+    Tube,
+    /// The river goes down a hole here and comes up at the other end.
+    Sink,
+}
+
+/// A way through the rock that the land asks for. The land is a height for
+/// each place, so it cannot have a hole under a roof: the caves dig it
+/// (`caves/kinds.rs`). Both ends come out in the open air.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carve {
+    pub kind: CarveKind,
+    /// The middle line of the way, and the radius at each point.
+    pub path: Vec<[f32; 3]>,
+    pub radii: Vec<f32>,
+}
+
 /// A unit vector on the ground from a number 0 to 1.
 fn way(u: f32) -> [f32; 2] {
     let (s, c) = crate::detmath::sin_cos(u * std::f32::consts::TAU);

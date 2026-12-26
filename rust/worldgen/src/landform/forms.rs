@@ -11,6 +11,7 @@ use crate::geology::Geology;
 use crate::highlands::{base_height, ridged, HighlandsParams};
 use crate::noise::{fbm, gradient_noise, hash01, Sample};
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 /// The rise of a wall: this many metres for each metre in. A height map of 1 m
 /// shows a steeper one as saw teeth.
@@ -59,6 +60,8 @@ pub struct Land<'a> {
     pub plain: Grid,
     pub stream: Option<Stream>,
     pub beds: Beds,
+    /// Where the large river comes into the zone.
+    pub inlet: OnceLock<[f32; 2]>,
 }
 
 fn dot(a: [f32; 2], x: f32, z: f32) -> f32 {
@@ -200,6 +203,16 @@ impl<'a> Land<'a> {
             plain,
             stream,
             beds: Beds::new(geo.bed_m.clamp(8.0, 26.0), cliff, lean, seed),
+            inlet: OnceLock::new(),
+        }
+    }
+
+    /// Notes where a river comes in: the first point of its line in the zone.
+    pub fn flows_in(&self, line: &Line) {
+        let edge = self.half - 26.0;
+        let first = line.p.iter().find(|q| q[0].abs().max(q[1].abs()) < edge);
+        if let Some(q) = first {
+            self.inlet.get_or_init(|| *q);
         }
     }
 
@@ -233,7 +246,9 @@ impl<'a> Land<'a> {
         let ledge = part * self.ledges.at(p.x, p.z);
         let period = STEP / WALL + ledge;
         let k = (d / period).floor();
-        k * STEP + ((d - k * period) * WALL).min(STEP)
+        let y = k * STEP + ((d - k * period) * WALL).min(STEP);
+        // All ledges together are at most this wide: the wall gets to its top.
+        y.max(WALL * (d - 12.0 * part.max(0.5)))
     }
 
     /// How deep the cracks are in a flat bare plateau: lanes that a bear can
@@ -263,6 +278,9 @@ impl<'a> Land<'a> {
     }
 
     pub fn form(&'a self, kind: Kind) -> Form<'a> {
+        if let Some(s) = &self.stream {
+            self.flows_in(&s.line);
+        }
         match kind {
             Kind::Ranges => self.ranges(),
             Kind::Towers => self.towers(),
@@ -557,6 +575,7 @@ impl<'a> Land<'a> {
             (long * (0.55 + 0.08 * self.u(k, 5)), 7.0 + 9.0 * self.u(k, 6)),
         ];
         line.fall(12.0, 0.004, &falls);
+        self.flows_in(&line);
         let y0 = 12.0 + 0.004 * long * 0.5 + 16.0;
         let main = Stream::of(line, self.half, half_m);
         // Side canyons come in from the plain, and hang over the river.
@@ -689,6 +708,7 @@ impl<'a> Land<'a> {
         };
         let mut main = river(self.half, self.down, 0.0, b, self.seed ^ 0xE0);
         main.fall(14.0, 0.012, &[]);
+        self.flows_in(&main);
         let long = main.long_m();
         // The ice dug deeper where the rock was soft: long lakes behind bars.
         let dug = |s: f32| {
@@ -976,6 +996,7 @@ impl<'a> Land<'a> {
             room_m: 420.0,
         };
         let line = river(self.half, self.down, 0.0, b, self.seed ^ 0x130);
+        self.flows_in(&line);
         let main = Stream::of(line, self.half, 9.0);
         // The dams, from the top of the valley.
         let mut dams = vec![0.0f32];

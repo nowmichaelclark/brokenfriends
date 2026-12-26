@@ -474,11 +474,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .map(|(&s, &f)| if f.is_nan() { s } else { f })
         .collect();
     let mut rain = flow(&routing, csize);
-    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
-        let more = crate::landform::inflow(l, g) / (cell_m * cell_m);
-        if more > 0.0 {
-            add_inflow(&mut rain, &routing, csize, more);
-        }
+    if let Some((at, area)) = land.as_ref().and_then(|l| l.inflow) {
+        let index = |w: f32| (((w / spacing + half) / step as f32) as usize).min(csize - 1);
+        add_inflow(&mut rain, index(at[1]) * csize + index(at[0]), area / (cell_m * cell_m));
     }
 
     // Some shallow basins away from the rivers keep their hollow: they
@@ -929,41 +927,16 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     }
 }
 
-/// Adds the water of a river that comes in from outside the zone. It comes in
-/// where the longest way through the zone starts: at the edge cell that has the
-/// longest path to where its water ends. The river of the landform is there.
-fn add_inflow(rain: &mut crate::drainage::Flow, routing: &[f32], size: usize, area: f32) {
-    // The way from each cell to its end, from the lowest cell up.
-    let mut long = vec![0u32; size * size];
-    for &i in rain.order.iter().rev() {
-        let r = rain.receiver[i as usize];
-        if r != i {
-            long[i as usize] = long[r as usize] + 1;
-        }
-    }
-    // The low part of the edge only: a river comes in through its valley.
-    let band = size / 40 + 1;
-    let start = (0..size * size)
-        .filter(|i| {
-            let (x, z) = (i % size, i / size);
-            x.min(z).min(size - 1 - x).min(size - 1 - z) == band
-        })
-        .max_by(|a, b| {
-            let score = |i: usize| rain.area[i].min(400.0) * long[i] as f32;
-            score(*a)
-                .total_cmp(&score(*b))
-                .then(routing[*b].total_cmp(&routing[*a]))
-        });
-    let Some(mut i) = start else {
-        return;
-    };
+/// Adds the water of a river that comes in from outside the zone at a cell. It
+/// goes down with the rest of the rain.
+fn add_inflow(rain: &mut crate::drainage::Flow, mut cell: usize, area: f32) {
     loop {
-        rain.area[i] += area;
-        let r = rain.receiver[i] as usize;
-        if r == i {
-            break;
+        rain.area[cell] += area;
+        let next = rain.receiver[cell] as usize;
+        if next == cell {
+            return;
         }
-        i = r;
+        cell = next;
     }
 }
 

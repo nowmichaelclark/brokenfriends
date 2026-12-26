@@ -19,7 +19,7 @@ use crate::heightmap::HeightMap;
 use crate::highlands::HighlandsParams;
 use crate::noise::{fbm, hash01};
 use crate::recipe::Draw;
-use forms::{drowned, Form, Land};
+use forms::{Form, Land};
 use rayon::prelude::*;
 use tools::{Beds, Grid};
 
@@ -367,6 +367,10 @@ pub struct Base {
     pub gullies: Vec<f32>,
     /// Beds that are cut after the erosion.
     after: Option<Beds>,
+    /// The place where the large river comes in, and the land that it drained
+    /// before, in square metres. Without it the river of a deep canyon was a
+    /// brook.
+    pub inflow: Option<([f32; 2], f32)>,
 }
 
 impl Base {
@@ -427,6 +431,7 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
         heights,
         gullies,
         after,
+        inflow: all.inlet.get().map(|at| (*at, inflow_m2(land.kind))),
     }
 }
 
@@ -526,19 +531,11 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
     out
 }
 
-/// The river that comes into the zone from the land outside: where, and how
-/// much land it drained before, in square metres. Without it the river of a
-/// deep canyon was a brook.
-pub fn inflow(land: &LandParams, _geo: &Geology) -> f32 {
-    match land.kind {
+/// How much land the large river drained before it came in, in square metres.
+fn inflow_m2(kind: Kind) -> f32 {
+    match kind {
         Kind::Goosenecks => 1.6e6,
         Kind::Glacial | Kind::LakeStair => 0.7e6,
-        Kind::Towers | Kind::Hogbacks | Kind::Tables => 0.6e6,
-        _ => 0.0,
+        _ => 0.6e6,
     }
-}
-
-/// True if the towers of the zone stand in a bay.
-pub fn is_bay(land: &LandParams, geo: &Geology) -> bool {
-    drowned(land.kind, geo)
 }

@@ -120,9 +120,17 @@ pub struct BfViewDistance {
     #[init(val = 100.0)]
     min_distance_m: f32,
 
-    /// The longest view distance in metres.
+    /// The props end here, also where the smog is thin and the land shows
+    /// from farther away, in metres. Each is small on the screen by then.
     #[export]
-    #[init(val = 3000.0)]
+    #[init(val = 760.0)]
+    prop_distance_m: f32,
+
+    /// The longest view distance in metres. In the clear air of a seeded world
+    /// the smog hides 97% of the land there; the terrain needs no more rings
+    /// for it than for the 770 m of the usual smog.
+    #[export]
+    #[init(val = 1200.0)]
     max_distance_m: f32,
 
     /// The far plane of a camera is the view distance multiplied by
@@ -244,6 +252,7 @@ impl BfViewDistance {
         if let Some(mut terrain) = tree.get_first_node_in_group(TERRAIN_GROUP) {
             terrain.call("set_draw_distance", &[distance.to_variant()]);
         }
+        let props = distance.min(self.prop_distance_m);
         for node in tree.get_nodes_in_group(VIEW_RANGED_GROUP).iter_shared() {
             if let Ok(mut prop) = node.try_cast::<GeometryInstance3D>() {
                 let meta = |name: &str| {
@@ -253,7 +262,7 @@ impl BfViewDistance {
                         0.0
                     }
                 };
-                let end = ranged_end(distance, meta(VIEW_MAX_META), meta(VIEW_MARGIN_META));
+                let end = ranged_end(props, meta(VIEW_MAX_META), meta(VIEW_MARGIN_META));
                 if (prop.get_visibility_range_end() - end).abs() > 0.5 {
                     prop.set_visibility_range_end(end);
                 }

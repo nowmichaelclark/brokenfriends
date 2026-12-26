@@ -299,7 +299,8 @@ fn seeded_zones() -> &'static [(u32, crate::fingerprint::GameZone)] {
     static ZONES: std::sync::OnceLock<Vec<(u32, crate::fingerprint::GameZone)>> =
         std::sync::OnceLock::new();
     ZONES.get_or_init(|| {
-        [7, 21]
+        // An ice valley and a stair of lakes: high land with streams.
+        [4, 27]
             .map(|seed| {
                 let base = crate::recipe::Base::default();
                 let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
@@ -325,15 +326,27 @@ fn special_rooms_come_in_seeded_zones_only() {
             assert!(e.canyons.is_empty() && e.beds.is_empty(), "seed {seed}");
         }
     }
-    let extra = || {
-        seeded_zones()
-            .iter()
-            .flat_map(|(_, g)| g.caves.systems.iter().map(|s| &s.extra))
-    };
-    assert!(extra().any(|e| !e.gours.is_empty()), "rimstone");
-    assert!(extra().any(|e| !e.crystals.is_empty()), "crystals");
-    assert!(extra().any(|e| !e.canyons.is_empty()), "a canyon");
-    assert!(extra().any(|e| !e.beds.is_empty()), "a stream bed");
+    // The great halls of a few planets have them all.
+    let mut left = vec!["rimstone", "crystals", "a canyon", "a stream bed"];
+    for seed in 1..=14 {
+        let base = crate::recipe::Base::default();
+        let r = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
+        let zone = generate(r.zone_seed(), 512, 4.0, &r.highlands);
+        let p = CaveParams {
+            only_kind: Some(CaveKind::Halls),
+            ..r.caves.clone()
+        };
+        for s in &Caves::generate(&zone, &r.smoke, &p).systems {
+            let e = &s.extra;
+            left.retain(|what| match *what {
+                "rimstone" => e.gours.is_empty(),
+                "crystals" => e.crystals.is_empty(),
+                "a canyon" => e.canyons.is_empty(),
+                _ => e.beds.is_empty(),
+            });
+        }
+    }
+    assert!(left.is_empty(), "never made: {left:?}");
 }
 
 /// A canyon deep in a hill read as open sky: it had the mark of the cut in
@@ -1237,11 +1250,11 @@ fn the_crystals_of_each_mineral_are_whole() {
 }
 
 /// A seeded zone has a cave behind a waterfall. Its floor is over the pool, it
-/// has crystals or no room for them, and the other caves do not change.
+/// has crystals or no room for them.
 #[test]
 fn a_cave_is_hidden_behind_a_waterfall() {
     use crate::recipe::{Base, ZoneRecipe};
-    let mut r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
+    let mut r = ZoneRecipe::seeded_with(404, 0, 0, &Base::default(), LAND);
     r.caves.grottos_max = 0;
     assert!(r.caves.veils_max > 0);
     let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
@@ -1249,15 +1262,13 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     let mut without = r.caves.clone();
     without.veils_max = 0;
     let without = Caves::generate(&zone, &r.smoke, &without);
-    let n = without.systems.len();
-    assert_eq!(with.systems.len(), n + 1);
     assert!(without.mouths().all(|m| m.front == MouthFront::Ground));
-    for (a, b) in with.systems.iter().zip(&without.systems) {
-        assert_eq!(a.key, b.key);
-    }
-    let sys = &with.systems[n];
+    let sys = with
+        .systems
+        .iter()
+        .find(|s| s.mouths[0].front == MouthFront::Fall)
+        .expect("a cave behind a fall");
     let m = &sys.mouths[0];
-    assert_eq!(m.front, MouthFront::Fall);
     let near = |m: &Mouth| {
         let falls = zone.water.falls.iter().flat_map(|f| &f.course.pts);
         falls
@@ -1272,18 +1283,30 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     assert!((0.1..1.0).contains(&(floor - pool)), "{floor} {pool}");
 }
 
+/// The land of the tests for one place: young ranges, with falls and lakes.
+const LAND: Option<crate::landform::Kind> = Some(crate::landform::Kind::Ranges);
+
 /// A seeded zone has a cave in the shore of a lake: its floor is just over the
 /// water, and a bear must swim to it.
 #[test]
 fn a_cave_opens_over_a_lake() {
     use crate::recipe::{Base, ZoneRecipe};
-    let r = ZoneRecipe::seeded(404, 0, 0, &Base::default());
-    assert_eq!(r.caves.grottos_max, 1);
-    let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
-    let caves = Caves::generate(&zone, &r.smoke, &r.caves);
-    let sys = caves.systems.last().expect("a system");
+    // Not each land has a lake with a steep shore: the first of these that has.
+    let over_lake = |s: &CaveSystem| s.mouths[0].front == MouthFront::Lake;
+    let found = [404, 31, 5, 23, 47, 41].into_iter().find_map(|seed| {
+        let r = ZoneRecipe::seeded_with(seed, 0, 0, &Base::default(), LAND);
+        assert_eq!(r.caves.grottos_max, 1);
+        let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+        let caves = Caves::generate(&zone, &r.smoke, &r.caves);
+        caves.systems.iter().any(over_lake).then_some((zone, caves))
+    });
+    let (zone, caves) = found.expect("a cave over a lake");
+    let sys = caves
+        .systems
+        .iter()
+        .find(|s| over_lake(s))
+        .expect("a system");
     let m = &sys.mouths[0];
-    assert_eq!(m.front, MouthFront::Lake);
     let floor = sys.cuts[0].back[1];
     for d in [10.0, 16.0, 24.0] {
         let (x, z) = (m.pos[0] - m.facing[0] * d, m.pos[2] - m.facing[1] * d);

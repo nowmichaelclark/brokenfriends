@@ -28,6 +28,11 @@ pub struct WaterParams {
     /// The chance that a lake is full (part 1), so it spills at its
     /// spill cell. The other lakes get a part from `lake_part_min` to 1.
     pub full_lake_chance: f32,
+    /// The highest seeded fill part of a lake that is not full.
+    pub lake_part_max: f32,
+    /// The part of the deep basins that hold no lake: the water sinks into the
+    /// rock (`landform/mod.rs`).
+    pub dry_chance: f32,
     /// The drainage cells (sorted) whose basin has a low lake: the round holes
     /// (`holes.rs`). `generate` fills it.
     pub low_lakes: Vec<u32>,
@@ -108,6 +113,8 @@ impl Default for WaterParams {
         Self {
             lake_part_min: 0.2,
             full_lake_chance: 0.25,
+            lake_part_max: 1.0,
+            dry_chance: 0.0,
             low_lakes: Vec::new(),
             no_lakes: Vec::new(),
             pond_part: 0.3,
@@ -484,11 +491,14 @@ pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     if params.low_lakes.binary_search(&basin.floor_cell).is_ok() {
         return 0.25 + 0.2 * rand(key, seed, 3);
     }
+    if params.dry_chance > 0.0 && rand(key, seed, 21) < params.dry_chance {
+        return 0.0;
+    }
     if rand(key, seed, 2) < params.full_lake_chance {
         1.0
     } else {
         let lo = params.lake_part_min.clamp(0.0, 1.0);
-        lo + (1.0 - lo) * rand(key, seed, 3)
+        lo + (params.lake_part_max - lo) * rand(key, seed, 3)
     }
 }
 

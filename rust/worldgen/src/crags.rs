@@ -256,7 +256,8 @@ fn soften(now: &mut [f32], moved: &[usize], size: usize) {
 /// Cuts ledges in the steep dry slopes of a zone. Call it once, after the
 /// caves and their streams and before the obstacles.
 pub fn cut_ledges(zone: &mut Zone, caves: Option<&Caves>, p: &CragParams) {
-    if p.strength <= 0.0 || p.share <= 0.0 {
+    let share = zone.land.map_or(p.share, |l| l.ledge_share(p.share));
+    if p.strength <= 0.0 || share <= 0.0 {
         return;
     }
     let seed = zone.seed;
@@ -313,7 +314,7 @@ pub fn cut_ledges(zone: &mut Zone, caves: Option<&Caves>, p: &CragParams) {
     // Some mountains have ledges, and others stay smooth.
     let kinds = slow(&|x, z| {
         let v = gradient_noise(x / 310.0, z / 310.0, seed ^ 0x51ED_6E01).value;
-        p.strength * smooth(-0.12, 0.12, v + (p.share - 0.5) * 0.9)
+        p.strength * smooth(-0.12, 0.12, v + (share - 0.5) * 0.9)
     });
     let room: Vec<f32> = room(zone, start, caves, p, &steep_near)
         .iter()

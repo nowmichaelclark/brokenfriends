@@ -15,6 +15,10 @@ const RING_START: f32 = 48.0;
 /// The pixels of one metre at a distance of one metre: 1080 lines, a field
 /// of view of 75 degrees.
 const PIXELS: f32 = 704.0;
+/// A mouth narrower than this counts as this wide for the length of its open
+/// top, in metres: the notch of a slit in a slope of 45 degrees is as long as
+/// the one of a wider mouth.
+const OPEN_UNIT_M: f32 = 5.0;
 /// The circle around a point of the outline that tells how even it is.
 const JAG_M: f32 = 1.0;
 
@@ -29,7 +33,7 @@ pub(super) fn run(world: &CaveWorld) -> Vec<(&'static str, Finding)> {
         let reach = m.exempt_radius_m + CUT_M + EDGE_RANGE_M;
         if m.facing != [0.0, 0.0] {
             let long = open_top(&at, [m.pos[0], m.pos[2]], m.facing, reach);
-            top.see(long / (2.0 * m.radius_m), || Place {
+            top.see(long / (2.0 * m.radius_m).max(OPEN_UNIT_M), || Place {
                 x: m.pos[0],
                 z: m.pos[2],
                 note: format!("mouth {i}, {long:.0} m open"),

@@ -8,16 +8,20 @@
 //! point query, a chunk fill and a brute-force loop over all shapes give
 //! the same bits, and two chunks agree at their shared samples.
 
+use super::duct::{AirOwner, Duct, StoneShape};
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::noise3::{fbm3, noise3};
 use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
+use rayon::prelude::*;
 use std::sync::Arc;
 
 /// The cave value is never larger than this, in metres. Values far
 /// inside the rock do not matter for meshes or queries.
 pub(crate) const FAR_M: f32 = 6.0;
+/// The side of the small blocks of a fill, in samples.
+const FILL_BLOCK: usize = 9;
 /// A safe upper limit for the slope of the air value along a ray. The
 /// wall bumps make the field change faster than 1 m for each metre.
 const RAY_LIPSCHITZ: f32 = 4.0;
@@ -29,7 +33,7 @@ const FLOOR_ROUGH: f32 = 0.3;
 /// bumps of a tunnel of its width.
 const CUT_BUMPS: f32 = 0.3;
 /// The depth below the ground where the hole test looks for cave air.
-const HOLE_PROBE_M: f32 = 0.25;
+pub(super) const HOLE_PROBE_M: f32 = 0.25;
 /// The cave value is never smaller than minus this, in metres. Deep air
 /// far from all walls does not matter for meshes or queries, and the
 /// limit lets a rock form stop at its reach with no step in the field.
@@ -82,6 +86,9 @@ pub(crate) enum Form {
         w: f32,
         t: f32,
     },
+    /// A swept solid with a flat floor (`duct.rs`): canyons, halls, bells,
+    /// pillars.
+    Duct(Duct),
     /// The network of a gyroid that fills a room (`forms.rs`).
     Sponge(Arc<Sponge>),
     /// Rimstone terraces against a wall (`forms.rs`).
@@ -173,6 +180,8 @@ pub(crate) struct Shape {
     pub mat: Mat,
     /// A rock form that the far walls show too ([`Fill::Far`]).
     pub far: bool,
+    /// A block of rock is in this ball, with its bumps: a quick test.
+    pub ball: Option<([f32; 3], f32)>,
 }
 
 /// A rock form is on the far walls only if it is at least this thick from
@@ -260,7 +269,12 @@ impl Shape {
     /// the base distance.
     #[inline]
     pub fn value(&self, p: [f32; 3], b: Bumps) -> f32 {
-        let (wall, floor) = self.parts(p);
+        self.value_of(self.parts(p), b)
+    }
+
+    /// [`Shape::value`] from the parts that are known already.
+    #[inline]
+    fn value_of(&self, (wall, floor): (f32, f32), b: Bumps) -> f32 {
         let a = self.noise_m * b.n;
         let rough = self.rough_m * b.ridge;
         let wall = wall - a + rough + self.layer_m * b.layer;
@@ -269,10 +283,11 @@ impl Shape {
     }
 
     /// A rock form: the cave value that it gives (positive in the rock,
-    /// negative in the air around it), with the bumps of `b`.
+    /// negative in the air around it), with the bumps of `b`, from its base
+    /// distance.
     #[inline]
-    pub fn rock_value(&self, p: [f32; 3], b: Bumps) -> f32 {
-        -self.base(p) - self.noise_m * b.n + self.rough_m * b.ridge + self.layer_m * b.layer
+    fn rock_value_of(&self, base: f32, b: Bumps) -> f32 {
+        -base - self.noise_m * b.n + self.rough_m * b.ridge + self.layer_m * b.layer
     }
 
     /// The bound of all bumps of this shape.
@@ -334,6 +349,7 @@ impl Shape {
                 w,
                 t,
             } => (slab_dist(p, a, e, s, u, [len, w, t]), f32::NEG_INFINITY),
+            Form::Duct(ref d) => d.parts(p),
             Form::Sponge(ref g) => (g.dist(p), f32::NEG_INFINITY),
             Form::Gours(ref g) => (g.dist(p), f32::NEG_INFINITY),
         }
@@ -359,6 +375,7 @@ impl Shape {
             Form::Tube { .. }
             | Form::Cyl { .. }
             | Form::Slab { .. }
+            | Form::Duct(_)
             | Form::Sponge(_)
             | Form::Gours(_) => {
                 let b = self.base(c);
@@ -392,6 +409,7 @@ impl Shape {
                 let t = (dot(sub(p, a), ab) * inv_len2).clamp(0.0, 1.0);
                 self.path_a + (self.path_b - self.path_a) * t
             }
+            Form::Duct(ref d) => self.path_a + (self.path_b - self.path_a) * d.t_of(p),
         }
     }
 }
@@ -403,7 +421,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
     let mut shapes = Vec::new();
     for sys in systems {
         for (ni, n) in sys.nodes.iter().enumerate() {
-            if n.kind != NodeKind::Chamber {
+            if n.kind != NodeKind::Chamber || n.own {
                 continue;
             }
             let (rx, hy) = (n.radius_m, n.half_height_m);
@@ -441,10 +459,11 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: n.mouth_path_m,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         for e in &sys.edges {
-            if e.kind == EdgeKind::Inside {
+            if e.kind == EdgeKind::Inside || e.own {
                 continue;
             }
             let scale = if e.kind == EdgeKind::Shaft {
@@ -506,6 +525,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_b: path(along + seg),
                     mat: Mat::Wall,
                     far: false,
+                    ball: None,
                 });
                 along += seg;
             }
@@ -563,6 +583,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: 0.0,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         // The hollows: air cylinders that join the chamber air.
@@ -593,6 +614,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 path_b: path,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             });
         }
         for rock in &sys.rocks {
@@ -630,6 +652,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                     path_b: f32::INFINITY,
                     mat: Mat::Wall,
                     far,
+                    ball: None,
                 }
             };
             if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
@@ -764,9 +787,118 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 }
             }
         }
+        ducts(sys, params, &mut shapes);
         forms::shapes(sys, params, &mut shapes);
     }
     shapes
+}
+
+/// The shapes of the ducts of air and of the stones of a system
+/// (`kinds/`).
+fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
+    let grown = |(lo, hi): ([f32; 3], [f32; 3]), by: f32| (lo.map(|v| v - by), hi.map(|v| v + by));
+    for f in &sys.air {
+        let k = f.skin;
+        // The floor moves by its own part of the bumps and its relief.
+        let detail = (k.rough + 0.5 * k.layers)
+            .max(f.relief_m + FLOOR_ROUGH * k.rough - (1.0 - FLOOR_BUMPS) * k.bumps);
+        let reach = FAR_M + 2.0 * params.smooth_m + k.bumps + detail;
+        let (lo, hi) = grown(f.duct.bounds(), reach);
+        let (owner, path_a, path_b) = match f.owner {
+            AirOwner::Room(n) => {
+                let far = sys.nodes[n].mouth_path_m;
+                (Owner::Node(n as u32), far, far)
+            }
+            AirOwner::Way(e, t0, t1) => {
+                let e = &sys.edges[e];
+                let scale = if e.kind == EdgeKind::Shaft {
+                    params.shaft_light_scale
+                } else {
+                    1.0
+                };
+                let (da, db) = (sys.nodes[e.a].mouth_path_m, sys.nodes[e.b].mouth_path_m);
+                let at =
+                    |t: f32| (da + t * e.length_m * scale).min(db + (1.0 - t) * e.length_m * scale);
+                (Owner::Edge, at(t0), at(t1))
+            }
+        };
+        out.push(Shape {
+            form: Form::Duct(f.duct),
+            noise_m: k.bumps,
+            rough_m: k.rough,
+            layer_m: k.layers,
+            relief_m: f.relief_m,
+            detail_m: detail,
+            reach_m: reach,
+            lip: f.duct.lip(),
+            lo,
+            hi,
+            system: sys.index as u16,
+            owner,
+            path_a,
+            path_b,
+            mat: Mat::Wall,
+            far: false,
+            ball: None,
+        });
+    }
+    for s in &sys.stones {
+        let k = s.skin;
+        let detail = k.rough + 0.5 * k.layers;
+        let reach = DEEP_M + params.rock_smooth_m + k.bumps + detail;
+        let (form, lip, thick, bounds) = match s.shape {
+            StoneShape::Duct(d) => {
+                let thin = d.prof.iter().copied().fold(f32::MAX, f32::min);
+                let thick = d.half[0].min(d.half[1]) * thin;
+                (Form::Duct(d), d.lip(), thick, d.bounds())
+            }
+            StoneShape::Block { c, axes, half } => {
+                let t = half[2];
+                let [e, w, u] = axes;
+                // The ends of a slab reach half a thickness past its line.
+                let long = (2.0 * half[0] - t).max(0.1);
+                let r = [0, 1, 2].map(|i| (0..3).map(|j| axes[j][i].abs() * half[j]).sum::<f32>());
+                let form = Form::Slab {
+                    a: [0, 1, 2].map(|i| c[i] - e[i] * long * 0.5),
+                    e,
+                    s: w,
+                    u,
+                    len: long,
+                    w: half[1],
+                    t,
+                };
+                let lo = [0, 1, 2].map(|i| c[i] - r[i]);
+                let hi = [0, 1, 2].map(|i| c[i] + r[i]);
+                (form, 1.0, t, (lo, hi))
+            }
+        };
+        let (lo, hi) = grown(bounds, reach);
+        out.push(Shape {
+            form,
+            noise_m: k.bumps,
+            rough_m: k.rough,
+            layer_m: k.layers,
+            relief_m: 0.0,
+            detail_m: detail,
+            reach_m: reach,
+            lip,
+            lo,
+            hi,
+            system: sys.index as u16,
+            owner: Owner::Rock,
+            path_a: f32::INFINITY,
+            path_b: f32::INFINITY,
+            mat: Mat::Wall,
+            far: thick >= FAR_FORM_RADIUS_M,
+            ball: match s.shape {
+                StoneShape::Block { .. } => {
+                    let (c, r) = s.shape.ball();
+                    Some((c, r + k.bumps + detail))
+                }
+                StoneShape::Duct(_) => None,
+            },
+        });
+    }
 }
 
 /// A grid of square columns over the zone. Each column lists the shapes
@@ -928,7 +1060,18 @@ impl Caves {
             if s.outside_box(p) {
                 continue;
             }
-            let b = s.base(p);
+            if let Some((c, r)) = s.ball {
+                // The highest value that this stone can give here. The stones
+                // join with a hard maximum, so a lower one changes nothing.
+                let least = rock.unwrap_or(-DEEP_M - self.params.rock_smooth_m);
+                let far = r - least;
+                let d = sub(p, c);
+                if far <= 0.0 || dot(d, d) >= far * far {
+                    continue;
+                }
+            }
+            let parts = s.parts(p);
+            let b = parts.0.max(parts.1);
             if b >= s.reach_m {
                 continue;
             }
@@ -952,7 +1095,7 @@ impl Caves {
                     continue;
                 }
                 // The rock forms join each other with a hard maximum.
-                let d = s.rock_value(p, n);
+                let d = s.rock_value_of(b, n);
                 if exact {
                     // Its mesh is its own, so it does not change the wall.
                     sharp = Some(sharp.map_or(d, |r| r.max(d)));
@@ -961,7 +1104,7 @@ impl Caves {
                 rock = Some(rock.map_or(d, |r| r.max(d)));
                 continue;
             }
-            let d = s.value(p, n);
+            let d = s.value_of(parts, n);
             if matches!(s.owner, Owner::Carve) {
                 if fill != Fill::Far {
                     carve = Some(carve.map_or(d, |c| c.min(d)));
@@ -985,6 +1128,48 @@ impl Caves {
             None => value,
         };
         sharp.map_or(value, |s| value.max(s.min(FAR_M)))
+    }
+
+    /// True if some shape of a cave can be over or under a place.
+    pub fn wall_near(&self, x: f32, z: f32) -> bool {
+        self.grid.at(x, z).iter().any(|&i| {
+            let s = &self.shapes[i as usize];
+            let r = s.reach_m - s.bumps_m() - self.params.smooth_m;
+            !s.is_rock() && x > s.lo[0] + r && x < s.hi[0] - r && z > s.lo[2] + r && z < s.hi[2] - r
+        })
+    }
+
+    /// The places on a grid of `step` metres where cave air comes up to the
+    /// ground, to `deep` metres under it: the grid numbers (x, z) and the
+    /// system. A place can come more than once.
+    pub(crate) fn open_columns(
+        &self,
+        ground: &HeightMap,
+        step: f32,
+        deep: f32,
+    ) -> Vec<(i32, i32, u16)> {
+        let look = |s: &Shape| {
+            let mut out = Vec::new();
+            // The box of the air itself, with its bumps and the smooth join.
+            let r = s.reach_m - s.bumps_m() - self.params.smooth_m;
+            let top = s.hi[1] - r;
+            let i = |v: f32| (v / step).ceil() as i32;
+            for z in i(s.lo[2] + r)..i(s.hi[2] - r) {
+                for x in i(s.lo[0] + r)..i(s.hi[0] - r) {
+                    let (wx, wz) = (x as f32 * step, z as f32 * step);
+                    let p = [wx, ground.sample_world(wx, wz) - deep, wz];
+                    if p[1] < top && self.cave_value(p) < 0.0 {
+                        out.push((x, z, s.system));
+                    }
+                }
+            }
+            out
+        };
+        self.shapes
+            .par_iter()
+            .filter(|s| !s.is_rock() && !matches!(s.owner, Owner::Carve))
+            .flat_map_iter(look)
+            .collect()
     }
 
     /// The cave value without the crystals and the rimstone.
@@ -1084,14 +1269,36 @@ impl Caves {
             })
             .collect();
         out.clear();
-        out.reserve(dims[0] * dims[1] * dims[2]);
-        for iz in 0..dims[2] {
-            let z = origin[2] + iz as f32 * step;
-            for iy in 0..dims[1] {
-                let y = origin[1] + iy as f32 * step;
-                for ix in 0..dims[0] {
-                    let x = origin[0] + ix as f32 * step;
-                    out.push(self.cave_from_mode([x, y, z], &ids, fill));
+        out.resize(dims[0] * dims[1] * dims[2], 0.0);
+        // In small blocks: each reads only the shapes that count somewhere in
+        // it. The rule is the one of a single point, so the bits are the same.
+        let at = |a: usize, i: usize| origin[a] + i as f32 * step;
+        let mut near: Vec<u32> = Vec::with_capacity(ids.len());
+        for bz in (0..dims[2]).step_by(FILL_BLOCK) {
+            for by in (0..dims[1]).step_by(FILL_BLOCK) {
+                for bx in (0..dims[0]).step_by(FILL_BLOCK) {
+                    let first = [bx, by, bz];
+                    let end = [0, 1, 2].map(|a| (first[a] + FILL_BLOCK).min(dims[a]));
+                    let lo = [0, 1, 2].map(|a| at(a, first[a]));
+                    let hi = [0, 1, 2].map(|a| at(a, end[a] - 1));
+                    let c = [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5);
+                    // A little more, for rounding.
+                    let r = len(sub(hi, c)) + 0.05;
+                    near.clear();
+                    near.extend(ids.iter().copied().filter(|&i| {
+                        let s = &self.shapes[i as usize];
+                        (0..3).all(|a| s.lo[a] <= hi[a] && s.hi[a] >= lo[a])
+                            && (ids.len() < 12 || s.base_bounds(c, r).0 < s.reach_m)
+                    }));
+                    for iz in bz..end[2] {
+                        for iy in by..end[1] {
+                            for ix in bx..end[0] {
+                                let p = [at(0, ix), at(1, iy), at(2, iz)];
+                                out[ix + dims[0] * (iy + dims[1] * iz)] =
+                                    self.cave_from_mode(p, &near, fill);
+                            }
+                        }
+                    }
                 }
             }
         }

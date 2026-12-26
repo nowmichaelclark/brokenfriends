@@ -25,7 +25,7 @@
 //!   along it and small ones beside it.
 
 use super::field::{Form, Owner, Shape, DEEP_M, FAR_M};
-use super::{CaveNode, CaveParams, CaveSystem, EdgeKind, MouthFront, NodeKind, RockKind};
+use super::{CaveKind, CaveNode, CaveParams, CaveSystem, EdgeKind, MouthFront, NodeKind, RockKind};
 use crate::detmath::sin_cos;
 use crate::noise::{gradient_noise, hash01};
 use std::f32::consts::{PI, TAU};
@@ -747,10 +747,30 @@ pub(crate) fn add_forms(systems: &mut [CaveSystem], seed: u32, p: &CaveParams) {
         // The numbers come from the key of the system, not from its place in
         // the list.
         let seed = seed ^ sys.key;
+        // The other kinds have rooms of their own. Only their stream beds
+        // come from here.
+        let mut own = p.clone();
+        let halls = sys.kind == CaveKind::Halls;
+        if !halls {
+            own.forms.canyon_chance = 0.0;
+            own.forms.rib_chance = 0.0;
+            own.forms.bed_chance = match sys.kind {
+                CaveKind::Stream | CaveKind::Ice => f.bed_chance.max(0.55),
+                CaveKind::Salt | CaveKind::Arch => 0.4 * f.bed_chance,
+                _ => 0.0,
+            };
+        }
         let mut rng = Rng::new(seed, 0);
-        add_rooms(sys, &mut rng, p);
+        if !halls {
+            // Their lakes and their sponge are their own already.
+            own.forms.lake_chance = 0.0;
+            own.forms.sponge_chance = 0.0;
+        }
+        if halls || matches!(sys.kind, CaveKind::Spheres | CaveKind::Acid) {
+            add_rooms(sys, &mut rng, &own);
+        }
         let mut rng = Rng::new(seed, 1);
-        add_trenches(sys, si, &others, &mut rng, p);
+        add_trenches(sys, si, &others, &mut rng, &own);
         let mut rng = Rng::new(seed, 2);
         add_pillars(sys, &mut rng, p);
         for n in &sys.extra.canyons {
@@ -1797,6 +1817,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             path_b: path,
             mat: Mat::Wall,
             far: false,
+            ball: None,
         });
     }
     let rock = |form: Form, noise: f32, rough: f32, lip: f32, mat: Mat| {
@@ -1820,6 +1841,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             path_b: f32::INFINITY,
             mat,
             far,
+            ball: None,
         }
     };
     for b in &e.mounds {
@@ -1948,6 +1970,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 path_b: path,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             };
             around(&mut s, mid, add(mid, ex, l), half.max(w) + 1.5 * half);
             out.push(s);
@@ -1992,6 +2015,7 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 path_b: f32::INFINITY,
                 mat: Mat::Wall,
                 far: false,
+                ball: None,
             };
             around(&mut s, a, b, ra.max(rb));
             out.push(s);

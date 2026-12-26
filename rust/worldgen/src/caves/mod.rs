@@ -26,8 +26,10 @@
 //! the ones that it needs).
 
 mod build;
+mod duct;
 mod field;
 pub mod forms;
+mod kinds;
 mod landing;
 pub mod mouths;
 pub(crate) mod noise3;
@@ -35,8 +37,10 @@ pub(crate) mod noise3;
 mod tests;
 mod walk;
 
+pub use duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
 pub use field::{Block, Fill};
 pub use forms::{CaveExtra, FormParams, Habit, Mat, MineralCrystal, RoomKind};
+pub use kinds::CaveKind;
 pub use landing::{mouths_by_distance, sees_mouth, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 
@@ -455,6 +459,13 @@ pub struct CaveParams {
     pub source_spacing_m: f32,
     /// The special rooms and passages (`forms.rs`). None in the plain zone.
     pub forms: FormParams,
+    /// The length of the way from the entrance to the hall.
+    pub hall_way_m: (f32, f32),
+    /// The shortest way between two chambers of the chain.
+    pub link_way_min_m: f32,
+    /// Only this kind of cave, in a zone with a geology: for tests and
+    /// pictures.
+    pub only_kind: Option<CaveKind>,
 }
 
 impl Default for CaveParams {
@@ -622,6 +633,9 @@ impl Default for CaveParams {
             seep_width_start_m: 0.6,
             source_spacing_m: 120.0,
             forms: FormParams::default(),
+            hall_way_m: (60.0, 180.0),
+            link_way_min_m: 40.0,
+            only_kind: None,
         }
     }
 }
@@ -654,6 +668,9 @@ pub struct CaveNode {
     /// The distance along the tunnels to the nearest mouth, for the sky
     /// visibility. A metre of shaft counts as `shaft_light_scale` m.
     pub mouth_path_m: f32,
+    /// A chamber whose air is in [`CaveSystem::air`], not a ball. The numbers
+    /// here are then only about right.
+    pub own: bool,
 }
 
 /// The kind of an edge of the cave graph.
@@ -688,6 +705,8 @@ pub struct CaveEdge {
     pub radii: Vec<f32>,
     /// The length of `path` in metres.
     pub length_m: f32,
+    /// The air of the edge is in [`CaveSystem::air`], not a round tunnel.
+    pub own: bool,
 }
 
 /// The kind of a cave mouth.
@@ -911,6 +930,12 @@ pub struct CaveSystem {
     pub highest_y: f32,
     /// The special rooms and passages (`forms.rs`).
     pub extra: CaveExtra,
+    /// What made the system (`kinds/`).
+    pub kind: CaveKind,
+    /// The air of the rooms and ways that are not round.
+    pub air: Vec<AirForm>,
+    /// Pillars, blocks and walls of rock in that air.
+    pub stones: Vec<Stone>,
 }
 
 impl CaveSystem {
@@ -1010,6 +1035,13 @@ impl Caves {
         if forms::settle(&mut caves) {
             caves.shapes = field::make_shapes(&caves.systems, params);
             caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
+        }
+        if zone.geology.is_some() {
+            kinds::name_the_holes(&mut caves, &zone.heights);
+            if kinds::thicken_the_crust(&mut caves, &zone.heights) {
+                caves.shapes = field::make_shapes(&caves.systems, params);
+                caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
+            }
         }
         caves.hooks = drafts
             .iter()

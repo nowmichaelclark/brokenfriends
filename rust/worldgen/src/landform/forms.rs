@@ -147,10 +147,7 @@ impl<'a> Land<'a> {
             Kind::Inverted => 0.008,
             _ => 0.013,
         };
-        let edge = matches!(
-            kind,
-            Kind::Tables | Kind::Blades | Kind::Badlands
-        ) && u(2) < 0.75;
+        let edge = matches!(kind, Kind::Tables | Kind::Blades | Kind::Badlands) && u(2) < 0.75;
         let edge = edge.then(|| (-300.0 + 700.0 * u(3), 14.0 + 26.0 * u(4)));
         let level = |x: f32, z: f32| plain_height(x, z, down, half, tilt, edge, seed);
         let wobble = [1u32, 2].map(|k| {
@@ -263,8 +260,12 @@ impl<'a> Land<'a> {
             if t <= 0.0 {
                 return 0.0;
             }
-            let a = crack(dot(js[0], p.wx, p.wz), 38.0, self.seed ^ 0x56, |u| 2.0 + 5.0 * u * u);
-            let b = crack(dot(js[1], p.wx, p.wz), 53.0, self.seed ^ 0x57, |u| 1.0 + 4.0 * u * u);
+            let a = crack(dot(js[0], p.wx, p.wz), 38.0, self.seed ^ 0x56, |u| {
+                2.0 + 5.0 * u * u
+            });
+            let b = crack(dot(js[1], p.wx, p.wz), 53.0, self.seed ^ 0x57, |u| {
+                1.0 + 4.0 * u * u
+            });
             let deep = |wall: f32, most: f32| (-WALL * wall + 1.0).clamp(0.0, most);
             t * deep(a.wall, 9.0).max(deep(b.wall, 6.0))
         }
@@ -388,7 +389,10 @@ impl<'a> Land<'a> {
             let n = fbm(x / 420.0, z / 420.0, self.seed ^ 0x80, 2, 2.0, 0.5).value;
             34.0 + 34.0 * n
         });
-        let js = [self.geo.joints[0], [-self.geo.joints[0][1], self.geo.joints[0][0]]];
+        let js = [
+            self.geo.joints[0],
+            [-self.geo.joints[0][1], self.geo.joints[0][0]],
+        ];
         let bend = [7u32, 8].map(|k| {
             Grid::new(self.half, move |x, z| {
                 60.0 * gradient_noise(x / 330.0, z / 330.0, self.seed ^ (0x83 << k)).value
@@ -404,7 +408,11 @@ impl<'a> Land<'a> {
             let base = low.at(p.x, p.z);
             let mut h = base + 0.25 * tall + tall * 1.35 * hill;
             // The upper half is a cliff here and there.
-            h = mix(h, self.beds.cut(h, p.x, p.z), 0.75 * smoothstep(0.3, 0.6, own));
+            h = mix(
+                h,
+                self.beds.cut(h, p.x, p.z),
+                0.75 * smoothstep(0.3, 0.6, own),
+            );
             let q = (dot(js[0], p.wx - field[0], p.wz - field[1]) / 260.0)
                 .hypot(dot(js[1], p.wx - field[0], p.wz - field[1]) / 170.0);
             let floor = base.min(20.0) + 0.012 * dot(js[0], p.x - field[0], p.z - field[1]);
@@ -423,7 +431,8 @@ impl<'a> Land<'a> {
             let s = fbm(x / 520.0, z / 520.0, self.seed ^ 0x90, 3, 2.0, 0.42);
             let d = inside(s, -0.12, 0.8) * 520.0;
             // A free way along the river.
-            d.min((self.river_d(x, z) - 46.0) * 1.2).clamp(-200.0, 400.0)
+            d.min((self.river_d(x, z) - 46.0) * 1.2)
+                .clamp(-200.0, 400.0)
         });
         let bend = [3u32, 4].map(|k| {
             Grid::new(self.half, move |x, z| {
@@ -446,7 +455,11 @@ impl<'a> Land<'a> {
             let gone = own < 0.3 * open;
             let floor = self.plain.at(p.x, p.z) + 5.0 * smoothstep(0.0, 200.0, d)
                 - 2.6 * (1.0 - open) * hash01(a.block, 77, self.seed);
-            let rise = if gone { 0.0 } else { high.min(self.wall(wall, p, 0.3)) };
+            let rise = if gone {
+                0.0
+            } else {
+                high.min(self.wall(wall, p, 0.3))
+            };
             [floor + rise, 0.0]
         })
     }
@@ -457,7 +470,10 @@ impl<'a> Land<'a> {
         let k = Kind::Fins;
         let high = (34.0 + 26.0 * self.u(k, 1)) * self.tall;
         let space = 30.0 + 16.0 * self.u(k, 2);
-        let (j, across) = (self.geo.joints[0], [-self.geo.joints[0][1], self.geo.joints[0][0]]);
+        let (j, across) = (
+            self.geo.joints[0],
+            [-self.geo.joints[0][1], self.geo.joints[0][0]],
+        );
         let (s, c) = sin_cos(self.u(k, 3) * TAU);
         let thin = Grid::new(self.half, |x, z| {
             let n = fbm(x / 420.0, z / 420.0, self.seed ^ 0xA0, 2, 2.0, 0.5).value;
@@ -469,8 +485,7 @@ impl<'a> Land<'a> {
             // The fins bend very little along their way.
             let along = dot(j, p.x, p.z);
             let v0 = dot(across, p.x * 0.6 + p.wx * 0.4, p.z * 0.6 + p.wz * 0.4);
-            let v = v0
-                + 40.0 * gradient_noise(along / 520.0, v0 / 700.0, self.seed ^ 0xA1).value;
+            let v = v0 + 40.0 * gradient_noise(along / 520.0, v0 / 700.0, self.seed ^ 0xA1).value;
             let t = thin.at(p.x, p.z);
             let wide = |u: f32| {
                 let open = smoothstep(0.05, 1.0, t);
@@ -479,9 +494,12 @@ impl<'a> Land<'a> {
             let a = crack(v, space, self.seed ^ 0xA2, wide);
             // Each fin breaks here and there, and has its own height.
             let own = a.block * 37 + 5;
-            let part = crack(along + 97.0 * (own % 11) as f32, 290.0, self.seed ^ own as u32, |u| {
-                2.0 + 60.0 * t * u
-            });
+            let part = crack(
+                along + 97.0 * (own % 11) as f32,
+                290.0,
+                self.seed ^ own as u32,
+                |u| 2.0 + 60.0 * t * u,
+            );
             let u = hash01(part.block, own, self.seed ^ 0xA3);
             let gone = u < 0.62 * smoothstep(0.35, 1.3, t);
             let wall = a.wall.min(part.wall);
@@ -512,7 +530,8 @@ impl<'a> Land<'a> {
             let s = fbm(x / size, z / size, self.seed ^ 0xB0, 2, 2.1, 0.3);
             let bays = fbm(x / 95.0, z / 95.0, self.seed ^ 0xB4, 3, 2.0, 0.5).value;
             let d = inside(s, level, 0.75) * size + 30.0 * bays;
-            d.min(0.8 * (self.river_d(x, z) - 90.0)).clamp(-260.0, 420.0)
+            d.min(0.8 * (self.river_d(x, z) - 90.0))
+                .clamp(-260.0, 420.0)
         });
         // The tops lie at two or three levels.
         let top = Grid::new(self.half, |x, z| {
@@ -571,8 +590,14 @@ impl<'a> Land<'a> {
         let mut line = river(self.half, self.down, 0.0, bends, self.seed ^ 0xC0);
         let long = line.long_m();
         let falls = [
-            (long * (0.38 + 0.06 * self.u(k, 3)), 9.0 + 12.0 * self.u(k, 4)),
-            (long * (0.55 + 0.08 * self.u(k, 5)), 7.0 + 9.0 * self.u(k, 6)),
+            (
+                long * (0.38 + 0.06 * self.u(k, 3)),
+                9.0 + 12.0 * self.u(k, 4),
+            ),
+            (
+                long * (0.55 + 0.08 * self.u(k, 5)),
+                7.0 + 9.0 * self.u(k, 6),
+            ),
         ];
         line.fall(12.0, 0.004, &falls);
         self.flows_in(&line);
@@ -623,7 +648,8 @@ impl<'a> Land<'a> {
         // A few flat hills stand on the plain, from a bed that is gone.
         let hills = Grid::new(self.half, |x, z| {
             let s = fbm(x / 300.0, z / 300.0, self.seed ^ 0xC4, 2, 2.0, 0.4);
-            let e = inside(s, 0.34, 0.8) * 300.0 + 10.0 * fbm(x / 50.0, z / 50.0, self.seed, 2, 2.0, 0.5).value;
+            let e = inside(s, 0.34, 0.8) * 300.0
+                + 10.0 * fbm(x / 50.0, z / 50.0, self.seed, 2, 2.0, 0.5).value;
             e.min(0.7 * (d.at(x, z) - rim - 50.0)).clamp(-60.0, 120.0)
         });
         let butte = 34.0 * self.tall + 20.0 * self.u(k, 7);
@@ -658,7 +684,8 @@ impl<'a> Land<'a> {
         };
         let flows = Grid::new(self.half, count);
         let slope = Grid::new(self.half, |x, z| {
-            let g = (count(x + 5.0, z) - count(x - 5.0, z)).hypot(count(x, z + 5.0) - count(x, z - 5.0));
+            let g = (count(x + 5.0, z) - count(x - 5.0, z))
+                .hypot(count(x, z + 5.0) - count(x, z - 5.0));
             (g / 10.0).clamp(0.25 / bench, 4.0 / bench)
         });
         let pool = Grid::new(self.half, |x, z| {
@@ -722,7 +749,11 @@ impl<'a> Land<'a> {
             let u = |s: i32| hash01(i, s, self.seed ^ 0xE1);
             let s = long * (0.23 + 0.085 * i as f32 + 0.04 * (u(1) - 0.5));
             let (at, w) = main.point(s);
-            let turn = if (i % 2 == 0) == (self.u(k, 4) < 0.5) { 1.0 } else { -1.0 };
+            let turn = if (i % 2 == 0) == (self.u(k, 4) < 0.5) {
+                1.0
+            } else {
+                -1.0
+            };
             // They come in from up the valley.
             let mut way = [-w[1] * turn - 0.45 * w[0], w[0] * turn - 0.45 * w[1]];
             let l = way[0].hypot(way[1]);
@@ -762,7 +793,10 @@ impl<'a> Land<'a> {
                     bend * steep * 0.5 + (e - bend) * steep
                 }
             };
-            h = h.min(q.y + dug(q.s) * (1.0 - smoothstep(0.35, 1.0, q.d / floor_m)) + wall(q.d, floor_m, 34.0, 1.95));
+            h = h.min(
+                q.y + dug(q.s) * (1.0 - smoothstep(0.35, 1.0, q.d / floor_m))
+                    + wall(q.d, floor_m, 34.0, 1.95),
+            );
             for (l, at, low, r) in &sides {
                 let q = l.near(x, z);
                 if q.d < 420.0 {
@@ -800,7 +834,10 @@ impl<'a> Land<'a> {
             let n = fbm(x / 640.0, z / 640.0, self.seed ^ 0xF0, 3, 2.0, 0.4).value;
             if ring {
                 // Longer than wide, like a whale.
-                let (a, b) = (dot(d, x - mid[0], z - mid[1]), (x - mid[0]) * d[1] - (z - mid[1]) * d[0]);
+                let (a, b) = (
+                    dot(d, x - mid[0], z - mid[1]),
+                    (x - mid[0]) * d[1] - (z - mid[1]) * d[0],
+                );
                 (a * a + 0.38 * b * b).sqrt() + 70.0 * n
             } else {
                 dot(d, x, z) + 150.0 * n
@@ -917,17 +954,29 @@ impl<'a> Land<'a> {
     /// again, dry falls with deep round lakes, and islands like ships.
     fn coulees(&'a self) -> Form<'a> {
         let k = Kind::Coulees;
-        let deep = [(38.0 + 20.0 * self.u(k, 1)) * self.tall, (30.0 + 18.0 * self.u(k, 2)) * self.tall];
+        let deep = [
+            (38.0 + 20.0 * self.u(k, 1)) * self.tall,
+            (30.0 + 18.0 * self.u(k, 2)) * self.tall,
+        ];
         let d = self.down;
         let (long, wide) = (760.0, 250.0);
         // A channel is where a stretched noise is near zero.
         let channel = |x: f32, z: f32, salt: u32, part: f32, size: f32| {
             let (a, b) = (dot(d, x, z), x * d[1] - z * d[0]);
-            let s = fbm(a / (long * size), b / (wide * size), self.seed ^ salt, 3, 2.0, 0.36);
+            let s = fbm(
+                a / (long * size),
+                b / (wide * size),
+                self.seed ^ salt,
+                3,
+                2.0,
+                0.36,
+            );
             let g = (s.dx / (long * size)).hypot(s.dy / (wide * size));
             (part - s.value.abs()) / g.max(0.35 / (wide * size))
         };
-        let first = Grid::new(self.half, |x, z| channel(x, z, 0x120, 0.19, 1.0).clamp(-150.0, 150.0));
+        let first = Grid::new(self.half, |x, z| {
+            channel(x, z, 0x120, 0.19, 1.0).clamp(-150.0, 150.0)
+        });
         let second = Grid::new(self.half, |x, z| {
             let e = channel(x, z, 0x121, 0.15, 0.8);
             e.min(first.at(x, z) - 16.0).clamp(-150.0, 150.0)
@@ -936,7 +985,10 @@ impl<'a> Land<'a> {
         let mut pits: Vec<([f32; 2], f32)> = Vec::new();
         for i in 0..260 {
             let u = |s: i32| hash01(i, s, self.seed ^ 0x122);
-            let at = [(u(1) - 0.5) * 1.9 * self.half, (u(2) - 0.5) * 1.9 * self.half];
+            let at = [
+                (u(1) - 0.5) * 1.9 * self.half,
+                (u(2) - 0.5) * 1.9 * self.half,
+            ];
             let r = 20.0 + 42.0 * u(3) * u(3);
             let e = second.at(at[0], at[1]);
             // At the foot of a wall, and apart.
@@ -962,7 +1014,13 @@ impl<'a> Land<'a> {
             let wall = |e: f32, deep: f32| {
                 let w = 0.5 * deep / WALL;
                 -profile(
-                    &[(0.0, 0.0), (w, 0.5 * deep), (w + 7.0, 0.55 * deep), (2.0 * w + 7.0, 0.93 * deep), (2.0 * w + 24.0, deep)],
+                    &[
+                        (0.0, 0.0),
+                        (w, 0.5 * deep),
+                        (w + 7.0, 0.55 * deep),
+                        (2.0 * w + 7.0, 0.93 * deep),
+                        (2.0 * w + 24.0, deep),
+                    ],
                     e,
                 )
             };
@@ -989,7 +1047,6 @@ impl<'a> Land<'a> {
     /// Water that leaves its lime behind builds dams: a valley of lakes, each
     /// one falling into the next.
     fn lake_stair(&'a self) -> Form<'a> {
-        
         let b = Bends {
             turn: 0.62,
             wave_m: 1350.0,
@@ -1014,10 +1071,19 @@ impl<'a> Land<'a> {
             top.push(top[top.len() - 1] - d);
         }
         // The height of the valley for each way forward: the hills follow it.
-        let ahead: Vec<f32> = main.line.p.iter().map(|q| dot(self.down, q[0], q[1])).collect();
+        let ahead: Vec<f32> = main
+            .line
+            .p
+            .iter()
+            .map(|q| dot(self.down, q[0], q[1]))
+            .collect();
         let hill_foot = Grid::new(self.half, |x, z| {
-            let k = ahead.partition_point(|f| *f < dot(self.down, x, z)).min(ahead.len() - 1);
-            let i = dams.partition_point(|v| *v <= main.line.s[k]).clamp(1, dams.len() - 1);
+            let k = ahead
+                .partition_point(|f| *f < dot(self.down, x, z))
+                .min(ahead.len() - 1);
+            let i = dams
+                .partition_point(|v| *v <= main.line.s[k])
+                .clamp(1, dams.len() - 1);
             let t = ((dams[i] - main.line.s[k]) / (dams[i] - dams[i - 1])).clamp(0.0, 1.0);
             mix(top[i.min(top.len() - 1)], top[i - 1], t)
         });
@@ -1042,7 +1108,10 @@ impl<'a> Land<'a> {
             let half_m = wide.at(p.wx, p.wz);
             let n = bumps.at(p.x, p.z);
             // The floor of the lake, and the dam at its end.
-            let deep = (0.55 * (from - 6.0)).min(1.1 * (to - 7.0)).min(0.32 * (half_m - d)).min(12.0 + 6.0 * n);
+            let deep = (0.55 * (from - 6.0))
+                .min(1.1 * (to - 7.0))
+                .min(0.32 * (half_m - d))
+                .min(12.0 + 6.0 * n);
             let islet = 15.0 * smoothstep(0.45, 0.62, n) * smoothstep(20.0, 60.0, from.min(to));
             let mut h = y - deep.max(-0.5) + islet;
             // The dam is not even: the water finds the low places.
@@ -1054,11 +1123,16 @@ impl<'a> Land<'a> {
             h = h.max(wall.min(above + 0.6 + 1.3 * n.abs()));
             let side = (d - half_m).max(0.0);
             // The hills do not fall at each dam.
-            let even = top[(i).min(top.len() - 1)] + (y - top[i.min(top.len() - 1)]) * (to / (from + to));
+            let even =
+                top[(i).min(top.len() - 1)] + (y - top[i.min(top.len() - 1)]) * (to / (from + to));
             let y = mix(y, even, smoothstep(6.0, 90.0, side));
             let slope = y + 0.12 * side.min(26.0) + 0.95 * (side - 26.0).max(0.0) + 1.0;
             let bank = slope.min(hill_foot.at(p.x, p.z) + hill.at(p.x, p.z));
-            let bank = mix(bank, self.beds.cut(bank, p.x, p.z), smoothstep(30.0, 60.0, side));
+            let bank = mix(
+                bank,
+                self.beds.cut(bank, p.x, p.z),
+                smoothstep(30.0, 60.0, side),
+            );
             if side > 0.0 {
                 h = h.max(bank);
             }
@@ -1084,8 +1158,13 @@ impl<'a> Land<'a> {
         let mut out = Vec::new();
         for i in 0..60 {
             let t = i as f32 * 24.0;
-            let n = 46.0 * gradient_noise(t / 210.0, 5.5, self.seed ^ 0x140).value * smoothstep(0.0, 200.0, t - r);
-            out.push([mid[0] + gap[0] * t - gap[1] * n, mid[1] + gap[1] * t + gap[0] * n]);
+            let n = 46.0
+                * gradient_noise(t / 210.0, 5.5, self.seed ^ 0x140).value
+                * smoothstep(0.0, 200.0, t - r);
+            out.push([
+                mid[0] + gap[0] * t - gap[1] * n,
+                mid[1] + gap[1] * t + gap[0] * n,
+            ]);
         }
         let mut out = Line::new(out);
         for (y, s) in out.y.iter_mut().zip(&out.s) {
@@ -1093,15 +1172,26 @@ impl<'a> Land<'a> {
             let past = (s - r - 30.0).max(0.0);
             *y = lake + 30.0 - 0.07 * past - 15.0 * smoothstep(0.0, 9.0, past - 60.0);
         }
-        let side = [mid[0] + gap[0] * 0.35 * r - gap[1] * 0.75 * r, mid[1] + gap[1] * 0.35 * r + gap[0] * 0.75 * r];
-        let island = [mid[0] - gap[0] * 0.25 * r - gap[1] * 0.2 * r, mid[1] - gap[1] * 0.25 * r + gap[0] * 0.2 * r];
+        let side = [
+            mid[0] + gap[0] * 0.35 * r - gap[1] * 0.75 * r,
+            mid[1] + gap[1] * 0.35 * r + gap[0] * 0.75 * r,
+        ];
+        let island = [
+            mid[0] - gap[0] * 0.25 * r - gap[1] * 0.2 * r,
+            mid[1] - gap[1] * 0.25 * r + gap[0] * 0.2 * r,
+        ];
         let smooth = Grid::new(self.half, |x, z| {
             let n = fbm(x / 150.0, z / 150.0, self.seed ^ 0x144, 3, 2.0, 0.5).value;
             let (dx, dz) = (x - mid[0], z - mid[1]);
             let far = dx.hypot(dz);
             let (ux, uz) = (dx / far.max(1.0), dz / far.max(1.0));
-            let own = r * (1.0 + 0.16 * fbm(ux * 1.5 + 9.0, uz * 1.5, self.seed ^ 0x141, 3, 2.0, 0.55).value);
-            let rim = lake + high * (1.0 + 0.3 * gradient_noise(ux * 1.2, uz * 1.2 + 4.0, self.seed ^ 0x142).value);
+            let own = r
+                * (1.0
+                    + 0.16 * fbm(ux * 1.5 + 9.0, uz * 1.5, self.seed ^ 0x141, 3, 2.0, 0.55).value);
+            let rim = lake
+                + high
+                    * (1.0
+                        + 0.3 * gradient_noise(ux * 1.2, uz * 1.2 + 4.0, self.seed ^ 0x142).value);
             let two = (x - side[0]).hypot(z - side[1]) - 0.62 * r;
             let out_m = (far - own).min(two) + 26.0 * n;
             let mut h = if out_m > 0.0 {
@@ -1111,7 +1201,11 @@ impl<'a> Land<'a> {
             } else {
                 // A wall, a shelf of fallen rock, and the deep floor.
                 let e = -out_m;
-                let shelf = 24.0 + 26.0 * gradient_noise(ux * 3.0, uz * 3.0, self.seed ^ 0x143).value.max(0.0);
+                let shelf = 24.0
+                    + 26.0
+                        * gradient_noise(ux * 3.0, uz * 3.0, self.seed ^ 0x143)
+                            .value
+                            .max(0.0);
                 let wall = rim - 1.9 * e;
                 let low = lake + shelf - 0.42 * (e - 0.5 * high);
                 wall.max(low).max(lake - 46.0).min(rim)
@@ -1129,7 +1223,11 @@ impl<'a> Land<'a> {
             let far = (p.x - mid[0]).hypot(p.z - mid[1]);
             let near = far.min((p.x - side[0]).hypot(p.z - side[1]) + 0.38 * r);
             let inner = 1.0 - smoothstep(r * 1.02, r * 1.1, near);
-            let cut = mix(h, self.beds.cut(h, p.x, p.z), 0.85 * inner * smoothstep(0.45, 0.6, far / r));
+            let cut = mix(
+                h,
+                self.beds.cut(h, p.x, p.z),
+                0.85 * inner * smoothstep(0.45, 0.6, far / r),
+            );
             [cut, 0.75 * (1.0 - inner)]
         })
     }
@@ -1153,7 +1251,10 @@ impl<'a> Land<'a> {
         for i in -n..=n {
             for j in -n..=n {
                 let u = |s: u32| hash01(i, j, self.seed ^ s.wrapping_mul(0x9E37_79B9));
-                let at = [(i as f32 + 0.8 * (u(1) - 0.5)) * CELL, (j as f32 + 0.8 * (u(2) - 0.5)) * CELL];
+                let at = [
+                    (i as f32 + 0.8 * (u(1) - 0.5)) * CELL,
+                    (j as f32 + 0.8 * (u(2) - 0.5)) * CELL,
+                ];
                 let r = 62.0 + 150.0 * u(3) * u(3) + 40.0 * self.u(k, 1);
                 if u(4) > 0.86 || self.river_d(at[0], at[1]) < 0.72 * r + 24.0 {
                     continue;
@@ -1193,10 +1294,16 @@ impl<'a> Land<'a> {
                 // The skins: rings with a small step, broken by the noise.
                 let ring = q * 7.0 + 1.3 * gradient_noise(dx / 46.0, dz / 46.0, m.seed).value;
                 let t = ring - ring.floor();
-                h += 6.0 * (t.min((1.0 - t) * 14.0) - 0.45) * smoothstep(0.25, 0.45, q) * smoothstep(1.0, 0.85, q);
+                h += 6.0
+                    * (t.min((1.0 - t) * 14.0) - 0.45)
+                    * smoothstep(0.25, 0.45, q)
+                    * smoothstep(1.0, 0.85, q);
                 if let Some(cut) = m.cut {
                     let edge = cut + 7.0 * (hash01((a / 13.0).floor() as i32, 3, m.seed) - 0.5);
-                    h = h.min(self.wall(edge - b, p, 0.5).max(0.12 * m.high * (1.0 - (b - edge) / 40.0).clamp(0.0, 1.0)));
+                    h = h.min(
+                        self.wall(edge - b, p, 0.5)
+                            .max(0.12 * m.high * (1.0 - (b - edge) / 40.0).clamp(0.0, 1.0)),
+                    );
                 }
                 over = over.max(h);
             }
@@ -1216,13 +1323,15 @@ impl<'a> Land<'a> {
             let s = fbm(x / 560.0, z / 560.0, self.seed ^ 0x160, 2, 2.2, 0.35);
             let bays = fbm(x / 120.0, z / 120.0, self.seed ^ 0x163, 3, 2.0, 0.5).value;
             let d = inside(s, 0.05, 0.8) * 560.0 + 52.0 * bays;
-            d.min(0.9 * (self.river_d(x, z) - 60.0)).clamp(-260.0, 260.0)
+            d.min(0.9 * (self.river_d(x, z) - 60.0))
+                .clamp(-260.0, 260.0)
         });
         const CELL: f32 = 74.0;
         Box::new(move |p| {
             let d = edge.at(p.wx, p.wz);
             let base = self.plain.at(p.x, p.z);
-            let slope = high * (0.5 * smoothstep(-130.0, 60.0, d) + 0.5 * smoothstep(20.0, 60.0, d));
+            let slope =
+                high * (0.5 * smoothstep(-130.0, 60.0, d) + 0.5 * smoothstep(20.0, 60.0, d));
             // Hills with a cap, in front of the edge.
             let mut hill = 0.0;
             if d < 30.0 && d > -190.0 {
@@ -1235,13 +1344,18 @@ impl<'a> Land<'a> {
                     hill = if r < cap {
                         y
                     } else {
-                        (y - 5.0 - 1.35 * (r - cap)).min(y - WALL * (r - cap)).max(y - 6.0 - 1.35 * (r - cap))
+                        (y - 5.0 - 1.35 * (r - cap))
+                            .min(y - WALL * (r - cap))
+                            .max(y - 6.0 - 1.35 * (r - cap))
                     };
                 }
             }
             let top = smoothstep(80.0, 120.0, d);
             let foot = smoothstep(-150.0, -60.0, d);
-            [base + slope.max(hill), mix(0.05, 0.62, foot) * (1.0 - 0.9 * top)]
+            [
+                base + slope.max(hill),
+                mix(0.05, 0.62, foot) * (1.0 - 0.9 * top),
+            ]
         })
     }
 
@@ -1272,16 +1386,31 @@ impl<'a> Land<'a> {
             let (wx, wz) = (p.wx + bend[0].at(p.x, p.z), p.wz + bend[1].at(p.x, p.z));
             let (u, v) = (dot(js[0], wx, wz), dot(js[1], wx, wz));
             // A canyon is wide at one place and narrow at the next.
-            let swell = 1.0 + 0.75 * gradient_noise(p.x / 150.0, p.z / 150.0, self.seed ^ 0x177).value;
-            let a = crack(u, space[0], self.seed ^ 0x172, |r| (6.0 + 22.0 * r * r) * swell);
-            let b = crack(v, space[1], self.seed ^ 0x173, |r| (5.0 + 30.0 * r * r) * swell);
+            let swell =
+                1.0 + 0.75 * gradient_noise(p.x / 150.0, p.z / 150.0, self.seed ^ 0x177).value;
+            let a = crack(u, space[0], self.seed ^ 0x172, |r| {
+                (6.0 + 22.0 * r * r) * swell
+            });
+            let b = crack(v, space[1], self.seed ^ 0x173, |r| {
+                (5.0 + 30.0 * r * r) * swell
+            });
             // Some parts of a canyon never opened: dead ends.
             let shut_a = hash01(a.line, b.block, self.seed ^ 0x178) < 0.2;
             let shut_b = hash01(a.block, b.line, self.seed ^ 0x179) < 0.2;
-            let wall_a = if shut_a { a.wall.max(b.wall.min(9.0)) } else { a.wall };
-            let wall_b = if shut_b { b.wall.max(a.wall.min(9.0)) } else { b.wall };
+            let wall_a = if shut_a {
+                a.wall.max(b.wall.min(9.0))
+            } else {
+                a.wall
+            };
+            let wall_b = if shut_b {
+                b.wall.max(a.wall.min(9.0))
+            } else {
+                b.wall
+            };
             // Thin side cracks cut the blocks, but not to the water.
-            let c = crack(u + 31.0, space[0] * 0.5, self.seed ^ 0x174, |r| 1.0 + 4.0 * r);
+            let c = crack(u + 31.0, space[0] * 0.5, self.seed ^ 0x174, |r| {
+                1.0 + 4.0 * r
+            });
             let own = hash01(a.block, b.block, self.seed ^ 0x175);
             let all = top.at(p.x, p.z);
             let wall = wall_a.min(wall_b).max(-shut.at(p.x, p.z));
@@ -1291,7 +1420,12 @@ impl<'a> Land<'a> {
             let high = if bay { 0.36 * deep } else { high };
             let cleft = 0.55 * high + WALL * c.wall.max(0.0);
             let smooth = 3.6 * wall.max(0.0);
-            let h = self.beds.cut(smooth, p.x, p.z).max(0.0).min(high).min(cleft.max(0.0));
+            let h = self
+                .beds
+                .cut(smooth, p.x, p.z)
+                .max(0.0)
+                .min(high)
+                .min(cleft.max(0.0));
             [12.0 + h, 0.0]
         })
     }
@@ -1309,10 +1443,19 @@ impl<'a> Land<'a> {
         let mut all: Vec<Bowl> = Vec::new();
         for i in 0..240 {
             let u = |s: i32| hash01(i, s, self.seed ^ 0x180);
-            let r = if all.len() < 4 { 130.0 + 95.0 * u(3) } else { 34.0 + 95.0 * u(3) * u(3) };
-            let at = [(u(1) - 0.5) * 1.75 * self.half, (u(2) - 0.5) * 1.75 * self.half];
+            let r = if all.len() < 4 {
+                130.0 + 95.0 * u(3)
+            } else {
+                34.0 + 95.0 * u(3) * u(3)
+            };
+            let at = [
+                (u(1) - 0.5) * 1.75 * self.half,
+                (u(2) - 0.5) * 1.75 * self.half,
+            ];
             // Two of them can touch, and then share a wall.
-            let free = all.iter().all(|q| (q.at[0] - at[0]).hypot(q.at[1] - at[1]) > 1.02 * (r + q.r) + 12.0);
+            let free = all
+                .iter()
+                .all(|q| (q.at[0] - at[0]).hypot(q.at[1] - at[1]) > 1.02 * (r + q.r) + 12.0);
             if free && at[0].hypot(at[1]) > r + 40.0 && all.len() < 17 {
                 all.push(Bowl {
                     at,
@@ -1323,7 +1466,10 @@ impl<'a> Land<'a> {
                 });
             }
         }
-        let find = Finder::new(self.half, all.iter().map(|b| (b.at, 1.3 * b.r + 3.2 * b.rim + 20.0)));
+        let find = Finder::new(
+            self.half,
+            all.iter().map(|b| (b.at, 1.3 * b.r + 3.2 * b.rim + 20.0)),
+        );
         let ground = Grid::new(self.half, |x, z| {
             let n = fbm(x / 300.0, z / 300.0, self.seed ^ 0x181, 3, 2.0, 0.5).value;
             self.plain.at(x, z) + 45.0 + 22.0 * n
@@ -1336,10 +1482,12 @@ impl<'a> Land<'a> {
                 let (dx, dz) = (p.wx - b.at[0], p.wz - b.at[1]);
                 let far = dx.hypot(dz);
                 let (ux, uz) = (dx / far.max(1.0), dz / far.max(1.0));
-                let own = b.r * (1.0 + 0.2 * gradient_noise(ux * 1.7 + 3.0, uz * 1.7, b.seed).value);
+                let own =
+                    b.r * (1.0 + 0.2 * gradient_noise(ux * 1.7 + 3.0, uz * 1.7, b.seed).value);
                 let m = far - own;
                 let mid = ground.at(b.at[0], b.at[1]);
-                let lip = b.rim * (1.0 + 0.3 * gradient_noise(ux * 2.6, uz * 2.6 + 8.0, b.seed).value);
+                let lip =
+                    b.rim * (1.0 + 0.3 * gradient_noise(ux * 2.6, uz * 2.6 + 8.0, b.seed).value);
                 // Outside, the rim goes down gently. Inside is a wall.
                 let out = lip * (1.0 - (m / (2.7 * b.rim)).clamp(0.0, 1.0)).powi(2);
                 up = up.max(mix(out, out + (mid - base), 1.0 - smoothstep(0.0, 60.0, m)));
@@ -1390,8 +1538,19 @@ impl<'a> Land<'a> {
             let foot = base + 0.12 * high * (1.0 + wall / 16.0).clamp(0.0, 1.0);
             let y = foot + self.wall(wall, p, 0.8);
             let half_way = foot + 0.5 * (top - foot);
-            let y = if y > half_way { (y - WALL * slab).max(half_way) } else { y };
-            [if gone { base } else { y.min(top).max(foot.min(base + 9.0)) }, 0.0]
+            let y = if y > half_way {
+                (y - WALL * slab).max(half_way)
+            } else {
+                y
+            };
+            [
+                if gone {
+                    base
+                } else {
+                    y.min(top).max(foot.min(base + 9.0))
+                },
+                0.0,
+            ]
         })
     }
 
@@ -1448,7 +1607,9 @@ impl<'a> Land<'a> {
             let up = if e < 0.0 {
                 high
             } else {
-                (high - WALL * e).max((high - cap) - 0.72 * (e - cap / WALL)).max(0.0)
+                (high - WALL * e)
+                    .max((high - cap) - 0.72 * (e - cap / WALL))
+                    .max(0.0)
             };
             let up = up.min(mix(0.3 * high, high, whole.at(p.x, p.z)));
             let level = self.plain.at(p.x, p.z);
@@ -1474,10 +1635,14 @@ impl<'a> Land<'a> {
                 let half_l = 60.0 + 230.0 * u(1) * u(1);
                 let half_w = (half_l * 0.26).clamp(17.0, 0.56 * row);
                 let across = (j as f32 + 0.4 * (u(2) - 0.5)) * row;
-                let at = [w[0] * (a + half_l) - w[1] * across, w[1] * (a + half_l) + w[0] * across];
+                let at = [
+                    w[0] * (a + half_l) - w[1] * across,
+                    w[1] * (a + half_l) + w[0] * across,
+                ];
                 let group = gradient_noise(at[0] / 420.0, at[1] / 420.0, self.seed ^ 0x1B2).value;
                 if u(3) < 0.8 + 0.7 * group {
-                    let high = tall * (0.45 + 0.9 * u(4)) * (0.6 + half_w / row) * (1.0 + 0.4 * group);
+                    let high =
+                        tall * (0.45 + 0.9 * u(4)) * (0.6 + half_w / row) * (1.0 + 0.4 * group);
                     all.push((at, [half_l, half_w], high));
                 }
                 a += 2.0 * half_l + 14.0 + 60.0 * u(5);
@@ -1531,7 +1696,12 @@ impl<'a> Land<'a> {
             let far = 1500.0 + 4200.0 * u(2);
             let past = (u(3) - 0.5) * 1.5 * self.half;
             let wide = 17.0 + 30.0 * u(4) * u(4) + 6.0;
-            all.push(([c * (far + past), s * (far + past)], far, wide, (0.85 + 0.35 * u(5)) * wide * self.tall));
+            all.push((
+                [c * (far + past), s * (far + past)],
+                far,
+                wide,
+                (0.85 + 0.35 * u(5)) * wide * self.tall,
+            ));
         }
         // Loose plates that turned and froze again.
         let plates = Grid::new(self.half, |x, z| {
@@ -1540,15 +1710,21 @@ impl<'a> Land<'a> {
         let smooth = Grid::new(self.half, |x, z| {
             let mut h = 0.0f32;
             for (at, far, wide, high) in &all {
-                let own = 10.0 * gradient_noise(x / 260.0, z / 260.0, self.seed ^ (*far as u32)).value;
+                let own =
+                    10.0 * gradient_noise(x / 260.0, z / 260.0, self.seed ^ (*far as u32)).value;
                 let d = ((x - at[0]).hypot(z - at[1]) - far + own).abs() / wide;
                 if d > 3.2 {
                     continue;
                 }
-                let along = 1.0 + 0.32 * gradient_noise(x / 190.0, z / 190.0, self.seed ^ 0x1C2).value;
+                let along =
+                    1.0 + 0.32 * gradient_noise(x / 190.0, z / 190.0, self.seed ^ 0x1C2).value;
                 let high = high * along;
                 // Two crests at 1, a trench between, long outer sides.
-                let y = if d < 1.0 { 0.12 + 0.88 * d } else { 1.0 - (d - 1.0) / 1.35 };
+                let y = if d < 1.0 {
+                    0.12 + 0.88 * d
+                } else {
+                    1.0 - (d - 1.0) / 1.35
+                };
                 let y = high * y.max(0.0);
                 // The young ridge breaks the old one.
                 h = mix(h.max(y), y, 1.0 - smoothstep(0.8, 1.5, d));

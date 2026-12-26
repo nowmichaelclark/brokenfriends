@@ -261,7 +261,14 @@ impl Ground {
 
 /// Ridged noise: the absolute value of noise, turned over. The zero
 /// lines of the noise become sharp ridges. The result is from 0 to 1.
-pub(crate) fn ridged(x: f32, y: f32, seed: u32, octaves: u32, rounding: f32, valley_at: f32) -> f32 {
+pub(crate) fn ridged(
+    x: f32,
+    y: f32,
+    seed: u32,
+    octaves: u32,
+    rounding: f32,
+    valley_at: f32,
+) -> f32 {
     let mut sum = 0.0;
     let mut norm = 0.0;
     let mut amp = 1.0;
@@ -482,7 +489,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut rain = flow(&routing, csize);
     if let Some((at, area)) = land.as_ref().and_then(|l| l.inflow) {
         let index = |w: f32| (((w / spacing + half) / step as f32) as usize).min(csize - 1);
-        add_inflow(&mut rain, index(at[1]) * csize + index(at[0]), area / (cell_m * cell_m));
+        add_inflow(
+            &mut rain,
+            index(at[1]) * csize + index(at[0]),
+            area / (cell_m * cell_m),
+        );
     }
 
     // Some shallow basins away from the rivers keep their hollow: they

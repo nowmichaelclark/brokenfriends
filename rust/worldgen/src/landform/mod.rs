@@ -163,17 +163,14 @@ impl Kind {
             Kind::Towers => {
                 on(goes, 1.5) * wear(Wear::Dissolving, 1.8) * (0.3 + 1.4 * g.age * g.wet)
             }
-            Kind::Cockpit => {
-                on(goes, 1.4) * wear(Wear::Dissolving, 1.7) * (1.2 - 0.7 * g.age)
-            }
+            Kind::Cockpit => on(goes, 1.4) * wear(Wear::Dissolving, 1.7) * (1.2 - 0.7 * g.age),
             Kind::Blades => {
                 on(goes || is(&[Salt, Quartzite]), 1.1)
                     * wear(Wear::Dissolving, 1.5)
                     * (1.3 - 0.8 * g.wet)
             }
             Kind::Fins => {
-                on(is(&[Sandstone]), 2.4)
-                    .max(on(is(&[Ironstone]), 1.0))
+                on(is(&[Sandstone]), 2.4).max(on(is(&[Ironstone]), 1.0))
                     * crust(Crust::Pulled, 2.0)
                     * crust(Crust::Quiet, 1.3)
             }
@@ -191,7 +188,7 @@ impl Kind {
             Kind::LavaStairs => on(is(&[Basalt]), 2.4) * wear(Wear::Rivers, 1.3),
             Kind::Glacial => {
                 on(is(&[Granite, Quartzite, Marble, Basalt, Limestone]), 0.4)
-                    * wear(Wear::Glaciers, 14.0)
+                    * wear(Wear::Glaciers, 10.0)
             }
             Kind::Hogbacks => on(rock.bedded(), 0.25) * crust(Crust::Pressed, 9.0),
             Kind::Grabens => 0.12 * crust(Crust::Pulled, 13.0),
@@ -201,21 +198,17 @@ impl Kind {
             }
             Kind::LakeStair => on(goes, 1.3) * (0.2 + 1.5 * g.wet) * wear(Wear::Rivers, 1.6),
             Kind::Caldera => {
-                on(g.crust == Crust::Volcanic, 1.5) * on(is(&[Basalt, Ironstone, Mudstone]), 1.0)
+                on(g.crust == Crust::Volcanic, 2.6) * on(is(&[Basalt, Ironstone, Mudstone]), 1.0)
             }
             Kind::Domes => on(is(&[Granite]), 2.3),
-            Kind::Badlands => {
-                on(is(&[Mudstone]), 3.2).max(on(is(&[Ironstone, Gypsum]), 0.5))
-            }
+            Kind::Badlands => on(is(&[Mudstone]), 3.2).max(on(is(&[Ironstone, Gypsum]), 0.5)),
             Kind::Maze => {
                 on(is(&[Limestone, Sandstone, Ice, Gypsum]), 0.5)
                     * (0.3 + 1.4 * g.wet)
                     * crust(Crust::Rising, 1.6)
                     * wear(Wear::Collapse, 2.0)
             }
-            Kind::Rims => {
-                on(is(&[Ice, Salt, Gypsum]), 1.2).max(0.08) * wear(Wear::Collapse, 4.0)
-            }
+            Kind::Rims => on(is(&[Ice, Salt, Gypsum]), 1.2).max(0.08) * wear(Wear::Collapse, 4.0),
             Kind::Chaos => {
                 on(is(&[Ice, Salt, Ironstone]), 1.0).max(0.12) * wear(Wear::Collapse, 5.0)
             }
@@ -396,7 +389,8 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
     let main = all.form(land.kind);
     let second: Option<(Form, Grid)> = land.second.map(|k| {
         let line = Grid::new(half, |x, z| {
-            geo.contact_m(x, z) + 26.0 * fbm(x / 60.0, z / 60.0, geo.seed ^ 0xC0A, 2, 2.0, 0.5).value
+            geo.contact_m(x, z)
+                + 26.0 * fbm(x / 60.0, z / 60.0, geo.seed ^ 0xC0A, 2, 2.0, 0.5).value
         });
         (all.form(k), line)
     });
@@ -422,7 +416,10 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
                             let a = main(p);
                             let wide = ((a[0] - b[0]).abs() / CONTACT_RISE).clamp(6.0, CONTACT_M);
                             let t = smoothstep(-wide, wide, side);
-                            [a[0] + (b[0] - a[0]) * t, (a[1] + (b[1] - a[1]) * t).min(0.3)]
+                            [
+                                a[0] + (b[0] - a[0]) * t,
+                                (a[1] + (b[1] - a[1]) * t).min(0.3),
+                            ]
                         }
                     }
                     _ => main(p),
@@ -565,7 +562,10 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
             CarveKind::Bridge => drop < 14.0,
             _ => (1.0..0.4 * long).contains(&drop),
         };
-        let place = [mid[0] + way[0] * 0.5 * (b.0 - a.0), mid[1] + way[1] * 0.5 * (b.0 - a.0)];
+        let place = [
+            mid[0] + way[0] * 0.5 * (b.0 - a.0),
+            mid[1] + way[1] * 0.5 * (b.0 - a.0),
+        ];
         let apart = out.iter().all(|c| {
             let q = c.path[c.path.len() / 2];
             (q[0] - place[0]).hypot(q[2] - place[1]) > 90.0
@@ -607,5 +607,138 @@ fn inflow_m2(kind: Kind) -> f32 {
         Kind::Goosenecks => 1.6e6,
         Kind::Glacial | Kind::LakeStair => 0.7e6,
         _ => 0.6e6,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::highlands::{generate, Zone};
+    use crate::recipe::{Base as RecipeBase, ZoneRecipe};
+
+    /// A whole zone on a grid of 4 m: fast, and the shapes are the same.
+    fn zone(seed: u32, kind: Kind) -> Zone {
+        let r = ZoneRecipe::seeded_with(seed, 0, 0, &RecipeBase::default(), Some(kind));
+        generate(r.zone_seed(), 512, 4.0, &r.highlands)
+    }
+
+    /// The relief, the share of steep ground, of even ground and of water.
+    fn measures(z: &Zone) -> [f32; 4] {
+        let mut some: Vec<f32> = z.heights.data.iter().step_by(7).copied().collect();
+        some.sort_unstable_by(f32::total_cmp);
+        let at = |q: f32| some[((some.len() - 1) as f32 * q) as usize];
+        let n = z.heights.size;
+        let slopes: Vec<f32> = (0..n * n)
+            .map(|i| {
+                let (a, b) = z.slope(i % n, i / n);
+                a.hypot(b)
+            })
+            .collect();
+        let share = |f: &dyn Fn(f32) -> bool| {
+            slopes.iter().filter(|s| f(**s)).count() as f32 / slopes.len() as f32
+        };
+        let wet = z.water.owner.iter().filter(|o| **o != 0).count() as f32 / (n * n) as f32;
+        [
+            at(0.99) - at(0.01),
+            share(&|s| s > 1.0),
+            share(&|s| s < 0.1),
+            wet,
+        ]
+    }
+
+    #[test]
+    fn the_seeds_reach_each_landform_and_none_is_too_common() {
+        let mut count = std::collections::HashMap::new();
+        for seed in 0..900 {
+            let r = ZoneRecipe::seeded(seed, 0, 0, &RecipeBase::default());
+            let land = r.highlands.land.expect("a seeded zone has a landform");
+            assert_ne!(Some(land.kind), land.second);
+            *count.entry(land.kind).or_insert(0) += 1;
+        }
+        let list: Vec<(Kind, i32)> = Kind::ALL
+            .iter()
+            .map(|k| (*k, count.get(k).copied().unwrap_or(0)))
+            .collect();
+        println!("{list:?}");
+        for (k, n) in list {
+            assert!((8..=99).contains(&n), "{k:?}: {n} of 900");
+        }
+    }
+
+    #[test]
+    fn a_plain_zone_has_no_landform() {
+        let r = ZoneRecipe::plain(5, &RecipeBase::default());
+        assert!(r.highlands.land.is_none());
+    }
+
+    #[test]
+    fn a_name_finds_its_landform() {
+        for k in Kind::ALL {
+            assert_eq!(Kind::by_name(k.name()), Some(k));
+            assert_eq!(Kind::by_name(&format!("{k:?}")), Some(k));
+        }
+    }
+
+    #[test]
+    fn each_landform_is_the_same_twice_and_unlike_the_others() {
+        let all: Vec<(Kind, [f32; 4])> = Kind::ALL
+            .iter()
+            .map(|k| {
+                let a = zone(40, *k);
+                assert!(a.heights.data.iter().all(|h| h.is_finite()), "{k:?}");
+                if (*k as usize) % 4 == 0 {
+                    assert_eq!(a.heights.checksum(), zone(40, *k).heights.checksum());
+                }
+                (*k, measures(&a))
+            })
+            .collect();
+        for (k, m) in &all {
+            println!("{k:?}: {m:.2?}");
+            assert!((25.0..750.0).contains(&m[0]), "{k:?}: relief {}", m[0]);
+        }
+        // Worlds differ in how high they are, and in how much of them is a wall,
+        // even ground and water.
+        for (i, least) in [8.0, 6.0, 4.0, 6.0].into_iter().enumerate() {
+            let v = |f: fn(f32, f32) -> f32, from: f32| all.iter().map(|a| a.1[i]).fold(from, f);
+            let (lo, hi) = (v(f32::min, f32::MAX), v(f32::max, 0.0));
+            assert!(hi > least * lo.max(0.005), "{i}: {lo} to {hi}");
+        }
+    }
+
+    #[test]
+    fn a_landform_keeps_its_promise() {
+        // The canyon has its river, the lakes of the stair are many, the ring
+        // lake is deep and the maze is full of water.
+        let canyon = zone(18, Kind::Goosenecks);
+        assert!(canyon
+            .water
+            .bodies
+            .iter()
+            .any(|b| b.kind == crate::water::WaterKind::River));
+        assert!(measures(&canyon)[0] > 90.0);
+        let lakes = |z: &Zone, deep: f32| {
+            let some = z.water.bodies.iter();
+            some.filter(|b| b.kind == crate::water::WaterKind::Lake && b.max_depth_m > deep)
+                .count()
+        };
+        assert!(lakes(&zone(3, Kind::LakeStair), 6.0) >= 5);
+        assert!(lakes(&zone(24, Kind::Caldera), 25.0) >= 1);
+        assert!(measures(&zone(1, Kind::Maze))[3] > 0.08);
+    }
+
+    #[test]
+    fn the_ways_go_through_rock_and_end_in_the_open() {
+        for (seed, kind) in [(6, Kind::Fins), (18, Kind::Goosenecks), (4, Kind::Cockpit)] {
+            let r = ZoneRecipe::seeded_with(seed, 0, 0, &RecipeBase::default(), Some(kind));
+            let z = generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+            assert!(!z.carves.is_empty(), "{kind:?}");
+            for c in &z.carves {
+                let over = |q: &[f32; 3]| z.heights.sample_world(q[0], q[2]) - q[1];
+                assert!(over(&c.path[c.path.len() / 2]) > c.radii[0], "{kind:?}");
+                for end in [&c.path[0], &c.path[c.path.len() - 1]] {
+                    assert!(over(end) < c.radii[0] + 2.0, "{kind:?}: {}", over(end));
+                }
+            }
+        }
     }
 }

@@ -128,11 +128,7 @@ impl Line {
         let long = self.long_m();
         for i in 0..self.s.len() {
             let s = self.s[i];
-            let below: f32 = steps
-                .iter()
-                .filter(|q| s < q.0 + 1.5)
-                .map(|q| q.1)
-                .sum();
+            let below: f32 = steps.iter().filter(|q| s < q.0 + 1.5).map(|q| q.1).sum();
             self.y[i] = end_y + (long - s) * slope + below;
         }
     }
@@ -440,8 +436,7 @@ impl Finder {
 
     #[inline]
     pub fn near(&self, x: f32, z: f32) -> &[u16] {
-        let cell =
-            |v: f32| (((v + self.half) / Self::SIDE_M).max(0.0) as usize).min(self.n - 1);
+        let cell = |v: f32| (((v + self.half) / Self::SIDE_M).max(0.0) as usize).min(self.n - 1);
         &self.lists[cell(z) * self.n + cell(x)]
     }
 }

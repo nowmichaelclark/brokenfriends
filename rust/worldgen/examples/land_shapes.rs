@@ -33,7 +33,11 @@ fn main() {
         s.split(',').map(|v| v.parse().expect("a number")).collect()
     });
     let px = part[2] / n as f32;
-    let across = if kinds == [None] { seeds.len().min(6) } else { seeds.len() };
+    let across = if kinds == [None] {
+        seeds.len().min(6)
+    } else {
+        seeds.len()
+    };
     let all: Vec<(Option<Kind>, u32)> = kinds
         .iter()
         .flat_map(|k| seeds.iter().map(move |s| (*k, *s)))

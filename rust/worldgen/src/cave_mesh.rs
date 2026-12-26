@@ -450,6 +450,18 @@ pub fn skirt_depth(edge: f32, p: &CaveMeshParams) -> f32 {
     p.rim_sink_m + p.skirt_m * t * t
 }
 
+/// Where the ground bends, the triangles of the rim and those of the terrain
+/// cut each other by a few centimetres, and the rim showed as pale patches. It
+/// lies deeper there, in metres: nothing at the cut and on flat ground.
+fn bend_sink(g: &HeightMap, pos: [f32; 3], edge: f32) -> f32 {
+    let (x, z) = (pos[0], pos[2]);
+    let h = 2.0 * g.sample_world(x, z);
+    let e = g.spacing;
+    let dx = (g.sample_world(x + e, z) + g.sample_world(x - e, z) - h).abs();
+    let dz = (g.sample_world(x, z + e) + g.sample_world(x, z - e) - h).abs();
+    (0.5 * dx.max(dz)).min(0.35) * smoothstep(0.1, 1.0, edge)
+}
+
 fn smoothstep(a: f32, b: f32, v: f32) -> f32 {
     let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -1147,6 +1159,11 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         key,
         ..ChunkMesh::default()
     };
+    let planet = input
+        .caves
+        .systems
+        .iter()
+        .any(|s| s.kind != crate::caves::CaveKind::Halls);
     // The new index of each raw vertex, or `u32::MAX` if it is left out.
     let mut remap = vec![u32::MAX; raw.positions.len()];
     for (i, (&pos, &nrm)) in raw.positions.iter().zip(&raw.normals).enumerate() {
@@ -1186,7 +1203,8 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         let (mut pos, mut nrm) = (pos, nrm);
         if flat > 0.0 {
             out.has_rim = true;
-            pos[1] += (h - skirt_depth(edge, p) - pos[1]) * flat;
+            let deep = skirt_depth(edge, p) + if planet { bend_sink(g, pos, edge) } else { 0.0 };
+            pos[1] += (h - deep - pos[1]) * flat;
             let n = terrain_normal(g, pos[0], pos[2]);
             nrm = unit([0, 1, 2].map(|k| nrm[k] + (n[k] - nrm[k]) * flat));
         }

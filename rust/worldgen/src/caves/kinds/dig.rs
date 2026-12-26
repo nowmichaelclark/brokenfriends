@@ -32,7 +32,7 @@ const THIN_MAX_M: f32 = 30.0;
 const LIP_PART: f32 = 0.56;
 /// The open part of the way in is at most so many widths long.
 const OPEN_WIDTHS: f32 = 2.0;
-const OPEN_LEAST_M: f32 = 7.0;
+const OPEN_LEAST_M: f32 = 6.0;
 /// The ground is cut where the cave air is nearer than this.
 const CRUST_M: f32 = 1.7;
 /// How far the heading of a way out swings to both sides.

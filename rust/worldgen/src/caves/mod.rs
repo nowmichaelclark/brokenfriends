@@ -1038,6 +1038,10 @@ impl Caves {
         }
         if zone.geology.is_some() {
             kinds::name_the_holes(&mut caves, &zone.heights);
+            if kinds::thicken_the_crust(&mut caves, &zone.heights) {
+                caves.shapes = field::make_shapes(&caves.systems, params);
+                caves.grid = field::Grid::new(&caves.shapes, half, params.grid_cell_m);
+            }
         }
         caves.hooks = drafts
             .iter()

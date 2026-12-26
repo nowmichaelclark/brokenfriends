@@ -220,6 +220,9 @@ impl Patch {
         if own {
             heal_the_crust(&mut value, nx);
         }
+        // In a wall that is nearly upright the opening is one or two samples
+        // wide on the ground plane: the blur would close it.
+        let sharp = if own { value.clone() } else { Vec::new() };
         // One light blur (1, 2, 1): a bump of one sample makes no tooth.
         for (step, n) in [(1usize, nx), (nx, nz)] {
             let old = value.clone();
@@ -228,6 +231,11 @@ impl Patch {
                 if k > 0 && k + 1 < n {
                     value[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
                 }
+            }
+        }
+        for (v, raw) in value.iter_mut().zip(sharp) {
+            if raw < -CUT_M {
+                *v = v.min(raw + 0.5 * CUT_M);
             }
         }
         Self {

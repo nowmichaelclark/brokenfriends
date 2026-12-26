@@ -19,7 +19,8 @@ mod small;
 mod tests;
 
 use super::build::{dist2, measure, Land, Rng};
-use super::{CaveParams, CaveSystem, Caves, Mouth, MouthKind};
+use super::field::HOLE_PROBE_M;
+use super::{CaveParams, CaveSystem, Caves, Mouth, MouthKind, Skin, Stone, StoneShape};
 use crate::geology::{Carve, Crust, Geology, Rock, Wear};
 use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
@@ -538,6 +539,65 @@ const HOLE_STEP_M: f32 = 1.5;
 /// Holes nearer to each other than this are one.
 const HOLE_REACH_M: f32 = 11.0;
 
+/// The ground over a cave is at least this thick away from the mouths: a
+/// thinner crust breaks up in the voxels of the mesh, which are 1 m.
+const CRUST_M: f32 = 2.4;
+/// The step between two of the plates that make it thicker, and half the side
+/// of a plate.
+const PLATE_STEP_M: f32 = 3.0;
+const PLATE_HALF_M: f32 = 2.7;
+
+/// Puts plates of rock under the ground where the crust over a cave is thin.
+/// Gives true if it made some: the shapes are then old.
+pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
+    let thin: Vec<(i32, i32, u16)> = caves
+        .open_columns(ground, HOLE_STEP_M, CRUST_M)
+        .into_iter()
+        .filter(|(i, j, _)| {
+            let p = [*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M];
+            caves
+                .mouths()
+                .all(|m| dist2([m.pos[0], m.pos[2]], p) > m.exempt_radius_m - 2.5)
+        })
+        .collect();
+    let cell = |v: i32| (v as f32 * HOLE_STEP_M / PLATE_STEP_M).round() as i32;
+    let mut plates: Vec<(i32, i32, u16)> = thin
+        .iter()
+        .map(|(i, j, s)| (cell(*i), cell(*j), *s))
+        .collect();
+    plates.sort_unstable();
+    plates.dedup_by_key(|p| (p.0, p.1));
+    for (i, j, system) in &plates {
+        let (x, z) = (*i as f32 * PLATE_STEP_M, *j as f32 * PLATE_STEP_M);
+        let e = 2.0;
+        let gx = (ground.sample_world(x + e, z) - ground.sample_world(x - e, z)) / (2.0 * e);
+        let gz = (ground.sample_world(x, z + e) - ground.sample_world(x, z - e)) / (2.0 * e);
+        let unit = |v: [f32; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            v.map(|c| c / l)
+        };
+        // The plate lies along the slope.
+        let up = unit([-gx, 1.0, -gz]);
+        let along = unit([1.0, gx, 0.0]);
+        let side = [
+            along[1] * up[2] - along[2] * up[1],
+            along[2] * up[0] - along[0] * up[2],
+            along[0] * up[1] - along[1] * up[0],
+        ];
+        let thick = 0.5 * CRUST_M + 0.4;
+        let y = ground.sample_world(x, z);
+        caves.systems[*system as usize].stones.push(Stone {
+            shape: StoneShape::Block {
+                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * (thick - 0.2)),
+                axes: [along, side, up],
+                half: [PLATE_HALF_M, PLATE_HALF_M, thick],
+            },
+            skin: Skin::default(),
+        });
+    }
+    !plates.is_empty()
+}
+
 /// Finds the places where cave air comes through the ground with no mouth
 /// there (the bumps of a wall, or two kinds that met), and makes each a pit:
 /// the mesh of the ground is cut only at a mouth. Gives the number of holes.
@@ -547,7 +607,7 @@ pub(super) fn name_the_holes(caves: &mut Caves, ground: &HeightMap) -> usize {
         .map(|m| [m.pos[0], m.pos[2], m.exempt_radius_m - 2.5])
         .collect();
     let mut found: Vec<(i32, i32, u16)> = caves
-        .open_columns(ground, HOLE_STEP_M)
+        .open_columns(ground, HOLE_STEP_M, HOLE_PROBE_M)
         .into_iter()
         .filter(|(i, j, _)| {
             let (x, z) = (*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M);

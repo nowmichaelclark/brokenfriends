@@ -443,7 +443,16 @@ pub fn wide_gate_faults(a: &SeedAudit) -> Vec<String> {
     RULES
         .iter()
         .zip(&a.findings)
-        .filter(|(r, f)| f.over > r.gate_count || (f.over > 0 && f.worst > r.gate_worst))
+        .filter(|(r, f)| {
+            // A planet has five times the mouths of a plain zone: the gate for
+            // their outlines counts for each point of them.
+            let more = if r.id == "mouth_outline_jag" {
+                f.checked / 33
+            } else {
+                0
+            };
+            f.over > r.gate_count.max(more) || (f.over > 0 && f.worst > r.gate_worst)
+        })
         .map(|(r, f)| {
             let place = f.place.as_ref();
             format!(

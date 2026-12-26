@@ -33,7 +33,7 @@ const FLOOR_ROUGH: f32 = 0.3;
 /// bumps of a tunnel of its width.
 const CUT_BUMPS: f32 = 0.3;
 /// The depth below the ground where the hole test looks for cave air.
-const HOLE_PROBE_M: f32 = 0.25;
+pub(super) const HOLE_PROBE_M: f32 = 0.25;
 /// The cave value is never smaller than minus this, in metres. Deep air
 /// far from all walls does not matter for meshes or queries, and the
 /// limit lets a rock form stop at its reach with no step in the field.
@@ -1140,9 +1140,14 @@ impl Caves {
     }
 
     /// The places on a grid of `step` metres where cave air comes up to the
-    /// ground: the grid numbers (x, z) and the system. A place can come more
-    /// than once.
-    pub(crate) fn open_columns(&self, ground: &HeightMap, step: f32) -> Vec<(i32, i32, u16)> {
+    /// ground, to `deep` metres under it: the grid numbers (x, z) and the
+    /// system. A place can come more than once.
+    pub(crate) fn open_columns(
+        &self,
+        ground: &HeightMap,
+        step: f32,
+        deep: f32,
+    ) -> Vec<(i32, i32, u16)> {
         let look = |s: &Shape| {
             let mut out = Vec::new();
             // The box of the air itself, with its bumps and the smooth join.
@@ -1152,7 +1157,7 @@ impl Caves {
             for z in i(s.lo[2] + r)..i(s.hi[2] - r) {
                 for x in i(s.lo[0] + r)..i(s.hi[0] - r) {
                     let (wx, wz) = (x as f32 * step, z as f32 * step);
-                    let p = [wx, ground.sample_world(wx, wz) - HOLE_PROBE_M, wz];
+                    let p = [wx, ground.sample_world(wx, wz) - deep, wz];
                     if p[1] < top && self.cave_value(p) < 0.0 {
                         out.push((x, z, s.system));
                     }

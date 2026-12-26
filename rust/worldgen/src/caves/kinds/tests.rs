@@ -187,7 +187,7 @@ fn a_bear_reaches_each_room_of_each_kind_from_the_first_mouth() {
 fn the_ground_has_no_hole_away_from_a_mouth() {
     for (zone, caves) in worlds() {
         let bad = caves
-            .open_columns(&zone.heights, 2.0)
+            .open_columns(&zone.heights, 2.0, CRUST_M - 0.5)
             .into_iter()
             .filter(|(i, j, _)| {
                 let p = [*i as f32 * 2.0, *j as f32 * 2.0];

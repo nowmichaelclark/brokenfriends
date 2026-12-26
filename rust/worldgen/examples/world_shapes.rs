@@ -2,14 +2,15 @@
 //! one row for each seed, with the land from above, the caves from above and
 //! the caves from the side. No plants, no loose rocks, no sky.
 //!
-//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain]`
+//! `cargo run --release -p bf-worldgen --example world_shapes -- OUT.ppm 1,2,3 [plain|KIND]`
+//! With the name of a kind of cave, the caves of that kind only
 //!
 //! The land has the light from the north-west, blue water and lines each 50 m.
 //! The caves have the colour of their depth under the ground: yellow is near
 //! the ground, red deeper, violet the deepest. White dots are the mouths. The
 //! words of each row go to the terminal.
 
-use bf_worldgen::caves::NodeKind;
+use bf_worldgen::caves::{CaveKind, NodeKind};
 use bf_worldgen::recipe::{Base, ZoneRecipe};
 use rayon::prelude::*;
 use std::io::Write;
@@ -45,11 +46,14 @@ fn main() {
     let width = 3 * N + 2 * gap;
     for &seed in &seeds {
         let base = Base::default();
-        let recipe = if plain {
+        let mut recipe = if plain {
             ZoneRecipe::plain(seed, &base)
         } else {
             ZoneRecipe::seeded(seed, 0, 0, &base)
         };
+        recipe.caves.only_kind = args
+            .get(2)
+            .and_then(|a| CaveKind::ALL.into_iter().find(|k| k.name() == a));
         let t0 = std::time::Instant::now();
         let zone = bf_worldgen::fingerprint::game_zone_of(&recipe);
         let secs = t0.elapsed().as_secs_f32();
@@ -166,8 +170,11 @@ fn main() {
                 .filter(|n| n.kind == NodeKind::Chamber)
                 .count();
             println!(
-                "  system {}: {} mouths, {rooms} rooms, {:.0} m of ways, {:.0} m deep",
+                "  {:>2} {:9} at {:4.0} {:4.0}: {} mouths, {rooms} rooms, {:.0} m of ways, {:.0} m deep",
                 s.index,
+                s.kind.name(),
+                s.mouths[0].pos[0],
+                s.mouths[0].pos[2],
                 s.mouths.len(),
                 s.edges.iter().map(|e| e.length_m).sum::<f32>(),
                 s.highest_mouth_y() - s.lowest_y,

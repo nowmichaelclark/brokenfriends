@@ -10,6 +10,7 @@
 
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::noise3::{fbm3, noise3};
+use super::duct::{AirOwner, Duct, StoneShape};
 use super::{CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
 use crate::heightmap::HeightMap;
@@ -82,6 +83,9 @@ pub(crate) enum Form {
         w: f32,
         t: f32,
     },
+    /// A swept solid with a flat floor (`duct.rs`): canyons, halls, bells,
+    /// pillars.
+    Duct(Duct),
     /// The network of a gyroid that fills a room (`forms.rs`).
     Sponge(Arc<Sponge>),
     /// Rimstone terraces against a wall (`forms.rs`).
@@ -334,6 +338,7 @@ impl Shape {
                 w,
                 t,
             } => (slab_dist(p, a, e, s, u, [len, w, t]), f32::NEG_INFINITY),
+            Form::Duct(ref d) => d.parts(p),
             Form::Sponge(ref g) => (g.dist(p), f32::NEG_INFINITY),
             Form::Gours(ref g) => (g.dist(p), f32::NEG_INFINITY),
         }
@@ -359,6 +364,7 @@ impl Shape {
             Form::Tube { .. }
             | Form::Cyl { .. }
             | Form::Slab { .. }
+            | Form::Duct(_)
             | Form::Sponge(_)
             | Form::Gours(_) => {
                 let b = self.base(c);
@@ -392,6 +398,7 @@ impl Shape {
                 let t = (dot(sub(p, a), ab) * inv_len2).clamp(0.0, 1.0);
                 self.path_a + (self.path_b - self.path_a) * t
             }
+            Form::Duct(ref d) => self.path_a + (self.path_b - self.path_a) * d.t_of(p),
         }
     }
 }
@@ -403,7 +410,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
     let mut shapes = Vec::new();
     for sys in systems {
         for (ni, n) in sys.nodes.iter().enumerate() {
-            if n.kind != NodeKind::Chamber {
+            if n.kind != NodeKind::Chamber || n.own {
                 continue;
             }
             let (rx, hy) = (n.radius_m, n.half_height_m);
@@ -444,7 +451,7 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
             });
         }
         for e in &sys.edges {
-            if e.kind == EdgeKind::Inside {
+            if e.kind == EdgeKind::Inside || e.own {
                 continue;
             }
             let scale = if e.kind == EdgeKind::Shaft {
@@ -764,9 +771,112 @@ pub(crate) fn make_shapes(systems: &[CaveSystem], params: &CaveParams) -> Vec<Sh
                 }
             }
         }
+        ducts(sys, params, &mut shapes);
         forms::shapes(sys, params, &mut shapes);
     }
     shapes
+}
+
+/// The shapes of the ducts of air and of the stones of a system
+/// (`kinds/`).
+fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
+    let grown = |(lo, hi): ([f32; 3], [f32; 3]), by: f32| (lo.map(|v| v - by), hi.map(|v| v + by));
+    for f in &sys.air {
+        let k = f.skin;
+        // The floor moves by its own part of the bumps and its relief.
+        let detail = (k.rough + 0.5 * k.layers)
+            .max(f.relief_m + FLOOR_ROUGH * k.rough - (1.0 - FLOOR_BUMPS) * k.bumps);
+        let reach = FAR_M + 2.0 * params.smooth_m + k.bumps + detail;
+        let (lo, hi) = grown(f.duct.bounds(), reach);
+        let (owner, path_a, path_b) = match f.owner {
+            AirOwner::Room(n) => {
+                let far = sys.nodes[n].mouth_path_m;
+                (Owner::Node(n as u32), far, far)
+            }
+            AirOwner::Way(e, t0, t1) => {
+                let e = &sys.edges[e];
+                let scale = if e.kind == EdgeKind::Shaft {
+                    params.shaft_light_scale
+                } else {
+                    1.0
+                };
+                let (da, db) = (sys.nodes[e.a].mouth_path_m, sys.nodes[e.b].mouth_path_m);
+                let at = |t: f32| {
+                    (da + t * e.length_m * scale).min(db + (1.0 - t) * e.length_m * scale)
+                };
+                (Owner::Edge, at(t0), at(t1))
+            }
+        };
+        out.push(Shape {
+            form: Form::Duct(f.duct),
+            noise_m: k.bumps,
+            rough_m: k.rough,
+            layer_m: k.layers,
+            relief_m: f.relief_m,
+            detail_m: detail,
+            reach_m: reach,
+            lip: f.duct.lip(),
+            lo,
+            hi,
+            system: sys.index as u16,
+            owner,
+            path_a,
+            path_b,
+            mat: Mat::Wall,
+            far: false,
+        });
+    }
+    for s in &sys.stones {
+        let k = s.skin;
+        let detail = k.rough + 0.5 * k.layers;
+        let reach = DEEP_M + params.rock_smooth_m + k.bumps + detail;
+        let (form, lip, thick, bounds) = match s.shape {
+            StoneShape::Duct(d) => {
+                let thin = d.prof.iter().copied().fold(f32::MAX, f32::min);
+                let thick = d.half[0].min(d.half[1]) * thin;
+                (Form::Duct(d), d.lip(), thick, d.bounds())
+            }
+            StoneShape::Block { c, axes, half } => {
+                let t = half[2];
+                let [e, w, u] = axes;
+                // The ends of a slab reach half a thickness past its line.
+                let long = (2.0 * half[0] - t).max(0.1);
+                let r = [0, 1, 2]
+                    .map(|i| (0..3).map(|j| axes[j][i].abs() * half[j]).sum::<f32>());
+                let form = Form::Slab {
+                    a: [0, 1, 2].map(|i| c[i] - e[i] * long * 0.5),
+                    e,
+                    s: w,
+                    u,
+                    len: long,
+                    w: half[1],
+                    t,
+                };
+                let lo = [0, 1, 2].map(|i| c[i] - r[i]);
+                let hi = [0, 1, 2].map(|i| c[i] + r[i]);
+                (form, 1.0, t, (lo, hi))
+            }
+        };
+        let (lo, hi) = grown(bounds, reach);
+        out.push(Shape {
+            form,
+            noise_m: k.bumps,
+            rough_m: k.rough,
+            layer_m: k.layers,
+            relief_m: 0.0,
+            detail_m: detail,
+            reach_m: reach,
+            lip,
+            lo,
+            hi,
+            system: sys.index as u16,
+            owner: Owner::Rock,
+            path_a: f32::INFINITY,
+            path_b: f32::INFINITY,
+            mat: Mat::Wall,
+            far: thick >= FAR_FORM_RADIUS_M,
+        });
+    }
 }
 
 /// A grid of square columns over the zone. Each column lists the shapes

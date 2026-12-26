@@ -412,7 +412,7 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let y = cx.level(cx.at[0], cx.at[1]);
     // The hollow cube: square rings, each lower than the one round it.
     let half = r.range(9.0, 13.0) * k;
-    let high = half * r.range(1.1, 1.5);
+    let high = half * r.range(1.4, 1.8);
     let steps = (half / 1.7).floor().max(3.0) as i32;
     let step = half / (steps as f32 + 0.8);
     let base = low(cx.at, half);
@@ -453,7 +453,7 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     ));
     // Solid cubes grown into it, each with smaller ones on its corners.
     let mut grown: Vec<([f32; 2], f32, f32)> = vec![([0.0, 0.0], half, y + high)];
-    for i in 0..r.int(15, 22) {
+    for i in 0..r.int(18, 25) {
         let on = if i < 5 { 0 } else { r.int(0, grown.len() as u32 - 1) as usize };
         let (c, h, top) = grown[on];
         let u = r.range(0.36, 0.74);
@@ -470,7 +470,9 @@ fn cubes(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         let at = local(p[0], p[1]);
         let g = cx.level(at[0], at[1]);
         // Its top is a step under the top that it grew on, or in the ground.
-        let t = (top - own * r.range(0.35, 1.5)).min(g + own * 2.3).max(g + own * 0.7);
+        // Some grow over it: the heap is a stair to a high top.
+        let over = if i % 3 == 0 { own * r.range(0.5, 1.3) } else { -own * r.range(0.3, 1.3) };
+        let t = (top + over).min(g + own * 3.4).max(g + own * 0.7);
         // It leans a little out of the order of the others.
         let w = if r.f() < 0.3 { turn(way, r.range(0.25, 0.8)) } else { way };
         out.push(block(
@@ -505,67 +507,108 @@ fn veins(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let seed = r.u32();
     let high = r.range(19.0, 33.0) * k;
     let long = r.range(95.0, 170.0);
-    // One wall: a row of blades of rock with a ragged top.
-    let wall = |out: &mut Vec<Solid>, at: [f32; 2], way: [f32; 2], long: f32, high: f32, thick: f32, s: u32| {
+    // One wall: pieces that stand edge to edge, with a ragged top. The pieces
+    // share the line of the top, so they read as one sheet of quartz.
+    let wall = |out: &mut Vec<Solid>,
+                at: [f32; 2],
+                way: [f32; 2],
+                long: f32,
+                high: f32,
+                thick: f32,
+                s: u32| {
+        let shape = |d: f32| {
+            // The ends are low, so the bear walks up on the top.
+            let ends = ((1.0 - (2.0 * d / long).abs()) * 2.4).clamp(0.0, 1.0);
+            let n = fbm(d / 26.0, 0.5, s, 3, 2.0, 0.55).value;
+            (high * ends * (0.74 + 0.75 * n)).clamp(0.6, high * 1.15)
+        };
+        // The line of the wall is a little bent.
+        let point = |d: f32, off: f32| {
+            let w = off + 5.0 * fbm(d / 60.0, 7.5, s, 1, 2.0, 0.5).value;
+            [
+                at[0] + way[0] * d - way[1] * w,
+                at[1] + way[1] * d + way[0] * w,
+            ]
+        };
         let mut d = -0.5 * long;
         let mut i = 0;
         while d < 0.5 * long {
             let u = |q: i32| hash01(i, q, s);
-            let l = 5.0 + 7.5 * u(1);
-            let m = d + 0.5 * l;
-            // The ends are low, so the bear walks up on the top.
-            let ends = 1.0 - (2.0 * m / long).abs();
-            let n = fbm(m / 24.0, 0.5, s, 2, 2.0, 0.5).value;
-            let shape = (ends * 2.6).min(1.0) * (0.72 + 0.6 * n);
-            let h = high * shape.clamp(0.12, 1.1);
-            let gap = n < -0.24 && i > 0;
-            if !gap || i == 0 {
-                let c = [at[0] + way[0] * m, at[1] + way[1] * m];
-                let bend = turn(way, 0.12 * (u(2) - 0.5));
-                let f = upright(bend);
-                let th = thick * (0.7 + 0.6 * u(3));
-                let lean = Frame {
-                    axis: normalize(add(f.axis, scale(f.up, 0.12 * (u(4) - 0.5)))),
-                    ..f
+            let l = 3.6 + 5.4 * u(1);
+            let e = d + l;
+            // Where the vein was thin it broke out: a gap to squeeze through,
+            // or a window with a bridge over it.
+            let thin_at = |d: f32| fbm(d / 21.0, 3.5, s, 2, 2.0, 0.5).value < -0.2;
+            // Teeth: each piece broke at its own height.
+            let tooth = 0.82 + 0.3 * u(2);
+            let (h0, h1) = (shape(d) * tooth, shape(e) * tooth * (0.92 + 0.16 * u(6)));
+            let piece = |a: f32, b: f32, off: f32, th: f32, y: Option<f32>, h: [f32; 2], tint: f32| {
+                let (p, q) = (point(a, off), point(b, off));
+                let ring = |k: f32, y: [f32; 2]| {
+                    let t = th * k;
+                    let n = [-way[1] * t, way[0] * t];
+                    vec![
+                        [p[0] - n[0], y[0], p[1] - n[1]],
+                        [p[0] + n[0], y[0], p[1] + n[1]],
+                        [q[0] + n[0], y[1], q[1] + n[1]],
+                        [q[0] - n[0], y[1], q[1] - n[1]],
+                    ]
                 };
-                let sec = [
-                    [0.54 * l, -0.7 * th],
-                    [0.56 * l, 0.5 * th],
-                    [0.2 * l, th],
-                    [-0.3 * l, 0.95 * th],
-                    [-0.54 * l, 0.4 * th],
-                    [-0.52 * l, -0.8 * th],
-                ];
-                out.push(rooted(
-                    cx,
-                    &lean,
-                    c,
-                    &sec,
-                    h,
-                    0.72 + 0.2 * u(5),
-                    End::Cut([0.5 * (u(6) - 0.5), 0.3 * (u(7) - 0.5)]),
-                    u(8),
-                ));
+                let (gp, gq) = (cx.ground(p[0], p[1]), cx.ground(q[0], q[1]));
+                let mut low = f32::MAX;
+                for c in ring(1.0, [0.0, 0.0]) {
+                    low = low.min(cx.ground(c[0], c[2]));
+                }
+                let foot = y.map_or([low - 1.5; 2], |y| [gp + y, gq + y]);
+                let head = [gp + h[0], gq + h[1]];
+                outward(Solid::new(vec![ring(1.0, foot), ring(0.62, head)], None, tint))
+            };
+            let th = thick * (0.85 + 0.3 * u(3));
+            if thin_at(d) && i > 0 && e < 0.45 * long {
+                if h0.min(h1) > 9.0 && u(4) < 0.7 && !thin_at(e) {
+                    let y = h0.min(h1) * (0.45 + 0.2 * u(5));
+                    out.push(piece(d - 0.4, e + 0.4, 0.0, 0.8 * th, Some(y), [h0, h1], u(8)).bridging());
+                }
+            } else {
+                // A thin overlap, so no light comes through.
+                let off = 0.7 * th * (u(7) - 0.5);
+                out.push(piece(d - 0.25, e + 0.25, off, th, None, [h0, h1], 0.7 * u(8)));
+                // Points of quartz that grew into the open crack: pegs to climb.
+                if u(14) < 0.24 && h0.min(h1) > 5.0 {
+                    // One druse: they fan out of one place.
+                    let c = point(d + l * (0.3 + 0.4 * u(16)), 0.0);
+                    let y = cx.ground(c[0], c[1]) + h0.min(h1) * (0.15 + 0.5 * u(17));
+                    for q in 0..5 {
+                        let v = |k: i32| hash01(i * 8 + q, k, s ^ 0x51);
+                        let side = if u(15) < 0.5 { 1.0 } else { -1.0 };
+                        let out_way = turn([-way[1] * side, way[0] * side], 1.9 * (v(2) - 0.5));
+                        let f = Frame::new(out_way, sin_cos(deg(-8.0 + 62.0 * v(3))), (0.0, 1.0));
+                        let rad = (0.45 + 0.75 * v(4)) * k;
+                        out.push(
+                            prism(
+                                &f,
+                                [c[0], y, c[1]],
+                                &ngon(6, rad, rad),
+                                0.0,
+                                th + rad * (3.0 + 3.5 * v(5)),
+                                0.95,
+                                End::Point(1.4 * rad, [0.2, 0.2]),
+                                0.2 + 0.8 * v(6),
+                            )
+                            .resting(),
+                        );
+                    }
+                }
                 // A ledge where a slab came off.
-                if u(9) < 0.6 {
+                if u(9) < 0.65 && h0.min(h1) > 4.0 {
                     let side = if u(10) < 0.5 { 1.0 } else { -1.0 };
-                    let q = [
-                        c[0] - bend[1] * side * th * 1.25,
-                        c[1] + bend[0] * side * th * 1.25,
-                    ];
-                    out.push(rooted(
-                        cx,
-                        &f,
-                        q,
-                        &rect(0.34 * l, 0.6 * th),
-                        h * (0.25 + 0.4 * u(11)),
-                        0.85,
-                        End::Cut([0.3 * (u(12) - 0.5), 0.0]),
-                        u(13),
-                    ));
+                    let h = h0.min(h1) * (0.25 + 0.45 * u(11));
+                    let (a, b) = (d + 0.12 * l, e - 0.2 * l * u(12));
+                    let off = side * th * 1.45;
+                    out.push(piece(a, b, off, 0.75 * th, None, [h, h * 0.9], u(13)));
                 }
             }
-            d += l;
+            d = e;
             i += 1;
         }
     };
@@ -575,9 +618,9 @@ fn veins(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         cx,
         &upright(cx.way),
         cx.at,
-        &ngon(6, 4.4 * k, 1.8 * thick),
-        high * 0.95,
-        0.72,
+        &ngon(6, 5.0 * k, 1.9 * thick),
+        high * 0.8,
+        0.7,
         End::Cut([0.25, 0.1]),
         0.2,
     ));
@@ -998,13 +1041,14 @@ fn rose(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
     let mut out = Vec::new();
     let big = r.range(13.0, 19.0) * k;
     let y = cx.ground(cx.at[0], cx.at[1]);
-    let n = r.int(9, 13);
+    let n = r.int(12, 17);
     let from = r.range(0.0, TAU);
     for i in 0..n {
-        let u = i as f32 / n as f32;
-        // The normal of the plate goes round and up and down.
-        let (s, c) = sin_cos(from + i as f32 * 2.4);
-        let (ns, nc) = sin_cos(deg(8.0 + 66.0 * ((i * 5) % n) as f32 / n as f32));
+        let u = i as f32 / (n - 1) as f32;
+        // The petals: upright in the middle, lower and flatter outside.
+        let a = from + i as f32 * 2.4 + r.range(-0.3, 0.3);
+        let (s, c) = sin_cos(a);
+        let (ns, nc) = sin_cos(deg(4.0 + 58.0 * u + r.range(-8.0, 8.0)));
         let normal = [c * nc, ns, s * nc];
         let side = normalize(cross([0.0, 1.0, 0.0], normal));
         let f = Frame {
@@ -1012,14 +1056,13 @@ fn rose(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
             side,
             up: cross(normal, side),
         };
-        let rad = big * (1.0 - 0.55 * u) * r.range(0.85, 1.1);
-        let t = (0.075 * rad).max(0.5);
-        let d = big * r.range(0.0, 0.62) * u.sqrt();
-        let (qs, qc) = sin_cos(from + i as f32 * 4.1);
+        let rad = big * (0.78 - 0.24 * u) * r.range(0.85, 1.12);
+        let t = (0.05 * rad).max(0.45);
+        let d = big * (0.06 + 0.82 * u);
         let mid = [
-            cx.at[0] + qc * d,
-            y + big * (0.34 - 0.2 * u),
-            cx.at[1] + qs * d,
+            cx.at[0] + c * d,
+            y + big * (0.62 - 0.42 * u),
+            cx.at[1] + s * d,
         ];
         // A lens: thin at its edge, with two broad faces.
         let sec: Vec<[f32; 2]> = ngon(10, rad, rad * r.range(0.82, 1.0));
@@ -1036,6 +1079,19 @@ fn rose(cx: &Ctx, r: &mut Rng) -> Vec<Solid> {
         ];
         out.push(Solid::new(rings, None, r.f()).resting());
     }
+    // The root that holds the plates.
+    out.push(rooted(
+        cx,
+        &upright(cx.way),
+        cx.at,
+        &ngon(7, 0.42 * big, 0.36 * big),
+        0.3 * big,
+        0.6,
+        End::Point(0.2 * big, [0.1, 0.1]),
+        0.5,
+    ));
+    let last = out.len() - 1;
+    out.swap(0, last);
     // Small ones round it.
     for _ in 0..r.int(5, 8) {
         let (s, c) = sin_cos(r.range(0.0, TAU));

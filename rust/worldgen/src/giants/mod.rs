@@ -336,7 +336,7 @@ impl Checks<'_> {
         if s.points().all(|p| p[1] < g(p) - 0.2) {
             return false;
         }
-        if s.rests {
+        if s.rests > 0 {
             let m = scale(add(s.lo, s.hi), 0.5);
             return s.distance([self.start[0], self.start[1] + 1.5, self.start[2]]) > START_FREE_M
                 && (s.lo[1] > g(m) + 4.0 || self.keep.room(m[0], m[2]) > 1.0)
@@ -372,6 +372,30 @@ impl Checks<'_> {
         // It lies under the ground.
         true
     }
+}
+
+/// Takes away the solids that hang in the air: each must be in the ground, or
+/// grown into one that is held.
+fn hold(solids: &mut Vec<Solid>) {
+    let mut held: Vec<bool> = solids.iter().map(|s| s.rests == 0).collect();
+    let mut needs: Vec<u8> = solids.iter().map(|s| s.rests).collect();
+    let mut open: Vec<usize> = (0..solids.len()).filter(|i| held[*i]).collect();
+    while let Some(i) = open.pop() {
+        for j in 0..solids.len() {
+            if !held[j] && solids[i].touches(&solids[j]) {
+                needs[j] -= 1;
+                if needs[j] == 0 {
+                    held[j] = true;
+                    open.push(j);
+                }
+            }
+        }
+    }
+    let mut at = 0;
+    solids.retain(|_| {
+        at += 1;
+        held[at - 1]
+    });
 }
 
 fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -461,6 +485,7 @@ pub fn place(
             let all = solids.len();
             let first = solids.first().map(|s| s.lo);
             solids.retain(|s| checks.stands(s));
+            hold(&mut solids);
             // The main solid and most of the others must stand.
             if solids.is_empty() || solids.first().map(|s| s.lo) != first {
                 return None;

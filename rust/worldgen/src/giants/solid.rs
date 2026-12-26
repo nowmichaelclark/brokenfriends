@@ -15,8 +15,8 @@ pub struct Solid {
     pub apex: Option<V3>,
     /// The colour between the two colours of the giant, 0 to 1.
     pub tint: f32,
-    /// It lies on other solids: its foot is not in the ground.
-    pub rests: bool,
+    /// How many other solids must hold it (0: its foot is in the ground).
+    pub rests: u8,
     /// The outer sides: a direction and how far out it is.
     planes: Vec<(V3, f32)>,
     /// The box.
@@ -71,7 +71,7 @@ impl Solid {
             rings,
             apex,
             tint,
-            rests: false,
+            rests: 0,
             planes: Vec::new(),
             lo: [f32::MAX; 3],
             hi: [f32::MIN; 3],
@@ -82,7 +82,13 @@ impl Solid {
 
     /// The same solid, held by others.
     pub fn resting(mut self) -> Self {
-        self.rests = true;
+        self.rests = 1;
+        self
+    }
+
+    /// The same solid, held at both ends.
+    pub fn bridging(mut self) -> Self {
+        self.rests = 2;
         self
     }
 
@@ -143,6 +149,24 @@ impl Solid {
             .iter()
             .map(|(n, d)| dot(*n, p) - d)
             .fold(f32::MIN, f32::max)
+    }
+
+    /// Tells if two solids are grown into each other (about: it looks at the
+    /// corners and at the line through the middle of each).
+    pub fn touches(&self, o: &Solid) -> bool {
+        if (0..3).any(|k| self.lo[k] > o.hi[k] || o.lo[k] > self.hi[k]) {
+            return false;
+        }
+        let half = |a: &Solid, b: &Solid| {
+            let head = a.apex.unwrap_or_else(|| a.middle(a.rings.len() - 1));
+            let foot = a.middle(0);
+            let mid = |t: f32| add(scale(foot, 1.0 - t), scale(head, t));
+            // The corners, a little toward the middle.
+            let c = mid(0.5);
+            a.points().any(|p| b.distance(add(scale(p, 0.97), scale(c, 0.03))) < 0.0)
+                || (0..=12).any(|i| b.distance(mid(i as f32 / 12.0)) < 0.0)
+        };
+        half(self, o) || half(o, self)
     }
 
     /// Moves the solid.

@@ -38,6 +38,9 @@ pub struct WaterParams {
     pub low_lakes: Vec<u32>,
     /// The cells whose basins hold no water, sorted: the bowls with lava.
     pub no_lakes: Vec<u32>,
+    /// The lakes that a place of the land asks for (`landform/places.rs`): the
+    /// floor cell of the basin and the part of it that the water fills, sorted.
+    pub stands: Vec<(u32, f32)>,
     /// The part of the shallow basins that keep their hollow and become
     /// ponds (0 to 1).
     pub pond_part: f32,
@@ -117,6 +120,7 @@ impl Default for WaterParams {
             dry_chance: 0.0,
             low_lakes: Vec::new(),
             no_lakes: Vec::new(),
+            stands: Vec::new(),
             pond_part: 0.3,
             pond_min_depth_m: 0.6,
             pond_min_area_m2: 60.0,
@@ -485,6 +489,10 @@ pub fn choose_ponds(
 /// lake with part 1 is full: it spills at its spill cell.
 pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     let key = basin.spill_cell;
+    let own = params.stands.binary_search_by_key(&basin.floor_cell, |s| s.0);
+    if let Ok(i) = own {
+        return params.stands[i].1;
+    }
     if params.no_lakes.binary_search(&basin.floor_cell).is_ok() {
         return 0.0;
     }
@@ -1612,7 +1620,7 @@ mod tests {
         let coarse: Vec<f32> = (0..cs * cs)
             .map(|i| map.get(((i % cs) * step) as isize, ((i / cs) * step) as isize))
             .collect();
-        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2);
+        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2, None);
         let cands: Vec<Candidate> = r
             .basins
             .iter()

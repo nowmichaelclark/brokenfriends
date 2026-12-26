@@ -182,6 +182,10 @@ pub struct Zone {
     pub land: Option<crate::landform::LandParams>,
     /// The ways through the rock that the land asks the caves for.
     pub carves: Vec<crate::geology::Carve>,
+    /// The height of the water in some of these ways, by their number.
+    pub swims: Vec<(usize, f32)>,
+    /// The places that the land made for the water (`landform/places.rs`).
+    pub places: crate::landform::places::Places,
     /// The start point search also looks on a finer grid when the 20 m
     /// grid has no flat place (`HighlandsParams::fine_start`).
     pub fine_start: bool,
@@ -440,6 +444,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    // The places where water and rock made each other.
+    let places = match (&params.land, &params.geology) {
+        (Some(_), Some(g)) => crate::landform::places::choose(&eroded, g),
+        _ => Default::default(),
+    };
+    places.stamp(&mut eroded);
     if params
         .land
         .is_some_and(|l| l.kind != crate::landform::Kind::Ranges)
@@ -472,6 +482,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     own.water.low_lakes = crate::holes::cells(&low, csize, cell_m);
     own.water.no_lakes = crate::holes::cells(&bowls(true), csize, cell_m);
     let params = &own;
+    let index = |w: f32| (((w / spacing + half) / step as f32) as usize).min(csize - 1);
+    let keep = places.keep(csize, |i| {
+        ((i * step) as f32 - half) * spacing
+    });
     let PartialFill {
         mut fill,
         lake,
@@ -482,7 +496,14 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         0.0005 * cell_m,
         params.shallow_basin_m,
         params.lake_floor_part,
+        keep.as_deref(),
     );
+    let cell_at = |p: [f32; 2]| index(p[1]) * csize + index(p[0]);
+    let mut own = params.clone();
+    own.water.stands = places.stands_of(&basins, |c| {
+        [c % csize, c / csize].map(|i| ((i * step) as f32 - half) * spacing)
+    });
+    let params = &own;
     let surface: Vec<f32> = coarse.iter().zip(&fill).map(|(h, f)| h + f).collect();
     // The wet flow (S-162): a full lake passes its water on at its spill
     // cell, and a closed lake keeps it. The riverbeds and the rivers use
@@ -495,12 +516,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .collect();
     let mut rain = flow(&routing, csize);
     if let Some((at, area)) = land.as_ref().and_then(|l| l.inflow) {
-        let index = |w: f32| (((w / spacing + half) / step as f32) as usize).min(csize - 1);
-        add_inflow(
-            &mut rain,
-            index(at[1]) * csize + index(at[0]),
-            area / (cell_m * cell_m),
-        );
+        add_inflow(&mut rain, cell_at(at), area / (cell_m * cell_m));
+    }
+    for (at, area) in &places.springs {
+        add_inflow(&mut rain, cell_at(*at), area / (cell_m * cell_m));
     }
 
     // Some shallow basins away from the rivers keep their hollow: they
@@ -925,9 +944,14 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
-    let carves = match (&params.land, &params.geology) {
-        (Some(l), Some(g)) => crate::landform::ways(l, g, &heights),
-        _ => Vec::new(),
+    let (carves, swims) = match (&params.land, &params.geology) {
+        (Some(l), Some(g)) => {
+            let made: Vec<_> = places.ways.iter().map(|w| w.0.clone()).collect();
+            let all = crate::landform::ways(l, g, &heights, made);
+            let swims = places.swims(&all, &heights, &water);
+            (all, swims)
+        }
+        _ => Default::default(),
     };
 
     Zone {
@@ -949,6 +973,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         geology: params.geology.clone(),
         land: params.land,
         carves,
+        swims,
+        places,
     }
 }
 

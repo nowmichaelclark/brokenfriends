@@ -1151,6 +1151,8 @@ mod tests {
             geology: None,
             land: None,
             carves: Vec::new(),
+            swims: Vec::new(),
+            places: Default::default(),
         }
     }
 

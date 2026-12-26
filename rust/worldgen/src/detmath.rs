@@ -141,6 +141,26 @@ pub fn pow(x: f32, p: f32) -> f32 {
     exp(p * ln(x))
 }
 
+/// The angle of a point, from -pi to pi, with an error of less than 0.001.
+#[inline]
+pub fn atan2(y: f32, x: f32) -> f32 {
+    let (ax, ay) = (x.abs(), y.abs());
+    let big = ax.max(ay);
+    if big < 1e-20 {
+        return 0.0;
+    }
+    let a = ax.min(ay) / big;
+    let s = a * a;
+    let r = ((-0.046_496_475 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
+    let r = if ay > ax { std::f32::consts::FRAC_PI_2 - r } else { r };
+    let r = if x < 0.0 { std::f32::consts::PI - r } else { r };
+    if y < 0.0 {
+        -r
+    } else {
+        r
+    }
+}
+
 /// Gives a smooth step from 0 (at `a`) to 1 (at `b`).
 #[inline]
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {

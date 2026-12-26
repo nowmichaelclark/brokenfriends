@@ -11,6 +11,8 @@
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
 mod forms;
+mod levels;
+pub mod places;
 mod tools;
 
 use crate::detmath::smoothstep;
@@ -20,6 +22,7 @@ use crate::highlands::HighlandsParams;
 use crate::noise::{fbm, hash01};
 use crate::recipe::Draw;
 use forms::{Form, Land};
+use levels::Levels;
 use rayon::prelude::*;
 use tools::{Beds, Grid};
 
@@ -407,6 +410,8 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
         });
         (all.form(k), line)
     });
+    let river_d = |x: f32, z: f32| all.river_d(x, z);
+    let levels = Levels::new(land.kind, half, all.down, all.tall, all.seed, &river_d);
     let mut heights = HeightMap::new(size, spacing);
     let mut gullies = vec![0.0f32; size * size];
     let at = |i: usize| (i as f32 - size as f32 * 0.5) * spacing;
@@ -438,6 +443,9 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
                     _ => main(p),
                 };
                 *h = v[0];
+                if !levels.is_empty() {
+                    *h += levels.at(p.x * 0.6 + p.wx * 0.4, p.z * 0.6 + p.wz * 0.4);
+                }
                 *g = v[1];
             }
         });
@@ -518,7 +526,7 @@ pub fn dress(map: &mut HeightMap) {
 /// Finds ways through the thin walls of a zone, for the caves to dig: a window
 /// in a fin, a tunnel through the neck of a river loop, a way for a river that
 /// goes under a hill. The places come from a fixed list of tries for each seed.
-pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
+pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -> Vec<Carve> {
     let half = h.world_size() * 0.5;
     // The kind, the most, the thinnest and the thickest wall, the least height
     // of rock over the way, and the radius.
@@ -531,10 +539,11 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
         Kind::Cockpit => (CarveKind::Sink, 5, (40.0, 190.0), 24.0, 3.6),
         Kind::LavaStairs | Kind::Ridges => (CarveKind::Tube, 3, (40.0, 200.0), 12.0, 4.0),
         Kind::Inverted | Kind::Domes => (CarveKind::Window, 3, (14.0, 80.0), 15.0, 3.2),
-        _ => return Vec::new(),
+        _ => return made,
     };
+    let most = most + made.len();
     let seed = geo.seed ^ 0x0CA2_7E00;
-    let mut out: Vec<Carve> = Vec::new();
+    let mut out = made;
     for t in 0..4000 {
         if out.len() >= most {
             break;

@@ -660,6 +660,10 @@ const SPLASH_LIFT_M: f32 = 0.35;
 /// The foam is gone where the floor is this far above or below the foot.
 const SPLASH_SLOPE_M: f32 = 1.5;
 
+/// The note of the water in a way through the rock that is a part of a lake at
+/// both ends (`Zone::swims`).
+pub const UNDER_ROCK: &str = "a way under the rock";
+
 /// How far down the search for the floor of a cell goes, in metres.
 const FLOOR_SEARCH_M: f32 = 60.0;
 
@@ -950,6 +954,31 @@ impl Gen<'_> {
         n
     }
 
+    /// The part of a lake that goes on in a way through the rock: all cells
+    /// from the middle of the way out to its open ends, with no banks.
+    fn under_rock(&mut self, start: (i32, i32), level: f32) -> Option<(Wet, f32)> {
+        let mut wet = Wet::new();
+        let mut queue = VecDeque::from([start]);
+        while let Some(c) = queue.pop_front() {
+            if wet.contains_key(&c) || wet.len() > 9000 {
+                continue;
+            }
+            let Some(f) = self.floor(c, level + 0.6).filter(|f| *f < level - 0.02) else {
+                continue;
+            };
+            if self.is_taken(c, f, level) {
+                continue;
+            }
+            wet.insert(c, f);
+            queue.extend(N4.map(|(dx, dz)| (c.0 + dx, c.1 + dz)));
+        }
+        if wet.len() < 12 {
+            self.note("under rock: no water");
+            return None;
+        }
+        Some((wet, level))
+    }
+
     /// The water that a special room asks for: the wet cells and the level.
     fn planned(&mut self, plan: &PoolPlan) -> Option<(Wet, f32)> {
         if let Some((g, i)) = &plan.gour {
@@ -973,6 +1002,9 @@ impl Gen<'_> {
             return (wet.len() >= 4).then_some((wet, plan.level));
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
+        if plan.note == UNDER_ROCK {
+            return self.under_rock(start, plan.level);
+        }
         // A basin whose rim is lower than planned gets less water.
         for k in 0..6 {
             let level = plan.level - 0.35 * k as f32;

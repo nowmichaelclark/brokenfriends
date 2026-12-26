@@ -227,7 +227,7 @@ impl<'a> Land<'a> {
         hash01(k, kind as i32 + 100, self.seed)
     }
 
-    fn river_d(&self, x: f32, z: f32) -> f32 {
+    pub fn river_d(&self, x: f32, z: f32) -> f32 {
         self.stream.as_ref().map_or(9e3, |s| s.d.at(x, z))
     }
 

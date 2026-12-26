@@ -1,0 +1,148 @@
+# Bare worlds: the shape of the land, the water and the caves
+
+Mikey, 2026-12-26: "If we on planet earth only had the landscapes and the
+water and everything else was gone; there would still be SO MUCH interesting
+variety. And that's just on earth alone. There are countless planets that
+would also have limitless amounts of variety even if they were stripped to
+these bare essentials and I want to show that with this game."
+
+He rated the worlds 3/10 (later 2/10) for "interesting to maneuver around".
+This plan is the way up. Small decorations do not count.
+
+## How we judge
+
+- **The sheet.** `cargo run --release -p bf-worldgen --example world_shapes --
+  OUT.ppm 1,2,3` draws the bare land, the plan of the caves and a cut through
+  them, one row for each seed. Two rows must differ in structure.
+- **The first minute.** Someone who walks in must see within a minute that this
+  is another kind of place.
+- **What the bear does.** For each kind of land and cave, note the routes to
+  choose, climbs, drops, squeezes, swims, views and loops.
+- **Scores.** A reviewer who did not build it gives 0 to 10 from pictures at the
+  height of the bear, the sheet and the route of the bot. Low scores stay in the
+  table at the end.
+- **Speed.** Measure the build time and the frame time before and after.
+
+Before (Dec 26, seeds 1 to 6): each system had one plan (a mouth, a long throat,
+round halls in a chain), 8 to 31 rooms, and was 200 to 450 m deep. All land was
+one formula: ranges with gullies.
+
+## The basics of a planet (`geology.rs`)
+
+The seed picks the colours, then a rock that has them, a second rock behind a
+contact, the thickness and lean of the beds, two directions of cracks, gravity
+(for the land only), how wet it is, its age, how the crust moved, what wore it,
+and how often the water sank and stood still. The land and the caves both read
+these numbers. So one world is coherent, and two worlds differ.
+
+Rules that combine:
+
+1. Hard rock over soft makes a cliff with an undercut and a fall. Soft over hard
+   makes a bench. Beds that lean make ridges with one gentle and one steep side.
+2. Rock that goes into water has its rivers under the ground and closed hollows.
+   Other rock has valleys that branch.
+3. The cracks have the same directions in canyons, fins, caves and river bends.
+4. Age is a sequence. Limestone: slots, then hollows, then towers. A high plain:
+   slots, then mesas, then a few buttes.
+5. When the water sinks, a tube goes dry and a new one starts below: levels of
+   caves 8 to 45 m apart, and side valleys that hang over the main one.
+6. Weak gravity makes higher cliffs and towers; the water sets the widths.
+7. Where the span is too wide for the rock, the roof falls: a dome over a hill of
+   blocks, and in the end a pit that is open to the sky.
+
+## The land (`landform/`)
+
+The rock, the crust, the wear, the age and the water choose one of 22 landforms.
+The second rock can have a second landform behind the contact. The two meet at a
+wall. The landform makes the base, and the drainage finds the rivers, lakes and
+falls in it. A river that is larger than the zone comes in at its edge.
+`--example land_shapes -- OUT.ppm 1,2,3 all` draws each of them with no caves.
+
+| Landform | What the bear does there | Water |
+|---|---|---|
+| Young ranges | Long climbs, valleys (the old formula, about 1 in 27) | Streams, lakes |
+| Stone towers | Goes round and up steep towers on a plain | A slow river, or a bay with islands |
+| Egg-box hills | Over passes from hollow to hollow | Closed ponds, a flat field |
+| Stone forest | A maze of lanes between blades 30 to 60 m high | Pools |
+| Rock fins | Long halls between walls, gaps from one to the next | Washes, a river |
+| Table mountains | Loose rock, wall, ledge, wall, a flat top | Falls over the rim, lakes at the foot |
+| Looping canyon | Down 100 to 200 m of ledges, or round a neck | One large river with two falls |
+| Lava stairs | From bench to bench, columns at the edge | A fall and a pool at each step |
+| Ice valleys | A deep trough, high side valleys, sharp ridges | Falls to 300 m, long lakes, bowls with a lake |
+| Hogback ridges | Up the gentle side, down the broken one | Gaps with a river, side streams |
+| Sunken strips | Steps, ramps and cracks along the faults | Long lakes |
+| Flood channels | Flat floors between islands, round holes | Lakes at the dry falls |
+| Stair of lakes | Swims a lake, climbs the dam to the next | 8 to 14 lakes in steps |
+| Ring lake | Walks the rim, goes down to swim to the island | One deep lake, a gap where it runs out |
+| Granite domes | Round backs, cut faces, skins of rock | Lakes between the domes |
+| Badlands | Gullies and capped hills | Ponds on the high plain |
+| Drowned maze | Swims canyons, climbs out to flat tops | One water in all canyons |
+| Rimmed lakes | Over a rim, down a wall into deep water | Each lake has its own level |
+| Broken plateau | Jumps and climbs between tilted blocks | Water where a block is gone |
+| River walls | Walks a road 30 to 50 m over the plain | Shallow lakes |
+| Wind hulls | Rows of long hills with a blunt end | Pools between them |
+| Double ridges | Trenches between twin ridges, plates | Lakes that ridges shut in |
+
+## The caves (`caves/kinds.rs`)
+
+The rock and the way that the hole opened decide the plan, the section, the
+rooms and the mouth. Sizes are real, but a squeeze is 1.5 to 2 m (the mesh has
+1 m cells).
+
+| Kind | Rock and cause | Shape | Source |
+|---|---|---|---|
+| Stream cave | Limestone, marble: water fills a tube, then cuts down | Tree of oval tubes over tall canyons, 3 to 6 m wide, to 30 m high; shafts of 9 to 60 m; levels | [Mammoth](https://nps.gov/maca/learn/nature/how-mammoth-cave-formed.htm), [JNCC](https://data.jncc.gov.uk/data/c144ac6d-f6d0-44e6-8356-62b6a9d62c96/gcr-v12-karst-and-caves-of-great-britain-c3.pdf) |
+| Maze | Gypsum, dolomite: water rises through a thin bed with cracks | A grid of slots up to 3 m wide, higher at the crossings, 2 or 3 levels | [Optymistychna](https://en.wikipedia.org/wiki/Optymistychna_Cave) |
+| Salt cave | Salt: floods cut fast, then sand lifts the stream | Narrow winding canyon, then a low flat hall to 40 m wide; drop shafts | [Bosák](https://ojs.zrc-sazu.si/carsologica/article/download/484/472/956), [Frumkin](https://cris.huji.ac.il/en/publications/salt-cave-cross-sections-and-their-paleoenvironmental-implication/) |
+| Pillar hall | Quartzite, sandstone: a weak bed washes out grain by grain | Wide flat halls (to 100 m) with pillars like an hourglass; beds that fell in join levels | [Aubrecht](https://hrcak.srce.hr/file/48543), [Sauro](https://amsdottorato.unibo.it/id/eprint/6248/2/Sauro_Francesco_tesi_finale_fs_corretto.pdf) |
+| Acid cave | Sour gas from below | Big smooth rooms at levels, blind cracks in the floor, sponge round the edge | [Palmer](https://legacy.caves.org/pub/journal/PDF/V62/v62n2-Palmer.pdf) |
+| Warm cave | Hot water and steam from below | Spheres on spheres like a bunch of grapes, over a warm lake | [Budapest](https://ojs.zrc-sazu.si/carsologica/article/download/186/175/362) |
+| Lava tube | Basalt: the lava ran out from under its roof | One long tube down the slope, to 21 by 18 m, with benches, steps to 12 m, holes in the roof | [Kazumura](https://legacy.caves.org/pub/journal/PDF/V59/V59N2-Allred.pdf) |
+| Drained vent | Basalt | A bottle: a small hole over a vault 120 m deep | [Thríhnúkagígur](https://insidethevolcano.com/the-volcano) |
+| Ice cave | Ice: melt water | A winding slot that closed over, a deep round shaft (moulin) | [Gulley](https://www.cambridge.org/core/journals/journal-of-glaciology/article/cutandclosure-origin-for-englacial-conduits-in-uncrevassed-regions-of-polythermal-glaciers/1DE02797AC47B3A01FC80CA4423C5449) |
+| Crack cave | Any hard rock: blocks slide apart | Tall parallel slits with wedged blocks | [BGS](https://nora.nerc.ac.uk/id/eprint/514814/1/Barron_etal_2016_Gulls-ERT_in_Cotswolds_Geomorph268_NORA.pdf) |
+| Block cave | Granite, any cliff foot | The gaps between fallen blocks, light from many sides | [NPS](https://home.nps.gov/subjects/caves/talus-caves.htm) |
+| Ore dome | Limestone with copper ore: the ore shrinks and the rock over it sinks | A dome 15 to 80 m wide over tilted blocks, a crack round it, green pockets under it | [Bisbee](https://www.bisbeeminingandminerals.com/_files/ugd/6ae83b_05e18b5bd57f4e41a2db5068f8242180.pdf?index=true) |
+| Bead rooms | Ironstone: soft rock under a hard crust falls out | Small low rooms on a string under one cliff lip, many mouths | [Carajás](https://pmc.ncbi.nlm.nih.gov/articles/PMC9556595) |
+| Shelter, arch, tunnel | All: undercut at a soft bed, a river through a neck | One room open to the day, or a way right through | [NPS](https://www.nps.gov/nabr/learn/nature/geologicformations.htm) |
+
+No cave is made of copper or of solid quartz: we found none. Copper paints the
+pockets under a dome. Quartz stays as walls and fins when the softer rock goes,
+lines flat clefts in granite, or is the sand of a quartzite hall.
+
+A world has one to three large systems of different kinds, many small caves, and
+places where one kind breaks into another. A younger process cuts an older cave.
+
+### How the caves are made
+
+- `caves/duct.rs` has one solid, the duct: a line with a width, pushed up from
+  a floor to a roof, with a profile. It makes canyons, halls, bells and pillars.
+- `caves/kinds/dig.rs` has the tools: a passage grows step by step and turns
+  away where the rock over it gets thin. A way out ends where the slope cuts it.
+- `caves/kinds/flow.rs`, `rooms.rs` and `small.rs` have one recipe for each kind.
+  `caves/kinds/mod.rs` picks the kinds from the rock and joins two of them.
+- The old plan (`caves/build.rs`) makes the great halls, in some worlds, and the
+  small caves behind falls and over lakes.
+- Look: `--example cave_kinds` (plan, side, numbers), `--example cave_eyes`
+  (pictures from inside with no game) and `--example cave_costs`.
+
+## The crystals that shape a space (`caves/crystals`)
+
+- Gypsum beams grow in a pool that stays still and warm for ages: few and huge,
+  in all directions, to 12 m long
+  ([Naica](https://pmc.ncbi.nlm.nih.gov/articles/PMC6311688)). They are bridges and
+  ramps. Quick cooling makes many short blades.
+- Quartz stands in flat clefts and geodes, to 6 m
+  ([record sizes](https://msaweb.org/AmMin/AM66/AM66_885.pdf)).
+- Salt grows as cubes, a stair of blocks
+  ([Merkers](https://www.mineral-exploration.com/mepub/merkers.htm)).
+- Calcite fills cracks, and the rock between goes away: boxes and ladders
+  ([Wind Cave](https://www.nps.gov/wica/learn/nature/speleothems-boxwork.htm)).
+- Each stand of the water leaves a level line of shelves and cones in all rooms.
+- Out of doors, veins stay as walls 5 to 30 m high
+  ([Pfahl](https://en.wikipedia.org/wiki/Pfahl_(Bavarian_Forest))), and springs
+  under a lake that dried leave towers to 43 m
+  ([Trona Pinnacles](https://en.wikipedia.org/wiki/Trona_Pinnacles)).
+
+Weak gravity lets crystals and columns grow larger than on Earth: a guess of
+ours for this game [unverified].

@@ -347,7 +347,7 @@ impl BfAtmosphere {
     /// zone looks. `BfViewDistance` reads it.
     #[func]
     pub fn zone_fog_density(&self) -> f32 {
-        self.fog_density * self.looks().map_or(1.0, |l| l.fog_scale)
+        self.fog_density * self.looks().map_or(1.0, |l| l.fog_scale * l.clear)
     }
 
     /// The name of the palette of the zone, for the report.
@@ -523,10 +523,11 @@ impl BfAtmosphere {
         let fog_colour = self.fog_colour_now();
         let sky_top = self.sky_top_now();
         let sky_horizon = self.sky_horizon_now();
+        let low = self.smog_height_density * self.looks().map_or(1.0, |l| l.clear);
         let Some(env) = &mut self.environment else {
             return;
         };
-        env.set_fog_height_density(self.smog_height_density);
+        env.set_fog_height_density(low);
         env.set_fog_sky_affect(self.fog_sky_affect);
         env.set_fog_sun_scatter(self.fog_sun_scatter);
         // A flat ambient colour from the sky colours is about 2.6 ms

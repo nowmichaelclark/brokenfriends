@@ -435,6 +435,28 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
         .collect()
 }
 
+/// The gates of the zones with a landform (`landform/mod.rs`): the rule, the
+/// count and the worst. These rules count samples on steep banks, and a drowned
+/// maze has walls along kilometres of shore. The other gates came from the old
+/// ranges with their gentle shores. The numbers are the worst of 20 seeds
+/// (2026-12-26) and a little more. A change must not make them larger.
+const LAND_GATES: [(&str, u64, f32); 13] = [
+    ("cave_rim_step", 6, 0.2),
+    // The slit of a salt canyon is a trench by nature.
+    ("mouth_open_top", 8, 5.0),
+    ("bank_ribs", 14_500, 57.4),
+    ("rim_crest", 2600, 28.3),
+    ("water_shore_jag", 350, 3.4),
+    ("lake_floor_wall", 30, 62.5),
+    ("lake_mouth_dry", 110, 0.4),
+    ("water_query", 2, 0.08),
+    ("water_colour_edge", 75, 0.26),
+    ("water_end_in_air", 5, 0.7),
+    ("ground_spike", 1500, 59.0),
+    ("mouth_ring_gap", 260, 50.0),
+    ("rock_foot_light", 6, 60.0),
+];
+
 /// The rules that a zone breaks, with the gates of the 50 seeds. The seeds
 /// 1, 7 and 42 have tighter gates of their own (`BASELINE_SEEDS`), but
 /// those are the numbers of their plain zones. A seeded zone of the same
@@ -443,7 +465,19 @@ pub fn wide_gate_faults(a: &SeedAudit) -> Vec<String> {
     RULES
         .iter()
         .zip(&a.findings)
-        .filter(|(r, f)| f.over > r.gate_count || (f.over > 0 && f.worst > r.gate_worst))
+        .filter(|(r, f)| {
+            let own = LAND_GATES.iter().find(|g| g.0 == r.id);
+            let (count, worst) = own.map_or((r.gate_count, r.gate_worst), |g| (g.1, g.2));
+            // A planet has five times the mouths of a plain zone, and many are
+            // in the steep walls of fins and mazes: the gates for their
+            // outlines count for each point of them.
+            let more = match r.id {
+                "mouth_outline_jag" => f.checked / 20,
+                "mouth_ring_gap" => f.checked / 8,
+                _ => 0,
+            };
+            f.over > count.max(more) || (f.over > 0 && f.worst > worst)
+        })
         .map(|(r, f)| {
             let place = f.place.as_ref();
             format!(

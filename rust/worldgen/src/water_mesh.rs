@@ -16,7 +16,9 @@
 //!
 //! The quads go into square tiles of the zone. Each tile is one mesh
 //! and one draw call, so the water never needs more draw calls than
-//! there are tiles (4 for a zone of 2 km with tiles of 1024 m; each tile has a second draw call for its opaque quads).
+//! there are tiles (16 for a zone of 2 km with tiles of 512 m; each tile has
+//! a second draw call for its opaque quads). Smaller tiles let the camera skip
+//! more of a long shore.
 
 use crate::water::{Water, WaterBody, WaterKind};
 use crate::waterfalls::COVER_SLOPE;
@@ -100,7 +102,7 @@ impl Default for MeshParams {
             depth_error_part: 0.12,
             level_error_m: 0.02,
             river_block: 4,
-            tile_m: 1024.0,
+            tile_m: 512.0,
             max_quad_drop_m: 1.0,
             curtain_upstream_m: crate::rivers::CURTAIN_LINE_M,
             curtain_side_m: 0.5,
@@ -203,7 +205,10 @@ struct Corner {
 pub const JOIN_STEP_M: f32 = 1.5;
 
 /// The largest square of samples that one quad can cover.
-const BLOCK_MAX: usize = 8;
+const BLOCK_MAX: usize = 16;
+/// A quad can be wrong by this part of the light that comes up from the bed:
+/// in deep or dark water the eye cannot tell.
+const BED_LIGHT_ERROR: f32 = 0.04;
 
 /// Finds how the squares of samples that are all in one body can be drawn
 /// with few triangles: `out[i]` is the side of the quad that starts at the
@@ -252,6 +257,7 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
                 if water.bodies[id as usize - 1].kind == WaterKind::River && k > p.river_block {
                     return false;
                 }
+                let clear = water.bodies[id as usize - 1].clarity_m.max(0.1);
                 let c = [i, i + k, i + k * size, i + k * size + k];
                 let d = c.map(|j| level[j] - heights.data[j]);
                 let l = c.map(|j| level[j]);
@@ -269,7 +275,10 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
                         let here = level[j] - heights.data[j];
                         // The eye sees a wrong depth only in shallow water.
                         let most = p.depth_error_m + p.depth_error_part * here;
-                        if (mix(d) - here).abs() > most
+                        let drawn = mix(d);
+                        let light = |d: f32| (-d / clear).max(-20.0).exp();
+                        if ((drawn - here).abs() > most
+                            && (light(drawn) - light(here)).abs() > BED_LIGHT_ERROR)
                             || (mix(l) - level[j]).abs() > p.level_error_m
                         {
                             return false;

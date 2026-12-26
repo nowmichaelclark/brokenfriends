@@ -27,6 +27,10 @@ struct Cap {
 /// A cap moves along the way in steps of this many metres.
 const STEP_M: f32 = 2.0;
 
+/// A cap reaches at most this far from the way in, in metres, if no rock
+/// stops it before.
+const CAP_MOST_M: f32 = 34.0;
+
 /// The caps of one zone.
 #[derive(Default)]
 pub struct MouthCaps {
@@ -152,7 +156,8 @@ impl MouthCaps {
             let (points, tris) = disc(|cos, sin| {
                 let d = x * cos + y * sin;
                 let mut q = 0.5;
-                while q < r * 2.5 + 3.0 {
+                // A canyon is many times as high as it is wide.
+                while q < (r * 2.5 + 3.0).max(CAP_MOST_M) {
                     let p = [at[0] + d.x * q, at[1] + d.y * q, at[2] + d.z * q];
                     if caves.cave_value(p) > 0.8 {
                         break;

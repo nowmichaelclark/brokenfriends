@@ -77,6 +77,18 @@ fn main() {
                 .map(|q| q.1)
                 .sum()
         };
+        let sum = |f: &dyn Fn(&bf_worldgen::caves::CaveExtra) -> usize| -> usize {
+            world.caves.systems.iter().map(|s| f(&s.extra)).sum()
+        };
+        println!(
+            "seed {seed}: rimstone {}, crystals {}, canyons {}, beds {}, lakes {} asked, {} waters made",
+            sum(&|e| e.gours.len()),
+            sum(&|e| e.crystals.len()),
+            sum(&|e| e.canyons.len()),
+            sum(&|e| e.beds.len()),
+            sum(&|e| e.pools.len()),
+            world.water.bodies.len(),
+        );
         let slow = chunks
             .iter()
             .max_by(|a, b| a.2.total_cmp(&b.2))

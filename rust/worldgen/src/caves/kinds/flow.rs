@@ -318,7 +318,7 @@ pub(super) fn salt(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     }
     // The hall: overlapping wide parts with one flat roof.
     let high = r.range(4.5, 7.0);
-    let parts = size.of([2, 5, 10]);
+    let parts = size.of([2, 6, 16]);
     let floor = end;
     let mut hall: Vec<(V3, V3, f32)> = Vec::new();
     let (mut c, mut w) = (floor, way);
@@ -392,7 +392,7 @@ pub(super) fn salt(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
 /// slope. Smooth walls.
 pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
     d.rough = 0.8;
-    let deep = size.of([14.0, 30.0, 50.0]) + r.range(0.0, 18.0);
+    let deep = size.of([14.0, 30.0, 58.0]) + r.range(0.0, 22.0);
     let floor = [p.x, p.y - deep, p.z];
     let half = r.range(1.3, 2.1);
     let tall = size.of([5.0, 9.0, 12.0]) + r.range(0.0, 6.0);
@@ -421,7 +421,7 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
     }
     // The canyon runs down and out, with small steps.
     let down = heading([-p.up[0], -p.up[1]]);
-    let n = size.of([14, 34, 56]);
+    let n = size.of([14, 36, 96]);
     let (amp, long, phase) = (r.range(1.3, 1.7), r.range(40.0, 58.0), r.range(0.0, TAU));
     let steps_at = 8 + r.below(5) as usize;
     let (steps, way) = d.grow(floor, down, n, 4.0, |i| {

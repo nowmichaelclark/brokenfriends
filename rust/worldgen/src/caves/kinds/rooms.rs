@@ -29,8 +29,14 @@ pub(super) fn maze(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     }
     let axes = axes.map(|a| if dot(a) < 0.0 { a.map(|v| -v) } else { a });
     let gap = g.joint_m.clamp(11.0, 16.0);
-    let n = size.of([3i32, 6, 10]);
-    let floors = size.of([1, 2, 3]);
+    // Wide with two floors, or smaller with three: the walls of a maze are the
+    // most triangles that a cave has in view.
+    let (n, floors) = match size {
+        Size::Small => (3i32, 1),
+        Size::Middle => (5, 2),
+        Size::Big if r.f() < 0.4 => (6, 3),
+        Size::Big => (9, 2),
+    };
     let level_m = high + r.range(5.0, 7.0);
     let dip = g.dip.min(0.12);
     let wide = 2 * n + 1;
@@ -207,7 +213,7 @@ pub(super) fn pillars(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
             q[2],
         ]
     };
-    let parts = size.of([2, 6, 11]);
+    let parts = size.of([2, 6, 16]);
     let wide = size.of([6.0, 11.0, 16.0]);
     let levels = size.of([1, 1, 2]);
     let gap = r.range(11.0, 15.0);
@@ -377,7 +383,7 @@ pub(super) fn acid(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     let tube = Sect::oval(r.range(1.5, 2.3), r.range(2.8, 3.6));
     let t = throat(r);
     let door = d.door(&p, tube, t)?;
-    let count = size.of([1, 3, 6]);
+    let count = size.of([1, 3, 9]);
     let axis = heading(d.on.geology.joints[0]);
     let mut rooms: Vec<(usize, V3, V3, f32, f32)> = Vec::new();
     let (mut c, mut w) = (door.at, door.way);
@@ -503,7 +509,7 @@ pub(super) fn spheres(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
     let big = size.of([3.6, 7.0, 10.0]) * r.range(0.9, 1.3);
     let tube = Sect::oval(1.5, 3.0);
     let door = d.door(p, tube, 0.0)?;
-    let count = size.of([5, 18, 38]);
+    let count = size.of([5, 18, 56]);
     let ball = |at: V3, rad: f32| (at, rad);
     let fits = |d: &Dig, (c, rad): (V3, f32)| {
         d.fits([c[0], c[1] - rad, c[2]], &Sect::slot(rad, 2.0 * rad))
@@ -789,7 +795,7 @@ pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         }
     }
     let start = start?;
-    let n = size.of([0, 5, 10]);
+    let n = size.of([0, 6, 15]);
     // Only a thin roof of small stones lies over the blocks, so the hollow
     // goes up and down with the ground.
     let mut line: Vec<Step> = vec![(start, hollow)];
@@ -897,7 +903,7 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         g.joints[1]
     };
     let along = heading(along);
-    let count = size.of([1, 3, 5]);
+    let count = size.of([1, 3, 6]);
     let lean = rotate(into, 0.0).map(|v| v * r.range(-0.12, 0.12));
     let mut last = (door.node, door.at);
     let mut made: Vec<(Vec<Step>, Vec<(usize, V3)>, f32)> = Vec::new();
@@ -929,7 +935,7 @@ pub(super) fn cracks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
         let mut whole: Vec<Step> = Vec::new();
         let mut stops = vec![(j, q)];
         for side in [0.0, PI] {
-            let n = size.of([2, 5, 9]) + rng.below(5) as usize;
+            let n = size.of([2, 5, 12]) + rng.below(5) as usize;
             let (steps, _) = d.grow(q, along + side, n, 6.0, |i| {
                 (s, 0.12 * sin_cos(i as f32 * 2.1).0, rng.range(-0.9, 0.9))
             });

@@ -761,8 +761,13 @@ pub(crate) fn add_forms(systems: &mut [CaveSystem], seed: u32, p: &CaveParams) {
             };
         }
         let mut rng = Rng::new(seed, 0);
-        if halls {
-            add_rooms(sys, &mut rng, p);
+        if !halls {
+            // Their lakes and their sponge are their own already.
+            own.forms.lake_chance = 0.0;
+            own.forms.sponge_chance = 0.0;
+        }
+        if halls || matches!(sys.kind, CaveKind::Spheres | CaveKind::Acid) {
+            add_rooms(sys, &mut rng, &own);
         }
         let mut rng = Rng::new(seed, 1);
         add_trenches(sys, si, &others, &mut rng, &own);

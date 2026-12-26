@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 pub(super) fn beads(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
     let gate = Sect::slot(r.range(1.6, 3.6), 2.9).round(0.9);
     let door = d.door(p, gate, 0.0)?;
-    let count = size.of([3, 7, 13]);
+    let count = size.of([3, 7, 18]);
     let mut c = door.at;
     let mut node = door.node;
     let mut made = 0;

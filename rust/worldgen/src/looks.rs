@@ -631,7 +631,7 @@ pub fn seeded(base: &LookParams, dials: &Dials, draw: &Draw) -> LookParams {
 
 /// The part of the smog that a world with its own landform has. At the full smog
 /// a cliff 400 m away did not show.
-pub const CLEAR_AIR: f32 = 0.42;
+pub const CLEAR_AIR: f32 = 0.48;
 
 /// Repairs the rules between the looks.
 ///

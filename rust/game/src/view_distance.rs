@@ -126,9 +126,11 @@ pub struct BfViewDistance {
     #[init(val = 760.0)]
     prop_distance_m: f32,
 
-    /// The longest view distance in metres.
+    /// The longest view distance in metres. In the clear air of a seeded world
+    /// the smog hides 97% of the land there; the terrain needs no more rings
+    /// for it than for the 770 m of the usual smog.
     #[export]
-    #[init(val = 3000.0)]
+    #[init(val = 1200.0)]
     max_distance_m: f32,
 
     /// The far plane of a camera is the view distance multiplied by

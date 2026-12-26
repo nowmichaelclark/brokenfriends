@@ -955,7 +955,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
     let (carves, swims) = match (&params.land, &params.geology) {
         (Some(l), Some(g)) => {
-            let made: Vec<_> = places.ways.iter().map(|w| w.0.clone()).collect();
+            let made = places.dug(&heights, &water);
             let all = crate::landform::ways(l, g, &heights, made);
             let swims = places.swims(&all, &heights, &water);
             (all, swims)

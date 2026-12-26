@@ -377,6 +377,18 @@ impl Lakes {
     }
 }
 
+/// The water just past one end of a way: the end is point `k`, and `next` is the
+/// point after it.
+fn water_at(c: &Carve, k: usize, next: usize, h: &HeightMap, water: &Water) -> Option<f32> {
+    let (a, b) = (c.path[k], c.path[next]);
+    let l = (a[0] - b[0]).hypot(a[2] - b[2]).max(0.1);
+    let w = [(a[0] - b[0]) / l, (a[2] - b[2]) / l];
+    (0..6).find_map(|m| {
+        let s = 2.0 * m as f32;
+        Some(water.at(h, a[0] + w[0] * s, a[2] + w[1] * s)?.level)
+    })
+}
+
 /// Chooses the places of a zone.
 ///
 /// `fill` is how full the lakes of this land are.
@@ -565,7 +577,7 @@ fn at_cliff(kind: PlaceKind, h: &HeightMap, c: &Cliff, seed: u32) -> Option<Plac
                     line,
                     pools,
                     lip_m: if slot { 1.7 } else { 3.0 },
-                    ledge_m: if slot { 0.6 } else { 5.0 },
+                    ledge_m: if slot { 0.0 } else { 5.0 },
                     deep_m: if slot { 2.6 } else { 5.0 },
                     rise: if slot { 5.2 } else { WALL },
                 }),
@@ -811,6 +823,51 @@ impl Place {
         let side = [-self.up[1], self.up[0]];
         let r = g.r + off;
         add(add(self.at, self.up, c * r * g.long), side, s * r)
+    }
+
+    /// Good views of the place, for pictures: where to stand and the point to
+    /// look at (x, z).
+    pub fn views(&self) -> Vec<([f32; 2], [f32; 2])> {
+        match &self.shape {
+            Shape::Steps(s) => (0..s.pools.len().saturating_sub(1))
+                .rev()
+                .map(|k| {
+                    // From the far end of a pool up to the fall into it.
+                    let (a, b) = (s.pools[k].0, s.pools[k + 1].0);
+                    (s.line.point(b - 4.0), s.line.point(a))
+                })
+                .collect(),
+            Shape::Hall(h) => {
+                let mut out = vec![(add(h.at, self.up, -h.r - 14.0), add(h.at, self.up, h.r))];
+                if let Some((q, r)) = h.pit {
+                    out.push((add(q, self.up, r - 2.0), add(q, self.up, -0.5 * r)));
+                    out.push((add(q, self.up, 6.0), add(q, self.up, -20.0)));
+                    out.push((add(h.at, self.up, -6.0), add(h.at, self.up, h.r)));
+                } else {
+                    out.push((add(h.at, self.up, h.r + 12.0), add(h.at, self.up, -h.r)));
+                }
+                out
+            }
+            Shape::Fan { tread, count, .. } => {
+                let half = 0.5 * tread * *count as f32;
+                let low = add(self.at, self.up, -half - 8.0);
+                let top = add(self.at, self.up, half);
+                vec![(low, top), (add(self.at, self.up, 0.2 * half), top), (top, low)]
+            }
+            Shape::Ring(g) => {
+                let mut out = Vec::new();
+                for d in g.dams {
+                    out.push((self.on_ring(g, d + 0.09, 0.0), self.on_ring(g, d, 0.0)));
+                }
+                out.push((self.on_ring(g, g.ramp, 40.0), self.at));
+                out
+            }
+            Shape::Bay { rocks, .. } => rocks
+                .iter()
+                .take(3)
+                .map(|s| (add(s.at, [-s.way[1], s.way[0]], 34.0), s.at))
+                .collect(),
+        }
     }
 
     /// The new height of a place.
@@ -1211,25 +1268,37 @@ impl Places {
         self.behind.iter().filter_map(twin).collect()
     }
 
+    /// The ways of the places, at the height that their water got.
+    pub fn dug(&self, h: &HeightMap, water: &Water) -> Vec<Carve> {
+        let mut out = Vec::new();
+        for (c, planned) in &self.ways {
+            let mut c = c.clone();
+            let n = c.path.len() - 1;
+            let ends = [water_at(&c, 0, 1, h, water), water_at(&c, n, n - 1, h, water)];
+            let level = match ends {
+                [Some(a), Some(b)] => a.min(b),
+                [a, b] => a.or(b).unwrap_or(*planned),
+            };
+            for q in &mut c.path {
+                q[1] += level - planned;
+            }
+            out.push(c);
+        }
+        out
+    }
+
     /// The ways that have a lake at both ends, and the height of its water.
     pub fn swims(&self, all: &[Carve], h: &HeightMap, water: &Water) -> Vec<(usize, f32)> {
         all.iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                let level = |k: usize, l: usize| {
-                    let (a, b) = (c.path[k], c.path[l]);
-                    let w = [a[0] - b[0], a[2] - b[2]];
-                    let s = w[0].hypot(w[1]).max(0.1);
-                    (0..5).find_map(|m| {
-                        let p = [a[0] + w[0] / s * m as f32 * 2.0, a[2] + w[1] / s * m as f32 * 2.0];
-                        let body = water.at(h, p[0], p[1])?;
-                        (body.level > a[1] - 0.9 * c.radii[k]).then_some(body.level)
-                    })
-                };
                 let n = c.path.len() - 1;
-                let (a, b) = (level(0, 1)?, level(n, n - 1)?);
-                // The two waters are one.
-                ((a - b).abs() < 0.8).then_some((i, a.min(b)))
+                let a = water_at(c, 0, 1, h, water)?;
+                let b = water_at(c, n, n - 1, h, water)?;
+                // The two waters are one, and there is air over it.
+                let low = c.path[n / 2][1] - 0.9 * c.radii[n / 2];
+                let ok = (a - b).abs() < 0.8 && a > low && a < c.path[n / 2][1] + 0.3 * c.radii[n / 2];
+                ok.then_some((i, a.min(b)))
             })
             .collect()
     }

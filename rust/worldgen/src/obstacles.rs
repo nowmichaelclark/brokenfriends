@@ -1149,6 +1149,7 @@ mod tests {
             cones: Vec::new(),
             slots: Vec::new(),
             geology: None,
+            land: None,
             carves: Vec::new(),
         }
     }

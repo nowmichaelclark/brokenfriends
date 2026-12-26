@@ -584,6 +584,18 @@ impl ZoneRecipe {
     /// The seeded recipe of one zone. Only the seed (the world seed, the
     /// zone number and the attempt) and the base set the result.
     pub fn seeded(world_seed: u32, zone: u32, attempt: u32, base: &Base) -> Self {
+        Self::seeded_with(world_seed, zone, attempt, base, None)
+    }
+
+    /// The seeded recipe with a landform of our choice (for pictures and
+    /// tests). `None`: the landform that the seed chooses.
+    pub fn seeded_with(
+        world_seed: u32,
+        zone: u32,
+        attempt: u32,
+        base: &Base,
+        land: Option<crate::landform::Kind>,
+    ) -> Self {
         let draw = Draw::new(zone_seed(world_seed, zone), attempt);
         let dials = Dials::seeded(zone, &draw);
 
@@ -622,6 +634,8 @@ impl ZoneRecipe {
         crate::cones::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::lava::with_ground(&mut highlands, looks.palette_name(), &draw);
         crate::slots::with_ground(&mut highlands, looks.palette_name(), &draw);
+        // The landform comes last: it switches off what does not fit it.
+        crate::landform::with_ground(&mut highlands, &draw, land);
         // Loose rock has the colours of the cliff that it fell from.
         let ground = &looks.ground;
         let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| 0.65 * a[k] + 0.35 * b[k]);
@@ -704,6 +718,9 @@ impl ZoneRecipe {
         }
         if let Some(g) = &self.highlands.geology {
             s += &format!(". Ground: {}", g.describe());
+        }
+        if let Some(l) = &self.highlands.land {
+            s += &format!(". Land: {}", l.describe());
         }
         s
     }
@@ -1108,6 +1125,10 @@ mod tests {
         r.dials.set(Dial::Hollow, -0.2);
         r.dials.set(Dial::Cover, 0.01);
         r.dials.wild = 0.5;
+        // The words for the ground and the land come after the dials.
+        assert!(r.describe().contains(". Ground: ") && r.describe().contains(". Land: "));
+        r.highlands.geology = None;
+        r.highlands.land = None;
         assert_eq!(r.describe(), "Seed 7 (wild 0.50): wet +0.8, hollow -0.2");
         r.zone = 2;
         r.attempt = 1;

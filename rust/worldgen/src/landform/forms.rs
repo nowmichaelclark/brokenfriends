@@ -333,7 +333,8 @@ impl<'a> Land<'a> {
         const CELL: f32 = 122.0;
         let n = (self.half / CELL) as i32 + 1;
         // At, half of the length and width, direction, height.
-        let mut all: Vec<([f32; 2], [f32; 2], [f32; 2], f32, u32)> = Vec::new();
+        type Tower = ([f32; 2], [f32; 2], [f32; 2], f32, u32);
+        let mut all: Vec<Tower> = Vec::new();
         for i in -n..=n {
             for j in -n..=n {
                 let u = |s: u32| hash01(i, j, self.seed ^ s.wrapping_mul(0x85EB_CA6B));

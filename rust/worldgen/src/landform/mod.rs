@@ -686,7 +686,7 @@ mod tests {
             .map(|k| {
                 let a = zone(40, *k);
                 assert!(a.heights.data.iter().all(|h| h.is_finite()), "{k:?}");
-                if (*k as usize) % 4 == 0 {
+                if (*k as usize).is_multiple_of(4) {
                     assert_eq!(a.heights.checksum(), zone(40, *k).heights.checksum());
                 }
                 (*k, measures(&a))

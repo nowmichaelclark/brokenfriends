@@ -169,14 +169,28 @@ pub fn best(zone: &Zone, wet: f32, count: usize) -> Vec<Vista> {
                     let mean =
                         |f: &dyn Fn(&Seen) -> f32| seen.iter().map(f).sum::<f32>() / RAYS as f32;
                     let top = mean(&|s| s.top);
-                    // The skyline goes up and down, and it is not a wall in
-                    // front of the eye.
-                    let vary = mean(&|s| (s.top - top).abs());
-                    let far = mean(&|s| (s.top_m / 500.0).min(1.0));
+                    // The skyline goes up and down (a slope that only leans to
+                    // one side does not count), and it is far away.
+                    let place = |m: usize| m as f32 / (RAYS - 1) as f32 * 2.0 - 1.0;
+                    let lean = seen
+                        .iter()
+                        .enumerate()
+                        .map(|(m, s)| place(m) * s.top)
+                        .sum::<f32>()
+                        / (0..seen.len()).map(|m| place(m) * place(m)).sum::<f32>();
+                    let vary = seen
+                        .iter()
+                        .enumerate()
+                        .map(|(m, s)| (s.top - top - lean * place(m)).abs())
+                        .sum::<f32>()
+                        / RAYS as f32;
+                    let far = mean(&|s| (s.top_m / 700.0).min(1.0));
                     let depth = mean(&|s| s.bands.iter().filter(|b| **b).count() as f32 / 5.0);
                     let water = mean(&|s| s.water);
                     let steep = mean(&|s| s.steep);
-                    let high = 1.0 - ((top - 0.24) / 0.26).abs().min(1.0);
+                    // The land fills the lower half of the picture from side to
+                    // side, and no wall in front of the eye.
+                    let high = mean(&|s| 1.0 - ((s.top - 0.24) / 0.24).abs().min(1.0));
                     let (s, c) = sin_cos(yaw.to_radians());
                     let fall: f32 = falls
                         .iter()
@@ -186,9 +200,9 @@ pub fn best(zone: &Zone, wet: f32, count: usize) -> Vec<Vista> {
                     // From a rim or a bench the whole place shows.
                     let deep = mean(&|s| (s.deep / 160.0).min(1.0));
                     let score = 0.8 * deep
-                        + 1.0 * high
-                        + 3.0 * vary.min(0.2)
-                        + 0.9 * far
+                        + 1.6 * high
+                        + 6.0 * vary.min(0.12)
+                        + 1.4 * far
                         + 0.9 * depth
                         + 0.6 * steep
                         + 1.1 * (fall / 0.05).min(1.0)

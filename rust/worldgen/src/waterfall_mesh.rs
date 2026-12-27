@@ -356,9 +356,17 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
     let half0 = c.at(0.0).half;
     // The share of the water that this column carries.
     let wave = (half0 * 0.4).clamp(1.2, 9.0);
-    let part = gradient_noise(u * half0 / wave, 3.5, c.seed ^ 0xF10E).value
-        + 0.5 * gradient_noise(u * half0 / wave * 2.7, 8.5, c.seed ^ 0xF10F).value;
-    let share = (1.0 + p.uneven * 1.3 * part).clamp(0.3, 1.9) * (1.0 - 0.45 * u * u * u * u);
+    let part = |across: f32, seed: u32| {
+        gradient_noise(across / wave, 3.5, seed ^ 0xF10E).value
+            + 0.5 * gradient_noise(across / wave * 2.7, 8.5, seed ^ 0xF10F).value
+    };
+    let share = if c.beside_m == 0.0 {
+        (1.0 + p.uneven * 1.3 * part(u * half0, c.seed)).clamp(0.3, 1.9)
+            * (1.0 - 0.45 * u * u * u * u)
+    } else {
+        // A piece of a wide curtain goes on in the piece beside it.
+        (1.0 + 0.5 * p.uneven * part(u * half0 + c.beside_m, 0)).clamp(0.6, 1.5)
+    };
     let q = (f.unit_flow * share).max(0.01);
     // Thick water (mud, tar) is slow and sticks together.
     // A thin film feels the rock more than deep water.
@@ -415,7 +423,11 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
         }
         // Ground higher than the water just above it is a bank: the sheet
         // goes into it, not over it.
-        let bank = 0.25 + 2.2 * smooth((0.95 - u.abs()) / 0.3);
+        let bank = if c.beside_m == 0.0 {
+            0.25 + 2.2 * smooth((0.95 - u.abs()) / 0.3)
+        } else {
+            0.1
+        };
         let rock = (ground + p.film_m).min(c.at(s - 1.2).water + bank);
         // On a steep reach the water is thin: it follows the rock that is
         // there, also where that is lower than the course.
@@ -518,7 +530,13 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
                     w.since = 0.0;
                     w.white = w.white.max(smooth(fast / 1.5));
                 }
-                vx += (0.9 - vx) * STEP_M / 1.5;
+                // The wide river over a curtain comes to its edge at full speed.
+                let to = if c.beside_m != 0.0 && start_y <= w.y {
+                    v0
+                } else {
+                    0.9
+                };
+                vx += (to - vx) * STEP_M / 1.5;
                 vy = 0.0;
             } else {
                 let v2 = vx * vx + vy * vy;
@@ -819,6 +837,11 @@ pub fn sheet_of(
                 edge = shows;
             }
             let ([x, z], _) = c.place(s, n);
+            if c.beside_m != 0.0 {
+                // The pieces of a curtain lie over each other: a soft side
+                // showed as a dark seam.
+                edge = 1.0;
+            }
             if r == 0 || (r == last && f.feature.of_river()) {
                 edge = 0.0;
             }

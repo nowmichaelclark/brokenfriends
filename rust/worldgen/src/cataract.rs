@@ -28,6 +28,8 @@ const DEEP_M: f32 = 2.2;
 const CLIFF: f32 = 7.0;
 /// How fast the water leaves the edge, in metres each second.
 const SPEED: f32 = 3.4;
+/// The rock behind the curtain is this far under the water at least.
+const CLEAR_M: f32 = 1.5;
 /// The curtain ends this far inside the shore.
 const SIDE_M: f32 = 5.0;
 
@@ -231,6 +233,32 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         }
     });
 
+    // The edge bends a little inside each piece, but its water flies straight
+    // on: rock that would stick out through the curtain goes.
+    for (a, b, way) in &pieces {
+        let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let side = (a[0] - b[0]).hypot(a[1] - b[1]) * 0.5 + 3.5;
+        let far = side + 1.4 * out + 6.0;
+        let cell = |v: f32| (v / m + half).floor().clamp(0.0, (n - 1) as f32) as usize;
+        for gz in cell(c[1] - far)..=cell(c[1] + far) {
+            for gx in cell(c[0] - far)..=cell(c[0] + far) {
+                let i = gz * n + gx;
+                let (x, z) = world(i);
+                let d = [x * m - c[0], z * m - c[1]];
+                let s = d[0] * way[0] + d[1] * way[1];
+                let across = d[1] * way[0] - d[0] * way[1];
+                if !(0.4..out + 3.0).contains(&s) || across.abs() > side + 0.4 * s {
+                    continue;
+                }
+                if plan.at(x * m, z * m)[0] > 0.4 {
+                    let t = s / SPEED;
+                    let under = level - LIP_M - CLEAR_M - 4.9 * t * t;
+                    h.data[i] = h.data[i].min(under.max(foot - 0.6));
+                }
+            }
+        }
+    }
+
     // The wide river, from the middle of the edge up to the border.
     let mut wet = Vec::new();
     let mut seen = vec![false; n * n];
@@ -360,7 +388,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
 
     // The curtain.
     let mut beside = 0.0f32;
-    for (a, b, way) in pieces.iter().copied() {
+    for (k, (a, b, way)) in pieces.iter().copied().enumerate() {
         let wide = (a[0] - b[0]).hypot(a[1] - b[1]);
         // The middle of the arc, not of the chord.
         let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
@@ -378,7 +406,24 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         // The sheet lies on the pool for a way.
         put(out + 3.0, foot);
         put(out + 12.0, foot);
-        let widths = vec![wide + 5.0; path.len()];
+        // Where the edge bends out, the pieces fly apart: each gets wider on
+        // its way down.
+        let along = [(b[0] - a[0]) / wide, (b[1] - a[1]) / wide];
+        let apart = |j: usize, to: f32| {
+            pieces.get(j).map_or(0.0, |(_, _, d)| {
+                to * ((d[0] - way[0]) * along[0] + (d[1] - way[1]) * along[1])
+            })
+        };
+        let apart = apart(k + 1, 1.0)
+            .max(apart(k.wrapping_sub(1), -1.0))
+            .max(0.0);
+        let widths: Vec<f32> = path
+            .iter()
+            .map(|p| {
+                let s = (p[0] - c[0]) * way[0] + (p[2] - c[1]) * way[1];
+                wide + 5.0 + 1.1 * apart * s.max(0.0)
+            })
+            .collect();
         let own = water.falls.len() as u32;
         let mut f = Waterfall {
             number: own,
@@ -398,7 +443,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
             hole: None,
             cells: Vec::new(),
             form: FallForm::Plunge,
-            unit_flow: 1.4,
+            unit_flow: SPEED * SPEED * SPEED / 9.8,
             course: Course::default(),
         };
         let mut course = Course::along(&path, &widths, LIP_M, seed ^ own);

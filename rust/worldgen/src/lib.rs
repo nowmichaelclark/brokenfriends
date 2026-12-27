@@ -34,6 +34,7 @@ pub mod karst;
 pub mod landform;
 pub mod lava;
 pub mod looks;
+pub mod measure;
 pub mod mineral_water;
 pub mod noise;
 pub mod obstacles;

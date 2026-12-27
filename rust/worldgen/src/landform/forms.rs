@@ -223,7 +223,7 @@ impl<'a> Land<'a> {
     }
 
     /// A random number of a kind.
-    fn u(&self, kind: Kind, k: i32) -> f32 {
+    pub(super) fn u(&self, kind: Kind, k: i32) -> f32 {
         hash01(k, kind as i32 + 100, self.seed)
     }
 
@@ -309,6 +309,9 @@ impl<'a> Land<'a> {
             Kind::Inverted => self.inverted(),
             Kind::Yardangs => self.yardangs(),
             Kind::Ridges => self.ridges(),
+            Kind::Canyon => self.canyon(),
+            Kind::Horns => self.horns(),
+            Kind::GreatFall => self.great_fall(),
         }
     }
 

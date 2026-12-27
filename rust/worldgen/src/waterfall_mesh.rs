@@ -512,7 +512,9 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
             vx = if pool {
                 1.2
             } else {
-                vx * 0.7 + 0.12 * (-vy).max(0.0)
+                // After a deep fall most of it goes into spray. With more
+                // it shot off a ledge, high over the ground below.
+                (vx * 0.7 + 0.12 * (-vy).max(0.0)).min(LANDS_MPS.max(v0))
             };
             vy = 0.0;
             w.broken *= 0.3;
@@ -1117,6 +1119,9 @@ pub fn impacts(s: &Sheet) -> Vec<Impact> {
     out.sort_by(|a, b| b.drop_m.total_cmp(&a.drop_m));
     out
 }
+
+/// Water that lands on a ledge goes on with this speed at most.
+const LANDS_MPS: f32 = 3.0;
 
 /// The most half width of a mist card, in metres.
 const MIST_MAX_M: f32 = 9.0;

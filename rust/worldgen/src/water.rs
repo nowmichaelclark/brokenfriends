@@ -38,6 +38,9 @@ pub struct WaterParams {
     pub low_lakes: Vec<u32>,
     /// The cells whose basins hold no water, sorted: the bowls with lava.
     pub no_lakes: Vec<u32>,
+    /// The lakes that a place of the land asks for (`landform/places.rs`): the
+    /// floor cell of the basin and the part of it that the water fills, sorted.
+    pub stands: Vec<(u32, f32)>,
     /// The part of the shallow basins that keep their hollow and become
     /// ponds (0 to 1).
     pub pond_part: f32,
@@ -117,6 +120,7 @@ impl Default for WaterParams {
             dry_chance: 0.0,
             low_lakes: Vec::new(),
             no_lakes: Vec::new(),
+            stands: Vec::new(),
             pond_part: 0.3,
             pond_min_depth_m: 0.6,
             pond_min_area_m2: 60.0,
@@ -485,6 +489,12 @@ pub fn choose_ponds(
 /// lake with part 1 is full: it spills at its spill cell.
 pub fn lake_part(basin: &Basin, seed: u32, params: &WaterParams) -> f32 {
     let key = basin.spill_cell;
+    let own = params
+        .stands
+        .binary_search_by_key(&basin.floor_cell, |s| s.0);
+    if let Ok(i) = own {
+        return params.stands[i].1;
+    }
     if params.no_lakes.binary_search(&basin.floor_cell).is_ok() {
         return 0.0;
     }
@@ -985,7 +995,7 @@ impl Water {
                 0 => self
                     .damp_level(j, heights)
                     .or_else(|| self.dry_level(j, id))
-                    .or_else(|| self.edge_level(j))
+                    .or_else(|| self.bank_level(j, id))
                     .unwrap_or(own)
                     .min(heights.data[j] - DRY_UNDER_M),
                 _ => {
@@ -1041,37 +1051,56 @@ impl Water {
         (e.body == id - 1).then_some(e.level)
     }
 
-    /// The level of the river, of any number, that ends beside a dry sample.
-    /// Where two rivers meet, the mesh reads it for both.
-    fn edge_level(&self, i: usize) -> Option<f32> {
-        self.river_edge
-            .binary_search_by_key(&(i as u32), |e| e.sample)
-            .ok()
-            .map(|k| self.river_edge[k].level)
-    }
-
-    /// The level of the river at a dry sample whose ground is only a little
-    /// over it: the mesh draws the sheet under the ground there
-    /// (`water_mesh::damp_samples`), also beside other water.
-    fn damp_level(&self, i: usize, heights: &HeightMap) -> Option<f32> {
-        let k = self
-            .river_edge
-            .binary_search_by_key(&(i as u32), |e| e.sample)
-            .ok()?;
-        let e = &self.river_edge[k];
-        let damp = (0.0..crate::water_mesh::DAMP_M).contains(&(heights.data[i] - e.level));
+    /// The level of the body `id` at a dry sample whose `river_edge` belongs to
+    /// another river: the mean of its wet samples beside it.
+    fn bank_level(&self, i: usize, id: u16) -> Option<f32> {
         let (x, z) = (i % self.size, i / self.size);
         let near = |v: usize| v.saturating_sub(1)..=(v + 1).min(self.size - 1);
-        (damp
-            && near(z).any(|z| {
-                near(x).any(|x| {
-                    self.owner[z * self.size + x] == e.body + 1
-                        && self
-                            .river_sample_index(x, z)
-                            .is_some_and(|k| !self.river_sample_fall[k])
-                })
-            }))
-        .then_some(e.level)
+        let (mut sum, mut n) = (0.0f32, 0.0f32);
+        for (z, x) in near(z).flat_map(|z| near(x).map(move |x| (z, x))) {
+            if self.owner[z * self.size + x] == id {
+                let k = self.river_sample_index(x, z);
+                // The water of a fall is much higher or lower a step on: it
+                // counts only where there is no other.
+                let w = match k {
+                    Some(k) if self.river_sample_fall[k] => 1e-4,
+                    _ => 1.0,
+                };
+                if let Some(l) = self.level_at_sample(x, z) {
+                    (sum, n) = (sum + w * l, n + w);
+                }
+            }
+        }
+        (n > 0.0).then(|| sum / n)
+    }
+
+    /// The level of the water at a dry sample whose ground is only a little
+    /// over it: the mesh draws the sheet under the ground there
+    /// (`water_mesh::damp_samples`), also beside other water. The highest
+    /// water of those beside it counts.
+    fn damp_level(&self, i: usize, heights: &HeightMap) -> Option<f32> {
+        let (x, z) = (i % self.size, i / self.size);
+        let near = |v: usize| v.saturating_sub(1)..=(v + 1).min(self.size - 1);
+        let mut best: Option<f32> = None;
+        for (z, x) in near(z).flat_map(|z| near(x).map(move |x| (z, x))) {
+            let id = self.owner[z * self.size + x];
+            if id == 0 {
+                continue;
+            }
+            let Some(l) = self.dry_level(i, id) else {
+                continue;
+            };
+            let damp = (0.0..crate::water_mesh::DAMP_M).contains(&(heights.data[i] - l));
+            if damp
+                && best.is_none_or(|b| l > b)
+                && !self
+                    .river_sample_index(x, z)
+                    .is_some_and(|k| self.river_sample_fall[k])
+            {
+                best = Some(l);
+            }
+        }
+        best
     }
 
     /// The level at each sample of the zone: of the water at a wet sample,
@@ -1108,7 +1137,9 @@ impl Water {
         wet: usize,
         dry: usize,
     ) -> f32 {
-        self.dry_level(dry, self.owner[wet])
+        let id = self.owner[wet];
+        self.dry_level(dry, id)
+            .or_else(|| self.bank_level(dry, id))
             .unwrap_or(level[wet])
             .min(heights.data[dry] - DRY_UNDER_M)
     }
@@ -1612,7 +1643,7 @@ mod tests {
         let coarse: Vec<f32> = (0..cs * cs)
             .map(|i| map.get(((i % cs) * step) as isize, ((i / cs) * step) as isize))
             .collect();
-        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2);
+        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2, None);
         let cands: Vec<Candidate> = r
             .basins
             .iter()

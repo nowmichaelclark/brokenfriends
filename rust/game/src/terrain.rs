@@ -7,6 +7,7 @@
 use crate::cave_mesh::CaveWorld;
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
+use bf_worldgen::cave_mesh::mesh_floor;
 use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
@@ -741,15 +742,23 @@ impl BfTerrain {
     /// Gives how far the collision can be below `floor_at` at a point, in
     /// metres. The collision of the terrain cuts each cell into two
     /// triangles, and on a cell that twists, the triangles are below the
-    /// bilinear height. Zero where the floor is a cave floor.
+    /// bilinear height. The wall mesh of a cave cuts a sharp ledge or a thin
+    /// shelf in the same way (`mesh_floor`).
     #[func]
     pub fn floor_slack_at(&self, x: f32, y: f32, z: f32) -> f32 {
         let Some(zone) = &self.zone else {
             return 0.0;
         };
         let bilinear = zone.heights.sample_world(x, z);
-        if (self.floor_at(x, y, z) - bilinear).abs() > 0.01 {
-            return 0.0;
+        let floor = self.floor_at(x, y, z);
+        if (floor - bilinear).abs() > 0.01 {
+            // The wall of a cave. Only a bear that may be under it needs this.
+            return match &self.cave_world {
+                Some(w) if floor > y + 0.2 => {
+                    (floor - mesh_floor(&w.caves, &w.ground, [x, y, z])).max(0.0)
+                }
+                _ => 0.0,
+            };
         }
         (bilinear - zone.heights.cell_low_world(x, z)).max(0.0)
     }

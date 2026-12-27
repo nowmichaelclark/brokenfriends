@@ -90,6 +90,12 @@ fn main() {
                 );
             }
         }
+        if seeded {
+            // The gates that the tests hold for a zone with a landform.
+            for fault in bf_worldgen::audit::recipes::wide_gate_faults(&a) {
+                println!("WIDE {fault}");
+            }
+        }
         audits.push(a);
     }
     let text = report(&audits);

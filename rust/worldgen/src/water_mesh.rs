@@ -236,6 +236,21 @@ fn blocks(water: &Water, level: &[f32], heights: &HeightMap, p: &MeshParams) -> 
     for (&s, &f) in water.river_samples.iter().zip(&water.river_sample_fall) {
         sheet[s as usize] = f;
     }
+    // Small quads where the curtain of a cataract cuts a lake.
+    for f in water.falls.iter().filter(|f| cuts_lake(water, f)) {
+        let (t, half) = (f.top(), f.width_m * 0.5 + 2.0);
+        let mid = size as f32 * 0.5;
+        for a in 0..=(half * 4.0) as i32 {
+            for b in -5..=5 {
+                let (o, d) = (a as f32 * 0.5 - half, b as f32 * 0.8);
+                let x = (t[0] + f.dir[0] * d - f.dir[1] * o) / water.spacing + mid;
+                let z = (t[2] + f.dir[1] * d + f.dir[0] * o) / water.spacing + mid;
+                if x >= 0.0 && z >= 0.0 && (x as usize) < size && (z as usize) < size {
+                    sheet[z as usize * size + x as usize] = true;
+                }
+            }
+        }
+    }
     let mut k = 2;
     while k <= BLOCK_MAX {
         let h = k / 2;
@@ -345,6 +360,12 @@ impl End {
     }
 }
 
+/// True for a piece of a cataract: it starts at the edge of a lake.
+fn cuts_lake(water: &Water, f: &crate::waterfalls::Waterfall) -> bool {
+    let body = water.bodies.get(f.body as usize);
+    f.feature.of_river() && f.cells.is_empty() && body.is_some_and(|b| b.kind != WaterKind::River)
+}
+
 /// Gives the covers of all river falls. A cover is a strip along the path as
 /// wide as the curtain, from a line above the lip to a line past the foot.
 /// The river ends exactly on these two lines.
@@ -356,7 +377,9 @@ fn covers(water: &Water, p: &MeshParams) -> Vec<Cover> {
         // bank: the river water stays.
         // A fall with its own course marks the samples that its sheet draws
         // (`fall_site.rs`): no strip is cut there.
-        .filter(|f| f.feature.of_river() && f.course.pts.is_empty())
+        // The pieces of a wide fall start in a lake, which has no such marks
+        // (`cataract.rs`).
+        .filter(|f| f.feature.of_river() && (f.course.pts.is_empty() || cuts_lake(water, f)))
         .filter_map(|f| {
             let n = f.path.len();
             if n < 2 {
@@ -493,6 +516,7 @@ fn cut_out(poly: Vec<Vert>, tri: &[[f32; 2]; 3], out: &mut Vec<Vec<Vert>>) {
         return;
     }
     let sign = area.signum();
+    let whole = poly.clone();
     let mut inside = poly;
     let mut parts = Vec::new();
     for k in 0..3 {
@@ -520,8 +544,9 @@ fn cut_out(poly: Vec<Vert>, tri: &[[f32; 2]; 3], out: &mut Vec<Vec<Vert>>) {
             parts.push(off);
         }
         if keep.len() < 3 {
-            // The polygon does not meet the triangle.
-            out.extend(parts);
+            // The polygon does not meet the triangle: it stays in one piece, so
+            // it fits its neighbours.
+            out.push(whole);
             return;
         }
         inside = keep;
@@ -912,6 +937,11 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
     };
 
     let covers = covers(water, p);
+    // The edge of a cataract is in still water.
+    let lake_edge = covers.iter().any(|c| {
+        let body = water.bodies.get(c.body);
+        body.is_some_and(|b| b.kind != WaterKind::River)
+    });
     let mut tiles: HashMap<(i32, i32), TileMesh> = HashMap::new();
     let mut ids: HashMap<((i32, i32), Corner), i32> = HashMap::new();
     let push = |mesh: &mut TileMesh, v: &Vert| -> i32 {
@@ -936,7 +966,7 @@ pub fn build_meshes(water: &Water, heights: &HeightMap, p: &MeshParams) -> Vec<T
         });
         // The curtain of a fall draws the water under it.
         let mut parts: Option<Vec<Vec<Vert>>> = None;
-        if t[0].flowing {
+        if t[0].flowing || lake_edge {
             let bound = |k: usize| {
                 let q = v.map(|v| v.pos[k]);
                 (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]))

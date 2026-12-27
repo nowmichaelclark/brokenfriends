@@ -5,6 +5,7 @@
 //! in generation, so the results are the same on all computers.
 
 pub mod audit;
+mod cataract;
 pub mod cave_light;
 pub mod cave_mesh;
 pub mod cave_shore;
@@ -35,12 +36,14 @@ pub mod karst;
 pub mod landform;
 pub mod lava;
 pub mod looks;
+pub mod measure;
 pub mod mineral_water;
 pub mod noise;
 pub mod obstacles;
 pub mod plants;
 pub mod props;
 pub mod recipe;
+mod rims;
 pub mod rivers;
 pub mod rocks;
 pub mod salt_cells;
@@ -49,8 +52,10 @@ pub mod sky_bodies;
 pub mod slots;
 pub mod smoke;
 pub mod stones;
+pub mod strata;
 pub mod sun_map;
 pub mod terraces;
+pub mod vista;
 pub mod water;
 pub mod water_far;
 pub mod water_mesh;

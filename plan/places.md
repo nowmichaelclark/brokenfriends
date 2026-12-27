@@ -1,0 +1,105 @@
+# Places
+
+Mikey, 2026-12-27: "it would be cool if I could hypothetically show you an
+image of some place like the grand canyon or the rocky mountains or Niagra
+falls [...] and then you could pull up a seed that would have generated
+something like that already". And: "Why would it need to be scaled down? We want
+all sorts of types of scales. The only thing that is limited a bit is the play
+area".
+
+No seed is made for a place. The rules make the places, and a finder looks for
+them.
+
+## The finder
+
+- `tools/find-place.sh grand-canyon` looks at 200 seeds and prints the nearest
+  six, with each number and how far it is off. `tools/find-place.sh list` gives
+  the names. More seeds: `tools/find-place.sh grand-canyon 200 600`.
+- `views` at the end also prints where to stand in the best three
+  (`rust/worldgen/src/vista.rs`): `tools/find-place.sh grand-canyon 0 200 views`.
+  Give that line to the look tour as `--at`.
+- A colour counts too: `colour=red`. The names are in `measure.rs`.
+- For a picture, write its numbers down as in `tools/places.txt`: relief, wall,
+  steep, flat, benches, tops, spacing, water, lake, fall, fall_width,
+  river_width. `rust/worldgen/src/measure.rs` says what each one is.
+- It looks at the bare ground of each seed first, and then builds the 24
+  nearest zones with their water. There is no rendering.
+
+## Scale
+
+- Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and
+  the seed picks one. The same rule makes a maze of gullies or one large wall.
+- `landform/great.rs` has lands that are at real size already. A zone is
+  2,048 m wide, and the bear can go about 600 m from the middle. So a zone is one
+  piece of the place.
+
+- The test `each_landform_is_the_same_twice_and_unlike_the_others` allows 750 m
+  from the lowest to the highest ground of a land. So the great canyon and the horn
+  peaks stop there. Their cliffs and layers have their real size. The Grand
+  Canyon is about 900 m on this measure (an estimate). Mikey can choose to
+  allow more. The cost in speed is not measured yet.
+
+| Land | The place | What it has |
+|---|---|---|
+| Great canyon | Grand Canyon | one wall: a river 90 m wide, a dark V, a bench, uneven cliffs to a rim up to 580 m up |
+| Horn peaks | Rocky Mountains | one crest over a flat ice valley, bowls with small lakes, thin ridges |
+| Wide falls | Niagara | a river 300 to 700 m wide on a plain, a curved edge, a deep pool, a gorge (`cataract.rs`) |
+
+## Rules that hold for nearly all places
+
+1. One stack of layers for each world. A layer keeps its level in the whole
+   zone, or on one leaning plane.
+2. A hard layer is a cliff and a soft one is a slope of 25 to 35 degrees. Over a
+   hard layer the soft one goes back: that is a bench.
+3. Slopes come in groups: floor, loose rock, cliff. There is little between.
+4. The space between the cracks sets the form: fins, towers or domes.
+5. The tops stand at one level, because one flat land was cut.
+6. A flat floor has a reason: water, sand, ice or a hard layer.
+7. A fall moves back and leaves a gorge.
+
+## The places
+
+The name in the finder, a source and a picture. Many of the reliefs, slopes and
+water parts in `tools/places.txt` are estimates [unverified].
+
+- `grand-canyon`: [source](https://en.wikipedia.org/wiki/Geology_of_the_Grand_Canyon_area), [picture](https://www.usgs.gov/media/images/south-rim-tour-inner-gorge-grand-canyon-phantom-ranch-area)
+- `rockies-teton-granite`: [source](https://en.wikipedia.org/wiki/Teton_Range), [picture](https://commons.wikimedia.org/wiki/File:Cascade_Canyon_from_Jackson_Hole.jpg)
+- `rockies-canadian-layered`: [source](https://en.wikipedia.org/wiki/Mount_Rundle), [picture](https://commons.wikimedia.org/wiki/File:Moraine_Lake-Banff_NP.JPG)
+- `niagara-falls`: [source](https://pubs.usgs.gov/gf/190/text.pdf), [picture](https://www.usgs.gov/media/images/american-and-horseshoe-falls-niagara-falls)
+- `zhangjiajie`: [source](https://revistas.unal.edu.co/index.php/esrj/article/viewFile/85206/pdf), [picture](https://commons.wikimedia.org/wiki/File:Piliers_de_gr%C3%A8s_des_monts_Tianzi,_Zhangjiajie_%282026%29.jpg)
+- `ha-long-bay`: [source](https://en.wikipedia.org/wiki/H%E1%BA%A1_Long_Bay), [picture](https://commons.wikimedia.org/wiki/File:Ha_Long_Bay_in_2019.jpg)
+- `guilin-yangshuo`: [source](https://www.mdpi.com/2072-4292/11/16/1950), [picture](https://commons.wikimedia.org/wiki/File:Yangshuo-Li-River-2019-Luka-Peternel.jpg)
+- `yosemite`: [source](https://en.wikipedia.org/wiki/Yosemite_Valley), [picture](https://commons.wikimedia.org/wiki/Category:Tunnel_View)
+- `antelope-canyon`: [source](https://en.wikipedia.org/wiki/Antelope_Canyon), [picture](https://commons.wikimedia.org/wiki/Category:Lower_Antelope_Canyon)
+- `bryce-canyon`: [source](https://en.wikipedia.org/wiki/Bryce_Canyon_National_Park), [picture](https://www.usgs.gov/media/images/bryce-canyon-amphitheater-hoodoos)
+- `monument-valley`: [source](https://en.wikipedia.org/wiki/Monument_Valley), [picture](https://commons.wikimedia.org/wiki/File:West_Mitten_Butte,_East_Mitten_Butte,_and_Merrick_Butte.jpg)
+- `iguazu`: [source](https://en.wikipedia.org/wiki/Iguazu_Falls), [picture](https://commons.wikimedia.org/wiki/File:IguazuFallsAerial.jpg)
+- `victoria-falls`: [source](https://en.wikipedia.org/wiki/Victoria_Falls), [picture](https://commons.wikimedia.org/wiki/File:Victoria_Falls_-_oblique_aerial_view_-_2016-06-26_A.jpg)
+- `plitvice`: [source](https://en.wikipedia.org/wiki/Plitvice_Lakes_National_Park), [picture](https://commons.wikimedia.org/wiki/Category:Plitvice_Lakes_National_Park)
+- `angel-falls-auyan`: [source](https://en.wikipedia.org/wiki/Angel_Falls), [picture](https://commons.wikimedia.org/wiki/File:SaltoAngel4.jpg)
+- `pamukkale`: [source](https://en.wikipedia.org/wiki/Pamukkale), [picture](https://commons.wikimedia.org/wiki/File:Pamukkale_02.jpg)
+- `giants-causeway`: [source](https://en.wikipedia.org/wiki/Giant%27s_Causeway), [picture](https://commons.wikimedia.org/wiki/File:Columnar_Basalt_Giants_Causeway_Northern_Ireland.jpg)
+- `dallol-danakil`: [source](https://en.wikipedia.org/wiki/Dallol_%28volcano%29), [picture](https://commons.wikimedia.org/wiki/File:The_hydrothermal_system_of_Dallol.png)
+- `tsingy-bemaraha`: [source](https://iugs-geoheritage.org/geoheritage_sites/tsingy-of-bemaraha/), [picture](https://commons.wikimedia.org/wiki/File:Tsingy_de_Bemaraha.jpg)
+- `wadi-rum`: [source](https://en.wikipedia.org/wiki/Wadi_Rum), [picture](https://commons.wikimedia.org/wiki/File:Wadi_Rum,_Jordan,_Mountains.jpg)
+- `naeroyfjord`: [source](https://en.wikipedia.org/wiki/N%C3%A6r%C3%B8yfjord), [picture](https://commons.wikimedia.org/wiki/Category:N%C3%A6r%C3%B8yfjord)
+- `fjadrargljufur`: [source](https://en.wikipedia.org/wiki/Fja%C3%B0r%C3%A1rglj%C3%BAfur), [picture](https://commons.wikimedia.org/wiki/File:Fja%C3%B0r%C3%A1rglj%C3%BAfur.JPG)
+- `lencois`: [source](https://en.wikipedia.org/wiki/Len%C3%A7%C3%B3is_Maranhenses_National_Park), [picture](https://commons.wikimedia.org/wiki/File:Len%C3%A7%C3%B3is_Maranhenses_2018.jpg)
+- `cappadocia`: [source](https://open.metu.edu.tr/bitstream/handle/11511/17659/index.pdf), [picture](https://commons.wikimedia.org/wiki/File:G%C3%B6reme_Valley_in_Cappadocia_edit1.jpg)
+- `meteora`: [source](https://en.wikipedia.org/wiki/Meteora), [picture](https://commons.wikimedia.org/wiki/Category:Views_of_the_Meteora)
+- `arches-fins`: [source](https://en.wikipedia.org/wiki/Arches_National_Park), [picture](https://www.usgs.gov/media/images/rock-fins-fin-canyon)
+- `xiaozhai-tiankeng`: [source](https://en.wikipedia.org/wiki/Xiaozhai_Tiankeng), [picture](https://commons.wikimedia.org/wiki/File:Xiaozhaitiankeng.jpg)
+- `bungle-bungle`: [source](https://whc.unesco.org/uploads/nominations/1094.pdf), [picture](https://commons.wikimedia.org/wiki/Category:Bungle_Bungle_Range)
+- `perito-moreno`: [source](https://en.wikipedia.org/wiki/Perito_Moreno_Glacier), [picture](https://commons.wikimedia.org/wiki/Category:Perito_Moreno_Glacier)
+- `valles-marineris`: [source](https://en.wikipedia.org/wiki/Valles_Marineris), [picture](https://science.nasa.gov/photojournal/layers-exposed-on-slope-in-echus-chasma-region/)
+- `mars-chaos`: [source](https://arxiv.org/pdf/2104.12033), [picture](https://hirise.lpl.arizona.edu/ESP_016869_1775)
+- `victoria-crater`: [source](https://pubs.usgs.gov/publication/70032716), [picture](https://www.jpl.nasa.gov/images/pia08813-victoria-crater-at-meridiani-planum/)
+- `titan-vid-kraken`: [source](https://www.jpl.nasa.gov/news/cassini-finds-flooded-canyons-on-titan/), [picture](https://www.esa.int/spaceinimages/Images/2016/09/Methane-flooded_canyons_on_Titan)
+- `titan-huygens`: [source](https://pubs.usgs.gov/publication/70031552), [picture](https://science.nasa.gov/photojournal/mosaic-of-river-channel-and-ridge-area-on-titan/)
+- `titan-rimmed-lakes`: [source](https://arxiv.org/pdf/2502.02556), [picture](https://www.jpl.nasa.gov/news/new-models-suggest-titan-lakes-are-explosion-craters/)
+- `io-chaac-boosaule`: [source](https://pirlwww.lpl.arizona.edu/~jani/radebaugh-pateraeio-jgr01.pdf), [picture](https://www.jpl.nasa.gov/images/pia02552-stereo-image-of-tvashtar-catena-io/)
+- `miranda-verona-rupes`: [source](https://en.wikipedia.org/wiki/Verona_Rupes), [picture](https://science.nasa.gov/photojournal/miranda-high-resolution-of-large-fault/)
+- `europa-chaos`: [source](https://arxiv.org/pdf/2104.12033), [picture](https://www.jpl.nasa.gov/images/pia01177-chaotic-terrain-on-europa-in-very-high-resolution/)
+- `pluto-sputnik`: [source](https://arxiv.org/pdf/2104.12033), [picture](https://science.nasa.gov/photojournal/the-mountainous-shoreline-of-sputnik-planum/)
+- `comet-67p`: [source](https://arxiv.org/pdf/1509.02707), [picture](https://commons.wikimedia.org/wiki/File:Hathor_and_Seth_%E2%80%93_NavCam.jpg)
+- `moon-hadley-rille`: [source](https://en.wikipedia.org/wiki/Hadley%E2%80%93Apennine), [picture](https://commons.wikimedia.org/wiki/Category:Rima_Hadley)

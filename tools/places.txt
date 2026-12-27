@@ -1,0 +1,44 @@
+# Places for the finder (`tools/find-place.sh`). One line for each place: its
+# name, then the numbers of `rust/worldgen/src/measure.rs`. The sources are in
+# `plan/places.md`. Many reliefs, slopes and water parts are estimates [unverified].
+grand-canyon: relief=900 wall=174 water=0.03 river_width=90 steep=0.35 flat=0.2 benches=0.12 tops=0.95 colour=red
+rockies-teton-granite: relief=1000 water=0.15 steep=0.4 flat=0.12 tops=0.6 colour=grey
+rockies-canadian-layered: relief=1000 water=0.15 steep=0.4 flat=0.12 tops=0.6 colour=grey
+niagara-falls: relief=130 wall=76 water=0.35 fall=57 fall_width=790 steep=0.03 flat=0.85 colour=green
+zhangjiajie: relief=400 wall=200 spacing=160 water=0.01
+ha-long-bay: relief=150 wall=75 spacing=750 water=0.8 colour=green
+guilin-yangshuo: relief=250 wall=200 spacing=420 water=0.08 river_width=100 colour=green
+yosemite: relief=1000 wall=1000 water=0.02 fall=190 river_width=30
+antelope-canyon: relief=60 wall=37 water=0 colour=orange
+bryce-canyon: relief=240 wall=60 water=0 colour=orange
+monument-valley: relief=300 wall=150 spacing=1100 water=0 colour=red
+iguazu: relief=90 wall=75 water=0.5 fall=80 fall_width=2700
+victoria-falls: relief=140 wall=108 spacing=600 water=0.35 fall=108 fall_width=1708
+plitvice: relief=130 water=0.4 fall=78
+angel-falls-auyan: relief=1200 wall=807 water=0.01 fall=979
+pamukkale: relief=160 wall=160 water=0.2 colour=white
+giants-causeway: relief=100 wall=90 water=0.5 colour=dark
+dallol-danakil: relief=60 water=0.15 colour=yellow
+tsingy-bemaraha: relief=100 wall=100 water=0
+wadi-rum: relief=500 wall=300 water=0 colour=orange
+naeroyfjord: relief=1300 wall=1000 water=0.25 colour=green
+fjadrargljufur: relief=120 wall=100 spacing=80 water=0.05 river_width=15 colour=green
+lencois: relief=40 wall=10 spacing=110 water=0.4 colour=white
+cappadocia: relief=120 wall=15 spacing=43 water=0 colour=tan
+meteora: relief=400 wall=300 water=0
+arches-fins: relief=150 wall=40 water=0 colour=red
+xiaozhai-tiankeng: relief=660 wall=342 water=0 fall=46
+bungle-bungle: relief=250 wall=200 water=0 colour=orange
+perito-moreno: relief=150 wall=74 water=0.4 colour=white
+valles-marineris: relief=890 wall=1000 water=0 colour=orange
+mars-chaos: relief=580 wall=580 spacing=5200 water=0 colour=orange
+victoria-crater: relief=80 wall=75 water=0 colour=orange
+titan-vid-kraken: relief=570 wall=400 water=0.4
+titan-huygens: relief=150 wall=100 water=0 colour=orange
+titan-rimmed-lakes: relief=300 wall=200 water=0.4
+io-chaac-boosaule: relief=1500 wall=1000 water=0
+miranda-verona-rupes: relief=1040 wall=1000 water=0
+europa-chaos: relief=250 wall=130 spacing=4800 water=0 colour=white
+pluto-sputnik: relief=900 wall=1000 spacing=33000 water=0
+comet-67p: relief=1000 wall=900 water=0 colour=dark
+moon-hadley-rille: relief=370 wall=370 water=0 colour=grey

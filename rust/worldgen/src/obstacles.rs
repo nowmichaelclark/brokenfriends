@@ -1133,6 +1133,7 @@ mod tests {
         let half = size as f32 * 0.5;
         let heights = HeightMap::from_fn(size, 1.0, |x, z| f(x as f32 - half, z as f32 - half));
         Zone {
+            strata: None,
             seed: 3,
             fine_start: false,
             start: None,
@@ -1151,6 +1152,8 @@ mod tests {
             geology: None,
             land: None,
             carves: Vec::new(),
+            swims: Vec::new(),
+            places: Default::default(),
         }
     }
 

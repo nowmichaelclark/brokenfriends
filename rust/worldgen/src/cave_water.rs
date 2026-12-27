@@ -660,6 +660,43 @@ const SPLASH_LIFT_M: f32 = 0.35;
 /// The foam is gone where the floor is this far above or below the foot.
 const SPLASH_SLOPE_M: f32 = 1.5;
 
+/// The water in a way through the rock that is a part of a lake at both ends
+/// (`Zone::swims`). The note of its plan says which look is nearest to the look
+/// of the lake.
+const UNDER_ROCK: [(&str, CaveLook); 9] = [
+    ("a way under the rock (clear)", CaveLook::Clear),
+    ("a way under the rock (turquoise)", CaveLook::Turquoise),
+    ("a way under the rock (milky)", CaveLook::Milky),
+    ("a way under the rock (rust)", CaveLook::Rust),
+    ("a way under the rock (silty)", CaveLook::Silty),
+    ("a way under the rock (mud)", CaveLook::Mud),
+    ("a way under the rock (sulphur)", CaveLook::Sulphur),
+    ("a way under the rock (brine)", CaveLook::Brine),
+    ("a way under the rock (copper)", CaveLook::Copper),
+];
+
+/// The note for the water under the rock of a lake with this colour.
+pub fn under_rock_note(lake: [f32; 3]) -> &'static str {
+    let off = |look: CaveLook| -> f32 {
+        let c = look.colour();
+        (0..3).map(|k| (c[k] - lake[k]).powi(2)).sum()
+    };
+    let near = UNDER_ROCK
+        .iter()
+        .min_by(|a, b| off(a.1).total_cmp(&off(b.1)));
+    near.map_or(UNDER_ROCK[0].0, |n| n.0)
+}
+
+/// The look that a plan asks for, if it is the water of a way under the rock.
+fn under_rock_look(note: &str) -> Option<CaveLook> {
+    UNDER_ROCK.iter().find(|n| n.0 == note).map(|n| n.1)
+}
+
+/// True for the water of a way under the rock.
+pub fn is_under_rock(body: &CaveBody) -> bool {
+    body.note.contains("a way under the rock (")
+}
+
 /// How far down the search for the floor of a cell goes, in metres.
 const FLOOR_SEARCH_M: f32 = 60.0;
 
@@ -789,6 +826,16 @@ impl Gen<'_> {
         };
         self.floors.insert(key, f);
         f
+    }
+
+    /// The cave floor of a cell where the ground is only a little over the
+    /// lake outside: the last cells before the shore of that lake.
+    fn floor_at_shore(&self, c: (i32, i32), level: f32) -> Option<f32> {
+        let (x, z) = self.world(c);
+        let g = self.ground.sample_world(x, z);
+        let p = [x, level - 0.02, z];
+        (g > level && g < level + 1.6 && self.caves.cave_value(p) < 0.0)
+            .then(|| self.caves.floor_below(self.ground, p, FLOOR_SEARCH_M))?
     }
 
     /// `true` if the cell is in the air of a cave, but `floor` found no floor
@@ -950,6 +997,33 @@ impl Gen<'_> {
         n
     }
 
+    /// The part of a lake that goes on in a way through the rock: all cells
+    /// from the middle of the way out to its open ends, with no banks.
+    fn under_rock(&mut self, start: (i32, i32), level: f32) -> Option<(Wet, f32)> {
+        let mut wet = Wet::new();
+        let mut queue = VecDeque::from([start]);
+        while let Some(c) = queue.pop_front() {
+            if wet.contains_key(&c) || wet.len() > 9000 {
+                continue;
+            }
+            let found = self.floor(c, level + 0.6);
+            let found = found.or_else(|| self.floor_at_shore(c, level));
+            let Some(f) = found.filter(|f| *f < level - 0.02) else {
+                continue;
+            };
+            if self.is_taken(c, f, level) {
+                continue;
+            }
+            wet.insert(c, f);
+            queue.extend(N4.map(|(dx, dz)| (c.0 + dx, c.1 + dz)));
+        }
+        if wet.len() < 12 {
+            self.note("under rock: no water");
+            return None;
+        }
+        Some((wet, level))
+    }
+
     /// The water that a special room asks for: the wet cells and the level.
     fn planned(&mut self, plan: &PoolPlan) -> Option<(Wet, f32)> {
         if let Some((g, i)) = &plan.gour {
@@ -973,6 +1047,9 @@ impl Gen<'_> {
             return (wet.len() >= 4).then_some((wet, plan.level));
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
+        if under_rock_look(plan.note).is_some() {
+            return self.under_rock(start, plan.level);
+        }
         // A basin whose rim is lower than planned gets less water.
         for k in 0..6 {
             let level = plan.level - 0.35 * k as f32;
@@ -1392,6 +1469,7 @@ impl CaveWater {
                     2 | 3 => CaveLook::GlowBlue,
                     _ => CaveLook::GlowGreen,
                 };
+                let pool_look = under_rock_look(plan.note).unwrap_or(pool_look);
                 for (&c, &f) in &wet {
                     gen.take(c, f, lvl);
                 }

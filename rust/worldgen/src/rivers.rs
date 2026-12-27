@@ -109,6 +109,8 @@ pub struct RiverInput<'a> {
     pub bed: &'a [f32],
     /// The depth of a riverbed, as a part of its width.
     pub depth_ratio: f32,
+    pub max_depth_m: f32,
+    pub max_bank_m: f32,
     /// For each sample of the full grid: the coarse cell whose riverbed
     /// shapes the ground there, or `u32::MAX`.
     pub stamp_cell: &'a [u32],
@@ -262,6 +264,7 @@ pub fn add_rivers(
                 return 0.0;
             }
             (part[sys[i] as usize] * inp.natural_width[i] * inp.depth_ratio)
+                .min(part[sys[i] as usize].max(1e-3) * inp.max_depth_m)
                 .clamp(ch.depth_min_m, ch.depth_max_m)
         })
         .collect();
@@ -280,7 +283,9 @@ pub fn add_rivers(
         let w = inp.width[i];
         // The bed stamp reaches this far (`highlands.rs`, `band`).
         let w0 = inp.natural_width[i];
-        let band = (w * 0.9).min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0));
+        let band = (w * 0.9)
+            .min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0))
+            .min(inp.max_bank_m);
         let ring = (w * 0.5 + band + 3.0 * spacing) / spacing;
         let mut bank = f32::INFINITY;
         for (dx, dz) in DIRS {

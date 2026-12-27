@@ -431,7 +431,15 @@ pub(super) fn build(
         let key = hash2(i as i32, 0xCA, zone.seed);
         let mut d = Dig::new(&g, geology.rock_at(c.path[0][0], c.path[0][2]), key);
         if small::carve(&mut d, c).is_some() {
-            if let Some(s) = done(d, CaveKind::Arch, key, made.len()) {
+            if let Some(mut s) = done(d, CaveKind::Arch, key, made.len()) {
+                if let Some((_, level, colour)) = zone.swims.iter().find(|w| w.0 == i) {
+                    s.extra.pools.push(super::forms::PoolPlan {
+                        at: c.path[c.path.len() / 2],
+                        level: *level,
+                        gour: None,
+                        note: crate::cave_water::under_rock_note(*colour),
+                    });
+                }
                 add(&mut g, s, made);
             }
         }
@@ -573,6 +581,7 @@ pub(super) fn build(
         }
     }
     small::melt(&g, made, &mut rng);
+    dig::free_the_others(made);
 }
 
 /// A cave that starts beside another one is at most this far from it.

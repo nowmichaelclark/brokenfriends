@@ -169,7 +169,7 @@ fn fin_slots(
     slot: f32,
     cross: [f32; 2],
     seed: u32,
-) -> (f32, i32, f32) {
+) -> (f32, i32) {
     // The slots bend a little along X, all together, so the fins keep
     // their thickness.
     let (s1, _) = sin_cos(p[0] / (half[0] * 0.55) + hash01(1, 2, seed) * TAU);
@@ -187,7 +187,7 @@ fn fin_slots(
         let (s, _) = sin_cos(p[2] / 4.0 + n as f32 * 2.0);
         d = smin(d, (p[0] - cx + s * 0.8).abs() - slot * 0.55, 0.8);
     }
-    (d, i as i32, z - i * pitch)
+    (d, i as i32)
 }
 
 impl Shape {
@@ -289,16 +289,16 @@ impl Shape {
                 seed,
                 ..
             } => {
-                let (s, i, z) = fin_slots(p, *half, *pitch, *slot, *cross, *seed);
+                let (s, i) = fin_slots(p, *half, *pitch, *slot, *cross, *seed);
                 // Each fin has its own height. The rim is lower, and the
                 // crest of a fin goes up and down.
-                let (x, z) = (p[0] / half[0], (p[2] - z) / half[1]);
+                let (x, z) = (p[0] / half[0], i as f32 * *pitch / half[1]);
                 let own = 0.68 + 0.32 * hash01(i, 5, *seed);
                 let crest = 0.12 * gradient_noise(p[0] / 7.0, i as f32 * 3.7, seed ^ 0x77).value;
                 let top = h * (own + crest) * (1.0 - 0.45 * (x * x).min(1.2));
                 // The outline is a rounded square. It takes the middle line
-                // of a fin, so a fin is whole or it is not there: no
-                // slivers. A fin with less than half of the length goes.
+                // of a fin, without its bends, so a fin is whole or it is not
+                // there: no slivers. A fin with less than half of the length goes.
                 let long = (1.0 - z * z * z * z).max(0.0).sqrt().sqrt();
                 let foot = if long < 0.5 {
                     2.0

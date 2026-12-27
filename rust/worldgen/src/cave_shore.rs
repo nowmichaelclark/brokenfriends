@@ -315,9 +315,15 @@ fn bend(ends: &[SurfaceVertex; 2], caves: &Caves, step: f32) -> Option<SurfaceVe
         left.max(0.0) / w.abs().max(1e-3)
     };
     let most = [1.0f32, -1.0].map(|t| t * room(0, across[0] * t).min(room(1, across[1] * t)));
-    let end = most
+    let Some(end) = most
         .into_iter()
-        .find(|t| (caves.cave_value(at(*t)) < 0.0) != (first < 0.0))?;
+        .find(|t| (caves.cave_value(at(*t)) < 0.0) != (first < 0.0))
+    else {
+        // No rock in the square and the point is in the air: the water has an
+        // open end beside the rock here, and not a shore.
+        v.in_air = first < 0.0;
+        return v.in_air.then_some(v);
+    };
     let (mut near, mut far) = (0.0, end);
     for _ in 0..6 {
         let t = 0.5 * (near + far);

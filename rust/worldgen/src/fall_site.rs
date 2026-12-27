@@ -113,6 +113,9 @@ pub struct Course {
     pub horseshoe: f32,
     pub bays: f32,
     pub seed: u32,
+    /// Where the middle of this sheet is on a wider curtain, in metres: the
+    /// streaks of its pieces do not repeat.
+    pub beside_m: f32,
 }
 
 fn smooth(t: f32) -> f32 {
@@ -315,6 +318,7 @@ impl Course {
             foot,
             horseshoe: 0.0,
             bays: 0.0,
+            beside_m: 0.0,
             seed,
         }
     }
@@ -1327,6 +1331,7 @@ pub(crate) fn build_sites(
             horseshoe: shoe.min(run * 0.6 + 4.0),
             bays: (0.035 * top_w).min(3.0),
             seed: seed ^ key,
+            beside_m: 0.0,
         };
         // The ground and the water of the site.
         let wall = p.wall_slope.0 + (p.wall_slope.1 - p.wall_slope.0) * rand(key, seed, 83);
@@ -2649,7 +2654,7 @@ fn join_strips(water: &mut Water) {
 }
 
 /// Takes samples out of the lists of the rivers.
-fn drop_river_samples(water: &mut Water, gone: &HashSet<usize>) {
+pub(crate) fn drop_river_samples(water: &mut Water, gone: &HashSet<usize>) {
     fn keep<T>(v: &mut Vec<T>, gone: &HashSet<usize>) {
         let mut k = 0;
         v.retain(|_| {

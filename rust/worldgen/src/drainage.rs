@@ -145,6 +145,10 @@ pub fn flow(surface: &[f32], size: usize) -> Flow {
 
 /// The basins that `partial_fill_basins` records are at least this deep.
 const RECORD_MIN_DEPTH: f32 = 0.2;
+/// A hollow that the land asks for is at least this deep, in metres.
+const KEEP_MIN_DEPTH: f32 = 1.2;
+/// And only so much of it is filled up with soil, in metres.
+const KEEP_FILL_M: f32 = 0.6;
 
 /// One closed basin that the partial fill found (S-160). Water bodies
 /// (`crate::water`) come from these records.
@@ -198,7 +202,7 @@ pub fn partial_fill(
     shallow: f32,
     floor_part: f32,
 ) -> (Vec<f32>, Vec<bool>) {
-    let r = partial_fill_basins(heights, size, epsilon, shallow, floor_part);
+    let r = partial_fill_basins(heights, size, epsilon, shallow, floor_part, None);
     (r.fill, r.lake)
 }
 
@@ -210,6 +214,7 @@ pub fn partial_fill_basins(
     epsilon: f32,
     shallow: f32,
     floor_part: f32,
+    keep: Option<&[bool]>,
 ) -> PartialFill {
     let n = size * size;
     let mut surface = heights.to_vec();
@@ -224,6 +229,7 @@ pub fn partial_fill_basins(
         let filled = fill_basins(&surface, size, epsilon, Some(&lake));
         label.fill(u32::MAX);
         let mut depths: Vec<f32> = Vec::new();
+        let mut kept: Vec<bool> = Vec::new();
         let mut cells_of: Vec<Vec<u32>> = Vec::new();
         for start in 0..n {
             if label[start] != u32::MAX || filled[start] - surface[start] <= 0.02 {
@@ -232,13 +238,17 @@ pub fn partial_fill_basins(
             // Find all cells of this basin, and its largest depth.
             let id = depths.len() as u32;
             let mut deepest = 0.0f32;
+            let mut at = start;
             let mut cells = Vec::new();
             label[start] = id;
             stack.push(start as u32);
             while let Some(i) = stack.pop() {
                 cells.push(i);
                 let i = i as usize;
-                deepest = deepest.max(filled[i] - surface[i]);
+                if filled[i] - surface[i] > deepest {
+                    deepest = filled[i] - surface[i];
+                    at = i;
+                }
                 let (x, z) = (i % size, i / size);
                 let mut visit = |ni: usize| {
                     if label[ni] == u32::MAX && filled[ni] - surface[ni] > 0.02 {
@@ -260,6 +270,7 @@ pub fn partial_fill_basins(
                 }
             }
             depths.push(deepest);
+            kept.push(deepest >= KEEP_MIN_DEPTH && keep.is_some_and(|k| k[at]));
             cells_of.push(cells);
         }
         if depths.is_empty() {
@@ -272,11 +283,18 @@ pub fn partial_fill_basins(
                 surface[i] = filled[i];
                 continue;
             }
-            let deepest = depths[label[i] as usize];
-            if deepest < shallow {
+            let id = label[i] as usize;
+            let deepest = depths[id];
+            if deepest < shallow && !kept[id] {
                 surface[i] = filled[i];
             } else {
-                let level = filled[i] - deepest * (1.0 - floor_part);
+                // A hollow that the land asks for keeps its shape.
+                let part = if kept[id] {
+                    floor_part.min(KEEP_FILL_M / deepest)
+                } else {
+                    floor_part
+                };
+                let level = filled[i] - deepest * (1.0 - part);
                 if level > surface[i] {
                     surface[i] = level;
                     lake[i] = true;
@@ -298,7 +316,7 @@ pub fn partial_fill_basins(
                 &filled,
                 size,
                 depth,
-                depth >= shallow,
+                depth >= shallow || kept[id],
                 pass,
             ));
         }
@@ -463,7 +481,7 @@ mod tests {
             };
             bowl - hole
         });
-        let r = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25);
+        let r = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None);
         let deep: Vec<&Basin> = r.basins.iter().filter(|b| b.deep).collect();
         assert_eq!(deep.len(), 1);
         let bowl = deep[0];
@@ -482,7 +500,7 @@ mod tests {
         assert!(!shallow.deep && shallow.pass == 0);
         assert!(shallow.depth > 1.0 && shallow.depth < 4.5);
         // The same input gives the same records.
-        let again = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25);
+        let again = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None);
         assert_eq!(again.basins, r.basins);
     }
 }

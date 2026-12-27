@@ -329,6 +329,75 @@ fn crossing_centroid(field: &[f32], n: usize, cell: [u32; 3]) -> [f32; 3] {
     sum.map(|v| v / count)
 }
 
+/// The floor over a point that seems to be in the rock of a cave, as the wall
+/// mesh has it. The mesh has a corner for each metre: it cuts a sharp ledge up
+/// to 0.3 m under the true floor, and it has no shelf that is thinner than a
+/// metre. The bear stands on the mesh. Gives the height of the point itself if
+/// the mesh has air there.
+pub fn mesh_floor(caves: &Caves, ground: &HeightMap, p: [f32; 3]) -> f32 {
+    const N: usize = 7;
+    let base = p.map(|v| (v / VOXEL_M).floor() - 2.0);
+    let start = base.map(|v| v * VOXEL_M);
+    let mut field = Vec::new();
+    caves.fill_air(ground, start, VOXEL_M, [N; 3], &mut field);
+    let value = |c: [usize; 3]| field[c[0] + N * (c[1] + N * c[2])];
+    let corner = |c: [usize; 3]| {
+        let k = crossing_centroid(&field, N, c.map(|v| v as u32));
+        [0, 1, 2].map(|a| (base[a] + c[a] as f32 + k[a]) * VOXEL_M)
+    };
+    let long = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>();
+    // The first face over the point: its height, and true if it is a floor.
+    let mut first: Option<(f32, bool)> = None;
+    for axis in 0..3 {
+        let (s, t) = ((axis + 1) % 3, (axis + 2) % 3);
+        for i in 0..N * N * N {
+            let c = [i % N, i / N % N, i / (N * N)];
+            if c[axis] + 1 >= N || c[s] == 0 || c[t] == 0 || c[s] + 1 >= N || c[t] + 1 >= N {
+                continue;
+            }
+            let mut next = c;
+            next[axis] += 1;
+            let air_on = value(next) >= 0.0;
+            if (value(c) >= 0.0) == air_on {
+                continue;
+            }
+            // The four cells around the edge give one face of the mesh, cut
+            // along its shorter way.
+            let q = [(1, 1), (0, 1), (0, 0), (1, 0)].map(|(a, b)| {
+                let mut k = c;
+                k[s] -= a;
+                k[t] -= b;
+                corner(k)
+            });
+            let cut = if long(q[0], q[2]) < long(q[1], q[3]) {
+                [[0, 1, 2], [0, 2, 3]]
+            } else {
+                [[0, 1, 3], [1, 2, 3]]
+            };
+            for tri in cut {
+                let [a, b, c] = tri.map(|k: usize| q[k]);
+                let area = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+                if area.abs() < 1e-9 {
+                    continue;
+                }
+                let u = ((p[0] - a[0]) * (c[2] - a[2]) - (p[2] - a[2]) * (c[0] - a[0])) / area;
+                let v = ((b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0])) / area;
+                let y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
+                if u < -1e-4 || v < -1e-4 || u + v > 1.0001 || y < p[1] {
+                    continue;
+                }
+                if first.is_none_or(|f| y < f.0) {
+                    first = Some((y, (area < 0.0) == air_on));
+                }
+            }
+        }
+    }
+    match first {
+        Some((y, true)) => y,
+        _ => p[1],
+    }
+}
+
 /// The same as [`surface`], with samples `step` m apart.
 pub fn surface_step(field: &[f32], origin: [f32; 3], step: f32) -> RawMesh {
     let mut out = RawMesh::default();
@@ -1761,5 +1830,72 @@ mod zone_tests {
             assert!(near, "no mesh at the hole sample ({x}, {z})");
         }
         assert!(holes > 0);
+    }
+
+    /// `mesh_floor` finds the floor of the mesh over a point in the rock, and
+    /// knows a point in the air.
+    #[test]
+    fn mesh_floor_is_the_floor_of_the_mesh() {
+        let zone = generate(1, 512, 4.0, &HighlandsParams::default());
+        let caves = Caves::generate(&zone, &SmokeParams::default(), &CaveParams::default());
+        let g = &zone.heights;
+        let edge = EdgeMap::new(&caves, g);
+        let rim = RimMap::new(&edge.mask(), g.size, g.spacing, RIM_RING);
+        let params = CaveMeshParams::default();
+        let input = ChunkInput {
+            caves: &caves,
+            ground: g,
+            colours: &[],
+            rim: &rim,
+            edge: &edge,
+            params: &params,
+            water: None,
+        };
+        let (mut same, mut all) = (0, 0);
+        for sys in caves.systems.iter().take(3) {
+            for c in sys.chambers().take(4) {
+                let room = sys.nodes[c];
+                let middle = [room.pos[0], room.floor_y + 1.5, room.pos[2]];
+                let key = middle.map(|v| (v / CHUNK_M).floor() as i32);
+                let mesh = build_chunk(&input, key);
+                for i in 0..100 {
+                    let x = key[0] as f32 * CHUNK_M + 1.5 + (i % 10) as f32 * 2.9;
+                    let z = key[2] as f32 * CHUNK_M + 1.5 + (i / 10) as f32 * 2.9;
+                    // The heights of the walls over and under the place.
+                    let mut walls: Vec<f32> = mesh.indices[..mesh.wall_indices]
+                        .chunks_exact(3)
+                        .filter_map(|t| {
+                            let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+                            let area =
+                                (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+                            let u =
+                                ((x - a[0]) * (c[2] - a[2]) - (z - a[2]) * (c[0] - a[0])) / area;
+                            let v =
+                                ((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / area;
+                            (u >= 0.0 && v >= 0.0 && u + v <= 1.0)
+                                .then(|| a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]))
+                        })
+                        .collect();
+                    walls.sort_by(f32::total_cmp);
+                    let low = key[1] as f32 * CHUNK_M + 3.0;
+                    for y in walls {
+                        // One wall alone, well in the block and under the ground.
+                        if y < low || y > low + 26.0 || y > g.sample_world(x, z) - 6.0 {
+                            continue;
+                        }
+                        let up = caves.air_value(g, [x, y + 0.8, z]);
+                        let down = caves.air_value(g, [x, y - 0.8, z]);
+                        if up > 0.4 && down < -0.4 {
+                            all += 1;
+                            let under = mesh_floor(&caves, g, [x, y - 0.4, z]);
+                            let over = mesh_floor(&caves, g, [x, y + 0.1, z]);
+                            assert!((over - y - 0.1).abs() < 0.01, "{over} over {y}");
+                            same += usize::from((under - y).abs() < 0.02);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(all > 100 && same * 20 > all * 19, "{same} of {all}");
     }
 }

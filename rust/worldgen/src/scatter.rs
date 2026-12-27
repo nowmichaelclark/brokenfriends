@@ -398,7 +398,11 @@ fn reeds(
                 let high = size + 0.6 * deep.max(0.0);
                 (floor - 0.03, [size, high, size], 0.09)
             } else {
-                (level + 0.03, [size, 1.0, size], 0.0)
+                // Where a river runs into the lake, the water has a slope.
+                let Some(here) = zone.water.at(&zone.heights, x, z) else {
+                    continue;
+                };
+                (here.level + 0.03, [size, 1.0, size], 0.0)
             };
             out.push(Instance {
                 pos: [x, y, z],
@@ -526,6 +530,16 @@ pub fn chunk_instances(
                         * (1.0 - 0.5 * ground.sand)
                 }
                 Class::Pebble => {
+                    // Nobody sees a pebble on the floor of a deep river.
+                    if zone.land.is_some()
+                        && ground.water >= 0.5
+                        && zone
+                            .water
+                            .at(&zone.heights, x, z)
+                            .is_some_and(|w| w.depth > 1.4)
+                    {
+                        continue;
+                    }
                     (0.5 + 1.2 * ground.sand)
                         * (0.6 + 0.8 * ground.rock)
                         * (0.2 + 1.6 * clump)
@@ -932,26 +946,32 @@ mod tests {
 
     #[test]
     fn reeds_stand_in_shallow_water_and_leaves_float() {
-        let recipe = crate::recipe::ZoneRecipe::seeded(40, 0, 0, &crate::recipe::Base::default());
-        let params = &recipe.scatter;
-        assert!(params.reeds[0].is_some());
-        let zone = crate::fingerprint::game_zone_of(&recipe).zone;
-        let n = (zone.heights.world_size() * 0.5 / params.chunk_m(Class::Reed)) as i32;
         let (mut reeds, mut leaves) = (0, 0);
-        for cz in -n..n {
-            for cx in -n..n {
-                for i in chunk_instances(&zone, params, &[], Class::Reed, cx, cz) {
-                    let [x, y, z] = i.pos;
-                    let floor = zone.heights.sample_world(x, z);
-                    let here = zone.water.at(&zone.heights, x, z);
-                    if i.variant == 0 {
-                        reeds += 1;
-                        assert!((y - floor).abs() < 0.05, "a reed at {x} {z}");
-                        assert!(here.is_none_or(|w| w.depth < 1.0));
-                    } else {
-                        leaves += 1;
-                        let level = here.expect("a leaf floats").level;
-                        assert!((y - level - 0.03).abs() < 0.01, "a leaf at {x} {z}");
+        // The worlds with reeds from 40 on, until there are enough to say it.
+        for seed in 40..60 {
+            let recipe =
+                crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &crate::recipe::Base::default());
+            let params = &recipe.scatter;
+            if params.reeds[0].is_none() || (reeds > 1000 && leaves > 700) {
+                continue;
+            }
+            let zone = crate::fingerprint::game_zone_of(&recipe).zone;
+            let n = (zone.heights.world_size() * 0.5 / params.chunk_m(Class::Reed)) as i32;
+            for cz in -n..n {
+                for cx in -n..n {
+                    for i in chunk_instances(&zone, params, &[], Class::Reed, cx, cz) {
+                        let [x, y, z] = i.pos;
+                        let floor = zone.heights.sample_world(x, z);
+                        let here = zone.water.at(&zone.heights, x, z);
+                        if i.variant == 0 {
+                            reeds += 1;
+                            assert!((y - floor).abs() < 0.05, "a reed at {x} {z}");
+                            assert!(here.is_none_or(|w| w.depth < 1.0));
+                        } else {
+                            leaves += 1;
+                            let level = here.expect("a leaf floats").level;
+                            assert!((y - level - 0.03).abs() < 0.01, "a leaf at {x} {z}");
+                        }
                     }
                 }
             }

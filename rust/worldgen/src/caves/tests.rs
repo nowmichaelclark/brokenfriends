@@ -328,7 +328,7 @@ fn special_rooms_come_in_seeded_zones_only() {
     }
     // The great halls of a few planets have them all.
     let mut left = vec!["rimstone", "crystals", "a canyon", "a stream bed"];
-    for seed in 1..=14 {
+    for seed in 1..=24 {
         let base = crate::recipe::Base::default();
         let r = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &base);
         let zone = generate(r.zone_seed(), 512, 4.0, &r.highlands);

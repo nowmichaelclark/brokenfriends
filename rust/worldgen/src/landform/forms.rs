@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 /// The rise of a wall: this many metres for each metre in. A height map of 1 m
 /// shows a steeper one as saw teeth.
-const WALL: f32 = 4.4;
+const WALL: f32 = 3.7;
 
 /// A place: where it is, and the same place moved a little, so that no edge is
 /// a ruler line.
@@ -62,6 +62,10 @@ pub struct Land<'a> {
     pub beds: Beds,
     /// Where the large river comes into the zone.
     pub inlet: OnceLock<[f32; 2]>,
+    /// The heights where the layers of a stack end.
+    pub breaks: OnceLock<Vec<f32>>,
+    /// The great fall of the land.
+    pub cataract: OnceLock<crate::cataract::Plan>,
 }
 
 fn dot(a: [f32; 2], x: f32, z: f32) -> f32 {
@@ -201,6 +205,8 @@ impl<'a> Land<'a> {
             stream,
             beds: Beds::new(geo.bed_m.clamp(8.0, 26.0), cliff, lean, seed),
             inlet: OnceLock::new(),
+            breaks: OnceLock::new(),
+            cataract: OnceLock::new(),
         }
     }
 
@@ -210,6 +216,20 @@ impl<'a> Land<'a> {
         let first = line.p.iter().find(|q| q[0].abs().max(q[1].abs()) < edge);
         if let Some(q) = first {
             self.inlet.get_or_init(|| *q);
+        }
+    }
+
+    /// Makes the ground higher behind the place where the river comes in, so it
+    /// does not run back out of the zone.
+    pub fn tip(&self, line: &mut Line) {
+        let edge = self.half - 26.0;
+        let first = line
+            .p
+            .iter()
+            .position(|q| q[0].abs().max(q[1].abs()) < edge);
+        let from = first.map_or(0.0, |i| line.s[i]);
+        for (y, s) in line.y.iter_mut().zip(&line.s) {
+            *y += 6.0 * smoothstep(from + 6.0, from - 30.0, *s);
         }
     }
 
@@ -223,11 +243,11 @@ impl<'a> Land<'a> {
     }
 
     /// A random number of a kind.
-    fn u(&self, kind: Kind, k: i32) -> f32 {
+    pub(super) fn u(&self, kind: Kind, k: i32) -> f32 {
         hash01(k, kind as i32 + 100, self.seed)
     }
 
-    fn river_d(&self, x: f32, z: f32) -> f32 {
+    pub fn river_d(&self, x: f32, z: f32) -> f32 {
         self.stream.as_ref().map_or(9e3, |s| s.d.at(x, z))
     }
 
@@ -244,7 +264,10 @@ impl<'a> Land<'a> {
         let ledge = 1.6 * (part * self.ledges.at(p.x, p.z) - 1.5).max(0.0);
         let period = STEP / WALL + ledge;
         let k = (d / period).floor();
-        let y = k * STEP + ((d - k * period) * WALL).min(STEP);
+        let t = d - k * period;
+        // A thin ledge is only a softer line in the wall.
+        let clean = smoothstep(0.3, 2.4, ledge);
+        let y = k * STEP + mix(STEP * t / period, (t * WALL).min(STEP), clean);
         // All ledges together are at most this wide: the wall gets to its top.
         y.max(WALL * (d - 12.0 * part.max(0.5)))
     }
@@ -306,6 +329,9 @@ impl<'a> Land<'a> {
             Kind::Inverted => self.inverted(),
             Kind::Yardangs => self.yardangs(),
             Kind::Ridges => self.ridges(),
+            Kind::Canyon => self.canyon(),
+            Kind::Horns => self.horns(),
+            Kind::GreatFall => self.great_fall(),
         }
     }
 

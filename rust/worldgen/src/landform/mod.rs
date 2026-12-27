@@ -11,7 +11,10 @@
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
 mod forms;
-mod tools;
+pub mod great;
+mod levels;
+pub mod places;
+pub(crate) mod tools;
 
 use crate::detmath::smoothstep;
 use crate::geology::{Carve, CarveKind, Crust, Geology, Rock, Wear};
@@ -20,6 +23,7 @@ use crate::highlands::HighlandsParams;
 use crate::noise::{fbm, hash01};
 use crate::recipe::Draw;
 use forms::{Form, Land};
+use levels::Levels;
 use rayon::prelude::*;
 use tools::{Beds, Grid};
 
@@ -70,10 +74,16 @@ pub enum Kind {
     Yardangs,
     /// Double ridges of ice that cross each other.
     Ridges,
+    /// One side of a great canyon of uneven layers, of real size.
+    Canyon,
+    /// High peaks that ice cut from all sides, of real size.
+    Horns,
+    /// A wide river that falls into its own gorge.
+    GreatFall,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 22] = [
+    pub const ALL: [Kind; 25] = [
         Kind::Ranges,
         Kind::Towers,
         Kind::Cockpit,
@@ -96,6 +106,9 @@ impl Kind {
         Kind::Inverted,
         Kind::Yardangs,
         Kind::Ridges,
+        Kind::Canyon,
+        Kind::Horns,
+        Kind::GreatFall,
     ];
 
     /// The words for the report and the dev menu.
@@ -123,6 +136,9 @@ impl Kind {
             Kind::Inverted => "river walls",
             Kind::Yardangs => "wind hulls",
             Kind::Ridges => "double ridges",
+            Kind::Canyon => "great canyon",
+            Kind::Horns => "horn peaks",
+            Kind::GreatFall => "wide falls",
         }
     }
 
@@ -144,6 +160,9 @@ impl Kind {
                 | Kind::Caldera
                 | Kind::Maze
                 | Kind::Ranges
+                | Kind::Canyon
+                | Kind::Horns
+                | Kind::GreatFall
         )
     }
 
@@ -221,6 +240,53 @@ impl Kind {
                 on(is(&[Salt, Mudstone, Sandstone, Gypsum]), 0.35) * wear(Wear::Wind, 5.0)
             }
             Kind::Ridges => on(is(&[Ice]), 3.0).max(on(is(&[Salt]), 0.8)),
+            Kind::Canyon => {
+                on(
+                    is(&[Sandstone, Limestone, Quartzite, Mudstone, Ironstone]),
+                    0.5,
+                ) * on(flat, 1.0)
+                    * crust(Crust::Rising, 3.4)
+                    * wear(Wear::Rivers, 1.8)
+                    * (0.4 + 0.9 * g.age)
+            }
+            Kind::Horns => {
+                on(is(&[Granite, Quartzite, Limestone, Marble]), 0.4)
+                    * wear(Wear::Glaciers, 9.0)
+                    * crust(Crust::Pressed, 1.6)
+                    * crust(Crust::Pulled, 1.4)
+            }
+            Kind::GreatFall => {
+                on(
+                    is(&[Limestone, Basalt, Sandstone, Quartzite, Mudstone]),
+                    0.5,
+                ) * on(flat, 1.0)
+                    * (0.1 + 1.6 * g.wet)
+                    * wear(Wear::Rivers, 2.0)
+                    * wear(Wear::Flood, 1.8)
+            }
+        }
+    }
+
+    /// The lands of `great.rs`, that have their real size.
+    pub fn great(self) -> bool {
+        matches!(self, Kind::Canyon | Kind::Horns | Kind::GreatFall)
+    }
+
+    /// The smallest and the largest size that this land has on real worlds.
+    /// (The lands of `great.rs` have their real size already.)
+    fn sizes(self) -> (f32, f32) {
+        match self {
+            Kind::Ranges => (1.0, 1.0),
+            Kind::Canyon | Kind::Horns | Kind::GreatFall => (0.88, 1.08),
+            Kind::Tables | Kind::Domes => (0.7, 2.5),
+            Kind::Towers => (0.7, 2.3),
+            // Its ridges are high already: `Horns` has the real height.
+            Kind::Glacial => (0.7, 1.4),
+            Kind::Goosenecks | Kind::Hogbacks | Kind::Coulees | Kind::Chaos => (0.7, 2.1),
+            Kind::Fins | Kind::LavaStairs | Kind::Grabens | Kind::Ridges => (0.65, 1.9),
+            Kind::Blades | Kind::Maze | Kind::LakeStair | Kind::Rims => (0.65, 1.7),
+            Kind::Cockpit | Kind::Caldera | Kind::Inverted | Kind::Yardangs => (0.7, 1.5),
+            Kind::Badlands => (0.6, 1.4),
         }
     }
 
@@ -270,6 +336,31 @@ impl Kind {
                 w.lake_part_min = 0.45;
                 w.dry_chance = 0.45 * (1.0 - geo.wet);
             }
+            Kind::Canyon => {
+                // A dry land: most side canyons have no river.
+                p.river_min_area_m2 = 160_000.0;
+                p.river_min_width_m = 2.0;
+                p.river_max_width_m = 84.0;
+                p.river_max_depth_m = 5.0;
+                p.river_max_bank_m = 14.0;
+                w.full_lake_chance = 1.0;
+                // The falls of the side streams are thin and tall.
+                p.falls.width_per_drop = 0.1;
+            }
+            Kind::Horns => {
+                p.falls.width_per_drop = 0.1;
+                p.max_bend_m = 2.0;
+                p.river_min_area_m2 = 20_000.0;
+                w.wet_min_area_m2 = 26_000.0;
+                w.full_lake_chance = 1.0;
+            }
+            // The one fall is as wide as its river (`cataract.rs`).
+            Kind::GreatFall => {
+                p.river_max_width_m = 95.0;
+                p.river_max_depth_m = 4.0;
+                p.river_max_bank_m = 14.0;
+                w.full_lake_chance = 1.0;
+            }
             Kind::Badlands => {
                 p.max_bend_m = 1.0;
                 p.erosion.strength = 0.24;
@@ -312,6 +403,10 @@ pub struct LandParams {
     pub kind: Kind,
     /// The one behind the contact of the two rocks, if there is one.
     pub second: Option<Kind>,
+    /// How large the shapes are: 1 is the size that the landform has by
+    /// itself. Mazes of small gullies and one cliff that fills the view come
+    /// from the same rules.
+    pub size: f32,
 }
 
 impl LandParams {
@@ -335,8 +430,13 @@ impl LandParams {
 
     pub fn describe(&self) -> String {
         match self.second {
-            Some(b) => format!("{} and {}", self.kind.name(), b.name()),
-            None => self.kind.name().to_string(),
+            Some(b) => format!(
+                "{} and {}, size {:.1}",
+                self.kind.name(),
+                b.name(),
+                self.size
+            ),
+            None => format!("{}, size {:.1}", self.kind.name(), self.size),
         }
     }
 }
@@ -366,7 +466,10 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
     let second = (!kind.whole() && geo.contact.1 < 800.0)
         .then(|| pick("land.second", geo.other, Some(kind)));
     kind.extras(all);
-    all.land = Some(LandParams { kind, second });
+    let (small, large) = kind.sizes();
+    let u = hash01(3, 0x512E, geo.seed);
+    let size = small * crate::detmath::exp(u * crate::detmath::ln(large / small));
+    all.land = Some(LandParams { kind, second, size });
 }
 
 /// The base of a zone.
@@ -380,6 +483,12 @@ pub struct Base {
     /// before, in square metres. Without it the river of a deep canyon was a
     /// brook.
     pub inflow: Option<([f32; 2], f32)>,
+    /// The heights where the layers of its own stack end.
+    pub breaks: Option<Vec<f32>>,
+    /// How the layers lean, in metres up for each metre to x and to z.
+    pub lean: [f32; 2],
+    /// A fall as wide as its river.
+    pub cataract: Option<crate::cataract::Plan>,
 }
 
 impl Base {
@@ -397,19 +506,23 @@ const CONTACT_RISE: f32 = 4.0;
 /// Makes the base of a zone.
 pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f32) -> Base {
     let geo = params.geology.as_ref().expect("a land has basics");
-    let half = size as f32 * 0.5 * spacing;
+    // The forms work in a world that is `big` times smaller.
+    let big = land.size;
+    let half = size as f32 * 0.5 * spacing / big;
     let all = Land::new(land.kind, geo, params, half);
     let main = all.form(land.kind);
     let second: Option<(Form, Grid)> = land.second.map(|k| {
         let line = Grid::new(half, |x, z| {
-            geo.contact_m(x, z)
+            geo.contact_m(x * big, z * big) / big
                 + 26.0 * fbm(x / 60.0, z / 60.0, geo.seed ^ 0xC0A, 2, 2.0, 0.5).value
         });
         (all.form(k), line)
     });
+    let river_d = |x: f32, z: f32| all.river_d(x, z);
+    let levels = Levels::new(land.kind, half, all.down, all.tall, all.seed, &river_d);
     let mut heights = HeightMap::new(size, spacing);
     let mut gullies = vec![0.0f32; size * size];
-    let at = |i: usize| (i as f32 - size as f32 * 0.5) * spacing;
+    let at = |i: usize| (i as f32 - size as f32 * 0.5) * spacing / big;
     heights
         .data
         .par_chunks_mut(size)
@@ -438,6 +551,10 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
                     _ => main(p),
                 };
                 *h = v[0];
+                if !levels.is_empty() {
+                    *h += levels.at(p.x * 0.6 + p.wx * 0.4, p.z * 0.6 + p.wz * 0.4);
+                }
+                *h *= big;
                 *g = v[1];
             }
         });
@@ -447,7 +564,28 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
         heights,
         gullies,
         after,
-        inflow: all.inlet.get().map(|at| (*at, inflow_m2(land.kind))),
+        inflow: all
+            .inlet
+            .get()
+            .map(|at| (at.map(|v| v * big), inflow_m2(land.kind))),
+        lean: {
+            let dip = match land.kind {
+                Kind::Canyon => -0.35 * geo.dip.min(0.06),
+                Kind::Horns => geo.dip.clamp(0.08, 0.42),
+                Kind::Hogbacks => geo.dip.clamp(0.34, 0.85),
+                _ => geo.dip.min(0.05),
+            };
+            geo.dip_dir.map(|d| -dip * d)
+        },
+        breaks: all
+            .breaks
+            .get()
+            .map(|b| b.iter().map(|h| h * big).collect()),
+        cataract: all
+            .cataract
+            .get()
+            .cloned()
+            .map(|p| crate::cataract::Plan { big, ..p }),
     }
 }
 
@@ -518,7 +656,7 @@ pub fn dress(map: &mut HeightMap) {
 /// Finds ways through the thin walls of a zone, for the caves to dig: a window
 /// in a fin, a tunnel through the neck of a river loop, a way for a river that
 /// goes under a hill. The places come from a fixed list of tries for each seed.
-pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
+pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -> Vec<Carve> {
     let half = h.world_size() * 0.5;
     // The kind, the most, the thinnest and the thickest wall, the least height
     // of rock over the way, and the radius.
@@ -531,10 +669,11 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
         Kind::Cockpit => (CarveKind::Sink, 5, (40.0, 190.0), 24.0, 3.6),
         Kind::LavaStairs | Kind::Ridges => (CarveKind::Tube, 3, (40.0, 200.0), 12.0, 4.0),
         Kind::Inverted | Kind::Domes => (CarveKind::Window, 3, (14.0, 80.0), 15.0, 3.2),
-        _ => return Vec::new(),
+        _ => return made,
     };
+    let most = most + made.len();
     let seed = geo.seed ^ 0x0CA2_7E00;
-    let mut out: Vec<Carve> = Vec::new();
+    let mut out = made;
     for t in 0..4000 {
         if out.len() >= most {
             break;
@@ -614,10 +753,30 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap) -> Vec<Carve> {
     out
 }
 
+/// How much smog hangs in the air of a world, as a part of that of the others:
+/// a dry world and a world with weak gravity keep little of it, and over a
+/// land of real size the far wall has to show.
+pub fn air(g: &Geology, land: Option<LandParams>) -> f32 {
+    let thin = (0.5 + 0.35 * g.wet + 0.4 * g.gravity.min(1.5)).clamp(0.6, 1.25);
+    let far = match land {
+        Some(l) => match l.kind {
+            k if k.great() => 0.26,
+            // Walls of half a kilometre.
+            Kind::Glacial => 0.36,
+            _ => (1.0 / l.size.max(1.0)).max(0.45),
+        },
+        None => 1.0,
+    };
+    thin * far
+}
+
 /// How much land the large river drained before it came in, in square metres.
 fn inflow_m2(kind: Kind) -> f32 {
     match kind {
         Kind::Goosenecks => 1.6e6,
+        // A large river. (The natural width goes with the root of the area.)
+        Kind::Canyon => 3.2e8,
+        Kind::GreatFall => 9.0e7,
         Kind::Glacial | Kind::LakeStair => 0.7e6,
         _ => 0.6e6,
     }

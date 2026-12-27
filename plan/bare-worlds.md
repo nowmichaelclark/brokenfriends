@@ -210,3 +210,16 @@ walls; opaque water. What came of it:
   and no long trench where a gully lies beside the way.
 - The bare lands have no lattices, no knots, no stone rings and no ribs like
   bones, among the rocks or at the cave mouths (`rocks/mod.rs`, `portal.rs`).
+
+A new fresh reviewer scored 28 pictures with these changes: land 5.5 of 10,
+caves 4.5. The best were the layered hall of seeded 1 and the canyon of seeded
+122. What comes next, the worst first:
+
+1. The ground at the feet of the bear and the cave floors are still smooth
+   sheets.
+2. A waterfall is a row of white strips with dry gaps between them. It must be
+   one line of water, in a channel, with a pool at each foot.
+3. The bands are still only paint in some caves and cliffs. The ledges of the
+   layered hall are the measure.
+4. Some caves are still a round pipe or a straight trench.
+5. Hard patches and drawn lines on cave walls.

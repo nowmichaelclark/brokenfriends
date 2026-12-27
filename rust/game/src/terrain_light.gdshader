@@ -272,14 +272,27 @@ void fragment() {
 	if (colour.a < 0.5) {
 		discard;
 	}
-	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
+	// Far away the tile is one even tone, so the GPU does not read it there.
+	vec2 tile = v_vertex.xz * _texture_uv_scale_array[0];
+	vec2 tile_dx = dFdx(tile);
+	vec2 tile_dy = dFdy(tile);
+	float near = 1.0 - smoothstep(130.0, 190.0, -VERTEX.z);
+	float grain = 1.0;
+	if (near > 0.0) {
+		float tone = textureGrad(_texture_array_albedo, vec3(tile, 0.0), tile_dx, tile_dy).r;
+		grain += (tone * grain_gain - 1.0) * grain_more * near;
+	}
 	// The same tile again, turned and much larger: patches of some metres with
 	// worn, warmer ground between them. One tile alone reads as one flat tone.
-	vec2 far_uv = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * v_vertex.xz * _texture_uv_scale_array[0];
-	float patchy = texture(_texture_array_albedo, vec3(far_uv * 0.11, 0.0), 2.5).r * grain_gain - 1.0;
-	patchy = clamp(patchy * 9.0, -1.0, 1.0) * patch_gain;
-	colour.rgb *= 1.0 + patchy * vec3(0.55, 0.8, 1.05);
-	grain = 1.0 + (grain * grain_gain - 1.0) * grain_more;
+	float patches = 1.0 - smoothstep(420.0, 560.0, -VERTEX.z);
+	if (patches > 0.0) {
+		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
+		vec2 far_dx = far_turn * tile_dx * 5.66;
+		vec2 far_dy = far_turn * tile_dy * 5.66;
+		float patchy = textureGrad(_texture_array_albedo, vec3(far_turn * tile, 0.0), far_dx, far_dy).r * grain_gain - 1.0;
+		patchy = clamp(patchy * 9.0, -1.0, 1.0) * patch_gain * patches;
+		colour.rgb *= 1.0 + patchy * vec3(0.55, 0.8, 1.05);
+	}
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest
@@ -312,9 +325,11 @@ void fragment() {
 	float bed_wide = fwidth(bed_at);
 	if (wall > 0.0) {
 		vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
-		vec2 on = (out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy) * _texture_uv_scale_array[0];
-		float own = textureGrad(_texture_array_albedo, vec3(on, 0.0), along_dx, along_dy).r;
-		grain = mix(grain, own * grain_gain, wall);
+		if (near > 0.0) {
+			vec2 on = (out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy) * _texture_uv_scale_array[0];
+			float own = textureGrad(_texture_array_albedo, vec3(on, 0.0), along_dx, along_dy).r;
+			grain = mix(grain, mix(1.0, own * grain_gain, near), wall);
+		}
 		if (strata_m > 0.0) {
 			float px = bed_wide / strata_m * 2048.0;
 			vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;

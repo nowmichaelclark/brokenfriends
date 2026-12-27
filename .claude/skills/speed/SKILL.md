@@ -17,9 +17,9 @@ session and no feature worker.
 
 1. Download the newest GitHub build (`tools/get-build.sh`). Measure the
    build that Mikey plays, not a local debug build.
-2. Run the tests with `--gpu-index 0`: Benchmark, Water view, Cave tour,
-   autoplay tour. Use one new process for each setting
-   (`.claude/skills/cycle/play-and-measure.md`).
+2. Run the tests with `--gpu-index 0`: Benchmark, Cost check (what each part
+   costs), Water view, Cave tour, autoplay tour. Use one new process for each
+   setting (`.claude/skills/cycle/play-and-measure.md`).
 3. Compare each system with its budget (`plan/demo-2.md`, `plan/tech.md`).
    Write the numbers in `plan/play-notes.md`, newest at the top.
 4. For each system above its budget, do its row. Do the cut yourself, or

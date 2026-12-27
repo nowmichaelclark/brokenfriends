@@ -18,6 +18,7 @@ mod cave_mesh;
 mod cave_water;
 mod caves;
 mod climb;
+mod cost_check;
 mod cutscene;
 mod cutscene_frame;
 mod dev_menu;
@@ -65,6 +66,7 @@ mod water_mesh;
 mod waterfall;
 mod waterfall_mesh;
 mod wetness;
+mod zone_colours;
 
 struct BfExtension;
 

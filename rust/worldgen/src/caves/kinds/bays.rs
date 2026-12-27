@@ -1,0 +1,138 @@
+//! Bays in the halls (2026-12-27).
+//!
+//! A hall that is a ball or a long duct is the same on its left and on its
+//! right, and has one floor and one end. A real hall grew along the cracks and
+//! the beds that gave way first: it has bays, balconies and slots, most of them
+//! on one side. A bay only adds air, so it never closes a way. Its floor lies
+//! over the floor of the hall: a ledge to climb to, and no lake runs out there.
+
+use super::dig::{dir, go, heading, up, Dig, Ground, Sect};
+use super::{CaveKind, CaveSystem};
+use crate::caves::build::Rng;
+use crate::geology::Rock;
+
+/// A hall with a smaller radius gets no bays, in metres.
+const LEAST_M: f32 = 5.5;
+/// A bay stays this far from a mouth.
+const MOUTH_M: f32 = 14.0;
+/// Its floor is at least this far over the floor of the hall.
+const STEP_M: f32 = 1.2;
+
+/// Opens the bays of all halls.
+pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
+    for sys in made.iter_mut() {
+        // These have a form of their own that a bay would spoil.
+        if matches!(
+            sys.kind,
+            CaveKind::LavaTube | CaveKind::Vent | CaveKind::Spheres | CaveKind::Maze
+        ) {
+            continue;
+        }
+        let halls: Vec<usize> = sys.chambers().collect();
+        for n in halls {
+            let node = &sys.nodes[n];
+            let floor = [node.pos[0], node.floor_y, node.pos[2]];
+            let high = node.pos[1] + node.half_height_m - node.floor_y;
+            let wide = node.radius_m;
+            if wide < LEAST_M || high < 5.0 {
+                continue;
+            }
+            let rock = g.geology.rock_at(floor[0], floor[2]);
+            let mut d = Dig::new(g, rock, seed ^ sys.key ^ n as u32);
+            let mut r = Rng::new(seed ^ sys.key.rotate_left(9) ^ n as u32, 0xBA5);
+            // They lie along one set of cracks, more to one side.
+            let crack = g.geology.joints[usize::from(r.f() < 0.5)];
+            let turn = if r.f() < 0.5 { 0.0 } else { std::f32::consts::PI };
+            let first = heading(crack) + turn;
+            let count = 2 + (wide / 9.0) as usize;
+            for k in 0..count.min(5) {
+                let a = first + (k as f32 - 0.5) * r.range(0.55, 1.05);
+                let (low, tall) = match rock {
+                    // A bed fell out: wide and low.
+                    Rock::Limestone | Rock::Sandstone | Rock::Gypsum | Rock::Salt => (0.34, 0.3),
+                    // A block between two cracks fell out: tall and narrow.
+                    Rock::Granite | Rock::Quartzite | Rock::Basalt => (0.2, 0.62),
+                    _ => (0.26, 0.42),
+                };
+                let half = (wide * low * r.range(0.75, 1.3)).clamp(1.7, 8.0);
+                let rise = (high * r.range(0.08, 0.5)).clamp(STEP_M, 9.0);
+                let own = (high * tall * r.range(0.8, 1.25)).clamp(2.8, 13.0);
+                let sect = match rock {
+                    Rock::Limestone | Rock::Sandstone | Rock::Gypsum => {
+                        Sect::slot(half, own).prof([1.0, 1.0, 0.9, 0.8]).round(0.6)
+                    }
+                    Rock::Granite | Rock::Quartzite | Rock::Basalt => Sect::slot(half, own)
+                        .prof([1.0, 0.95, 0.8, 0.55])
+                        .round(0.3)
+                        .lean([dir(a)[1] * 0.12, -dir(a)[0] * 0.12]),
+                    _ => Sect::oval(half, own),
+                };
+                let from = up(go(floor, a, wide * 0.45), rise);
+                let long = wide * r.range(1.05, 1.6) + half * 0.5;
+                let end = up(go(floor, a, long), rise + r.range(0.0, 1.6));
+                let mid = up(go(floor, a, long * 0.7), rise);
+                let clear = sys.mouths.iter().all(|m| {
+                    let l = (m.pos[0] - mid[0]).hypot(m.pos[2] - mid[2]);
+                    l > long * 0.6 + MOUTH_M
+                });
+                if !clear || ![from, mid, end].iter().all(|p| d.fits(*p, &sect)) {
+                    continue;
+                }
+                d.add(n, from, end, sect);
+            }
+            fallen(&mut d, &mut r, floor, first + std::f32::consts::PI, wide, high);
+            // The ways of the whole system stay open.
+            d.nodes = sys.nodes.clone();
+            d.edges = sys.edges.clone();
+            d.free_the_ways();
+            sys.stones.append(&mut d.stones);
+            for f in &d.air {
+                sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
+            }
+            sys.air.append(&mut d.air);
+        }
+    }
+}
+
+/// What fell from the roof lies on the other side of the hall, in the shape
+/// that the rock breaks into: a stair for the bear.
+fn fallen(d: &mut Dig, r: &mut Rng, floor: [f32; 3], a: f32, wide: f32, high: f32) {
+    let tau = std::f32::consts::TAU;
+    let n = 5 + (wide * 0.6) as usize;
+    // (place, reach, top) of the ones that lie there.
+    let mut there: Vec<([f32; 2], f32, f32)> = Vec::new();
+    let pile = go(floor, a, 0.62 * wide);
+    for _ in 0..n.min(16) {
+        let t = r.f().sqrt();
+        let q = go(pile, r.range(0.0, tau), t * 0.42 * wide);
+        let big = (wide * r.range(0.1, 0.24)).clamp(1.1, 4.6);
+        let (half, tilt) = match d.rock {
+            Rock::Granite | Rock::Quartzite => (
+                [big, big * r.range(0.7, 0.95), big * r.range(0.55, 0.85)],
+                r.range(-0.45, 0.45),
+            ),
+            Rock::Limestone | Rock::Sandstone | Rock::Gypsum => (
+                [big * 1.25, big * r.range(0.6, 0.9), (0.24 * big).max(0.5)],
+                r.range(-0.3, 0.3),
+            ),
+            // Broken columns.
+            Rock::Basalt => {
+                let thin = r.range(0.7, 1.1);
+                ([(1.5 * big).max(2.2), thin, thin], r.range(-0.5, 0.5))
+            }
+            _ => return,
+        };
+        let reach = 0.75 * half[1];
+        let under = there
+            .iter()
+            .filter(|(c, m, _)| (c[0] - q[0]).hypot(c[1] - q[2]) < 0.8 * (m + reach))
+            .fold(floor[1], |y, (_, _, top)| y.max(*top));
+        let y = under + 0.7 * half[2];
+        // A pile is a stair, and it does not fill the hall.
+        if y > floor[1] + 0.45 * high {
+            continue;
+        }
+        there.push(([q[0], q[2]], reach, y + 0.75 * half[2]));
+        d.block([q[0], y, q[2]], half, r.range(0.0, tau), tilt);
+    }
+}

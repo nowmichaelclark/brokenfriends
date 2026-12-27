@@ -529,6 +529,10 @@ pub(crate) fn share_looks(water: &mut Water) {
     if water.owner.len() != n * n {
         return;
     }
+    // A small pond has the water of the river that runs into it.
+    const MEET_M: f32 = 1.5;
+    const SMALL: u32 = 1500;
+    let mut meet = std::collections::BTreeSet::new();
     let mut pairs = std::collections::BTreeSet::new();
     for z in 0..n - 2 {
         for i in z * n..(z + 1) * n - 2 {
@@ -540,15 +544,27 @@ pub(crate) fn share_looks(water: &mut Water) {
                 let b = water.owner[j];
                 if b != 0 && b != a {
                     pairs.insert((a.min(b), a.max(b)));
+                    let level = |i: usize| water.level_at_sample(i % n, i / n);
+                    if let (Some(p), Some(q)) = (level(i), level(j)) {
+                        if (p - q).abs() < MEET_M {
+                            meet.insert((a.min(b), a.max(b)));
+                        }
+                    }
                 }
             }
         }
     }
-    for (a, b) in pairs {
-        let (a, b) = (a as usize - 1, b as usize - 1);
+    for pair in pairs {
+        let (a, b) = (pair.0 as usize - 1, pair.1 as usize - 1);
         let lake = |k: usize| water.bodies[k].kind != WaterKind::River;
         let step = water.bodies[a].level - water.bodies[b].level;
-        if !lake(a) || !lake(b) || step.abs() > SAME_M {
+        let same = lake(a) && lake(b) && step.abs() <= SAME_M;
+        let glows = water.bodies[a].look.glows() || water.bodies[b].look.glows();
+        let small = water.bodies[a]
+            .wet_samples
+            .min(water.bodies[b].wet_samples)
+            < SMALL;
+        if !same && (glows || !small || !meet.contains(&pair)) {
             continue;
         }
         let (to, from) = if water.bodies[a].wet_samples < water.bodies[b].wet_samples {

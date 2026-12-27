@@ -16,6 +16,9 @@ uniform float clear_part = 0.5;
 // fibres along it (gypsum).
 uniform float bands = 0.0;
 uniform float fibres = 0.0;
+// Salt grows faster at the edges of a cube: square steps go down to the
+// middle of each face.
+uniform float rings = 0.0;
 // The width of the light line at an edge, in metres.
 uniform float edge_m = 0.11;
 // In a cave (1): no sun, and the little light that the cave has.
@@ -59,6 +62,16 @@ void fragment() {
 	float line = fract(y * 0.8) * 0.6 + fract(y * 2.9 + 0.3) * 0.4 - 0.5;
 	vec3 c = own * (1.0 + 0.22 * bands * line * fade);
 	c *= 1.0 + fine * mix(0.75, 0.3, clear) + wide * mix(0.7, 0.45, clear);
+
+	// The square steps of a cube of salt: a lit edge and a dark foot, wider
+	// toward the middle.
+	if (rings > 0.0) {
+		float s = sqrt(max(edge, 0.0) + 0.02) * 2.3 + wide * 0.5;
+		float k = fract(s);
+		float seen = 1.0 - smoothstep(0.15, 0.5, fwidth(s));
+		float step_line = smoothstep(0.72, 0.9, k) * (1.0 - smoothstep(0.93, 1.0, k)) - 0.8 * (1.0 - smoothstep(0.0, 0.2, k));
+		c *= 1.0 + rings * seen * (0.3 * step_line - 0.05 * min(floor(s), 6.0));
+	}
 
 	// Clear: dark in the depth of a face, pale at the edges and where the
 	// eye goes along the face.

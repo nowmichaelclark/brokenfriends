@@ -175,6 +175,8 @@ impl BfGiants {
         m.set_shader_parameter("clear_part", &g.clear.to_variant());
         m.set_shader_parameter("bands", &bands.to_variant());
         m.set_shader_parameter("fibres", &fibres.to_variant());
+        let rings = f32::from(u8::from(g.kind == Kind::Cubes));
+        m.set_shader_parameter("rings", &rings.to_variant());
         m.set_shader_parameter("cave", &f32::from(u8::from(g.cave)).to_variant());
         m.set_shader_parameter("edge_m", &self.edge_m.to_variant());
         m

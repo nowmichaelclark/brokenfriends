@@ -267,15 +267,19 @@ fn colours(kind: Kind, rock: Rock, recipe: &ZoneRecipe, r: &mut Rng) -> [[f32; 3
             )
         }),
         Kind::Cubes if rock == Rock::Ironstone => [[0.80, 0.70, 0.44], [0.58, 0.47, 0.27]],
-        Kind::Cubes => mineral.unwrap_or_else(|| {
-            pick(
+        Kind::Cubes => {
+            let own = pick(
                 r,
                 &[
-                    [[0.93, 0.92, 0.90], [0.84, 0.66, 0.62]],
-                    [[0.88, 0.92, 0.95], [0.46, 0.58, 0.82]],
+                    // Salt: clear, rose, blue, amber.
+                    [[0.90, 0.93, 0.95], [0.60, 0.72, 0.84]],
+                    [[0.96, 0.78, 0.74], [0.84, 0.44, 0.44]],
+                    [[0.74, 0.86, 0.97], [0.30, 0.46, 0.86]],
+                    [[0.97, 0.80, 0.56], [0.86, 0.52, 0.26]],
                 ],
-            )
-        }),
+            );
+            mineral.map_or(own, |m| [mix(own[0], m[0], 0.4), mix(own[1], m[1], 0.6)])
+        }
         Kind::Veins => match rock {
             Rock::Ironstone | Rock::Sandstone => [[0.48, 0.27, 0.19], [0.30, 0.17, 0.15]],
             _ => [[0.92, 0.90, 0.88], [0.78, 0.74, 0.72]],

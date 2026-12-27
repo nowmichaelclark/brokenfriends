@@ -574,6 +574,9 @@ pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
     const OVER_MEAN_M: f32 = 0.7;
     /// A square of four samples is off its plane by this much at most.
     const TWIST_M: f32 = 1.2;
+    /// The line of a shore lies between its first dry row and the water. That
+    /// row goes up by this much at most, or the line gets teeth.
+    const SHORE_M: f32 = 1.5;
     const NEAR: usize = 6;
     let n = heights.size;
     if water.owner.len() != n * n {
@@ -607,11 +610,12 @@ pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
     // A wall that follows the steps of the grid has a rib at each step: the
     // squares of four samples there are twisted.
     let wet = |j: usize| water.owner[j] != 0;
+    let old = heights.data.clone();
     for _ in 0..6 {
         let y = &heights.data;
         let even: Vec<(usize, f32)> = all
             .par_iter()
-            .filter_map(|&(i, least, _)| {
+            .filter_map(|&(i, least, shore)| {
                 let twist = |a: usize| {
                     if [a, a + 1, a + n, a + n + 1].into_iter().any(wet) {
                         return 0.0;
@@ -627,7 +631,8 @@ pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
                 let side = v(i - 1) + v(i + 1) + v(i - n) + v(i + n);
                 let corner = v(i - n - 1) + v(i - n + 1) + v(i + n - 1) + v(i + n + 1);
                 let to = 0.25 * y[i] + 0.125 * side + 0.0625 * corner;
-                Some((i, to.max(least.min(y[i]))))
+                let to = to.max(least.min(y[i]));
+                Some((i, if shore { to.min(old[i] + SHORE_M) } else { to }))
             })
             .collect();
         for (i, to) in even {

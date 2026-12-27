@@ -604,9 +604,14 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
         }
         // A chute: the water runs down the open slope for a while.
         if inp.form == FallForm::Tiered && r(k, 88) < p.chute_chance {
+            // A long gentle one is a sheet over the head of the bear.
+            let mut gentle = 0;
             for _ in 0..steps(3.0 + 11.0 * r(k, 89)) {
-                if i + 1 >= inp.foot {
+                if i + 1 >= inp.foot || (p.slant_part > 0.0 && gentle > steps(5.0)) {
                     break;
+                }
+                if inp.nat[i] - inp.nat[i + 1] < 0.72 * COURSE_STEP_M {
+                    gentle += 1;
                 }
                 i += 1;
                 bed[i] = bed[i].min(bed[i - 1]);

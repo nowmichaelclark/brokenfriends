@@ -7,6 +7,7 @@
 use crate::cave_mesh::CaveWorld;
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
+use crate::zone_colours::zone_colours;
 use bf_worldgen::cave_mesh::mesh_floor;
 use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
@@ -40,7 +41,7 @@ const MAX_MESH_LODS: i32 = 7;
 
 /// The light terrain shader (S-139). It replaces the default shader of
 /// Terrain3D through `shader_override`.
-const LIGHT_SHADER: &str = include_str!("terrain_light.gdshader");
+pub(crate) const LIGHT_SHADER: &str = include_str!("terrain_light.gdshader");
 
 /// Terrain3D can hold 32 x 32 regions.
 const REGION_MAP_SIZE: i32 = 32;
@@ -72,11 +73,11 @@ fn grain_bytes() -> PackedByteArray {
 const GROUND_PX: i32 = 256;
 const GROUND_M: f32 = 9.0;
 
-/// The RGBA bytes of the ground tile: dust in soft clumps, with small stones
+/// The tones of the ground tile: dust in soft clumps, with small stones
 /// that lie on it, lit from one side. It repeats with no seam, and the shader
 /// makes up for its mean (`grain_gain`), so the ground far away keeps its
 /// colour.
-fn ground_bytes() -> PackedByteArray {
+fn ground_tones() -> Vec<u8> {
     use bf_worldgen::noise::hash01;
     let n = GROUND_PX;
     // Noise of `cells` cells on a side, that repeats.
@@ -120,13 +121,17 @@ fn ground_bytes() -> PackedByteArray {
         }
     }
     let mean = tone.iter().sum::<f32>() / tone.len() as f32;
-    let mut bytes = PackedByteArray::new();
-    bytes.resize((n * n * 4) as usize);
-    for (t, px) in tone.iter().zip(bytes.as_mut_slice().chunks_exact_mut(4)) {
-        let v = (221.0 * (1.0 + t - mean)).clamp(0.0, 255.0) as u8;
-        px.copy_from_slice(&[v, v, v, 128]);
-    }
-    bytes
+    tone.iter()
+        .map(|t| (221.0 * (1.0 + t - mean)).clamp(0.0, 255.0) as u8)
+        .collect()
+}
+
+/// The RGBA bytes of the ground tile.
+fn ground_bytes() -> PackedByteArray {
+    ground_tones()
+        .iter()
+        .flat_map(|v| [*v, *v, *v, 128])
+        .collect()
 }
 
 /// Gives the grain texture of the ground, with mipmaps. The cave walls
@@ -171,6 +176,8 @@ struct Generated {
     zone: Zone,
     obstacles: Vec<Obstacle>,
     colours: Vec<[u8; 3]>,
+    /// The colour map of the shader (`zone_colours.rs`), RGBA.
+    colour_map: Vec<u8>,
     /// The caves of the zone (S-164), if they are on.
     caves: Option<Arc<CaveWorld>>,
     /// The part of `seconds` for the caves.
@@ -596,12 +603,25 @@ impl BfTerrain {
             cave_seconds += cave_start.elapsed().as_secs_f32();
             let edge = caves.as_ref().map(|w| w.edge.bytes.as_slice());
             let shade = ground_shade(&zone.heights, edge);
+            // Alpha is the edge value of the cave mouths
+            // (`bf_worldgen::caves::mouths`): the light shader cuts the ground
+            // where it is under one half. The sand of the dunes takes up to 90
+            // from it: the shader draws ripples there. No dune comes near a
+            // mouth.
+            let alpha = |i: usize| {
+                let sand = zone.dunes.get(i).map_or(0, |d| u16::from(*d) * 90 / 255);
+                edge.map_or(255, |e| e[i]).min(255 - sand as u8)
+            };
+            let tile = (&ground_tones()[..], GROUND_PX as usize, GROUND_M);
+            let (n, step) = (zone.heights.size, zone.heights.spacing);
+            let colour_map = zone_colours(&colours, n, step, tile, alpha);
             let seconds = start.elapsed().as_secs_f32();
             // If the game stopped, nobody receives the zone. That is not an error.
             let _ = sender.send(Generated {
                 zone,
                 obstacles,
                 colours,
+                colour_map,
                 caves,
                 cave_seconds,
                 seconds,
@@ -1023,6 +1043,21 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the colours of the zone to the light terrain shader.
+    fn set_colour_map(terrain: &Gd<Node3D>, mut image: Gd<Image>) {
+        let half = 0.5 / image.get_width().max(1) as f32;
+        image.generate_mipmaps();
+        let texture = ImageTexture::create_from_image(&image);
+        if let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() {
+            for (name, value) in [
+                ("zone_map", texture.to_variant()),
+                ("zone_half", half.to_variant()),
+            ] {
+                material.call("set_shader_param", &[name.to_variant(), value]);
+            }
+        }
+    }
+
     /// Gives the honeycomb of the salt flats, or the cracks of the frost, to
     /// the light terrain shader, if the world has them.
     fn set_salt_cells(terrain: &Gd<Node3D>, ground_name: &str) {
@@ -1317,7 +1352,7 @@ impl BfTerrain {
     }
 
     /// Gives the light terrain shader. It is made one time.
-    fn light_shader_resource(&mut self) -> Gd<Shader> {
+    pub(crate) fn light_shader_resource(&mut self) -> Gd<Shader> {
         if let Some(shader) = &self.light_shader_res {
             return shader.clone();
         }
@@ -1475,6 +1510,7 @@ impl BfTerrain {
             zone,
             obstacles,
             colours,
+            colour_map,
             caves,
             cave_seconds,
             seconds,
@@ -1532,27 +1568,7 @@ impl BfTerrain {
         let heights = Image::create_from_data(size, size, false, Format::RF, &bytes);
 
         let wind_of_dunes = (!zone.dunes.is_empty()).then(|| bf_worldgen::dunes::wind(zone.seed));
-        // The colour image: red, green, blue. Alpha is the edge value of the
-        // cave mouths (`bf_worldgen::caves::mouths`): the light shader cuts
-        // the ground where it is under one half.
-        let edge = self.cave_world.as_ref().map(|w| &w.edge.bytes);
-        let mut bytes = PackedByteArray::new();
-        bytes.resize(colours.len() * 4);
-        for (i, (dst, c)) in bytes
-            .as_mut_slice()
-            .chunks_exact_mut(4)
-            .zip(colours.iter())
-            .enumerate()
-        {
-            // The sand of the dunes takes up to 90 from it: the shader draws
-            // ripples there. No dune comes near a mouth.
-            let sand = zone
-                .dunes
-                .get(i)
-                .map_or(0, |d| (u16::from(*d) * 90 / 255) as u8);
-            let edge = edge.map_or(255, |e| e[i]).min(255 - sand);
-            dst.copy_from_slice(&[c[0], c[1], c[2], edge]);
-        }
+        let bytes = PackedByteArray::from(colour_map);
         let colour_map = Image::create_from_data(size, size, false, Format::RGBA8, &bytes);
         let (Some(heights), Some(colour_map)) = (heights, colour_map) else {
             godot_error!("BfTerrain: could not make the terrain images.");
@@ -1593,6 +1609,7 @@ impl BfTerrain {
         );
 
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
+        Self::set_colour_map(&terrain, colour_map);
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
         Self::set_ripples(&terrain, wind_of_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());

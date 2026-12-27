@@ -6,7 +6,9 @@
 //
 // What it does, for the R15 budget on integrated graphics:
 // - The vertex shader makes the height and the normal (4 height reads).
-// - The fragment shader reads only the colour map and one grain texture.
+// - The fragment shader reads the colour map and one grain texture, once each.
+//   Each read is about 6% of the time of a frame at 1080p on the software
+//   renderer (`cost_check.rs`, 2026-12-28).
 // - The alpha of the colour map is the edge value of the cave mouths
 //   (bf-worldgen, caves/mouths.rs): under one half, the pixel is cut. The
 //   opening then has one smooth outline on all rings. The vertex shader
@@ -37,7 +39,6 @@ uniform vec2 _region_locations[MAX_REGIONS];
 uniform float _texture_uv_scale_array[32];
 uniform highp sampler2DArray _height_maps : repeat_disable;
 uniform highp sampler2DArray _control_maps : repeat_disable;
-uniform highp sampler2DArray _color_maps : source_color, filter_linear_mipmap, repeat_disable;
 uniform highp sampler2DArray _texture_array_albedo : source_color, filter_linear_mipmap, repeat_enable;
 group_uniforms;
 
@@ -52,6 +53,12 @@ uniform float face_shadow_lift_m = 0.8;
 // It is as wide as the zone, `sun_map_m` metres.
 uniform sampler2D sun_map : hint_default_white, filter_linear_mipmap, repeat_disable;
 uniform float sun_map_m = 2048.0;
+// The colours of the zone, as wide as the zone, with the patches of the dust in
+// them (`BfTerrain::zone_colours`). Alpha is the edge value of the mouths. The
+// regions of Terrain3D have it too, but one map needs no search for the region.
+uniform sampler2D zone_map : source_color, filter_linear_mipmap, repeat_disable;
+// Half a texel of that map: a sample is at the middle of its texel.
+uniform float zone_half = 0.000244;
 // The honeycomb of a salt flat (`salt_cells.rs`): how much of it shows on the
 // white, flat ground (0: none, under 0: cracks in frost), the tile and its
 // side in metres.
@@ -83,9 +90,11 @@ uniform vec2 strata_lean = vec2(0.0);
 uniform sampler2D strata_map : source_color, filter_linear_mipmap, repeat_disable;
 // One over the mean of the ground tile.
 uniform float grain_gain = 1.2;
-// How strong the tile is, near and as the patches.
+// The mean of the tile (linear), how strong the tile is, and its pixels for
+// each metre.
+uniform float grain_flat = 0.72;
 uniform float grain_more = 1.5;
-uniform float patch_gain = 0.2;
+uniform float grain_px = 28.4;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -113,54 +122,6 @@ ivec3 get_index_coord(const vec2 uv) {
 	int is_dummy = bounds * int(map_val < 0);
 	int layer_index = is_region * raw_index + is_dummy * (map_val - 1) - (1 - is_region - is_dummy);
 	return ivec3(ivec2(mod(r_uv, _region_size)), layer_index);
-}
-
-// Region space (world / region size) to (0..1) in the region and the layer.
-vec3 get_index_uv(const vec2 uv2) {
-	ivec2 pos = ivec2(floor(uv2)) + (_region_map_size / 2);
-	int bounds = int(uint(pos.x | pos.y) < uint(_region_map_size));
-	int map_val = _region_map[region_map_index(pos)];
-	int raw_index = map_val - 1;
-	int is_region = bounds * int(raw_index >= 0) * int(raw_index < MAX_REGIONS);
-	int is_dummy = bounds * int(map_val < 0);
-	int layer_index = is_region * raw_index + is_dummy * (map_val - 1) - (1 - is_region - is_dummy);
-	return vec3(uv2 - _region_locations[max(layer_index, 0)], float(layer_index));
-}
-
-// The colour map at a place (region space). Each region has its own texture, so
-// the filter does not know the texels of the next region. On a steep hill, where
-// the colour changes fast, that was a straight line at each border. So near a
-// border the texels of both sides are mixed here, as the filter does inside.
-vec4 colour_map(const vec2 uv2, const float mip) {
-	vec3 at = get_index_uv(uv2);
-	if (at.z < 0.0) {
-		return vec4(0.5);
-	}
-	vec4 own = textureLod(_color_maps, at, mip);
-	float reach = 0.5 * exp2(clamp(mip, 0.0, 6.0)) * _region_texel_size;
-	vec2 border = round(uv2);
-	vec2 off = uv2 - border;
-	// The part of the texel on the other side: a half at the border.
-	vec2 part = 0.5 * clamp(1.0 - abs(off) / reach, vec2(0.0), vec2(1.0));
-	if (part.x + part.y > 0.0) {
-		vec2 there = border - mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), off)) * reach;
-		vec2 to = mix(uv2, there, step(vec2(1e-6), part));
-		vec4 sum = vec4(own.rgb, 1.0) * (1.0 - part.x) * (1.0 - part.y);
-		vec3 side = get_index_uv(vec2(to.x, uv2.y));
-		if (side.z >= 0.0) {
-			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * part.x * (1.0 - part.y);
-		}
-		side = get_index_uv(vec2(uv2.x, to.y));
-		if (side.z >= 0.0) {
-			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * (1.0 - part.x) * part.y;
-		}
-		side = get_index_uv(to);
-		if (side.z >= 0.0) {
-			sum += vec4(textureLod(_color_maps, side, mip).rgb, 1.0) * part.x * part.y;
-		}
-		own.rgb = sum.rgb / sum.a;
-	}
-	return own;
 }
 
 bool is_none_bg(const vec2 uv) {
@@ -226,7 +187,7 @@ void vertex() {
 	v_vertex.xz -= shift * scale * vertex_lerp;
 
 	UV = v_vertex.xz * _vertex_density;
-	UV2 = fma(UV, vec2(_region_texel_size), vec2(0.5 * _region_texel_size));
+	UV2 = v_vertex.xz / sun_map_m + 0.5 + zone_half;
 
 	vec3 w_normal = vec3(0.0, 1.0, 0.0);
 	if (!(CAMERA_VISIBLE_LAYERS == _mouse_layer) &&
@@ -262,24 +223,13 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv2 = UV2; // A built-in cannot go into a const parameter.
-	// The place in a region jumps at its border. The GPU then took a tiny
-	// mip level there: a thin dotted line. `uv2` has no jump.
-	vec2 dx = dFdx(uv2) * _region_size;
-	vec2 dy = dFdy(uv2) * _region_size;
-	float mip = 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8));
-	vec4 colour = colour_map(uv2, mip);
+	vec2 map_x = dFdx(UV2) / (2.0 * zone_half);
+	vec2 map_y = dFdy(UV2) / (2.0 * zone_half);
+	float map_level = 0.5 * log2(max(max(dot(map_x, map_x), dot(map_y, map_y)), 1.0));
+	vec4 colour = textureLod(zone_map, UV2, round(map_level));
 	if (colour.a < 0.5) {
 		discard;
 	}
-	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
-	// The same tile again, turned and much larger: patches of some metres with
-	// worn, warmer ground between them. One tile alone reads as one flat tone.
-	vec2 far_uv = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * v_vertex.xz * _texture_uv_scale_array[0];
-	float patchy = texture(_texture_array_albedo, vec3(far_uv * 0.11, 0.0), 2.5).r * grain_gain - 1.0;
-	patchy = clamp(patchy * 9.0, -1.0, 1.0) * patch_gain;
-	colour.rgb *= 1.0 + patchy * vec3(0.55, 0.8, 1.05);
-	grain = 1.0 + (grain * grain_gain - 1.0) * grain_more;
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest
@@ -303,23 +253,33 @@ void fragment() {
 		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
 	}
 	// The colour map and the ground tile lie on the plan. On a wall both are
-	// drawn out, so a wall has its layers by height and a tile of its own.
+	// drawn out, so a wall has its layers by height, and there the tile lies on
+	// the wall. It is noise, so the line between the two does not show.
 	float wall = 1.0 - smoothstep(0.52, 0.76, dot(n, VIEW_MATRIX[1].xyz));
-	vec2 along = (v_vertex.xz + v_vertex.yy) * _texture_uv_scale_array[0];
-	vec2 along_dx = dFdx(along);
-	vec2 along_dy = dFdy(along);
+	vec2 wide_x = dFdx(v_vertex.xz) + step(0.5, wall) * dFdx(v_vertex.yy);
+	vec2 wide_y = dFdy(v_vertex.xz) + step(0.5, wall) * dFdy(v_vertex.yy);
 	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
 	float bed_wide = fwidth(bed_at);
-	if (wall > 0.0) {
-		vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
-		vec2 on = (out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy) * _texture_uv_scale_array[0];
-		float own = textureGrad(_texture_array_albedo, vec3(on, 0.0), along_dx, along_dy).r;
-		grain = mix(grain, own * grain_gain, wall);
-		if (strata_m > 0.0) {
-			float px = bed_wide / strata_m * 2048.0;
-			vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;
-			colour.rgb = mix(colour.rgb, bed, 0.8 * wall);
+	// The tile is one flat tone far away: no read there. A whole level is half
+	// the work of a mix of two, and in noise its edge does not show.
+	float level = 0.5 * log2(max(max(dot(wide_x, wide_x), dot(wide_y, wide_y)), 1e-8) * grain_px * grain_px);
+	float grain = grain_flat;
+	float near = 1.0 - smoothstep(3.4, 4.4, level);
+	if (near > 0.0) {
+		vec2 on = v_vertex.xz;
+		if (wall > 0.5) {
+			vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
+			on = out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy;
 		}
+		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
+		grain = mix(grain, own, near);
+	}
+	// A wall has less of it.
+	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);
+	if (wall > 0.0 && strata_m > 0.0) {
+		float px = bed_wide / strata_m * 2048.0;
+		vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;
+		colour.rgb = mix(colour.rgb, bed, 0.8 * wall);
 	}
 	if (wall_map_m > 0.0) {
 		// The colour map has one colour for each metre of the plan, and a wall

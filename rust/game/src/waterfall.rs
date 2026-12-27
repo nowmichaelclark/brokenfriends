@@ -13,7 +13,7 @@
 
 use crate::atmosphere::ATMOSPHERE_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use crate::waterfall_mesh::{build_falls, fall_noise, FallParams, Surface, TileFalls};
+use crate::waterfall_mesh::{build_falls, fall_noise, FallParams, Surface};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::image::Format;
 use godot::classes::light_3d::Param as LightParam;
@@ -32,6 +32,13 @@ const FALL_SHADER: &str = include_str!("waterfall.gdshader");
 
 /// The size of the noise texture in pixels.
 const NOISE_SIZE: usize = 64;
+
+/// One node: a surface of a tile, and the distances that it shows at.
+struct Piece {
+    node: Gd<MeshInstance3D>,
+    aabb: ([f32; 3], [f32; 3]),
+    triangles: usize,
+}
 
 /// Draws the waterfalls of the zone.
 #[derive(GodotClass)]
@@ -115,10 +122,16 @@ pub struct BfWaterfalls {
     #[init(val = FallParams::default().splash_max as i32)]
     splash_max: i32,
 
+    /// A tile whose middle is farther than this has a simple sheet of long
+    /// pieces. 0 turns it off.
+    #[export]
+    #[init(val = 300.0)]
+    far_from_m: f32,
+
     sheet_material: Option<Gd<ShaderMaterial>>,
     effects_material: Option<Gd<ShaderMaterial>>,
     sun: Option<Gd<DirectionalLight3D>>,
-    tiles: Vec<(Gd<MeshInstance3D>, TileFalls)>,
+    tiles: Vec<Piece>,
     falls: usize,
     build_ms: f32,
     base: Base<Node3D>,
@@ -174,8 +187,8 @@ impl BfWaterfalls {
     /// Makes the meshes again.
     #[func]
     pub fn rebuild(&mut self) {
-        for (mut node, _) in self.tiles.drain(..) {
-            node.queue_free();
+        for mut piece in self.tiles.drain(..) {
+            piece.node.queue_free();
         }
         let start = Instant::now();
         let params = FallParams {
@@ -193,34 +206,62 @@ impl BfWaterfalls {
             let Some(zone) = terrain.zone() else {
                 return;
             };
-            build_falls(&zone.water, &zone.heights, &params)
+            let far = if self.far_from_m > 0.0 {
+                build_falls(&zone.water, &zone.heights, &params.far())
+            } else {
+                Vec::new()
+            };
+            (build_falls(&zone.water, &zone.heights, &params), far)
         };
+        let (meshes, far) = meshes;
         let (curtain, effects) = self.materials();
         self.falls = meshes.iter().map(|t| t.falls).sum();
-        for tile in meshes {
-            let mut node = MeshInstance3D::new_alloc();
-            node.set_name(&format!("Falls_{}_{}", tile.tile.0, tile.tile.1));
-            let mut mesh = ArrayMesh::new_gd();
-            add_surface(&mut mesh, &tile.curtain, &curtain);
-            add_surface(&mut mesh, &tile.effects, &effects);
-            node.set_mesh(&mesh);
-            node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-            let (lo, hi) = tile.aabb;
-            node.set_custom_aabb(Aabb::new(
-                Vector3::new(lo[0], lo[1], lo[2]),
-                Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]),
-            ));
-            self.base_mut().add_child(&node);
-            self.tiles.push((node, tile));
+        let (splash, mist) = meshes
+            .iter()
+            .fold((0, 0), |n, t| (n.0 + t.splash, n.1 + t.mist));
+        let far: std::collections::BTreeMap<(i32, i32), Surface> =
+            far.into_iter().map(|t| (t.tile, t.curtain)).collect();
+        for t in &meshes {
+            let name = format!("{}_{}", t.tile.0, t.tile.1);
+            let simple = far.get(&t.tile).filter(|c| !c.indices.is_empty());
+            let from = if simple.is_some() {
+                self.far_from_m
+            } else {
+                0.0
+            };
+            self.add_piece(
+                &format!("Falls_{name}"),
+                &t.curtain,
+                &curtain,
+                t.curtain_aabb,
+                [0.0, from],
+            );
+            if let Some(simple) = simple {
+                // The same box, so both have the same distance.
+                self.add_piece(
+                    &format!("Far_{name}"),
+                    simple,
+                    &curtain,
+                    t.curtain_aabb,
+                    [from, 0.0],
+                );
+            }
+            self.add_piece(
+                &format!("Spray_{name}"),
+                &t.effects,
+                &effects,
+                t.aabb,
+                [0.0; 2],
+            );
         }
         self.build_ms = start.elapsed().as_secs_f32() * 1000.0;
         godot_print!(
             "BfWaterfalls: {} falls, {} meshes, {} triangles, {} splash, {} mist, {:.0} ms",
             self.falls,
             self.tiles.len(),
-            self.tiles.iter().map(|(_, t)| t.triangles()).sum::<usize>(),
-            self.tiles.iter().map(|(_, t)| t.splash).sum::<usize>(),
-            self.tiles.iter().map(|(_, t)| t.mist).sum::<usize>(),
+            self.tiles.iter().map(|t| t.triangles).sum::<usize>(),
+            splash,
+            mist,
             self.build_ms
         );
     }
@@ -238,7 +279,7 @@ impl BfWaterfalls {
     }
 
     /// Gives the number of draw calls of the falls that the current
-    /// camera can see: 2 for each tile mesh in the view.
+    /// camera can see: the sheet and the spray of each tile in the view.
     #[func]
     pub fn drawn_meshes(&self) -> i32 {
         if !self.show_falls || !self.base().is_inside_tree() {
@@ -247,13 +288,18 @@ impl BfWaterfalls {
         let Some(camera) = self.base().get_viewport().and_then(|v| v.get_camera_3d()) else {
             return 0;
         };
+        let eye = camera.get_global_position();
         self.tiles
             .iter()
-            .filter(|(_, t)| aabb_in_view(&camera, t.aabb))
-            .map(|(_, t)| {
-                i32::from(!t.curtain.indices.is_empty()) + i32::from(!t.effects.indices.is_empty())
+            .filter(|t| {
+                let mid = [0, 1, 2].map(|k| (t.aabb.0[k] + t.aabb.1[k]) * 0.5);
+                let d = eye.distance_to(Vector3::new(mid[0], mid[1], mid[2]));
+                let end = t.node.get_visibility_range_end();
+                d >= t.node.get_visibility_range_begin()
+                    && (end <= 0.0 || d < end)
+                    && aabb_in_view(&camera, t.aabb)
             })
-            .sum()
+            .count() as i32
     }
 
     /// Gives the overlay line: falls, meshes, triangles and the build time.
@@ -267,13 +313,47 @@ impl BfWaterfalls {
             self.falls,
             self.tiles.len(),
             self.drawn_meshes(),
-            self.tiles.iter().map(|(_, t)| t.triangles()).sum::<usize>(),
+            self.tiles.iter().map(|t| t.triangles).sum::<usize>(),
             self.build_ms
         ))
     }
 }
 
 impl BfWaterfalls {
+    /// Adds the node of one surface. It shows from `range[0]` to `range[1]`
+    /// metres from the middle of its box (0: no end).
+    fn add_piece(
+        &mut self,
+        name: &str,
+        surface: &Surface,
+        material: &Gd<ShaderMaterial>,
+        aabb: ([f32; 3], [f32; 3]),
+        range: [f32; 2],
+    ) {
+        if surface.indices.is_empty() {
+            return;
+        }
+        let mut node = MeshInstance3D::new_alloc();
+        node.set_name(name);
+        let mut mesh = ArrayMesh::new_gd();
+        add_surface(&mut mesh, surface, material);
+        node.set_mesh(&mesh);
+        node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+        node.set_visibility_range_begin(range[0]);
+        node.set_visibility_range_end(range[1]);
+        let (lo, hi) = aabb;
+        node.set_custom_aabb(Aabb::new(
+            Vector3::new(lo[0], lo[1], lo[2]),
+            Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]),
+        ));
+        self.base_mut().add_child(&node);
+        self.tiles.push(Piece {
+            node,
+            aabb,
+            triangles: surface.indices.len() / 3,
+        });
+    }
+
     fn terrain(&self) -> Option<Gd<BfTerrain>> {
         if !self.base().is_inside_tree() {
             return None;

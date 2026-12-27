@@ -100,7 +100,7 @@ pub struct FallParams {
 impl Default for FallParams {
     fn default() -> Self {
         Self {
-            tile_m: 256.0,
+            tile_m: 192.0,
             row_m: 0.4,
             row_far_m: 3.0,
             column_m: 0.9,
@@ -114,6 +114,20 @@ impl Default for FallParams {
             foam_reach: 1.5,
             mist_max: 8,
             splash_max: 48,
+        }
+    }
+}
+
+impl FallParams {
+    /// The rules of the falls far from the camera: long, wide pieces. Their
+    /// tiles have the numbers of the near ones.
+    pub fn far(&self) -> Self {
+        Self {
+            row_m: self.row_m * 5.0,
+            row_far_m: self.row_far_m * 4.0,
+            column_m: self.column_m * 3.0,
+            max_columns: (self.max_columns / 3).max(5),
+            ..self.clone()
         }
     }
 }
@@ -156,6 +170,8 @@ pub struct TileFalls {
     pub splash: usize,
     pub mist: usize,
     pub aabb: ([f32; 3], [f32; 3]),
+    /// The box of the curtain alone.
+    pub curtain_aabb: ([f32; 3], [f32; 3]),
 }
 
 impl TileFalls {
@@ -1421,6 +1437,16 @@ pub fn build_falls(water: &Water, heights: &HeightMap, p: &FallParams) -> Vec<Ti
             }
         }
         t.aabb = (lo, hi);
+        t.curtain_aabb =
+            t.curtain
+                .positions
+                .iter()
+                .fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), v| {
+                    (
+                        [0, 1, 2].map(|k| lo[k].min(v[k] - 0.5)),
+                        [0, 1, 2].map(|k| hi[k].max(v[k] + 0.5)),
+                    )
+                });
     }
     out
 }

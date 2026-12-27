@@ -15,6 +15,10 @@ them.
 - `tools/find-place.sh grand-canyon` looks at 200 seeds and prints the nearest
   six, with each number and how far it is off. `tools/find-place.sh list` gives
   the names. More seeds: `tools/find-place.sh grand-canyon 200 600`.
+- `views` at the end also prints where to stand in the best three
+  (`rust/worldgen/src/vista.rs`): `tools/find-place.sh grand-canyon 0 200 views`.
+  Give that line to the look tour as `--at`.
+- A colour counts too: `colour=red`. The names are in `measure.rs`.
 - For a picture, write its numbers down as in `tools/places.txt`: relief, wall,
   steep, flat, benches, tops, spacing, water, lake, fall, fall_width,
   river_width. `rust/worldgen/src/measure.rs` says what each one is.

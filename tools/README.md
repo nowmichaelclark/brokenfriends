@@ -27,9 +27,9 @@ something without Mikey (R29).
 |---|---|---|---|
 | Full check | Check a row | `tools/check.sh` (`--quick`: no Godot) | About 5 min. |
 | Plan check | Check `QUEUE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
-| Doc check | Check the size limit of each doc and the frontmatter and paths of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. Simple frontmatter only. |
-| Style scan | List long sentences, wordy words and semicolons in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. It cannot see an unclear sentence. |
-| Workflow cost | See, for each week, the docs-only commits, the words read before work, and the agenda size | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. |
+| Doc check | Check the size of each doc and the head of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. |
+| Style scan | List long sentences and wordy words in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. |
+| Workflow cost | See the docs-only commits and the agenda size of each week | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. |
 | Cloud setup | Render in a cloud container | `tools/cloud-setup.sh` (`--build`: library only) | No speed numbers. |
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Needs `gh`. Exit 1: red. |
@@ -37,7 +37,7 @@ something without Mikey (R29).
 | Playtest recorder | Read what happened in a play | The zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |
 | Camera probes | Find where the camera goes into the ground or a shape, or a shape hides the bear | Always on in the recorder (`camera_clip`, "Camera" in `report.md`); autoplay table, `--bf-camera-limit=N` | `in_shape` on Terrain3D can be 1 cm that the eye does not see. |
 | Look tour | A picture of each kind of thing (also `cave_rim`, `rock_<kind>[_foot|_far]`; `--leak`: sky through rock), or of one place (S-245) | `tools/look-tour.sh` (`--seeds`, `--kinds`, `--out`); `--at seed,x,z,yaw,pitch[,height]`, `--bear x,z`, `--mark ZIP,N`; `--hide fog,dust,Water` (parts off) | Needs a window and a GPU. |
-| Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Limits in `look-review-limits.txt`. Misses a change under 50 px. |
+| Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Misses a change under 50 px. |
 | Marks | See the moment that Mikey names | Back button or F9 | One picture, 10 s of samples. |
 | Benchmark, Draw distance | Speed on a fixed path | `-- --bf-test=benchmark`, `--bf-test=draw-distance`, with `--gpu-index 0` (`--bf-bench-seeds=1`: one world) | Noise 0.5 ms. No build may run. |
 | Water view | See and time water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. |
@@ -47,7 +47,8 @@ something without Mikey (R29).
 | Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no picture, no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | Another PC: not measured. |
 | Zone fingerprint | See if a change moved a plain zone (8 numbers of seeds 1, 7, 42) | `cargo test -p bf-worldgen fingerprint`; after a change on purpose, `tools/store-fingerprints.py`, and say so in the commit | ~9 s. Default exports. Linux CI only. |
-| Ground grid, cave slice | Ground, caves as text | `--example ground_grid`, `cave_slice` | Data only. |
+| Ground grid, cave slice, water spot | Ground, caves, water as text | `--example ground_grid`, `cave_slice`, `water_spot` | Data only. |
+| Find a place | The seeds nearest to a real place, and where to stand (`plan/places.md`) | `tools/find-place.sh grand-canyon` | 200 seeds: ~1 min. |
 | Fall views | Views, maps of falls | `--example fall_views -- 1 7 42` | Data only. |
 | World audit | Shape rules on a zone, no Godot: water, props, caves, start, rock forms (also `--example rocks`). A table has the faults in reach of the bear | `--example audit -- --count 50 --out audit.md --gate`; `cargo test -p bf-worldgen audit`; nightly job `audit`. Recipes: `--example recipe_audit -- --corners 0/7`, job `recipes` | Gates in `RULES` (`audit/mod.rs`). Data, not the picture. Pits left out. |
 | Dev menu | Go to things, turn parts off | Hold Back, or F10; F2 fly camera, F4 new zone, F6 next obstacle | Needs a hand on the pad. |

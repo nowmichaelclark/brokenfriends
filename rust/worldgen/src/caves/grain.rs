@@ -7,7 +7,7 @@
 //! The cave shader draws the fine part of the same grain (thin beds, the lines
 //! of the cracks) at the same places, so all numbers here go there too.
 
-use super::noise3::hash3;
+use super::noise3::{hash3, noise3};
 use crate::detmath::{sin_cos, smoothstep};
 use crate::geology::{Crust, Geology, Rock};
 
@@ -58,6 +58,8 @@ pub struct GrainWorld {
     pub lean: [f32; 2],
 }
 
+/// The height from the lanes to the tops of the banks on a floor, in metres.
+const BANK_M: f32 = 1.5;
 /// The side of a column. A real one is half a metre: the voxels are 1 m.
 const COLUMN_M: f32 = 2.7;
 /// The size of a cup and of a flute.
@@ -258,6 +260,22 @@ impl GrainWorld {
     /// How far a floor at the height `y` is moved up here, in parts of its
     /// step height (-0.5 to 0.5).
     pub fn tread(&self, grain: Grain, p: [f32; 3], y: f32, bed: f32) -> f32 {
+        let own = Self::own_tread_m(grain);
+        (own * self.own_tread(grain, p, y, bed) + BANK_M * self.bank(p)) / (own + BANK_M)
+    }
+
+    /// The banks of a floor: what fell from the roof and what the water left
+    /// lies in low flat steps with lanes between them.
+    fn bank(&self, p: [f32; 3]) -> f32 {
+        let seed = self.geology.seed ^ 0xBA;
+        let big = noise3(p[0] / 11.0, p[1] / 40.0, p[2] / 11.0, seed);
+        let small = noise3(p[0] / 4.3, p[1] / 40.0, p[2] / 4.3, seed ^ 1);
+        let v = ((1.7 * big + 0.5 * small) * 0.5).clamp(-0.5, 0.5) * 3.0;
+        let k = v.floor();
+        ((k + step_of(v - k, 0.45)) / 3.0).clamp(-0.5, 0.5)
+    }
+
+    fn own_tread(&self, grain: Grain, p: [f32; 3], y: f32, bed: f32) -> f32 {
         let seed = self.geology.seed ^ 0xF1;
         match grain {
             // The floor lies on the beds: a slope is a stair.
@@ -281,8 +299,13 @@ impl GrainWorld {
         }
     }
 
-    /// The height of one step of a floor with this grain, in metres.
+    /// How much a floor with this grain goes up and down, in metres.
     pub fn tread_m(grain: Grain) -> f32 {
+        Self::own_tread_m(grain) + BANK_M
+    }
+
+    /// The height of one step of a floor with this grain, in metres.
+    fn own_tread_m(grain: Grain) -> f32 {
         match grain {
             Grain::Beds | Grain::Slabs => TREAD_M,
             Grain::Blocks => 1.0,

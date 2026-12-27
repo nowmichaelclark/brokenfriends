@@ -357,6 +357,25 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
             }
             reach = reach.max(flat(q, b));
         }
+        // A way just under the ground is a long trench, and no door.
+        let (mut far, mut bare) = (0.0f32, 0.0f32);
+        for w in order.windows(2) {
+            let (a, b) = (w[0].0, w[1].0);
+            let l = flat(a, b);
+            let n = (l / 2.0).ceil().max(1.0);
+            for i in 0..n as i32 {
+                let t = i as f32 / n;
+                let c = [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * t);
+                if far + l * t < 45.0 && d.ground(c) < c[1] + w[0].1.high + 2.0 {
+                    bare += l / n;
+                }
+            }
+            far += l;
+        }
+        let long = bare > 3.6 * s.half + 6.0;
+        if long && c.kind != CarveKind::Bridge {
+            return None;
+        }
         let into = order[1].0;
         let l = flat(q, into).max(0.1);
         let facing = [(into[0] - q[0]) / l, (into[2] - q[2]) / l];

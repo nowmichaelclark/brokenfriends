@@ -453,6 +453,213 @@ pub(crate) fn thicken(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Lowers the bumps of the bed that come up through the water of a river: they
+/// were holes in it. A river that runs down a steep slope gets a deeper bed:
+/// the mesh of a thin sheet of water lies partly under the slope.
+pub(crate) fn sink_bumps(water: &Water, heights: &mut HeightMap) {
+    /// The water goes down this much for each metre at a steep place.
+    const STEEP_M: f32 = 0.45;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let level = water.level_field();
+    let river = |i: usize| {
+        let o = water.owner[i] as usize;
+        o != 0 && water.bodies[o - 1].kind == WaterKind::River
+    };
+    let half = n as f32 * 0.5;
+    for z in 1..n - 1 {
+        for i in z * n + 1..(z + 1) * n - 1 {
+            if !river(i) {
+                continue;
+            }
+            let round = [i - 1, i + 1, i - n, i + n];
+            let inner = round.iter().all(|j| river(*j));
+            let steep = round
+                .iter()
+                .filter(|j| water.owner[**j] == water.owner[i])
+                .map(|j| (level[*j] - level[i]).abs())
+                .fold(0.0, f32::max);
+            let deep = if steep > STEEP_M * water.spacing {
+                0.5
+            } else if inner && heights.data[i] > level[i] - 0.05 {
+                0.25
+            } else {
+                continue;
+            };
+            let at = |v: usize| (v as f32 - half) * water.spacing;
+            let (x, z) = (at(i % n), at(i / n));
+            if !water.falls.iter().any(|f| f.covers(x, z, 2.0)) {
+                heights.data[i] = heights.data[i].min(level[i] - deep);
+            }
+        }
+    }
+}
+
+/// A fall that went away leaves its samples: the mesh of the river has holes
+/// there, because the sheet of the fall was to draw them.
+pub(crate) fn clear_lost_falls(water: &mut Water) {
+    let n = water.size;
+    let half = n as f32 * 0.5;
+    let Water {
+        river_samples,
+        river_sample_fall,
+        falls,
+        spacing,
+        ..
+    } = water;
+    for (s, f) in river_samples.iter().zip(river_sample_fall.iter_mut()) {
+        let at = |v: usize| (v as f32 - half) * *spacing;
+        let (x, z) = (at(*s as usize % n), at(*s as usize / n));
+        let near = |f: &crate::waterfalls::Waterfall| {
+            let reach = f.width_m + f.length_m + 10.0;
+            let t = f.path[0];
+            (x - t[0]).hypot(z - t[2]) < reach
+        };
+        *f = *f && falls.iter().any(near);
+    }
+}
+
+/// Two lakes with the same level and only a bar of ground between them are one
+/// water: the small one gets the look of the large one. Else two strong
+/// colours met in one row of the mesh.
+pub(crate) fn share_looks(water: &mut Water) {
+    let n = water.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let mut pairs = std::collections::BTreeSet::new();
+    for z in 0..n - 2 {
+        for i in z * n..(z + 1) * n - 2 {
+            let a = water.owner[i];
+            if a == 0 {
+                continue;
+            }
+            for j in [i + 1, i + 2, i + n, i + 2 * n, i + n + 1, i + 2 * n + 2] {
+                let b = water.owner[j];
+                if b != 0 && b != a {
+                    pairs.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+    for (a, b) in pairs {
+        let (a, b) = (a as usize - 1, b as usize - 1);
+        let lake = |k: usize| water.bodies[k].kind != WaterKind::River;
+        let step = water.bodies[a].level - water.bodies[b].level;
+        if !lake(a) || !lake(b) || step.abs() > SAME_M {
+            continue;
+        }
+        let (to, from) = if water.bodies[a].wet_samples < water.bodies[b].wet_samples {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let of = water.bodies[from].clone();
+        let to = &mut water.bodies[to];
+        to.look = of.look;
+        to.deep_colour = of.deep_colour;
+        to.clarity_m = of.clarity_m;
+        to.viscosity = of.viscosity;
+        to.density = of.density;
+        to.temperature = of.temperature;
+    }
+}
+
+/// Takes the teeth off the sharp crests beside water. A crest that crosses the
+/// grid at an angle is a row of spikes.
+pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
+    /// A sample is at most this much over the mean of the four round it.
+    const OVER_MEAN_M: f32 = 0.7;
+    /// A square of four samples is off its plane by this much at most.
+    const TWIST_M: f32 = 1.2;
+    /// The line of a shore lies between its first dry row and the water. That
+    /// row goes up by this much at most, or the line gets teeth.
+    const SHORE_M: f32 = 1.5;
+    const NEAR: usize = 6;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let level = water.level_field();
+    // The crests near water, each with the lowest that it may be: over all the
+    // water within two samples, so no rim opens.
+    let all: Vec<(usize, f32, bool)> = (NEAR..n - NEAR)
+        .into_par_iter()
+        .flat_map_iter(|z| (z * n + NEAR..(z + 1) * n - NEAR).collect::<Vec<_>>())
+        .filter_map(|i| {
+            let wet = |j: usize| water.owner[j] != 0;
+            if wet(i) {
+                return None;
+            }
+            let shore = [i - 1, i + 1, i - n, i + n].into_iter().any(wet);
+            let round = |r: usize| {
+                (0..=2 * r).flat_map(move |a| {
+                    let from = i - r * n - r + a * n;
+                    from..=from + 2 * r
+                })
+            };
+            if !round(NEAR).any(wet) {
+                return None;
+            }
+            let high = round(2).filter(|j| wet(*j)).map(|j| level[j]);
+            Some((i, high.fold(f32::MIN, f32::max) + 2.0 * OVER_M, shore))
+        })
+        .collect();
+    // A wall that follows the steps of the grid has a rib at each step: the
+    // squares of four samples there are twisted.
+    let wet = |j: usize| water.owner[j] != 0;
+    let old = heights.data.clone();
+    for _ in 0..6 {
+        let y = &heights.data;
+        let even: Vec<(usize, f32)> = all
+            .par_iter()
+            .filter_map(|&(i, least, shore)| {
+                let twist = |a: usize| {
+                    if [a, a + 1, a + n, a + n + 1].into_iter().any(wet) {
+                        return 0.0;
+                    }
+                    (y[a] - y[a + 1] - y[a + n] + y[a + n + 1]).abs()
+                };
+                let most = [i, i - 1, i - n, i - n - 1].map(twist);
+                if most.into_iter().fold(0.0, f32::max) < TWIST_M {
+                    return None;
+                }
+                // The bed under the water does not count.
+                let v = |j: usize| if wet(j) { y[i] } else { y[j] };
+                let side = v(i - 1) + v(i + 1) + v(i - n) + v(i + n);
+                let corner = v(i - n - 1) + v(i - n + 1) + v(i + n - 1) + v(i + n + 1);
+                let to = 0.25 * y[i] + 0.125 * side + 0.0625 * corner;
+                let to = to.max(least.min(y[i]));
+                Some((i, if shore { to.min(old[i] + SHORE_M) } else { to }))
+            })
+            .collect();
+        for (i, to) in even {
+            heights.data[i] = to;
+        }
+    }
+    for _ in 0..6 {
+        let y = &heights.data;
+        // The first row is the shore, with rules of its own.
+        let lower: Vec<(usize, f32)> = all
+            .par_iter()
+            .filter(|c| !c.2)
+            .filter_map(|&(i, least, _)| {
+                let mean = 0.25 * (y[i - 1] + y[i + 1] + y[i - n] + y[i + n]);
+                let to = (mean + OVER_MEAN_M).max(least);
+                (y[i] > to + 0.02).then_some((i, to))
+            })
+            .collect();
+        if lower.is_empty() {
+            break;
+        }
+        for (i, to) in lower {
+            heights.data[i] = to;
+        }
+    }
+}
+
 /// Makes each slab of ground a cliff: between two samples there is at most
 /// `MOST_M`. That is still a slope of 86 degrees, but the wall has rows of
 /// triangles in it, and not one long smeared row.

@@ -156,8 +156,8 @@ struct RockTones {
 
 /// The lightness (linear) that the rocks of the caves lie round, and how much
 /// of the true difference stays (1: all).
-const ROCK_MIDDLE: f32 = 0.15;
-const ROCK_CONTRAST: f32 = 0.7;
+const ROCK_MIDDLE: f32 = 0.2;
+const ROCK_CONTRAST: f32 = 0.42;
 
 fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
@@ -851,6 +851,9 @@ pub struct BfCaves {
     /// The cavern with the stars: its middle, its half size (0: none) and
     /// the colour of the stars (linear).
     star_zone: (Vector3, Vector3, [f32; 3]),
+    /// The light that the rock of a planet gives the air of its caves (linear):
+    /// far walls go over into it, so a big room shows how deep it is.
+    rock_air: [f32; 3],
     /// How much the camera is in that cavern now (0 to 1, smooth).
     cam_in_stars: f32,
     /// The far chunks of the zone.
@@ -1386,6 +1389,7 @@ impl BfCaves {
     /// Gives the rocks of a planet to the materials: their colours, their
     /// beds and their cracks (`caves/grain.rs`).
     fn set_rocks(&mut self, caves: &Caves, ground: Option<GroundPalette>) {
+        self.rock_air = [0.0; 3];
         let Some(w) = &caves.grain else {
             for mut m in [self.material(), self.far_material()] {
                 m.set_shader_parameter("planet", &0.0f32.to_variant());
@@ -1412,6 +1416,9 @@ impl BfCaves {
         };
         let hard: PackedVector3Array = looks.iter().map(|l| v3(tone(l.hard, 0.25))).collect();
         let soft: PackedVector3Array = looks.iter().map(|l| v3(tone(l.soft, 0.25))).collect();
+        let (h, s) = (tone(looks[0].hard, 0.25), tone(looks[0].soft, 0.25));
+        // A little cooler than the rock.
+        self.rock_air = [0, 1, 2].map(|k| (h[k] + s[k]) * [0.075, 0.085, 0.1][k]);
         let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
         let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
         let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();
@@ -1508,6 +1515,7 @@ impl BfCaves {
     fn haze_colour_now(&self) -> Vector3 {
         let f = self.cave_fog_colour;
         let c = srgb_to_linear([f.r, f.g, f.b]);
+        let c = [0, 1, 2].map(|k| c[k] + self.rock_air[k]);
         let s = self.star_zone.2.map(|v| v * self.star_haze.max(0.0));
         let c = [0, 1, 2].map(|i| c[i] + (s[i] - c[i]) * self.cam_in_stars);
         Vector3::new(c[0], c[1], c[2])

@@ -179,3 +179,47 @@ lake. Waves wear the ground near its level smooth, and its floor has banks.
 A plain has long low swells and old stream beds (`landform/flats.rs`), so the
 new rivers bend. Before, they ran in straight lines along the grid.
 
+## Review of the 4:36 PM build (2026-12-27)
+
+A fresh reviewer scored 25 pictures: land 5 of 10, caves 3.5. The best were the
+fjord of seeded 57, the slot canyon of seeded 122 and the rust hall of seeded 11.
+The faults, the worst first: bands that are only paint on a smooth cliff; bare
+slopes and floors; round tunnels of one size; hard stains and lines on cave
+walls; opaque water. What came of it:
+
+- `landform/cliffs.rs`, `ledges`: the wall over some layers steps back, so the
+  ledge lies at the height of its band. It ends and starts again along the wall.
+- `landform/cliffs.rs`, `runnels`: gullies that go down with the slope, and low
+  steps of rock on gentle ground.
+- `landform/cliffs.rs`, `joints`: blocks fell out of the walls along upright
+  cracks, so a wall has bays, chimneys and buttresses.
+- `landform/cliffs.rs`, `weather`: the valleys and the bowls that water and the
+  places cut were smooth. They get blocks, ribs and ledges too. This only adds
+  rock, and it stays 5 m off the water, so no lake runs out.
+- `Dig::varied` (`caves/kinds/dig.rs`): a passage has squeezes, wide low rooms
+  and tall slots along its way. Its ends and the parts under a thin roof stay.
+- `GrainWorld::bank` (`caves/grain.rs`): low flat banks on cave floors, with lanes
+  between them.
+- The coat of a cave wall is thin at its edge, with no outline.
+- The rock of the caves has small relief in the light (`relief` in
+  `cave.gdshader`), the dark rocks are lighter, and the glow of a mineral is a
+  nest of small gems.
+- `rims.rs`: `round_crests` takes the teeth off the crests beside water, and
+  `sink_bumps` gives a steep river a deeper bed.
+- `Dig::way_out`: no door in a cliff so sheer that the ground has no hole for it,
+  and no long trench where a gully lies beside the way.
+- The bare lands have no lattices, no knots, no stone rings and no ribs like
+  bones, among the rocks or at the cave mouths (`rocks/mod.rs`, `portal.rs`).
+
+A new fresh reviewer scored 28 pictures with these changes: land 5.5 of 10,
+caves 4.5. The best were the layered hall of seeded 1 and the canyon of seeded
+122. What comes next, the worst first:
+
+1. The ground at the feet of the bear and the cave floors are still smooth
+   sheets.
+2. A waterfall is a row of white strips with dry gaps between them. It must be
+   one line of water, in a channel, with a pool at each foot.
+3. The bands are still only paint in some caves and cliffs. The ledges of the
+   layered hall are the measure.
+4. Some caves are still a round pipe or a straight trench.
+5. Hard patches and drawn lines on cave walls.

@@ -15,6 +15,7 @@ use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
 use super::Place;
+use crate::caves::noise3::noise3;
 use crate::detmath::sin_cos;
 use crate::geology::{Geology, Rock};
 use crate::noise::hash2;
@@ -233,6 +234,8 @@ pub(super) struct Dig<'a> {
     pub seed: u32,
     /// The kind has its own rock wherever it is (lava).
     pub one_rock: bool,
+    /// How much the size of a passage changes along its way (0 to 1).
+    pub vary: f32,
 }
 
 impl<'a> Dig<'a> {
@@ -249,6 +252,7 @@ impl<'a> Dig<'a> {
             rough: 1.0,
             seed,
             one_rock: false,
+            vary: 0.0,
         }
     }
 
@@ -445,8 +449,53 @@ impl<'a> Dig<'a> {
         self.edges.len() - 1
     }
 
+    /// A passage with squeezes, wide low rooms and tall slots along its way,
+    /// with no two places the same for long. Its two ends stay as they are, and
+    /// so does each part where the rock over it is thin.
+    fn varied(&self, steps: &[Step]) -> Vec<Step> {
+        let mut out = steps.to_vec();
+        let n = out.len();
+        if self.vary <= 0.0 || n < 3 {
+            return out;
+        }
+        for i in 1..n - 1 {
+            let (p, s) = steps[i];
+            let (a, b) = (steps[i - 1].0, steps[i + 1].0);
+            if (a[1] - b[1]).abs() > 0.8 * flat(a, b) || self.cover(p, &s) < ROOF_M + 3.0 {
+                continue;
+            }
+            let v = |m: f32, k: u32| {
+                let f = noise3(p[0] / m, p[1] / m, p[2] / m, self.seed ^ k);
+                (1.9 * f).clamp(-1.0, 1.0) * self.vary
+            };
+            let (wide, tall) = (v(17.0, 0x5A1), v(23.0, 0x5A2));
+            // A squeeze is nearly half as wide, and a room twice.
+            let k = if wide < 0.0 {
+                1.0 + 0.45 * wide
+            } else {
+                1.0 + 1.1 * wide
+            };
+            let l = if tall < 0.0 {
+                1.0 + 0.4 * tall
+            } else {
+                1.0 + 1.2 * tall
+            };
+            let t = Sect {
+                half: (s.half * k).max(s.half.min(1.3)),
+                high: (s.high * l).max(s.high.min(1.7)),
+                ..s
+            };
+            let more = t.half > s.half || t.high > s.high;
+            if !more || self.fits_with(p, &t, ROOF_M + 2.0) {
+                out[i].1 = t;
+            }
+        }
+        out
+    }
+
     /// Digs a passage from node `a` to node `b` along the steps.
     pub fn way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
+        let steps = &self.varied(steps);
         let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
         let radii = steps.iter().map(|(_, s)| s.r()).collect();
         let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
@@ -596,6 +645,12 @@ impl<'a> Dig<'a> {
             high: (s.high * LIP_PART).max(2.8).min(s.high),
             ..*s
         };
+        let most = (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M);
+        // The lowest ground over the way and its two sides.
+        let least = |q: V3, way: f32| {
+            let side = |m: f32| self.ground(go(q, way + 0.5 * PI, m * s.half));
+            self.ground(q).min(side(0.8)).min(side(-0.8))
+        };
         let mut open = 0.0;
         let mut out: Vec<Step> = Vec::new();
         let (mut p, mut thin) = (from, 0.0);
@@ -617,19 +672,34 @@ impl<'a> Dig<'a> {
                 if !self.mouth_free(p[0], p[2], s.half.min(6.0)) || self.wet(p, s.half + 3.0) {
                     return None;
                 }
+                // In a sheer cliff no sample of the ground lies in a low
+                // opening, so there would be a door with no hole.
+                let seen = |k: &i32| {
+                    let g = self.ground(go(p, way, 1.0 - *k as f32));
+                    g > p[1] - 0.3 && g < p[1] + low.high - 0.3
+                };
+                if (0..9).filter(seen).count() < 2 {
+                    return None;
+                }
                 out.push((go(p, way, 1.0), low));
                 let n = out.len();
                 for (i, st) in out.iter_mut().enumerate() {
                     let t = ((n - 1 - i) as f32 / 4.0).min(1.0);
                     st.1.high = low.high + (s.high - low.high) * t;
                 }
+                // With its real heights: only a short part is open.
+                let bare = |(q, t): &&Step| least(*q, way) < q[1] + t.high + CRUST_M;
+                if out.iter().filter(bare).count() as f32 * STEP_M > most + STEP_M {
+                    return None;
+                }
                 return Some(out);
             }
             // No roof here, or a crust that the mouth takes away: only a short
             // part of the way may be so.
-            if g < p[1] + low.high + CRUST_M {
+            // A gully beside the way takes the roof too.
+            if least(p, way) < p[1] + low.high + CRUST_M {
                 open += STEP_M;
-                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M) {
+                if open > most {
                     return None;
                 }
             }

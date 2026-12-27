@@ -249,6 +249,8 @@ void fragment() {
 	// The ground colour goes over the lip and ends about a metre down. A
 	// flat floor under the open sky keeps some of its dust.
 	vec3 nw = normalize(world_nrm);
+	// How far the small rock stands out here, in metres (planets only).
+	float relief = 0.0;
 	// The rock of the other side of the contact has 0.4 here.
 	int side = 0;
 	if (planet > 0.5) {
@@ -269,6 +271,9 @@ void fragment() {
 		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
 		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
 		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
+		// Some rock is worn smooth, and some is rough.
+		float worn_to = smoothstep(0.3, 0.7, noise3(world_pos * 0.23 + 60.0));
+		relief = rough_g * mix(0.025, 0.11, worn_to) + fine_g * mix(0.012, 0.03, worn_to) * fine;
 	}
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
@@ -360,8 +365,10 @@ void fragment() {
 			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));
 			// A wall that lies along a crack does not get dark all over.
 			vec2 along = 1.0 - pow(abs(vec2(dot(nw.xz, crack_ways.xy), dot(nw.xz, crack_ways.zw))), vec2(4.0));
-			float c = max(line(off.x, 0.028, w.x) * along.x * open.x, line(off.y, 0.028, w.y) * along.y * open.y);
-			stone *= 1.0 - 0.6 * how.z * c * mix(0.4, 1.0, steep);
+			// It gets thin and fades out, so it does not look drawn.
+			float gone = smoothstep(0.3, 0.62, broad);
+			float c = max(line(off.x, 0.012 + 0.02 * gone, w.x) * along.x * open.x, line(off.y, 0.012 + 0.02 * gone, w.y) * along.y * open.y);
+			stone *= 1.0 - 0.5 * how.z * c * gone * mix(0.15, 1.0, steep);
 		}
 		// Speckles of a grainy rock.
 		stone *= 1.0 + look.x * (g - 0.7) * 1.3;
@@ -369,14 +376,16 @@ void fragment() {
 		if (look.y > 0.0) {
 			// Broad grey clouds, and thin dark lines that come and go.
 			float cloud = noise3(world_pos * vec3(0.16, 0.3, 0.16) + 40.0);
-			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.5;
-			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, 0.05, fwidth(swirl));
+			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.12;
+			// A vein gets thin and wide again, as the crack it filled.
+			float wide = 0.008 + 0.075 * smoothstep(0.3, 0.75, noise3(world_pos * 0.7 + 90.0));
+			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, wide, fwidth(swirl));
 			vein *= smoothstep(0.35, 0.65, broad + 0.4 * (cloud - 0.5));
 			// A wall that lies along a vein does not get a blot.
 			vec3 lean = vec3(0.45, 0.6, 0.38);
 			vein *= smoothstep(0.12, 0.4, length(lean - nw * dot(lean, nw)));
 			stone = mix(rock_hard[side], rock_soft[side], smoothstep(0.45, 0.8, cloud) * 0.8 * look.y);
-			stone = mix(stone, rock_soft[side] * 0.45, vein * look.y);
+			stone = mix(stone, rock_soft[side] * 0.55, vein * look.y * 0.85);
 		}
 		vec4 coat = skin_coat[skin];
 		float drip = 0.55;
@@ -385,7 +394,7 @@ void fragment() {
 			stone *= 1.0 + (drip - 0.55) * (look.w + 0.25 * worn.z) * steep;
 		}
 		if (coat.a > 0.0) {
-			// The coat lies in patches with an edge. Where water runs it has
+			// The coat is thin at its edge. Where water runs it has
 			// folds, and elsewhere it has knobs.
 			bool run = worn.z > 0.9;
 			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
@@ -393,11 +402,23 @@ void fragment() {
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
 			float e = where + coat.a - 0.88;
-			float on = smoothstep(-0.015, 0.025, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-			// The rock under its edge lies in its shadow.
-			stone *= 1.0 - 0.4 * smoothstep(-0.1, 0.0, e);
-			float lit = 0.72 + 0.56 * knob + 0.3 * smoothstep(0.12, 0.0, e);
+			float on = smoothstep(-0.14, 0.2, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			float lit = 0.72 + 0.56 * knob;
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);
+			relief += on * (0.05 + 0.12 * knob);
+		}
+		// The small rock turns the light. The slope comes from the pixels
+		// beside this one.
+		float seen = 1.0 - smoothstep(18.0, 50.0, dist);
+		if (seen > 0.0) {
+			vec3 px_x = dFdx(world_pos);
+			vec3 px_y = dFdy(world_pos);
+			vec3 r1 = cross(px_y, nw);
+			vec3 r2 = cross(nw, px_x);
+			float det = dot(px_x, r1);
+			vec3 turn = sign(det) * (dFdx(relief) * r1 + dFdy(relief) * r2);
+			nw = normalize(abs(det) * nw - turn * seen);
+			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		}
 		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));
 		// In the open light the beds keep a part of their tone.
@@ -467,6 +488,17 @@ void fragment() {
 	// middle (`mineral_sharpness`). Near the camera it is dimmer too.
 	float far_g = smoothstep(mineral_near_m * 0.2, mineral_near_m, dist);
 	float glow = pow(UV.x, mineral_sharpness);
+	if (planet > 0.5 && UV.x > 0.05) {
+		// A nest of small gems with sharp sides, and not one soft blot.
+		vec3 at = world_pos * 2.6 + (noise3(world_pos * 1.3) - 0.5) * 0.8;
+		vec3 cell = floor(at);
+		float h1 = hash3(cell + 3.0);
+		vec3 o = abs(at - cell - 0.5 - 0.3 * (vec3(h1, hash3(cell + 11.0), hash3(cell + 23.0)) - 0.5));
+		float r = 0.16 + 0.3 * h1 * h1;
+		float gem = 1.0 - smoothstep(r * 0.82, r, dot(o, vec3(1.0, 0.7, 1.0)));
+		gem *= step(hash3(cell + 41.0), UV.x * 1.1) * (0.35 + 0.9 * h1);
+		glow = mix(gem, glow * 0.6, smoothstep(25.0, 60.0, dist));
+	}
 	glow *= crystal ? 0.0 : 1.0;
 	float hue = UV.y < 0.0 ? 2.0 * fract(coded + 0.001) : UV.y;
 	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, hue));
@@ -484,8 +516,10 @@ void fragment() {
 		// The light round the camera falls on the faces that look at it, so
 		// each ledge and corner shows.
 		float facing = max(dot(nw, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0);
-		near = 0.95 + near_light_gain * (0.2 + 1.5 * facing) / (1.0 + q * q);
-		shape = mix(0.22, 1.0, up * up) * (0.6 + 0.75 * max(dot(nw, normalize(cave_key_dir)), 0.0));
+		near = 1.25 + near_light_gain * (0.2 + 3.2 * facing * facing) / (1.0 + q * q);
+		shape = mix(0.2, 1.0, up * up) * (0.5 + 0.95 * max(dot(nw, normalize(cave_key_dir)), 0.0));
+		// The near light is warm, and the light from far off is cool.
+		albedo *= mix(vec3(0.9, 0.98, 1.12), vec3(1.08, 1.0, 0.88), facing / (1.0 + q * q));
 		float edge = 1.0 - facing;
 		gleam_ice = rock_look[side].z * edge * edge * edge * inside * (1.0 - own);
 	}

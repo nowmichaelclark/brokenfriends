@@ -328,6 +328,13 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
     let key = hash2(p.key as i32, kind as i32 * 7 + size as i32, 0xCA5E);
     let mut d = Dig::new(g, rock, key);
     d.one_rock = kind == LavaTube;
+    d.vary = match kind {
+        // Lava and a grid of cracks make even ways.
+        LavaTube | Maze => 0.5,
+        Arch | BellPit | Beads | Spheres => 0.0,
+        Salt | Blocks | Vent => 0.7,
+        _ => 0.9,
+    };
     let mut rng = Rng::new(key, 3);
     let (d1, r) = (&mut d, &mut rng);
     match kind {

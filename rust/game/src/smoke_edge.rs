@@ -132,9 +132,13 @@ void fragment() {
     // it ended in a hard, straight edge like a panel.
     float side = abs(dot(normalize(v_out), normalize(VERTEX)));
     float bend = smoothstep(0.0, 0.65, side);
-    float body = smoothstep(0.2, 0.5, n + (v_density - 0.7) * 0.4 - (1.0 - bend) * 0.45);
     float top = 1.0 - smoothstep(0.55, 1.0, v_h);
     float dist = length(VERTEX);
+    // Far away the puffs run into each other: with sharp holes the wall looked
+    // like dirt on the cliffs behind it.
+    float soft = smoothstep(120.0, 500.0, dist);
+    float body = smoothstep(mix(0.2, -0.35, soft), mix(0.5, 1.05, soft),
+        n + (v_density - 0.7) * 0.4 - (1.0 - bend) * 0.45);
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
     vec3 look = (INV_VIEW_MATRIX * vec4(normalize(VERTEX), 0.0)).xyz;
@@ -202,7 +206,8 @@ void fragment() {
     float round_mask = 1.0 - smoothstep(0.3, 1.0, length(centred));
     vec2 p = UV * 0.5 + vec2(v_seed, v_seed * 0.37) + vec2(TIME * scroll, TIME * scroll * 0.6);
     float n = texture(puffs, p).r;
-    float shape = smoothstep(0.3, 0.65, n + (v_density - 0.7) * 0.3) * round_mask;
+    float soft = smoothstep(120.0, 500.0, v_dist);
+    float shape = smoothstep(mix(0.3, -0.2, soft), mix(0.65, 1.15, soft), n + (v_density - 0.7) * 0.3) * round_mask;
     float near = smoothstep(10.0, fade_distance * 4.0, v_dist);
     float haze = 1.0 - exp(-v_dist * haze_density);
     vec3 glow = sun_scatter * pow(max(dot(normalize(v_look), sun_dir), 0.0), 8.0);

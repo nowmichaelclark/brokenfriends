@@ -453,8 +453,20 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    // The layers of the rock: the ledges of the cliffs and the colours have the
+    // same ones.
+    let strata = match (&land, &params.geology) {
+        (Some(l), Some(g)) => {
+            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, eroded.min_max())
+        }
+        _ => None,
+    };
     if let (Some(l), Some(g)) = (&params.land, &params.geology) {
-        if !l.kind.great() {
+        crate::landform::cliffs::joints(&mut eroded, g);
+        crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
+        // The wide fall needs its river bed as it is.
+        if l.kind != crate::landform::Kind::GreatFall {
+            crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
         }
     }
@@ -463,6 +475,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             Some(crate::landform::sea::flood(&mut eroded, l.sea, g))
         }
         _ => None,
+    };
+    // The land before the cuts of the places and the water.
+    let mut before = match params.land {
+        Some(l) if l.kind != crate::landform::Kind::GreatFall => eroded.data.clone(),
+        _ => Vec::new(),
     };
     // The places where water and rock made each other.
     let places = match (&params.land, &params.geology) {
@@ -493,7 +510,15 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let towers = crate::karst::towers(&eroded, seed, &params.karst);
     crate::karst::stamp(&mut eroded, &towers);
     let cones = crate::cones::cones(&eroded, seed, &params.cones, params.lava.flows > 0);
+    let bare = eroded.data.clone();
     crate::cones::stamp(&mut eroded, &cones);
+    // A cone is loose ash: it has no ledges.
+    for ((b, a), c) in before.iter_mut().zip(&bare).zip(&eroded.data) {
+        if a != c {
+            *b = *c;
+        }
+    }
+    drop(bare);
     let eroded = eroded;
 
     // Step 5: drainage on a grid with fewer samples.
@@ -1014,6 +1039,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
         crate::rims::thicken(&water, &mut heights);
         crate::rims::ease_slabs(&water, &mut heights);
+        if let (false, Some(g)) = (before.is_empty(), &params.geology) {
+            crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
+        }
+        crate::rims::clear_lost_falls(&mut water);
+        crate::rims::share_looks(&mut water);
+        crate::rims::sink_bumps(&water, &mut heights);
+        crate::rims::round_crests(&water, &mut heights);
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
@@ -1025,13 +1057,6 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             (all, swims)
         }
         _ => Default::default(),
-    };
-
-    let strata = match (&land, &params.geology) {
-        (Some(l), Some(g)) => {
-            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, heights.min_max())
-        }
-        _ => None,
     };
 
     Zone {

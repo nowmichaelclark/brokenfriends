@@ -1014,6 +1014,26 @@ impl Water {
             Some((j, _)) => j,
             None => [i, n, e, s].into_iter().find(|&j| self.owner[j] != 0)?,
         };
+        let here = self.sheet_at(heights, (wx, wz), corners, main);
+        if here.is_some() {
+            return here;
+        }
+        // Two waters meet in this cell, and the nearer one ends before this
+        // point: the mesh draws the other one here.
+        let other = |&&(j, _): &&(usize, f32)| ![0, self.owner[main]].contains(&self.owner[j]);
+        let j = corners.iter().find(other)?.0;
+        self.sheet_at(heights, (wx, wz), corners, j)
+    }
+
+    /// The water of the wet sample `main` at a position in a triangle with
+    /// these corners and weights.
+    fn sheet_at(
+        &self,
+        heights: &HeightMap,
+        (wx, wz): (f32, f32),
+        corners: [(usize, f32); 3],
+        main: usize,
+    ) -> Option<WaterHere<'_>> {
         let id = self.owner[main];
         let body = self.bodies.get(id as usize - 1)?;
         let own = self.level_of(main)?;

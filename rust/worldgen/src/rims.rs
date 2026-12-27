@@ -560,10 +560,7 @@ pub(crate) fn share_looks(water: &mut Water) {
         let step = water.bodies[a].level - water.bodies[b].level;
         let same = lake(a) && lake(b) && step.abs() <= SAME_M;
         let glows = water.bodies[a].look.glows() || water.bodies[b].look.glows();
-        let small = water.bodies[a]
-            .wet_samples
-            .min(water.bodies[b].wet_samples)
-            < SMALL;
+        let small = water.bodies[a].wet_samples.min(water.bodies[b].wet_samples) < SMALL;
         if !same && (glows || !small || !meet.contains(&pair)) {
             continue;
         }
@@ -580,6 +577,38 @@ pub(crate) fn share_looks(water: &mut Water) {
         to.viscosity = of.viscosity;
         to.density = of.density;
         to.temperature = of.temperature;
+    }
+}
+
+/// The dry corner of a cell where two waters meet with a step stands over both
+/// of them. Else the sheet of the higher one hung over the lower one there, and
+/// a bear did not swim in it (seeded 39 at (125, -182)).
+pub(crate) fn close_corners(water: &Water, heights: &mut HeightMap) {
+    const MOST_UP_M: f32 = 1.2;
+    let n = heights.size;
+    let up: Vec<(usize, f32)> = water
+        .river_edge
+        .iter()
+        .map(|e| e.sample as usize)
+        .filter(|&i| water.owner[i] == 0)
+        .filter(|&i| (1..n - 1).contains(&(i % n)) && (1..n - 1).contains(&(i / n)))
+        .filter_map(|i| {
+            let near = around(i, n).map(|j| (water.owner[j], j));
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            let mut first = None;
+            let mut two = false;
+            for (o, j) in near.into_iter().filter(|(o, _)| *o != 0) {
+                two |= *first.get_or_insert(o) != o;
+                let l = water.level_at_sample(j % n, j / n)?;
+                (low, high) = (low.min(l), high.max(l));
+            }
+            let to = high + OVER_M;
+            let lift = to - heights.data[i];
+            (two && high - low > SAME_M && lift > 0.0 && lift < MOST_UP_M).then_some((i, to))
+        })
+        .collect();
+    for (i, to) in up {
+        heights.data[i] = to;
     }
 }
 

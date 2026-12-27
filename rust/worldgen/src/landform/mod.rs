@@ -14,6 +14,7 @@ mod forms;
 pub mod great;
 mod levels;
 pub mod places;
+pub mod sea;
 pub(crate) mod tools;
 
 use crate::detmath::smoothstep;
@@ -407,6 +408,8 @@ pub struct LandParams {
     /// itself. Mazes of small gullies and one cliff that fills the view come
     /// from the same rules.
     pub size: f32,
+    /// The share of the land that is under a sea (`sea.rs`), 0 for none.
+    pub sea: f32,
 }
 
 impl LandParams {
@@ -429,15 +432,14 @@ impl LandParams {
     }
 
     pub fn describe(&self) -> String {
-        match self.second {
-            Some(b) => format!(
-                "{} and {}, size {:.1}",
-                self.kind.name(),
-                b.name(),
-                self.size
-            ),
-            None => format!("{}, size {:.1}", self.kind.name(), self.size),
+        let mut out = self.kind.name().to_string();
+        if let Some(b) = self.second {
+            out += &format!(" and {}", b.name());
         }
+        if self.sea > 0.0 {
+            out += &format!(" with {:.0}% under a sea", self.sea * 100.0);
+        }
+        out + &format!(", size {:.1}", self.size)
     }
 }
 
@@ -469,7 +471,13 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
     let (small, large) = kind.sizes();
     let u = hash01(3, 0x512E, geo.seed);
     let size = small * crate::detmath::exp(u * crate::detmath::ln(large / small));
-    all.land = Some(LandParams { kind, second, size });
+    let sea = sea::share(kind, &geo);
+    all.land = Some(LandParams {
+        kind,
+        second,
+        size,
+        sea,
+    });
 }
 
 /// The base of a zone.

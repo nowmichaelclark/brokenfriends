@@ -6,6 +6,8 @@
 //! one landform only, `colour=red` wants ground of that colour, and `rock=sandstone,limestone` at some rocks. `all`
 //! prints the numbers of each seed. `views` also prints where to stand in the
 //! best three for a picture, as `--bf-look-at` of the look tour takes it.
+//! `FROM TO places=../tools/places.txt` gives the best seed of each place, the
+//! worst place last: the lands that are still missing.
 
 use bf_worldgen::landform::Kind;
 use bf_worldgen::measure::{colour_off, Measures, NAMES};
@@ -21,6 +23,13 @@ fn main() {
         eprintln!("give: FROM TO name=value ...");
         std::process::exit(2);
     };
+    if let Some(file) = args.get(2).and_then(|a| a.strip_prefix("places=")) {
+        return each_place(
+            from,
+            to,
+            &std::fs::read_to_string(file).expect("the places"),
+        );
+    }
     let mut want = [None; 12];
     let (mut kind, mut rocks, mut all, mut views) = (None, Vec::new(), false, false);
     let mut colour = None;
@@ -110,5 +119,58 @@ fn main() {
                 v.x, v.z, v.yaw, v.pitch, v.score
             );
         }
+    }
+}
+
+/// Prints the best seed of each place of a list.
+fn each_place(from: u32, to: u32, list: &str) {
+    let seeds: Vec<_> = (from..to)
+        .into_par_iter()
+        .filter_map(|seed| {
+            let r = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
+            let name = r.highlands.land?.describe();
+            let rock = r.highlands.geology.as_ref()?.rock.name();
+            let z = bf_worldgen::highlands::generate(r.zone_seed(), 512, 4.0, &r.highlands);
+            let ground = z.ground_colours_in(&r.looks.ground);
+            Some((seed, format!("{name} on {rock}"), Measures::of(&z), ground))
+        })
+        .collect();
+    let mut found: Vec<_> = list
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once(':'))
+        .map(|(place, words)| {
+            let mut want = [None; 12];
+            let mut colour = None;
+            for (name, v) in words.split_whitespace().filter_map(|w| w.split_once('=')) {
+                if name == "colour" {
+                    colour = Some(v);
+                } else if let Some(k) = NAMES.iter().position(|n| n.0 == name) {
+                    want[k] = v.parse().ok();
+                }
+            }
+            let best = seeds
+                .iter()
+                .map(|(seed, name, m, ground)| {
+                    let (off, parts) = m.off(&want);
+                    let c = colour.map_or(0.0, |c| 0.6 * colour_off(ground, c).unwrap_or(0.0));
+                    (off + c, *seed, name, m.list(), parts, c)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .expect("a seed");
+            (place, want, best)
+        })
+        .collect();
+    found.sort_by(|a, b| a.2 .0.total_cmp(&b.2 .0));
+    for (place, want, (off, seed, name, m, parts, c)) in found {
+        let line: Vec<String> = (0..12)
+            .filter_map(|k| want[k].map(|w: f32| (k, w)))
+            .filter(|(k, _)| parts[*k] > 0.3)
+            .map(|(k, w)| format!("{} {:.2} for {w}", NAMES[k].0, m[k]))
+            .collect();
+        println!(
+            "{off:.2} {place}: seeded {seed}, {name}; colour {c:.1}; {}",
+            line.join(", ")
+        );
     }
 }

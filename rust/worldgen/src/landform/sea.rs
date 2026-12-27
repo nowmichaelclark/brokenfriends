@@ -1,0 +1,109 @@
+//! A sea over a part of a land (2026-12-27).
+//!
+//! The same land under water is another land: a tower plain is a bay of
+//! islands, an ice valley is a fjord, benches of lava are a coast of cliffs.
+//! The planet says how much water there is, and the land how much of it can
+//! go under. The sea is one still lake at one height. Its far shore is a low
+//! rise behind the smoke at the border of the zone.
+
+use super::Kind;
+use crate::detmath::{exp, smoothstep};
+use crate::drainage::Basin;
+use crate::geology::Geology;
+use crate::heightmap::HeightMap;
+use crate::noise::{fbm, hash01};
+use rayon::prelude::*;
+
+/// The share under water counts in this circle, in metres.
+const ROOM_M: f32 = 640.0;
+/// The sea ends in a rise this near to the border of the zone.
+const FAR_M: f32 = 70.0;
+/// The ground is flat for about this much over and under the water, in metres.
+const BEACH_M: f32 = 2.6;
+/// From here down the floor gets deeper more slowly, to about the double.
+const DEEP_M: f32 = 26.0;
+/// The mean depth is this much at least: water to swim and dive in.
+const MEAN_M: f32 = 8.5;
+
+/// The share of the land that is under a sea, 0 on most planets.
+pub fn share(kind: Kind, geo: &Geology) -> f32 {
+    let (least, most) = match kind {
+        // Islands in a bay.
+        Kind::Towers | Kind::Domes | Kind::Blades => (0.55, 0.85),
+        // Fjords, with the high ground over them.
+        Kind::Glacial | Kind::Horns => (0.24, 0.42),
+        Kind::Cockpit | Kind::Yardangs | Kind::Chaos | Kind::Fins => (0.45, 0.75),
+        Kind::Tables
+        | Kind::LavaStairs
+        | Kind::Hogbacks
+        | Kind::Grabens
+        | Kind::Badlands
+        | Kind::Ridges
+        | Kind::Inverted => (0.35, 0.65),
+        // These have their own water, or a great river that needs its fall.
+        _ => return 0.0,
+    };
+    let chance = (1.3 * (geo.wet - 0.38)).clamp(0.0, 0.62);
+    let u = |k: i32| hash01(k, 0x5EA, geo.seed);
+    if u(1) < chance {
+        least + (most - least) * u(2)
+    } else {
+        0.0
+    }
+}
+
+/// Puts a share of the land under one level, and shapes the shore. Gives the
+/// level.
+pub fn flood(map: &mut HeightMap, share: f32, geo: &Geology) -> f32 {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 * 0.5;
+    let step = ((8.0 / m) as usize).max(1);
+    let mut all = Vec::new();
+    for z in (0..n).step_by(step) {
+        for x in (0..n).step_by(step) {
+            let (wx, wz) = ((x as f32 - half) * m, (z as f32 - half) * m);
+            if wx.hypot(wz) < ROOM_M.min(half * m) {
+                all.push(map.data[z * n + x]);
+            }
+        }
+    }
+    all.sort_by(f32::total_cmp);
+    let cut = ((all.len() as f32 * share) as usize).clamp(1, all.len() - 1);
+    let level = all[cut];
+    let mean = all[..cut].iter().map(|h| level - h).sum::<f32>() / cut as f32;
+    // A flat plain gets a deeper floor.
+    let more = (MEAN_M / mean.max(0.3)).clamp(1.0, 5.0);
+    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+        let wz = (z as f32 - half) * m;
+        for (x, h) in row.iter_mut().enumerate() {
+            let wx = (x as f32 - half) * m;
+            let mut d = *h - level;
+            // The beach: gentle land stays longer near the water, and a cliff
+            // goes through it.
+            d *= 1.0 - 0.72 * exp(-(d / BEACH_M) * (d / BEACH_M));
+            if d < 0.0 {
+                let swell = fbm(wx / 90.0, wz / 90.0, geo.seed ^ 0x5EAF, 3, 2.0, 0.5).value;
+                d *= 1.0 + (more - 1.0) * smoothstep(0.0, 1.6, -d);
+                d *= 1.0 + 0.35 * swell;
+                let deep = (-d - DEEP_M).max(0.0);
+                d += deep - DEEP_M * deep / (deep + DEEP_M);
+            }
+            let edge = half * m - wx.abs().max(wz.abs());
+            if edge < FAR_M {
+                d = d
+                    .max(1.2 + 0.05 * (FAR_M - edge) - 8.0 * smoothstep(FAR_M - 12.0, FAR_M, edge));
+            }
+            *h = level + d;
+        }
+    });
+    level
+}
+
+/// How full each hollow under the level of the sea is, by its floor cell.
+pub fn stands(level: f32, basins: &[Basin]) -> Vec<(u32, f32)> {
+    basins
+        .iter()
+        .filter(|b| b.deep && b.floor < level - 0.4 && b.spill > level)
+        .map(|b| (b.floor_cell, (level - b.floor) / (b.spill - b.floor)))
+        .collect()
+}

@@ -103,7 +103,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
             }
         }
     }
-    let Some((&pool, _)) = votes.iter().max_by_key(|(o, v)| (**v, u16::MAX - **o)) else {
+    let Some((&(mut pool), _)) = votes.iter().max_by_key(|(o, v)| (**v, u16::MAX - **o)) else {
         return;
     };
     let foot = if water.bodies[pool as usize - 1].kind == WaterKind::River {
@@ -302,23 +302,40 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         let [edge, shore, wall] = plan.at(x, z);
         (edge <= 2.0 && shore < 2.0) || (edge > 0.0 && edge < out + 6.0 && wall < 0.0)
     };
+    // So does a river whose bed is gone, and the part of the river of the
+    // gorge that came down to its level only further on.
+    let hangs = |i: usize| {
+        let (x, z) = world(i);
+        let [edge, _, wall] = plan.at(x * m, z * m);
+        (0.0..1.6 * out + 40.0).contains(&edge)
+            && wall < 0.0
+            && (h.data[i] < first[i] - 1.0 || (water.owner[i] == pool && field[i] > foot + 0.15))
+    };
     let gone: HashSet<usize> = water
         .river_samples
         .iter()
         .enumerate()
         .filter(|(_, s)| {
-            let (x, z) = world(**s as usize);
-            covered(x * m, z * m)
+            let i = **s as usize;
+            let (x, z) = world(i);
+            covered(x * m, z * m) || hangs(i)
         })
         .map(|(k, _)| k)
+        .collect();
+    let hung: HashSet<usize> = water
+        .river_edge
+        .iter()
+        .map(|e| e.sample as usize)
+        .filter(|i| hangs(*i))
         .collect();
     for k in &gone {
         water.owner[water.river_samples[*k] as usize] = 0;
     }
     drop_river_samples(water, &gone);
     water.river_edge.retain(|e| {
-        let (x, z) = world(e.sample as usize);
-        !covered(x * m, z * m)
+        let i = e.sample as usize;
+        let (x, z) = world(i);
+        !covered(x * m, z * m) && !hung.contains(&i)
     });
     water.falls.retain(|f| {
         let t = f.top();
@@ -360,29 +377,51 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         flow_mps: 1.2,
         ..below.clone()
     });
-    // Water under the curtain.
-    if below.kind != WaterKind::River {
-        let more: Vec<usize> = (0..n * n)
-            .into_par_iter()
-            .filter(|&i| {
-                let (x, z) = world(i);
-                let [edge, _, wall] = plan.at(x * m, z * m);
-                water.owner[i] == 0
-                    && edge > 0.0
-                    && edge < 1.6 * out + 30.0
-                    && wall < 0.0
-                    && h.data[i] < foot - 0.05
-            })
-            .collect();
-        for i in more {
-            water.owner[i] = pool;
-            let b = &mut water.bodies[pool as usize - 1];
-            let (x, z) = ((i % n) as u32, (i / n) as u32);
-            b.min = (b.min.0.min(x), b.min.1.min(z));
-            b.max = (b.max.0.max(x), b.max.1.max(z));
-            b.wet_samples += 1;
-            b.area_m2 += m * m;
-            b.max_depth_m = b.max_depth_m.max(foot - h.data[i]);
+    // Water under the curtain, up to its shore. A river has its own level at
+    // each sample, so beside one this is a pool.
+    let more: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|&i| {
+            let (x, z) = world(i);
+            let [edge, _, wall] = plan.at(x * m, z * m);
+            water.owner[i] == 0
+                && edge > 0.0
+                && edge < 1.6 * out + 30.0
+                && wall < 0.0
+                && h.data[i] < foot - 0.05
+        })
+        .collect();
+    if below.kind == WaterKind::River && !more.is_empty() {
+        pool = water.bodies.len() as u16 + 1;
+        let first = more[0];
+        let at = ((first % n) as u32, (first / n) as u32);
+        water.bodies.push(WaterBody {
+            number: pool as u32 - 1,
+            kind: WaterKind::Lake,
+            level: foot,
+            spill: foot,
+            spill_sample: at,
+            deepest_sample: at,
+            min: at,
+            max: at,
+            wet_samples: 0,
+            area_m2: 0.0,
+            max_depth_m: 0.0,
+            fill_part: 1.0,
+            ..below.clone()
+        });
+    }
+    for i in more {
+        water.owner[i] = pool;
+        let b = &mut water.bodies[pool as usize - 1];
+        let at = ((i % n) as u32, (i / n) as u32);
+        b.min = (b.min.0.min(at.0), b.min.1.min(at.1));
+        b.max = (b.max.0.max(at.0), b.max.1.max(at.1));
+        b.wet_samples += 1;
+        b.area_m2 += m * m;
+        if foot - h.data[i] > b.max_depth_m {
+            b.max_depth_m = foot - h.data[i];
+            b.deepest_sample = at;
         }
     }
 

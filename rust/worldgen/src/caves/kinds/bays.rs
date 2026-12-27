@@ -5,11 +5,20 @@
 //! the beds that gave way first: it has bays, balconies and slots, most of them
 //! on one side. A bay only adds air, so it never closes a way. Its floor lies
 //! over the floor of the hall: a ledge to climb to, and no lake runs out there.
+//!
+//! The ways of the great halls were round pipes. They get the section that the
+//! rock breaks into (`widen`).
 
-use super::dig::{dir, go, heading, up, Dig, Ground, Sect};
+use super::dig::{dir, flat, go, heading, up, Dig, Ground, Sect};
 use super::{CaveKind, CaveSystem};
 use crate::caves::build::Rng;
+use crate::caves::duct::{AirForm, AirOwner, Duct};
+use crate::caves::EdgeKind;
 use crate::geology::Rock;
+use crate::noise::{gradient_noise, hash01};
+
+/// A place: x, y, z.
+type V3 = [f32; 3];
 
 /// A hall with a smaller radius gets no bays, in metres.
 const LEAST_M: f32 = 5.5;
@@ -27,6 +36,9 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
             CaveKind::LavaTube | CaveKind::Vent | CaveKind::Spheres | CaveKind::Maze
         ) {
             continue;
+        }
+        if sys.kind == CaveKind::Halls {
+            widen(g, sys, seed);
         }
         let halls: Vec<usize> = sys.chambers().collect();
         for n in halls {
@@ -96,7 +108,7 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
 
 /// What fell from the roof lies on the other side of the hall, in the shape
 /// that the rock breaks into: a stair for the bear.
-fn fallen(d: &mut Dig, r: &mut Rng, floor: [f32; 3], a: f32, wide: f32, high: f32) {
+fn fallen(d: &mut Dig, r: &mut Rng, floor: V3, a: f32, wide: f32, high: f32) {
     let tau = std::f32::consts::TAU;
     let n = 5 + (wide * 0.6) as usize;
     // (place, reach, top) of the ones that lie there.
@@ -135,4 +147,82 @@ fn fallen(d: &mut Dig, r: &mut Rng, floor: [f32; 3], a: f32, wide: f32, high: f3
         there.push(([q[0], q[2]], reach, y + 0.75 * half[2]));
         d.block([q[0], y, q[2]], half, r.range(0.0, tau), tilt);
     }
+}
+
+/// Opens the round ways of the great halls: low and wide between two beds, or
+/// tall between two cracks, and never the same for long. The round way stays as
+/// a channel in the floor.
+fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
+    let mut new: Vec<AirForm> = Vec::new();
+    for (k, e) in sys.edges.iter().enumerate() {
+        if e.kind != EdgeKind::Tunnel || e.own || e.path.len() < 3 {
+            continue;
+        }
+        let key = seed ^ e.noise_seed;
+        let rock = g.geology.rock_at(e.path[0][0], e.path[0][2]);
+        let d = Dig::new(g, rock, key);
+        let phase = hash01(k as i32, 3, key) * 40.0;
+        // The section at each point of the way, where there is room for it.
+        let mut run = 0.0;
+        let mut at: Vec<Option<(V3, f32, f32)>> = Vec::new();
+        for (i, (p, r)) in e.path.iter().zip(&e.radii).enumerate() {
+            if i > 0 {
+                run += flat(e.path[i - 1], *p);
+            }
+            let slow = gradient_noise(run / 17.0 + phase, 0.5, key).value;
+            let fast = gradient_noise(run / 7.0 + phase, 4.5, key).value;
+            let (wide, tall) = match rock {
+                Rock::Limestone | Rock::Sandstone | Rock::Gypsum | Rock::Salt => {
+                    (1.55 + 1.1 * slow, 0.95 - 0.4 * slow + 0.3 * fast)
+                }
+                Rock::Granite | Rock::Quartzite | Rock::Basalt => {
+                    (0.95 - 0.4 * slow, 2.1 + 1.6 * slow + 0.5 * fast)
+                }
+                _ => (1.25 + 0.7 * slow, 1.4 + 0.8 * fast),
+            };
+            let half = (wide * r).clamp(1.3, 7.0);
+            let high = (tall * r).clamp(1.8, 14.0);
+            let floor = [p[0], p[1] - 0.45 * r, p[2]];
+            let clear = sys.mouths.iter().all(|m| {
+                (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + MOUTH_M
+            });
+            let fits = clear && d.fits(floor, &Sect::slot(half, high));
+            at.push(fits.then_some((floor, half, high)));
+        }
+        let mut run = 0.0;
+        for i in 1..e.path.len() {
+            let long = flat(e.path[i - 1], e.path[i]);
+            let t = |m: f32| (m / e.length_m).clamp(0.0, 1.0);
+            let part = (t(run), t(run + long));
+            run += long;
+            let (Some(a), Some(b)) = (at[i - 1], at[i]) else {
+                continue;
+            };
+            // A steep part stays round: it is a slide or a climb.
+            if long < 0.5 || (a.0[1] - b.0[1]).abs() > 0.8 * long {
+                continue;
+            }
+            let half = a.1.min(b.1);
+            new.push(AirForm {
+                duct: Duct {
+                    a: a.0,
+                    b: b.0,
+                    half: [a.1, b.1],
+                    high: [a.2, b.2],
+                    prof: [1.0, 1.0, 0.92, 0.7],
+                    lean: [0.0; 2],
+                    round: 0.35 * half.min(a.2.min(b.2) * 0.5),
+                },
+                owner: AirOwner::Way(k, part.0, part.1),
+                skin: d.skin(a.0, half, a.2.min(b.2)),
+                relief_m: 0.0,
+            });
+        }
+    }
+    for f in &new {
+        let (lo, hi) = f.duct.bounds();
+        sys.lowest_y = sys.lowest_y.min(lo[1]);
+        sys.highest_y = sys.highest_y.max(hi[1]);
+    }
+    sys.air.append(&mut new);
 }

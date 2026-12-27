@@ -153,6 +153,30 @@ struct RockTones {
     breaks: [f32; 4],
     /// Speckles, veins, the shine of ice, drips (0 to 1).
     look: [f32; 4],
+    /// The form that its minerals or its layers draw, and its size in metres.
+    form: (Pattern, f32),
+}
+
+/// What the minerals or the layers of a rock draw on a cave wall
+/// (`draw_form` in `cave.gdshader`). The columns of basalt have their own
+/// place there (`breaks`).
+#[derive(Clone, Copy)]
+enum Pattern {
+    None = 0,
+    /// Worn blocks, and pale crystals in the stone.
+    Blocks = 2,
+    /// Cubes with square steps.
+    Cubes = 3,
+    /// Sets of thin beds that lean each their own way: old dunes.
+    Dunes = 4,
+    /// White sheets of old cracks.
+    Sheets = 5,
+    /// Fans of long blades.
+    Blades = 6,
+    /// Plates of dry mud on the floor.
+    Plates = 7,
+    /// Thin hard plates that stand out: boxwork.
+    Boxes = 8,
 }
 
 /// The lightness (linear) that the rocks of the caves lie round, and how much
@@ -200,7 +224,7 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Quartzite => (
             [0.70, 0.58, 0.58],
             [0.38, 0.29, 0.34],
-            [1.0, 0.9, 1.0, 0.8],
+            [1.0, 0.9, 0.0, 0.8],
             [0.1, 0.0, 0.0, 0.0],
         ),
         Rock::Mudstone => (
@@ -219,7 +243,7 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Granite => (
             [0.62, 0.56, 0.53],
             [0.44, 0.40, 0.40],
-            [1.0, 0.0, 0.9, 1.0],
+            [1.0, 0.0, 0.0, 1.0],
             [0.8, 0.0, 0.0, 0.0],
         ),
         Rock::Ironstone => (
@@ -235,11 +259,23 @@ fn rock_tones(rock: Rock) -> RockTones {
             [0.0, 0.25, 1.0, 0.0],
         ),
     };
+    let form = match rock {
+        Rock::Granite => (Pattern::Blocks, 2.6),
+        Rock::Quartzite => (Pattern::Blocks, 1.7),
+        Rock::Salt => (Pattern::Cubes, 1.5),
+        Rock::Sandstone => (Pattern::Dunes, 2.3),
+        Rock::Ice => (Pattern::Sheets, 2.8),
+        Rock::Gypsum => (Pattern::Blades, 1.7),
+        Rock::Mudstone => (Pattern::Plates, 0.75),
+        Rock::Ironstone => (Pattern::Boxes, 0.8),
+        Rock::Limestone | Rock::Marble | Rock::Basalt => (Pattern::None, 1.0),
+    };
     RockTones {
         hard,
         soft,
         breaks,
         look,
+        form,
     }
 }
 
@@ -1439,6 +1475,10 @@ impl BfCaves {
         let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
         let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
         let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();
+        let form: PackedVector2Array = looks
+            .iter()
+            .map(|l| Vector2::new(l.form.0 as i32 as f32, l.form.1))
+            .collect();
         let beds: PackedVector4Array = w.beds.iter().map(|b| v4(*b)).collect();
         let (d, j) = (g.dip_dir, g.joints);
         for mut m in [self.material(), self.far_material()] {
@@ -1447,6 +1487,7 @@ impl BfCaves {
             m.set_shader_parameter("rock_soft", &soft.to_variant());
             m.set_shader_parameter("rock_break", &how.to_variant());
             m.set_shader_parameter("rock_look", &look.to_variant());
+            m.set_shader_parameter("rock_form", &form.to_variant());
             m.set_shader_parameter("beds", &beds.to_variant());
             let skins = bf_worldgen::caves::SKINS;
             let four = |k: usize| -> PackedVector4Array {

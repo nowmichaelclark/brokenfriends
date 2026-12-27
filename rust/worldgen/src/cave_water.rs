@@ -1065,8 +1065,14 @@ impl Gen<'_> {
                 self.note("lake: goes on under a ledge");
                 continue;
             }
-            // Another water keeps its cells.
+            // Another water keeps its cells. This one does not end in the open
+            // beside it.
+            let all = wet.len();
             wet.retain(|c, f| !self.is_taken(*c, *f, level));
+            if wet.len() < all && self.open_ends(&wet, level) {
+                self.note("lake: another water in it");
+                continue;
+            }
             let kept = wet
                 .keys()
                 .filter(|&&c| {

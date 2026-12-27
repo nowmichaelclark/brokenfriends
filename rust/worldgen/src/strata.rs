@@ -108,6 +108,11 @@ impl Strata {
         [0, 1, 2].map(|c| under[c] + (own[c] - under[c]) * t)
     }
 
+    /// The height where each layer ends, from low to high.
+    pub fn ends(&self) -> &[f32] {
+        &self.ends
+    }
+
     /// How the layers lean, in metres up for each metre to x and to z.
     pub fn lean(&self) -> [f32; 2] {
         self.lean

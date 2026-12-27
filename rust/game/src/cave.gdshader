@@ -369,7 +369,7 @@ void fragment() {
 		if (look.y > 0.0) {
 			// Broad grey clouds, and thin dark lines that come and go.
 			float cloud = noise3(world_pos * vec3(0.16, 0.3, 0.16) + 40.0);
-			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.5;
+			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.12;
 			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, 0.05, fwidth(swirl));
 			vein *= smoothstep(0.35, 0.65, broad + 0.4 * (cloud - 0.5));
 			// A wall that lies along a vein does not get a blot.
@@ -385,7 +385,7 @@ void fragment() {
 			stone *= 1.0 + (drip - 0.55) * (look.w + 0.25 * worn.z) * steep;
 		}
 		if (coat.a > 0.0) {
-			// The coat lies in patches with an edge. Where water runs it has
+			// The coat is thin at its edge. Where water runs it has
 			// folds, and elsewhere it has knobs.
 			bool run = worn.z > 0.9;
 			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
@@ -393,10 +393,8 @@ void fragment() {
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
 			float e = where + coat.a - 0.88;
-			float on = smoothstep(-0.015, 0.025, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-			// The rock under its edge lies in its shadow.
-			stone *= 1.0 - 0.4 * smoothstep(-0.1, 0.0, e);
-			float lit = 0.72 + 0.56 * knob + 0.3 * smoothstep(0.12, 0.0, e);
+			float on = smoothstep(-0.14, 0.2, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			float lit = 0.72 + 0.56 * knob;
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);
 		}
 		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));

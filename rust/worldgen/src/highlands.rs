@@ -453,8 +453,18 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    // The layers of the rock: the ledges of the cliffs and the colours have the
+    // same ones.
+    let strata = match (&land, &params.geology) {
+        (Some(l), Some(g)) => {
+            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, eroded.min_max())
+        }
+        _ => None,
+    };
     if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+        crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         if !l.kind.great() {
+            crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
         }
     }
@@ -1025,13 +1035,6 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             (all, swims)
         }
         _ => Default::default(),
-    };
-
-    let strata = match (&land, &params.geology) {
-        (Some(l), Some(g)) => {
-            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, heights.min_max())
-        }
-        _ => None,
     };
 
     Zone {

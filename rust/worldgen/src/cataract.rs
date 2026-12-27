@@ -20,7 +20,7 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 
 /// One fall of the curtain is this wide, in metres.
-const PIECE_M: f32 = 26.0;
+const PIECE_M: f32 = 20.0;
 /// The water over the edge, and in the river behind it, in metres.
 const LIP_M: f32 = 0.55;
 const DEEP_M: f32 = 2.2;
@@ -130,24 +130,67 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         .lip
         .iter()
         .map(|(p, d)| (p.map(|v| v * plan.big), *d))
-        .filter(|(p, d)| {
+        .filter(|(p, _)| {
             let [_, shore, _] = plan.at(p[0], p[1]);
             shore < -SIDE_M
-                && [0.0, 0.5, 1.0].iter().all(|t| {
-                    let s = t * (out + 13.0);
-                    let [_, _, wall] = plan.at(p[0] + d[0] * s, p[1] + d[1] * s);
-                    wall < -(clear + SIDE_M) * (0.4 + 0.6 * t)
-                })
         })
         .collect();
-    if lip.len() < 20 {
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    while from + 1 < lip.len() {
+        let mut to = from + 1;
+        let dist = |a: usize, b: usize| {
+            let (p, q) = (lip[a].0, lip[b].0);
+            (p[0] - q[0]).hypot(p[1] - q[1])
+        };
+        while to + 1 < lip.len() && dist(from, to) < PIECE_M && dist(to, to + 1) < 14.0 {
+            to += 1;
+        }
+        let (a, b) = (lip[from].0, lip[to].0);
+        let wide = dist(from, to);
+        from = if to + 1 < lip.len() && dist(to, to + 1) >= 14.0 {
+            to + 1
+        } else {
+            to
+        };
+        if !(5.0..60.0).contains(&wide) {
+            continue;
+        }
+        // Down across the piece of the edge, on the side of the gorge.
+        let mut way = [-(b[1] - a[1]) / wide, (b[0] - a[0]) / wide];
+        let d = lip[(from + to) / 2].1;
+        if way[0] * d[0] + way[1] * d[1] < 0.0 {
+            way = way.map(|v| -v);
+        }
+        // Its foot is clear of the walls of the gorge, also at both sides.
+        let free = [-0.5, 0.0, 0.5].iter().all(|k| {
+            [0.35, 1.0].iter().all(|t| {
+                let (n, s) = (k * wide, t * (out + 12.0));
+                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                let [_, _, wall] = plan.at(
+                    c[0] + way[0] * s - way[1] * n,
+                    c[1] + way[1] * s + way[0] * n,
+                );
+                wall < -clear * t
+            })
+        });
+        if free {
+            pieces.push((a, b, way));
+        }
+    }
+    if pieces.is_empty() {
         return;
     }
     // How far a place is from that part, along the edge.
     let aside = |x: f32, z: f32, edge: f32| {
-        let d = lip
+        let d = pieces
             .iter()
-            .map(|(p, _)| (p[0] - x).hypot(p[1] - z))
+            .map(|(a, b, _)| {
+                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                let t = ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz);
+                let t = t.clamp(0.0, 1.0);
+                (a[0] + dx * t - x).hypot(a[1] + dz * t - z)
+            })
             .fold(f32::MAX, f32::min);
         d - edge.abs()
     };
@@ -175,11 +218,11 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
             } else {
                 *y = y.max(level + 0.25 + (0.3 * shore).min(0.9));
             }
-        } else if edge >= 0.0 && wall < 0.0 && shore < SIDE_M {
-            let into = edge.min(-wall).min(SIDE_M - shore);
+        } else if edge >= 0.0 && wall < 0.0 {
+            let into = edge.min(-wall);
             // Further down the gorge the walls keep their loose rock.
-            let to = out + 9.0;
-            let far = smoothstep(to, to + 34.0, edge);
+            let to = 1.6 * out + 26.0;
+            let far = smoothstep(to, to + 40.0, edge);
             if far < 1.0 {
                 let face = level - LIP_M - CLIFF * into;
                 let pool = foot - 0.6 - 5.0 * smoothstep(to + 14.0, to, edge);
@@ -205,7 +248,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         let past = if edge > -0.4 && aside(x * m, z * m, edge) > 0.8 {
             -0.4
         } else {
-            2.2
+            3.0
         };
         if edge > past || shore > 3.0 || h.data[i] >= level {
             continue;
@@ -298,7 +341,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
                 let [edge, _, wall] = plan.at(x * m, z * m);
                 water.owner[i] == 0
                     && edge > 0.0
-                    && edge < out + 26.0
+                    && edge < 1.6 * out + 30.0
                     && wall < 0.0
                     && h.data[i] < foot - 0.05
             })
@@ -316,32 +359,8 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
     }
 
     // The curtain.
-    let mut from = 0;
-    while from + 1 < lip.len() {
-        let mut to = from + 1;
-        let dist = |a: usize, b: usize| {
-            let (p, q) = (lip[a].0, lip[b].0);
-            (p[0] - q[0]).hypot(p[1] - q[1])
-        };
-        while to + 1 < lip.len() && dist(from, to) < PIECE_M && dist(to, to + 1) < 14.0 {
-            to += 1;
-        }
-        let (a, b) = (lip[from].0, lip[to].0);
-        let wide = dist(from, to);
-        from = if to + 1 < lip.len() && dist(to, to + 1) >= 14.0 {
-            to + 1
-        } else {
-            to
-        };
-        if !(5.0..60.0).contains(&wide) {
-            continue;
-        }
-        // Down across the piece of the edge, on the side of the gorge.
-        let mut way = [-(b[1] - a[1]) / wide, (b[0] - a[0]) / wide];
-        let d = lip[(from + to) / 2].1;
-        if way[0] * d[0] + way[1] * d[1] < 0.0 {
-            way = way.map(|v| -v);
-        }
+    for (a, b, way) in pieces.iter().copied() {
+        let wide = (a[0] - b[0]).hypot(a[1] - b[1]);
         // The middle of the arc, not of the chord.
         let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
         let mut path = Vec::new();

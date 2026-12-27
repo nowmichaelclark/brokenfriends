@@ -253,6 +253,41 @@ fn around(i: usize, n: usize) -> [usize; 8] {
     ]
 }
 
+/// Fills the pits in the beds of the rivers. Where a river lost a fall, or two
+/// cuts met, some samples of its bed can be 3 to 30 m deep in a brook that is
+/// half a metre deep: a wall of water beside them. The pools under the falls
+/// stay.
+pub(crate) fn fill_pits(water: &Water, heights: &mut HeightMap) {
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let feet: Vec<([f32; 3], f32)> = water
+        .falls
+        .iter()
+        .map(|f| (f.bottom(), 0.5 * f.width_m + f.course.at(1e9).pool + 7.0))
+        .collect();
+    for (k, &s) in water.river_samples.iter().enumerate() {
+        let i = s as usize;
+        let level = water.river_sample_level[k];
+        let deep = level - heights.data[i];
+        let wide = water.river_cells[water.river_sample_cell[k] as usize].width_m;
+        let most = 1.6 + 0.12 * wide;
+        if deep <= most || water.river_sample_fall[k] {
+            continue;
+        }
+        let at = |v: usize| (v as f32 - half) * water.spacing;
+        let (x, z) = (at(i % n), at(i / n));
+        let pool = feet
+            .iter()
+            .any(|(p, r)| (p[0] - x).hypot(p[2] - z) < *r && (p[1] - level).abs() < 1.5);
+        if !pool || deep > most + 6.0 {
+            heights.data[i] = level - 0.6 * most;
+        }
+    }
+}
+
 /// Takes away the falls that lost the river over their lip: the pool of
 /// another fall was dug behind them. The water stood there as a torn sheet on
 /// a horn of rock (seeded 42 at (-206, -96)).
@@ -365,6 +400,55 @@ pub(crate) fn shave_fins(water: &Water, heights: &mut HeightMap) {
         }
         for (i, y) in lower {
             heights.data[i] = y;
+        }
+    }
+}
+
+/// Gives each thin rim a second row. A shore of one sample in front of a drop
+/// is a blade of rock, and the edge of the water hangs over the drop.
+pub(crate) fn thicken(water: &Water, heights: &mut HeightMap) {
+    /// The rim gets a second row from this drop behind it, in metres.
+    const DROP_M: f32 = 0.6;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let level = water.level_field();
+    let half = n as f32 * 0.5;
+    let old = &heights.data;
+    let free = |i: usize, by: f32| {
+        let at = |v: usize| (v as f32 - half) * water.spacing;
+        let (x, z) = (at(i % n), at(i / n));
+        !water.falls.iter().any(|f| f.covers(x, z, by))
+    };
+    let raise: Vec<(usize, f32)> = (2..n - 2)
+        .into_par_iter()
+        .flat_map_iter(|z| (2..n - 2).map(move |x| z * n + x))
+        .filter(|&j| water.owner[j] == 0)
+        .flat_map_iter(|j| {
+            let wet = around(j, n)
+                .into_iter()
+                .filter(|&i| water.owner[i] != 0)
+                .map(|i| level[i])
+                .fold(f32::MIN, f32::max);
+            let shore = wet > f32::MIN;
+            let rim = shore && old[j] >= wet - DROP_M;
+            let low = move |k: &usize| rim && water.owner[*k] == 0 && old[*k] < wet - DROP_M;
+            around(j, n)
+                .into_iter()
+                .filter(low)
+                .map(move |k| (k, wet + 0.02))
+        })
+        .filter(|&(k, _)| free(k, 1.5))
+        .collect();
+    for (k, y) in raise {
+        heights.data[k] = heights.data[k].max(y);
+    }
+    // The first row itself is not under the river that it holds.
+    for e in &water.river_edge {
+        let (i, y) = (e.sample as usize, e.level);
+        if water.owner[i] == 0 && (y - DROP_M..y).contains(&heights.data[i]) {
+            heights.data[i] = y + 0.02;
         }
     }
 }

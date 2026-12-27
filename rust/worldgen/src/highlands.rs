@@ -981,6 +981,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     if params.land.is_some() {
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
+        crate::rims::fill_pits(&water, &mut heights);
         crate::rims::part_rivers(&mut water, &mut heights);
         crate::rims::mend(&mut water, &mut heights);
         crate::rims::ease_floors(&water, &mut heights);
@@ -988,6 +989,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let Some(plan) = cataract {
             crate::cataract::build(plan, &mut water, &mut heights, seed);
         }
+        crate::rims::thicken(&water, &mut heights);
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);

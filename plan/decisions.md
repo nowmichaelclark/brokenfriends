@@ -57,10 +57,10 @@ Ideas that Mikey said no to, so that no session opens them again.
 - **Renderer:** Mobile. Compatibility if Mobile fails.
 - **Terrain renderer:** Terrain3D. Our own clipmap if Terrain3D fails.
 - **Versions:** Godot 4.7.1 and `godot` 0.5.x, both pinned.
-- **Demo zone:** 2 × 2 km. The biome is scorched highlands.
+- **Demo zone:** 2 × 2 km. Scorched highlands.
 - **Camera:** third person.
 - **Art:** no imported art in demo 1. Code makes all art.
-- **Visual style:** still open. A later Bird's-eye session proposes options
+- **Visual style:** still open. A later session proposes options
   inside the R15 budget.
 - **Erosion filter:** keep the MPL-2.0 port for now. Write our own
   erosion simulation later, for the dynamic world (avalanches, sand,

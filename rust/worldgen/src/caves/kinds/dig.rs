@@ -1092,19 +1092,7 @@ impl<'a> Dig<'a> {
 
     /// Takes away the stones that close a way.
     pub fn free_the_ways(&mut self) {
-        let mut ways: Vec<(V3, f32)> = Vec::new();
-        for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
-            for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
-                let n = (flat(w[0], w[1]).max((w[0][1] - w[1][1]).abs()) / 1.5)
-                    .ceil()
-                    .max(1.0);
-                for k in 0..=n as i32 {
-                    let t = k as f32 / n;
-                    let q = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
-                    ways.push((q, (0.55 * r[0].min(r[1])).clamp(0.9, 1.8)));
-                }
-            }
-        }
+        let mut ways = tunnels(&self.edges);
         // A shaft stays open down to the pile under it.
         for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Shaft) {
             let (top, foot) = (e.path[0], e.path[1]);
@@ -1126,16 +1114,84 @@ impl<'a> Dig<'a> {
             .map(|n| n.pos)
             .collect();
         self.stones.retain(|s| {
-            let (c, r) = s.shape.ball();
             let block = matches!(s.shape, StoneShape::Block { .. });
-            if block && rooms.iter().any(|q| s.shape.dist(*q) < 1.0) {
-                return false;
+            !(block && rooms.iter().any(|q| s.shape.dist(*q) < 1.0) || closes(s, &ways))
+        });
+    }
+}
+
+/// The middle lines of the tunnels: points, and how much room each needs.
+fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
+    let mut ways: Vec<(V3, f32)> = Vec::new();
+    for e in edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
+        for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
+            let n = (flat(w[0], w[1]).max((w[0][1] - w[1][1]).abs()) / 1.5)
+                .ceil()
+                .max(1.0);
+            for k in 0..=n as i32 {
+                let t = k as f32 / n;
+                let q = [0, 1, 2].map(|i| w[0][i] + (w[1][i] - w[0][i]) * t);
+                ways.push((q, (0.55 * r[0].min(r[1])).clamp(0.9, 1.8)));
             }
-            !ways.iter().any(|(q, free)| {
-                let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
-                let far = r + free;
-                d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < far * far && s.shape.dist(*q) < *free
-            })
+        }
+    }
+    ways
+}
+
+/// True if a stone stands in one of the ways.
+fn closes(s: &Stone, ways: &[(V3, f32)]) -> bool {
+    let (c, r) = s.shape.ball();
+    ways.iter().any(|(q, free)| {
+        let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+        let far = r + free;
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < far * far && s.shape.dist(*q) < *free
+    })
+}
+
+/// Two caves can run into each other: takes away the stones of one that close
+/// a way of the other.
+pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
+    let ways: Vec<Vec<(V3, f32)>> = made.iter().map(|s| tunnels(&s.edges)).collect();
+    let boxes: Vec<[V3; 2]> = ways
+        .iter()
+        .map(|w| {
+            w.iter()
+                .fold([[f32::MAX; 3], [f32::MIN; 3]], |[lo, hi], (q, _)| {
+                    [
+                        [0, 1, 2].map(|k| lo[k].min(q[k])),
+                        [0, 1, 2].map(|k| hi[k].max(q[k])),
+                    ]
+                })
+        })
+        .collect();
+    let lines: Vec<Vec<(V3, V3, f32)>> = made
+        .iter()
+        .map(|s| {
+            let ways = s.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel);
+            ways.flat_map(|e| e.path.windows(2).zip(e.radii.windows(2)))
+                .map(|(w, r)| (w[0], w[1], r[0].max(r[1]) + 1.2))
+                .collect()
+        })
+        .collect();
+    for (i, s) in made.iter_mut().enumerate() {
+        // The network of a sponge room has open lanes for them.
+        for sponge in &mut s.extra.sponges {
+            let (at, r) = (sponge.at, sponge.rx + 14.0);
+            let others = lines.iter().enumerate().filter(|(j, _)| *j != i);
+            let new: Vec<_> = others
+                .flat_map(|(_, l)| l)
+                .filter(|l| flat(l.0, at).min(flat(l.1, at)) < r)
+                .copied()
+                .collect();
+            if !new.is_empty() {
+                Arc::make_mut(sponge).lanes.extend(new);
+            }
+        }
+        s.stones.retain(|stone| {
+            let (c, r) = stone.shape.ball();
+            let near =
+                |b: &[V3; 2]| (0..3).all(|k| c[k] > b[0][k] - r - 2.0 && c[k] < b[1][k] + r + 2.0);
+            !(0..ways.len()).any(|j| j != i && near(&boxes[j]) && closes(stone, &ways[j]))
         });
     }
 }

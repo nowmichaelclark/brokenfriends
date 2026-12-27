@@ -581,6 +581,7 @@ pub(super) fn build(
         }
     }
     small::melt(&g, made, &mut rng);
+    dig::free_the_others(made);
 }
 
 /// A cave that starts beside another one is at most this far from it.

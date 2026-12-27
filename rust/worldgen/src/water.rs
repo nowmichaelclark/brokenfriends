@@ -995,6 +995,7 @@ impl Water {
                 0 => self
                     .damp_level(j, heights)
                     .or_else(|| self.dry_level(j, id))
+                    .or_else(|| self.bank_level(j, id))
                     .unwrap_or(own)
                     .min(heights.data[j] - DRY_UNDER_M),
                 _ => {
@@ -1048,6 +1049,29 @@ impl Water {
             .ok()?;
         let e = &self.river_edge[k];
         (e.body == id - 1).then_some(e.level)
+    }
+
+    /// The level of the body `id` at a dry sample whose `river_edge` belongs to
+    /// another river: the mean of its wet samples beside it.
+    fn bank_level(&self, i: usize, id: u16) -> Option<f32> {
+        let (x, z) = (i % self.size, i / self.size);
+        let near = |v: usize| v.saturating_sub(1)..=(v + 1).min(self.size - 1);
+        let (mut sum, mut n) = (0.0f32, 0.0f32);
+        for (z, x) in near(z).flat_map(|z| near(x).map(move |x| (z, x))) {
+            if self.owner[z * self.size + x] == id {
+                let k = self.river_sample_index(x, z);
+                // The water of a fall is much higher or lower a step on: it
+                // counts only where there is no other.
+                let w = match k {
+                    Some(k) if self.river_sample_fall[k] => 1e-4,
+                    _ => 1.0,
+                };
+                if let Some(l) = self.level_at_sample(x, z) {
+                    (sum, n) = (sum + w * l, n + w);
+                }
+            }
+        }
+        (n > 0.0).then(|| sum / n)
     }
 
     /// The level of the water at a dry sample whose ground is only a little
@@ -1113,7 +1137,9 @@ impl Water {
         wet: usize,
         dry: usize,
     ) -> f32 {
-        self.dry_level(dry, self.owner[wet])
+        let id = self.owner[wet];
+        self.dry_level(dry, id)
+            .or_else(|| self.bank_level(dry, id))
             .unwrap_or(level[wet])
             .min(heights.data[dry] - DRY_UNDER_M)
     }

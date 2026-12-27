@@ -223,7 +223,10 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 colour = texture(zone_map, UV2);
+	vec2 map_x = dFdx(UV2) / (2.0 * zone_half);
+	vec2 map_y = dFdy(UV2) / (2.0 * zone_half);
+	float map_level = 0.5 * log2(max(max(dot(map_x, map_x), dot(map_y, map_y)), 1.0));
+	vec4 colour = textureLod(zone_map, UV2, round(map_level));
 	if (colour.a < 0.5) {
 		discard;
 	}
@@ -257,7 +260,8 @@ void fragment() {
 	vec2 wide_y = dFdy(v_vertex.xz) + step(0.5, wall) * dFdy(v_vertex.yy);
 	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
 	float bed_wide = fwidth(bed_at);
-	// The tile is one flat tone far away: no read there.
+	// The tile is one flat tone far away: no read there. A whole level is half
+	// the work of a mix of two, and in noise its edge does not show.
 	float level = 0.5 * log2(max(max(dot(wide_x, wide_x), dot(wide_y, wide_y)), 1e-8) * grain_px * grain_px);
 	float grain = grain_flat;
 	float near = 1.0 - smoothstep(3.4, 4.4, level);
@@ -267,7 +271,7 @@ void fragment() {
 			vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
 			on = out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy;
 		}
-		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(level, 0.0)).r;
+		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
 		grain = mix(grain, own, near);
 	}
 	// A wall has less of it.

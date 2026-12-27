@@ -1367,9 +1367,16 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             remap[tri[1] as usize],
             remap[tri[2] as usize],
         ];
-        if t.iter().all(|&i| i != u32::MAX) {
-            out.indices.extend(t);
+        if t.contains(&u32::MAX) {
+            continue;
         }
+        // The step of a hard rock can put two corners on one place, on the
+        // side of a voxel: that triangle has no area, and nobody sees it.
+        let q = t.map(|i| out.positions[i as usize].map(|v| (v * 1000.0).round() as i32));
+        if planet && (q[0] == q[1] || q[1] == q[2] || q[2] == q[0]) {
+            continue;
+        }
+        out.indices.extend(t);
     }
     // Vertices of dropped triangles stay; they cost little and keep the
     // code simple.

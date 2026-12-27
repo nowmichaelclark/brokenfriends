@@ -1123,15 +1123,12 @@ impl Place {
             // cracks. No two have the same outline.
             let bite = |v: f32, s: f32| crate::noise::gradient_noise(v / 7.0, s, 0x57AC).value;
             let own = s.at[0] * 0.37 + s.at[1] * 0.61;
-            let (a0, b0) = (
-                dx * s.way[0] + dz * s.way[1],
-                dz * s.way[0] - dx * s.way[1],
-            );
-            let bites = 3.4 * bite(a0, own + b0.signum() * 9.0) + 2.6 * bite(b0, own + a0.signum() * 5.0 + 30.0);
+            let (a0, b0) = (dx * s.way[0] + dz * s.way[1], dz * s.way[0] - dx * s.way[1]);
+            let bites = 3.4 * bite(a0, own + b0.signum() * 9.0)
+                + 2.6 * bite(b0, own + a0.signum() * 5.0 + 30.0);
             let round = 0.7 * s.half[1];
             let (p, q) = (a - s.half[0] + round, b - s.half[1] + round);
-            let m = p.max(0.0).hypot(q.max(0.0)) + p.max(q).min(0.0) - round - 1.6 * w[1]
-                + bites;
+            let m = p.max(0.0).hypot(q.max(0.0)) + p.max(q).min(0.0) - round - 1.6 * w[1] + bites;
             let top = water + s.top * (1.0 + 0.25 * w[1]) + 0.12 * a;
             // A shelf over the water, and one half way up.
             let up = -m;

@@ -110,6 +110,9 @@ pub struct FallShapeParams {
     /// The chance that the water runs down the open slope between two
     /// steps of layered rock.
     pub chute_chance: f32,
+    /// Between two steps of a steep fall the water slides on down the rock:
+    /// the slope of that rock, as a part of the slope there (0: level treads).
+    pub slant_part: f32,
     /// The side walls of the cut: their slope (seeded).
     pub wall_slope: (f32, f32),
     /// The depth of a plunge pool, as a part of what the jet can dig in
@@ -173,6 +176,7 @@ impl Default for FallShapeParams {
             great_cut_m: 34.0,
             great_step_chance: 0.3,
             chute_chance: 0.4,
+            slant_part: 0.0,
             wall_slope: (1.3, 3.0),
             scour_part: 0.6,
             scour_max_m: 4.5,

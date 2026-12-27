@@ -282,7 +282,7 @@ fn colours(kind: Kind, rock: Rock, recipe: &ZoneRecipe, r: &mut Rng) -> [[f32; 3
         }
         Kind::Veins => match rock {
             Rock::Ironstone | Rock::Sandstone => [[0.48, 0.27, 0.19], [0.30, 0.17, 0.15]],
-            _ => [[0.92, 0.90, 0.88], [0.78, 0.74, 0.72]],
+            _ => [[0.95, 0.90, 0.84], [0.80, 0.66, 0.54]],
         },
         Kind::Columns => [
             mix(ground.rock, [0.27, 0.26, 0.28], 0.6),

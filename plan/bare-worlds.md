@@ -179,3 +179,20 @@ lake. Waves wear the ground near its level smooth, and its floor has banks.
 A plain has long low swells and old stream beds (`landform/flats.rs`), so the
 new rivers bend. Before, they ran in straight lines along the grid.
 
+## Review of the 4:36 PM build (2026-12-27)
+
+A fresh reviewer scored 25 pictures: land 5 of 10, caves 3.5. The best were the
+fjord of seeded 57, the slot canyon of seeded 122 and the rust hall of seeded 11.
+The faults, the worst first: bands that are only paint on a smooth cliff; bare
+slopes and floors; round tunnels of one size; hard stains and lines on cave
+walls; opaque water. What came of it:
+
+- `landform/cliffs.rs`, `ledges`: the wall over some layers steps back, so the
+  ledge lies at the height of its band. It ends and starts again along the wall.
+- `landform/cliffs.rs`, `runnels`: gullies that go down with the slope, and low
+  steps of rock on gentle ground.
+- `Dig::varied` (`caves/kinds/dig.rs`): a passage has squeezes, wide low rooms
+  and tall slots along its way. Its ends and the parts under a thin roof stay.
+- `GrainWorld::bank` (`caves/grain.rs`): low flat banks on cave floors, with lanes
+  between them.
+- The coat of a cave wall is thin at its edge, with no outline.

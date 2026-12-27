@@ -1061,6 +1061,10 @@ impl Gen<'_> {
                 self.note("lake: leaks");
                 continue;
             };
+            if self.open_ends(&wet, level) {
+                self.note("lake: goes on under a ledge");
+                continue;
+            }
             // Another water keeps its cells.
             wet.retain(|c, f| !self.is_taken(*c, *f, level));
             let kept = wet
@@ -1081,6 +1085,18 @@ impl Gen<'_> {
             return Some((wet, level));
         }
         None
+    }
+
+    /// True if the air at the level of the water goes on past its last cells:
+    /// under a ledge the surface would end in the open.
+    fn open_ends(&self, wet: &Wet, level: f32) -> bool {
+        wet.keys().any(|&(x, z)| {
+            [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| {
+                let q = (x + d.0, z + d.1);
+                let (wx, wz) = self.world(q);
+                !wet.contains_key(&q) && self.caves.cave_value([wx, level, wz]) < -0.45
+            })
+        })
     }
 
     /// Makes a pool from a start, if the hollow holds one.

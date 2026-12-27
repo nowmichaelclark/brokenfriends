@@ -386,8 +386,8 @@ void fragment() {
 		if (coat.a > 0.0) {
 			// The coat lies in patches with an edge. Where water runs it has
 			// folds, and elsewhere it has knobs.
-			float run = clamp(worn.z - 0.6, 0.0, 1.0) * steep;
-			float knob = noise3(world_pos * mix(vec3(2.6), vec3(3.4, 0.22, 3.4), run) + 5.0);
+			bool run = worn.z > 0.9;
+			float knob = noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
 			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;

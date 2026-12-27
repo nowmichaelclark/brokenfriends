@@ -22,6 +22,9 @@ them.
 - For a picture, write its numbers down as in `tools/places.txt`: relief, wall,
   steep, flat, benches, tops, spacing, water, lake, fall, fall_width,
   river_width. `rust/worldgen/src/measure.rs` says what each one is.
+- To see which places are still missing, run the example `find_place` with
+  `0 200 places=../tools/places.txt`. It gives the best seed of each place, the
+  worst place last.
 - It looks at the bare ground of each seed first, and then builds the 24
   nearest zones with their water. There is no rendering.
 

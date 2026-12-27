@@ -65,3 +65,9 @@ zone, `caves::seeded` sets the chances from the wildness and the dials
 - **To look at them.** Look tour kinds `cave_daylight`, `cave_stars`, `cave_lake`, `cave_gours`,
   `cave_crystals`, `cave_sponge`, `cave_canyon` and `cave_ribs`. The
   example `cave_rooms` lists the rooms of a seed.
+- **The skin of the walls** (2026-12-27). In a seeded world the walls show
+  what made the cave: mud of a stream, a white crust of acid, burnt lava, rust,
+  running calcite, or streaks of rain. `CaveKind::skin` picks one of the
+  `SKINS` (`caves/kinds/mod.rs`): how much of the beds, cracks, veins and drips
+  shows, and the colour and share of the coat. The number is in `UV.y` under 0
+  (`with_skin` in `cave_mesh.rs`).

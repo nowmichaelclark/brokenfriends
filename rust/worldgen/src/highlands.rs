@@ -453,6 +453,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+        if !l.kind.great() {
+            crate::landform::flats::roll(&mut eroded, g);
+        }
+    }
     let sea = match (&params.land, &params.geology) {
         (Some(l), Some(g)) if l.sea > 0.0 => {
             Some(crate::landform::sea::flood(&mut eroded, l.sea, g))

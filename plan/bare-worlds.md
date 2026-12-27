@@ -168,3 +168,14 @@ gypsum can have a hall that beams cross from wall to wall.
 
 `--bf-test=giant-check` walks the test bear up each one and notes the height
 that it reached in 40 seconds. `--example giants` draws them with no game.
+
+## Seas and plains (2026-12-27)
+
+About one seeded world in six has a sea (`landform/sea.rs`). The planet says how
+much water there is, and the land how much of it can go under: towers become
+islands, ice valleys fjords, lava stairs a coast of cliffs. The sea is one still
+lake. Waves wear the ground near its level smooth, and its floor has banks.
+
+A plain has long low swells and old stream beds (`landform/flats.rs`), so the
+new rivers bend. Before, they ran in straight lines along the grid.
+

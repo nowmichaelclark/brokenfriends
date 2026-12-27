@@ -10,6 +10,7 @@
 //! rivers and the falls work on (`highlands.rs`). So the water follows from the
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
+pub mod flats;
 mod forms;
 pub mod great;
 mod levels;

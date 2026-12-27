@@ -684,6 +684,8 @@ fn hold_together(runs: &mut [Vec<Drop>], across: impl Fn(usize, usize) -> f32) {
             if runs[j][k].y < least {
                 runs[j][k] = Drop {
                     y: least,
+                    air: true,
+                    lying: 0.0,
                     ..runs[by][k]
                 };
             }

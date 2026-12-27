@@ -351,8 +351,9 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			q += 0.24 * sin(q.yx * 2.3 + 1.7 * sin(q * 1.1));
 			vec3 cell = hexagon(q);
 			float own = hash3(vec3(cell.xy, 4.0));
-			float crack = smoothstep(0.42, 0.45, cell.z);
-			float curl = smoothstep(0.28, 0.41, cell.z) * (1.0 - crack);
+			float gap = 0.02 + 0.045 * noise3(vec3(p.xz * 0.3, 7.0));
+			float crack = smoothstep(0.485 - gap - 0.5 * px / size, 0.505 - gap, cell.z);
+			float curl = smoothstep(0.28, 0.45 - gap, cell.z) * (1.0 - crack);
 			stone *= 1.0 + (0.2 * (own - 0.5) + 0.14 * curl - 0.68 * crack) * seen * floor_part;
 			relief += (0.05 * curl - 0.08 * crack) * seen * floor_part;
 		}
@@ -374,6 +375,43 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			stone *= 1.0 + (0.3 * (own - 0.5) - 0.42 * (1.0 - fin) * smoothstep(0.0, 0.4, cell.z)) * nest;
 			stone = mix(stone, pale * 1.1, 0.45 * fin * nest);
 			relief += 0.16 * fin * nest;
+		}
+	} else if (form == 9) {
+		// Limestone: running water leaves hollows like the print of a spoon, with
+		// sharp rims. Fast water makes small ones, slow water large ones. Where
+		// it only drips, it cuts grooves with ribs between them.
+		float where_to = noise3(p * vec3(0.17, 0.3, 0.17) + 11.0);
+		float steep = 1.0 - smoothstep(0.55, 0.8, abs(n.y));
+		float spoon = smoothstep(0.47, 0.58, where_to) * seen;
+		float groove = smoothstep(0.44, 0.34, where_to) * steep * (1.0 - smoothstep(0.03, 0.11, px));
+		if (spoon > 0.0) {
+			float grow = where_to > 0.66 ? 0.55 : 1.15;
+			vec2 q = at / (size * grow) * vec2(0.75, 1.1);
+			q += 0.26 * sin(q.yx * 1.7 + 1.4 * sin(q * 0.9));
+			vec3 cell = hexagon(q);
+			float bowl = min(cell.z * 2.0, 1.0);
+			bowl *= bowl;
+			float own = hash3(vec3(cell.xy, 4.0));
+			stone *= 1.0 + (0.34 * bowl * bowl - 0.16 + 0.12 * (own - 0.5)) * spoon;
+			relief += 0.17 * size * grow * bowl * spoon;
+		}
+		if (groove > 0.0) {
+			float across = at.x + 0.12 * sin(h * 0.9 + at.x) + 0.05 * sin(h * 2.7);
+			float rib = abs(fract(across / 0.42) - 0.5) * 2.0;
+			rib *= rib;
+			stone *= 1.0 + (0.3 * rib - 0.12) * groove;
+			relief += 0.075 * rib * groove;
+		}
+		// Rows of flint, dark and round, in some of the beds.
+		float row = floor(h / 2.3);
+		if (hash3(vec3(row, 2.0, 7.0)) > 0.6 && steep > 0.0 && px < 0.2) {
+			float x = at.x / 0.9 + 3.0 * hash3(vec3(row, 5.0, 1.0));
+			float own = hash3(vec3(floor(x), row, 3.0));
+			vec2 d = vec2((fract(x) - 0.5) * 0.9, (fract(h / 2.3) - 0.35 - 0.1 * own) * 2.3);
+			float knob = 1.0 - smoothstep(0.05 + 0.13 * own, 0.09 + 0.16 * own + px, length(d * vec2(0.7, 1.4)));
+			knob *= step(0.35, own) * steep;
+			stone *= 1.0 - 0.62 * knob;
+			relief += 0.05 * knob;
 		}
 	}
 }
@@ -438,12 +476,15 @@ void fragment() {
 		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
 		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
 		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
-		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
+		// Far away only the large blots of the grain are left: they looked like a
+		// picture out of focus.
+		float blot = 0.55 * (1.0 - 0.7 * smoothstep(5.0, 18.0, dist));
+		g = mix(mix(1.0, 0.8, 0.55), mix(1.0, rough_g, 0.55), blot / 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
 		// Some rock is worn smooth, and some is rough.
 		float worn_to = smoothstep(0.3, 0.7, noise3(world_pos * 0.23 + 60.0));
 		// One bump all over looked like leather. A floor of dust is nearly flat.
 		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-		relief = rough_g * mix(0.01, 0.08, worn_to) + fine_g * mix(0.008, 0.024, worn_to) * fine;
+		relief = rough_g * mix(0.01, 0.07, worn_to) + fine_g * mix(0.003, 0.014, worn_to) * fine;
 	}
 	vec2 tile = world_pos.xz / ground_tile_m;
 	vec2 tile_dx = dFdx(tile);
@@ -613,8 +654,9 @@ void fragment() {
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
 			float e = where + coat.a - 0.88;
-			float on = smoothstep(-0.14, 0.2, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-			float lit = 0.72 + 0.56 * knob;
+			float on = smoothstep(-0.05, 0.09, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			// From afar the knobs were soft blots.
+			float lit = mix(0.72 + 0.56 * knob, 0.86 + 0.2 * g, smoothstep(4.0, 16.0, dist));
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);
 			relief += on * (0.05 + 0.12 * knob);
 		}

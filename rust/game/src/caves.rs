@@ -177,6 +177,9 @@ enum Pattern {
     Plates = 7,
     /// Thin hard plates that stand out: boxwork.
     Boxes = 8,
+    /// What running water leaves: spoon-shaped hollows, sharp ribs between
+    /// grooves, and rows of dark flint.
+    Hollows = 9,
 }
 
 /// The lightness (linear) that the rocks of the caves lie round, and how much
@@ -268,7 +271,9 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Gypsum => (Pattern::Blades, 1.7),
         Rock::Mudstone => (Pattern::Plates, 0.75),
         Rock::Ironstone => (Pattern::Boxes, 0.8),
-        Rock::Limestone | Rock::Marble | Rock::Basalt => (Pattern::None, 1.0),
+        Rock::Limestone => (Pattern::Hollows, 0.8),
+        Rock::Marble => (Pattern::Hollows, 1.5),
+        Rock::Basalt => (Pattern::None, 1.0),
     };
     RockTones {
         hard,

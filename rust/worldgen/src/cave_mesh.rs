@@ -1356,6 +1356,23 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
                         .sky_visibility(g, [0, 1, 2].map(|i| pos[i] + nrm[i] * d))
                 })
                 .fold(0.0, f32::max);
+            // In a sharp corner the normal points into the rock, and the vertex
+            // was a black blot on a lit wall: look for the air on each side.
+            let s = if planet && s == 0.0 {
+                (0..6)
+                    .map(|i| {
+                        let mut q = pos;
+                        q[i / 2] += if i % 2 == 0 { 1.0 } else { -1.0 };
+                        if q[1] < g.sample_world(q[0], q[2]) {
+                            input.caves.sky_visibility(g, q)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .fold(0.0, f32::max)
+            } else {
+                s
+            };
             s + (1.0 - s) * flat
         };
         // The light goes over a lip as over a worn round edge. With the true

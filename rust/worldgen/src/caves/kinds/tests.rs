@@ -153,6 +153,20 @@ fn air_from_the_mouth(zone: &Zone, caves: &Caves, s: &CaveSystem) -> HashSet<[i3
     seen
 }
 
+/// Prints two cuts through a place: # rock, . air.
+fn cut(caves: &Caves, p: [f32; 3]) {
+    for dy in (-16..=24).rev() {
+        let row = |x: f32, z: f32| -> String {
+            (-26..=26)
+                .map(|d| d as f32)
+                .map(|d| [p[0] + d * x, p[1] + dy as f32, p[2] + d * z])
+                .map(|q| if caves.cave_value(q) < 0.0 { '.' } else { '#' })
+                .collect()
+        };
+        println!("{}  {}", row(1.0, 0.0), row(0.0, 1.0));
+    }
+}
+
 #[test]
 fn a_bear_reaches_each_room_of_each_kind_from_the_first_mouth() {
     for (kind, zones) in each_kind() {
@@ -169,11 +183,20 @@ fn a_bear_reaches_each_room_of_each_kind_from_the_first_mouth() {
                             (-2..=2).any(|z| seen.contains(&[c[0] + x, c[1] + y, c[2] + z]))
                         })
                     });
+                    if !near {
+                        cut(caves, n.pos);
+                        for e in s.edges.iter().filter(|e| e.a == i || e.b == i) {
+                            let o = &s.nodes[e.a + e.b - i];
+                            println!("{:?} to {:?} at {:?}", e.kind, o.kind, o.pos);
+                        }
+                    }
                     assert!(
                         near,
-                        "{} {}: no way to node {i} at {:?} ({} cells)",
+                        "{} {}: no way to node {i} ({:?}, {:.1} m) at {:?} ({} cells)",
                         kind.name(),
                         caves.seed,
+                        n.kind,
+                        n.radius_m,
                         n.pos,
                         seen.len()
                     );

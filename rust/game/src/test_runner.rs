@@ -284,7 +284,25 @@ impl BfTestRunner {
         if let Some(mut recorder) = self.node(RECORDER_GROUP) {
             recorder.call("set_test", &[kind.name().to_variant()]);
         }
-        let specs = plan(kind);
+        // `--bf-bench-seeds=1,7`: only these seeds, to compare one world fast.
+        let only: Vec<i64> = Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+            .iter()
+            .filter_map(|a| {
+                let list = a.to_string().strip_prefix("--bf-bench-seeds=")?.to_string();
+                Some(
+                    list.split(',')
+                        .filter_map(|s| s.parse().ok())
+                        .collect::<Vec<i64>>(),
+                )
+            })
+            .flatten()
+            .collect();
+        let mut specs = plan(kind);
+        if !only.is_empty() {
+            specs.retain(|s| only.contains(&s.seed));
+        }
         let parts = self.path().parts;
         godot_print!("BfTestRunner: start {}", kind.title());
         self.active = Some(Active {

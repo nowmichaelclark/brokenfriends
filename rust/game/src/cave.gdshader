@@ -175,6 +175,11 @@ varying vec2 grain_uv;
 varying vec3 world_pos;
 varying vec3 world_nrm;
 varying vec4 baked;
+// The skin of the wall, one for each triangle: between two corners with other
+// skins the number went through the skins between, a bright fringe.
+varying flat float skin_here;
+// 1 on the rock of the other side of the contact, for each triangle too.
+varying flat float side_here;
 // The ground above the wall: its colour, and the depth of the wall under it
 // in metres (at most GROUND_DEPTH_M).
 varying vec4 ground;
@@ -428,6 +433,8 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	baked = CUSTOM1;
+	side_here = baked.a > 0.2 && baked.a < 0.7 ? 1.0 : 0.0;
+	skin_here = floor(max(-UV.y - 1.0, 0.0) + 0.02);
 	// The colour is stored as its square root (8 bits hold dark tones better).
 	ground = vec4(CUSTOM0.rgb * CUSTOM0.rgb, CUSTOM0.a * GROUND_DEPTH_M);
 	// On the ground of a mouth the grain lies as on the terrain, also on a
@@ -460,7 +467,7 @@ void fragment() {
 	// The rock of the other side of the contact has 0.4 here.
 	int side = 0;
 	if (planet > 0.5) {
-		side = baked.a > 0.2 && baked.a < 0.7 ? 1 : 0;
+		side = int(side_here + 0.5);
 		// Flat faces: the normal of the triangle itself.
 		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
@@ -535,7 +542,7 @@ void fragment() {
 	bool crystal = UV.y > 1.5;
 	// Under 0 is the skin of the wall (`with_skin` in cave_mesh.rs).
 	float coded = max(-UV.y - 1.0, 0.0);
-	int skin = min(int(coded + 0.02), 7);
+	int skin = min(int(skin_here + 0.5), 7);
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
 	// The minerals of the world, in beds. The rock of a cave is dim: a white
 	// bed is made darker, so it does not glow. Far away the beds go over
@@ -677,7 +684,10 @@ void fragment() {
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		}
-		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));
+		// The colour of a crust or a sinter runs over into the last triangle of
+		// the rock. As a tone it made a bright fringe there.
+		float plain_tone = side == 1 ? tone : mix(tone, min(tone, 1.0), smoothstep(0.02, 0.2, baked.a));
+		rock = mix(base, stone * plain_tone, family_part * inside * (1.0 - own));
 		// In the open light the beds keep a part of their tone.
 		rock *= mix(1.0, luma(stone) / max(luma(mix(rock_soft[side], rock_hard[side], 0.5)), 0.001),
 			0.55 * (1.0 - inside) * (1.0 - own) * smoothstep(0.3, 1.5, ground.a));

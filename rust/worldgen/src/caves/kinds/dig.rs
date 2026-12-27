@@ -480,13 +480,33 @@ impl<'a> Dig<'a> {
             } else {
                 1.0 + 1.2 * tall
             };
+            // The wall leans in at the floor or at the roof: a keyhole, a tent, a
+            // trough. A round pipe is only one of them.
+            let (low, top) = (1.0 + 0.5 * v(19.0, 0x5A5), 1.0 + 0.65 * v(21.0, 0x5A6));
+            let part = [low, 0.5 + 0.5 * low, 0.5 + 0.5 * top, top];
+            let half = (s.half * k).max(s.half.min(1.3));
+            let mut prof = s.prof;
+            for (own, by) in prof.iter_mut().zip(part) {
+                *own = (*own * by).clamp((0.9 / half).min(*own), 1.35);
+            }
             let t = Sect {
-                half: (s.half * k).max(s.half.min(1.3)),
+                half,
                 high: (s.high * l).max(s.high.min(1.7)),
+                prof,
                 ..s
             };
-            let more = t.half > s.half || t.high > s.high;
-            if !more || self.fits_with(p, &t, ROOF_M + 2.0) {
+            // It winds from side to side, and its floor goes up and down.
+            let far = flat(a, b).max(0.1);
+            let side = v(14.0, 0x5A3) * (0.9 * s.half).min(2.4) / far;
+            let rise = v(16.0, 0x5A4) * (0.25 * s.high).min(0.9);
+            let q = [
+                p[0] - (b[2] - a[2]) * side,
+                p[1] + rise,
+                p[2] + (b[0] - a[0]) * side,
+            ];
+            if self.fits_with(q, &t, ROOF_M + 2.0) {
+                out[i] = (q, t);
+            } else if t.half <= s.half && t.high <= s.high {
                 out[i].1 = t;
             }
         }

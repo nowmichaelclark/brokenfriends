@@ -148,7 +148,8 @@ struct RockTones {
     hard: [f32; 3],
     soft: [f32; 3],
     /// How flat the faces are, the beds, the cracks (0 to 1), and the cracks
-    /// for each side of a block.
+    /// for each side of a block. Cracks under 0 are columns: how strong they
+    /// show, and then their width in metres.
     breaks: [f32; 4],
     /// Speckles, veins, the shine of ice, drips (0 to 1).
     look: [f32; 4],
@@ -211,7 +212,8 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Basalt => (
             [0.32, 0.34, 0.39],
             [0.19, 0.18, 0.20],
-            [0.85, 0.45, 0.0, 1.0],
+            // Nearly no beds. Under 0: columns, and the last is their width.
+            [0.85, 0.1, -1.0, 1.35],
             [0.25, 0.0, 0.0, 0.4],
         ),
         Rock::Granite => (
@@ -1025,6 +1027,7 @@ impl BfCaves {
         });
         self.set_families(world.caves.seed, ground);
         self.set_rocks(&world.caves, ground);
+        self.set_sun_map();
         self.set_stars(&world.caves);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
@@ -1384,6 +1387,20 @@ impl BfCaves {
 
     fn haze_end_now(&self) -> f32 {
         self.haze_now().1
+    }
+
+    /// Gives the big shadows of the hills to the materials.
+    fn set_sun_map(&mut self) {
+        let sun = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().sun_texture().cloned());
+        if let Some((map, side_m)) = sun {
+            for mut m in [self.material(), self.far_material()] {
+                m.set_shader_parameter("sun_map", &map.to_variant());
+                m.set_shader_parameter("sun_map_m", &side_m.to_variant());
+            }
+        }
     }
 
     /// Gives the rocks of a planet to the materials: their colours, their
@@ -2061,6 +2078,9 @@ impl BfCaves {
         );
         if let Some(grain) = crate::terrain::grain_texture() {
             material.set_shader_parameter("grain", &grain.to_variant());
+        }
+        if let Some(tile) = crate::terrain::ground_texture() {
+            material.set_shader_parameter("ground_tile", &tile.to_variant());
         }
         material
     }

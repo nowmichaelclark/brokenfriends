@@ -331,7 +331,8 @@ void fragment() {
 	// Clear water still tints the ground under it with its colour.
 	// It starts in thin water too: a tint that only grew at 1 m showed
 	// strong colours (rust) as patches over a shallow bed (playtest).
-	float tint = tint_alpha * smoothstep(0.0, 0.35, d);
+	// Very clear water shows the ground under it well.
+	float tint = tint_alpha * mix(1.0, 0.5, smoothstep(3.0, 7.0, clarity)) * smoothstep(0.0, 0.35, d);
 	// The wash and the lip stay where the shore fades the water out.
 	float cover = clamp(max(max(opacity, froth), max(min_alpha, tint)) + fresnel * fresnel_alpha, 0.0, 1.0);
 	ALPHA = max(mix(cover, 1.0, solid) * shore, max(wash, lip * 0.85));

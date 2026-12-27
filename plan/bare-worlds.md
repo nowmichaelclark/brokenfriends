@@ -223,3 +223,33 @@ caves 4.5. The best were the layered hall of seeded 1 and the canyon of seeded
    layered hall are the measure.
 4. Some caves are still a round pipe or a straight trench.
 5. Hard patches and drawn lines on cave walls.
+
+What came of it:
+
+- `landform/pavement.rs`: bare rock looks out of the ground in patches, by its
+  kind: beds as low steps, limestone with open cracks, humps of basalt, round
+  backs of granite. It adds rock only, and stays 5 m off the water.
+- `fall_site.rs`, `slant`: the water of a steep fall slides down the rock between
+  its steps. `waterfall_mesh.rs`: water that lands on a ledge starts slowly again.
+- `drainage.rs`: a flat floor fills with an uneven slope, so its river bends.
+- `water.rs`, `clear_up`: more lakes and rivers are clear. The rock says how many.
+- `GrainWorld::bank`: the floor of a cave by its rock: fallen slabs, ridges of
+  lava, the bed of a stream, basins of lime.
+- `Dig::varied`: a passage winds, goes up and down, and changes its profile.
+- Quartz has rust, and salt has steps on its cubes.
+- `cave.gdshader`: basalt is made of six-sided columns, with no beds. The ground of
+  a mouth has the tile and the shade of the terrain, so it is no ring.
+- `rims.rs`, `share_looks`: a small pond has the look of the river that meets it.
+- Caves: the floor of a cave behind a fall stays over its pool.
+
+A third fresh reviewer scored 34 other pictures: land 5.5 of 10, caves 4. (The
+columns and the mouths above came after it.) The best were the canyon of seeded
+122 (7.5), the mountains of 39 (7) and the crystal hall of 42 (6.5). What comes
+next, the worst first:
+
+1. Each rock needs caves of its own structure. Limestone has it. Basalt needs
+   benches, drips and fallen roofs, and granite needs stacked and wedged blocks.
+2. Halls and tunnels are too even: the same on both sides, with a round end.
+3. A pit has a neat edge. It needs a broken lip and a ramp of fallen rock.
+4. The first 5 to 50 m round the bear are often empty ground.
+5. Caves need light from above, and floors that differ from the walls.

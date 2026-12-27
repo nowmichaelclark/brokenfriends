@@ -589,16 +589,29 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
             *b = b.min(z);
         }
         dig_pool(&mut bed, &mut pool, base, next.max(base), h, inp, p);
+        let next = slant(
+            &mut bed,
+            &pool,
+            base..next.max(base),
+            inp,
+            deeper,
+            p.slant_part,
+        );
         // The last step of a tread keeps the bed going down.
         i = next.max(base + 1);
         if i < inp.foot {
-            bed[i] = bed[i].min(z);
+            bed[i] = bed[i].min(z).min(bed[i - 1].max(end));
         }
         // A chute: the water runs down the open slope for a while.
         if inp.form == FallForm::Tiered && r(k, 88) < p.chute_chance {
+            // A long gentle one is a sheet over the head of the bear.
+            let mut gentle = 0;
             for _ in 0..steps(3.0 + 11.0 * r(k, 89)) {
-                if i + 1 >= inp.foot {
+                if i + 1 >= inp.foot || (p.slant_part > 0.0 && gentle > steps(5.0)) {
                     break;
+                }
+                if inp.nat[i] - inp.nat[i + 1] < 0.72 * COURSE_STEP_M {
+                    gentle += 1;
                 }
                 i += 1;
                 bed[i] = bed[i].min(bed[i - 1]);
@@ -606,6 +619,48 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
         }
     }
     Profile { bed, pool }
+}
+
+/// On a steep slope the water does not rest on a level tread: past the sill
+/// of its pool it slides on down the rock to the next lip, so the steps of a
+/// tall fall are one line of water (2026-12-27: they were white strips with
+/// dry gaps between them). Gives the end of the tread.
+fn slant(
+    bed: &mut [f32],
+    pool: &[f32],
+    tread: std::ops::Range<usize>,
+    inp: &ProfileInput,
+    deeper: f32,
+    part: f32,
+) -> usize {
+    let (base, next) = (tread.start, tread.end);
+    // A gentler slide than this is a river that flies over the head of the bear.
+    const LEAST: f32 = 0.74;
+    let sill = (base..next)
+        .rev()
+        .find(|&i| pool[i] > 0.0)
+        .map_or(base, |i| (i + 1).min(next));
+    let run = (inp.foot - sill.min(inp.foot)) as f32 * COURSE_STEP_M;
+    let end = inp.nat[inp.foot];
+    let steep = (inp.nat[sill] - end) / run.max(1.0);
+    let slope = (part * steep).max(LEAST);
+    if inp.form == FallForm::Slide || part <= 0.0 || steep < LEAST + 0.2 || run < 4.0 {
+        return next;
+    }
+    let mut j = sill;
+    while j < inp.foot {
+        j += 1;
+        let most = inp.cut[j] + if inp.cut[j] > 2.0 { deeper } else { 0.0 };
+        let y = (bed[j - 1] - slope * COURSE_STEP_M)
+            .max(inp.nat[j] - most)
+            .max(end)
+            .min(bed[j - 1]);
+        if inp.nat[j] <= y + 0.02 {
+            break;
+        }
+        bed[j] = y;
+    }
+    j
 }
 
 /// Digs the plunge pool of a step: where the jet lands, as deep as the

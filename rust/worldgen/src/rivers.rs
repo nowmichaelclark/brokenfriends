@@ -693,6 +693,7 @@ pub fn add_rivers(
         let mouth = mouths[k];
         let key = sample_index(mouth) as u32;
         let look = look_from_weights(&RIVER_LOOK_WEIGHTS, key, seed);
+        let look = crate::water::clear_up(look, p.clear_part, key, seed);
         let v = look_values(look, key, seed);
         let (mx, mz) = sample_of(mouth);
         let mine = cells.iter().filter(|c| c.body == number);

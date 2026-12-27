@@ -260,7 +260,7 @@ const DRY_M: (f32, f32) = (5.0, 13.0);
 const MOST_M: f32 = 7.0;
 
 /// How far each sample is from water, in metres, up to `most`.
-fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
+pub(super) fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
     let mut d: Vec<f32> = (0..n * n)
         .into_par_iter()
         .map(|i| match water.owner.get(i) {

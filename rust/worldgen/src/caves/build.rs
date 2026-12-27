@@ -575,6 +575,9 @@ const VEIL_POOL_M: f32 = 12.0;
 /// about 0.3 m on the way to the face): the water
 /// stays out, and the bear can climb in.
 const VEIL_FLOOR_M: f32 = 0.55;
+/// The floor of a cave over water falls at most this far on the way to the
+/// face, in metres.
+const OVER_FALL_M: f32 = 0.4;
 
 /// The places for a mouth behind the curtain of a waterfall, the best falls
 /// first. The mouth is in the cliff at the foot of the fall, just over the
@@ -1045,8 +1048,21 @@ fn dig_entry(ctx: &Ctx, site: &Site, r0: f32) -> Option<Entry> {
         None => ctx.land.at(site.x, site.z),
     };
     let up = site.uphill;
-    let y_c = ground + 0.35 * r0;
-    let found = find_cut(ctx, site, r0, y_c);
+    let mut y_c = ground + 0.35 * r0;
+    let mut found = find_cut(ctx, site, r0, y_c);
+    if let Some((most, want)) = site.over {
+        // The floor falls on the way to the face. Where the face is far in,
+        // the way starts higher, so the water in front stays out.
+        let least = want - 0.45 * most - OVER_FALL_M;
+        for _ in 0..3 {
+            let Some((cut, _)) = &found else { break };
+            if cut.back[1] >= least {
+                break;
+            }
+            y_c += least - cut.back[1] + 0.05;
+            found = find_cut(ctx, site, r0, y_c);
+        }
+    }
     // The tunnel starts 1 m out from the face of the cut, or (with no
     // cut) one radius down the slope from the site.
     let front = found.as_ref().map(|(cut, face)| face - cut.length_m);

@@ -58,8 +58,8 @@ pub struct GrainWorld {
     pub lean: [f32; 2],
 }
 
-/// The height from the lanes to the tops of the banks on a floor, in metres.
-const BANK_M: f32 = 1.5;
+/// The height from the lanes to the tops of what lies on a floor, in metres.
+const BANK_M: f32 = 1.8;
 /// The side of a column. A real one is half a metre: the voxels are 1 m.
 const COLUMN_M: f32 = 2.7;
 /// The size of a cup and of a flute.
@@ -261,18 +261,61 @@ impl GrainWorld {
     /// step height (-0.5 to 0.5).
     pub fn tread(&self, grain: Grain, p: [f32; 3], y: f32, bed: f32) -> f32 {
         let own = Self::own_tread_m(grain);
-        (own * self.own_tread(grain, p, y, bed) + BANK_M * self.bank(p)) / (own + BANK_M)
+        (own * self.own_tread(grain, p, y, bed) + BANK_M * self.bank(grain, p)) / (own + BANK_M)
     }
 
-    /// The banks of a floor: what fell from the roof and what the water left
-    /// lies in low flat steps with lanes between them.
-    fn bank(&self, p: [f32; 3]) -> f32 {
+    /// What lies on a floor. Each kind of rock leaves something else: blocks
+    /// that fell from the roof, ridges in the crust of a lava flow, a channel
+    /// that the last stream cut, or basins of lime with a rim.
+    fn bank(&self, grain: Grain, p: [f32; 3]) -> f32 {
         let seed = self.geology.seed ^ 0xBA;
-        let big = noise3(p[0] / 11.0, p[1] / 40.0, p[2] / 11.0, seed);
-        let small = noise3(p[0] / 4.3, p[1] / 40.0, p[2] / 4.3, seed ^ 1);
-        let v = ((1.7 * big + 0.5 * small) * 0.5).clamp(-0.5, 0.5) * 3.0;
-        let k = v.floor();
-        ((k + step_of(v - k, 0.45)) / 3.0).clamp(-0.5, 0.5)
+        let at = |m: f32, s: u32| noise3(p[0] / m, p[1] / 40.0, p[2] / m, seed ^ s);
+        let big = at(11.0, 0);
+        let v = match grain {
+            Grain::Beds | Grain::Slabs | Grain::Blocks => {
+                // Two layers of slabs that lie across each other, in piles.
+                let pile = smoothstep(-0.12, 0.16, big);
+                let mut top = 0.0f32;
+                for (k, (sin, cos), side) in [(1, (0.48, 0.88), 5.4), (2, (0.93, 0.36), 3.3)] {
+                    let q = [p[0] * cos - p[2] * sin, p[0] * sin + p[2] * cos * 1.4];
+                    let q = q.map(|v| v / side);
+                    let c = q.map(|v| v.floor() as i32);
+                    let own = hash01(c[0], k, c[1], seed);
+                    if own < 0.4 {
+                        continue;
+                    }
+                    let f = [q[0] - c[0] as f32, q[1] - c[1] as f32];
+                    let edge = f.map(|v| v.min(1.0 - v)).into_iter().fold(1.0, f32::min) * side;
+                    // A slab leans on the one below it.
+                    let lean = 0.3 * (f[0] - 0.5) * (own - 0.7);
+                    top = top.max(smoothstep(0.1, 1.5, edge) * (0.35 + 0.65 * own + lean));
+                }
+                -0.42 + 0.12 * at(4.3, 1) + 0.9 * pile * top
+            }
+            Grain::Lining => {
+                // The crust of the flow was pushed together in ridges.
+                let ridge = 1.0 - smoothstep(0.0, 0.17, at(9.0, 2).abs());
+                -0.36 + 0.2 * big + 0.8 * ridge * ridge
+            }
+            Grain::Cups | Grain::Flutes => {
+                // The bed of the last stream winds through the floor.
+                let bed = 1.0 - smoothstep(0.03, 0.26, at(17.0, 3).abs());
+                0.2 + 0.36 * big + 0.1 * at(4.3, 1) - 0.64 * bed
+            }
+            Grain::Knobs => {
+                // Basins in steps, each with a rim that holds its water.
+                let f = 2.4 * at(17.0, 4);
+                let t = f - f.floor();
+                let rim = smoothstep(0.45, 0.75, t) * (1.0 - smoothstep(0.8, 1.0, t));
+                (f.floor() + smoothstep(0.55, 0.95, t)) / 2.4 + 0.2 * rim
+            }
+            // (The broken columns of a floor are steps already.)
+            Grain::Soft | Grain::Columns => {
+                let v = ((1.7 * big + 0.5 * at(4.3, 1)) * 0.5).clamp(-0.5, 0.5) * 3.0;
+                (v.floor() + step_of(v - v.floor(), 0.45)) / 3.0
+            }
+        };
+        v.clamp(-0.5, 0.5)
     }
 
     fn own_tread(&self, grain: Grain, p: [f32; 3], y: f32, bed: f32) -> f32 {

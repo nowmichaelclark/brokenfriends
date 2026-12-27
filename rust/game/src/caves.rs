@@ -148,7 +148,8 @@ struct RockTones {
     hard: [f32; 3],
     soft: [f32; 3],
     /// How flat the faces are, the beds, the cracks (0 to 1), and the cracks
-    /// for each side of a block.
+    /// for each side of a block. Cracks under 0 are columns: how strong they
+    /// show, and then their width in metres.
     breaks: [f32; 4],
     /// Speckles, veins, the shine of ice, drips (0 to 1).
     look: [f32; 4],
@@ -211,8 +212,8 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Basalt => (
             [0.32, 0.34, 0.39],
             [0.19, 0.18, 0.20],
-            // Columns: upright cracks (`COLUMN_M`), and nearly no beds.
-            [0.85, 0.1, 1.0, 1.0],
+            // Nearly no beds. Under 0: columns, and the last is their width.
+            [0.85, 0.1, -1.0, 1.35],
             [0.25, 0.0, 0.0, 0.4],
         ),
         Rock::Granite => (
@@ -1436,18 +1437,7 @@ impl BfCaves {
         // A little cooler than the rock.
         self.rock_air = [0, 1, 2].map(|k| (h[k] + s[k]) * [0.075, 0.085, 0.1][k]);
         let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
-        // The lines between the columns of basalt lie in their grooves.
-        let how: PackedVector4Array = [g.rock, g.other]
-            .iter()
-            .zip(&looks)
-            .map(|(rock, l)| {
-                let mut breaks = l.breaks;
-                if *rock == Rock::Basalt {
-                    breaks[3] = w.block_m / bf_worldgen::caves::grain::COLUMN_M;
-                }
-                v4(breaks)
-            })
-            .collect();
+        let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
         let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();
         let beds: PackedVector4Array = w.beds.iter().map(|b| v4(*b)).collect();
         let (d, j) = (g.dip_dir, g.joints);

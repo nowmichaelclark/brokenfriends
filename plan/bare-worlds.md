@@ -237,7 +237,7 @@ What came of it:
   lava, the bed of a stream, basins of lime.
 - `Dig::varied`: a passage winds, goes up and down, and changes its profile.
 - Quartz has rust, and salt has steps on its cubes.
-- `cave.gdshader`: basalt has the lines of its columns and no beds. The ground of
+- `cave.gdshader`: basalt is made of six-sided columns, with no beds. The ground of
   a mouth has the tile and the shade of the terrain, so it is no ring.
 - `rims.rs`, `share_looks`: a small pond has the look of the river that meets it.
 - Caves: the floor of a cave behind a fall stays over its pool.

@@ -279,7 +279,8 @@ pub(super) fn salt(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()
     let tall = size.of([5.0, 12.0, 16.0]) + r.range(0.0, 8.0);
     let mouth = Sect::slot(half, tall.min(9.0)).prof([1.0, 0.8, 1.1, 0.7]);
     let door = d.door(p, mouth, 0.0)?;
-    let n = size.of([10, 26, 34]) + r.below(8) as usize;
+    // The longest known one goes on for 10 km: also a small one winds on.
+    let n = size.of([17, 36, 46]) + r.below(10) as usize;
     let (amp, long, phase) = (r.range(1.2, 1.7), r.range(38.0, 60.0), r.range(0.0, TAU));
     let lean = dir(r.range(0.0, TAU)).map(|v| v * 0.15);
     let fall = r.range(-0.06, 0.03) * 4.0;

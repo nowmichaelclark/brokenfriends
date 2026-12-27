@@ -29,9 +29,15 @@ them.
   2,048 m wide, and the bear can go about 600 m from the middle. So a zone is one
   piece of the place.
 
+- The test `each_landform_is_the_same_twice_and_unlike_the_others` allows 750 m
+  from the lowest to the highest ground of a land. So the great canyon and the horn
+  peaks stop there. Their cliffs and layers have their real size. The Grand
+  Canyon is about 900 m on this measure (an estimate). Mikey can choose to
+  allow more. The cost in speed is not measured yet.
+
 | Land | The place | What it has |
 |---|---|---|
-| Great canyon | Grand Canyon | one wall: a river 90 m wide, a dark V, a bench, uneven cliffs to a rim 0.7 to 1.2 km up |
+| Great canyon | Grand Canyon | one wall: a river 90 m wide, a dark V, a bench, uneven cliffs to a rim up to 580 m up |
 | Horn peaks | Rocky Mountains | one crest over a flat ice valley, bowls with small lakes, thin ridges |
 | Wide falls | Niagara | a river 300 to 700 m wide on a plain, a curved edge, a deep pool, a gorge (`cataract.rs`) |
 

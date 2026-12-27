@@ -460,9 +460,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             let part = 0.5 * (w.lake_part_min + w.lake_part_max);
             let fill = part + (1.0 - part) * w.full_lake_chance;
             let plan = land.as_ref().and_then(|l| l.cataract.as_ref());
-            crate::landform::places::choose(&eroded, g, fill, |at, r| {
-                plan.is_none_or(|p| p.far_from(at, r + 20.0))
-            })
+            crate::landform::places::choose(
+                &eroded,
+                g,
+                fill,
+                params.land.is_some_and(|l| l.kind.great()),
+                |at, r| plan.is_none_or(|p| p.far_from(at, r + 20.0)),
+            )
         }
         _ => Default::default(),
     };

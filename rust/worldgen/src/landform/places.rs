@@ -407,13 +407,14 @@ pub fn choose(
     h: &HeightMap,
     geo: &Geology,
     fill: f32,
+    great: bool,
     free: impl Fn([f32; 2], f32) -> bool,
 ) -> Places {
     let lakes = Lakes::of(h);
     let seed = geo.seed ^ 0x91AC_E500;
     let u = |k: i32| hash01(k, 0x91, seed);
     let mut out = Places::default();
-    let want = 4 + (3.0 * u(1)) as usize;
+    let want = 2 + (5.0 * u(1)) as usize;
     let mut cliffs = cliffs(h, seed);
     // The foot of a cliff can stand in a lake: then the water is the low ground.
     let mut wet: Vec<f32> = Vec::new();
@@ -428,7 +429,18 @@ pub fn choose(
     });
     let mut weights: Vec<f32> = PlaceKind::ALL
         .iter()
-        .map(|k| k.fits(geo.rock, geo))
+        .enumerate()
+        .map(|(i, k)| {
+            // Not each world has each of them. In a land of real size the ring
+            // lakes and the drowned mazes are rare: it is a place of its own.
+            let field = matches!(k, PlaceKind::Loop | PlaceKind::Bay);
+            let chance = if great && field { 0.15 } else { 0.62 };
+            if hash01(i as i32, 0x94, seed) < chance {
+                k.fits(geo.rock, geo)
+            } else {
+                0.0
+            }
+        })
         .collect();
     let mut left = [2, 1, 1, 1, 1, 1, 1];
     for t in 0..24 {

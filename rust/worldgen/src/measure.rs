@@ -276,3 +276,38 @@ impl Measures {
         ((sum / count.max(1.0)).sqrt(), parts)
     }
 }
+
+/// The names of the colours of a land, with a middle colour for each (sRGB).
+pub const COLOURS: [(&str, [f32; 3]); 9] = [
+    ("red", [150.0, 72.0, 48.0]),
+    ("orange", [196.0, 124.0, 66.0]),
+    ("tan", [206.0, 176.0, 130.0]),
+    ("yellow", [206.0, 182.0, 74.0]),
+    ("green", [98.0, 120.0, 58.0]),
+    ("white", [224.0, 222.0, 214.0]),
+    ("grey", [140.0, 138.0, 132.0]),
+    ("dark", [62.0, 56.0, 54.0]),
+    ("blue", [96.0, 124.0, 150.0]),
+];
+
+/// How far the ground of a zone is from a colour name: 0 is the same, 1 is
+/// another colour. `None` for a name that is not in the list.
+pub fn colour_off(colours: &[[u8; 3]], name: &str) -> Option<f32> {
+    let want = COLOURS.iter().find(|c| c.0 == name)?.1;
+    let mut sum = [0.0f64; 3];
+    for c in colours {
+        for k in 0..3 {
+            sum[k] += f64::from(c[k]);
+        }
+    }
+    let n = colours.len().max(1) as f64;
+    let mean = sum.map(|v| (v / n) as f32);
+    // The hue counts more than how light it is.
+    let light = |c: [f32; 3]| (c[0] + c[1] + c[2]) / 3.0;
+    let (a, b) = (light(mean), light(want));
+    let hue: f32 = (0..3)
+        .map(|k| (mean[k] / a.max(1.0) - want[k] / b).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    Some((2.2 * hue + 0.4 * ((a - b) / 90.0).abs()).min(1.5))
+}

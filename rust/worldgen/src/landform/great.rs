@@ -242,7 +242,7 @@ impl<'a> Land<'a> {
     pub(super) fn horns(&'a self) -> Form<'a> {
         let k = Kind::Horns;
         // (The peaks go to half as much again over the crest.)
-        let high = ((520.0 + 170.0 * self.u(k, 1)) * self.tall).min(620.0);
+        let high = ((600.0 + 170.0 * self.u(k, 1)) * self.tall).clamp(560.0, 700.0);
         let floor_m = 120.0 + 90.0 * self.u(k, 2);
         let turn = if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
         // The trough on one side of the zone, the crest on the other.
@@ -302,7 +302,7 @@ impl<'a> Land<'a> {
                 + 0.34 * gradient_noise(f / 330.0, 7.7, self.seed ^ 0xB03).value
                 + 0.10 * gradient_noise(f / 90.0, 2.2, self.seed ^ 0xB04).value;
             let r = ridged(wx / 380.0, wz / 380.0, self.seed ^ 0xB05, 3, 0.05, 0.6);
-            let mut h = 16.0 + high * peak - 0.72 * l.abs() + 95.0 * (r - 0.5);
+            let mut h = 16.0 + high * peak - 0.92 * l.abs() + 110.0 * (r - 0.5);
             // Behind the crest the land goes down to a valley of its own.
             let back = 46.0 + 30.0 * n(330.0, 0xB0C);
             let k = smoothstep(120.0, -60.0, h - back);
@@ -310,7 +310,7 @@ impl<'a> Land<'a> {
             // The trough.
             let q = main.near(wx, wz);
             let cone = 60.0 + 120.0 * (0.5 + n(260.0, 0xB06)).clamp(0.0, 1.0);
-            h = h.min(q.y + wall(q.d - floor_m, cone, 1.35));
+            h = h.min(q.y + wall(q.d - floor_m, cone, 1.75));
             for &i in find.near(wx, wz) {
                 let (at, r, low, out) = &bowls[i as usize];
                 let (dx, dz) = (wx - at[0], wz - at[1]);
@@ -328,7 +328,7 @@ impl<'a> Land<'a> {
                 let lip =
                     0.5 * deep.max(0.0) * smoothstep(0.25, 0.0, ((d / (0.75 * r)) - 1.0).abs());
                 let slope = 0.30 * (ahead - 0.8 * r).max(0.0);
-                let steep = 1.5 + 0.8 * hash01(i as i32, 9, self.seed ^ 0xB0B);
+                let steep = 1.8 + 0.9 * hash01(i as i32, 9, self.seed ^ 0xB0B);
                 h = h.min(low + hollow + lip - slope + wall(e - 0.72 * r, 0.16 * r, steep));
             }
             h

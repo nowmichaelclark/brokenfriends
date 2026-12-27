@@ -267,6 +267,11 @@ impl Kind {
         }
     }
 
+    /// The lands of `great.rs`, that have their real size.
+    pub fn great(self) -> bool {
+        matches!(self, Kind::Canyon | Kind::Horns | Kind::GreatFall)
+    }
+
     /// The smallest and the largest size that this land has on real worlds.
     /// (The lands of `great.rs` have their real size already.)
     fn sizes(self) -> (f32, f32) {
@@ -748,16 +753,24 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -
     out
 }
 
-/// How much land the large river drained before it came in, in square metres.
 /// How much smog hangs in the air of a world, as a part of that of the others:
 /// a dry world and a world with weak gravity keep little of it, and over a
 /// land of real size the far wall has to show.
 pub fn air(g: &Geology, land: Option<LandParams>) -> f32 {
     let thin = (0.5 + 0.35 * g.wet + 0.4 * g.gravity.min(1.5)).clamp(0.6, 1.25);
-    let far = land.is_some_and(|l| matches!(l.kind, Kind::Canyon | Kind::Horns | Kind::GreatFall));
-    thin * if far { 0.26 } else { 1.0 }
+    let far = match land {
+        Some(l) => match l.kind {
+            k if k.great() => 0.26,
+            // Walls of half a kilometre.
+            Kind::Glacial => 0.36,
+            _ => (1.0 / l.size.max(1.0)).max(0.45),
+        },
+        None => 1.0,
+    };
+    thin * far
 }
 
+/// How much land the large river drained before it came in, in square metres.
 fn inflow_m2(kind: Kind) -> f32 {
     match kind {
         Kind::Goosenecks => 1.6e6,

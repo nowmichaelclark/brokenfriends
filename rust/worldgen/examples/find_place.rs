@@ -3,11 +3,12 @@
 //! `cargo run --release -p bf-worldgen --example find_place -- FROM TO
 //! relief=900 wall=170 water=0.03 ...`: the names are in `measure.rs`. A name
 //! that is left out does not count. `kind=great-canyon` looks at the seeds of
-//! one landform only, and `rock=sandstone,limestone` at some rocks. `all`
-//! prints the numbers of each seed.
+//! one landform only, `colour=red` wants ground of that colour, and `rock=sandstone,limestone` at some rocks. `all`
+//! prints the numbers of each seed. `views` also prints where to stand in the
+//! best three for a picture, as `--bf-look-at` of the look tour takes it.
 
 use bf_worldgen::landform::Kind;
-use bf_worldgen::measure::{Measures, NAMES};
+use bf_worldgen::measure::{colour_off, Measures, NAMES};
 use bf_worldgen::recipe::{Base, ZoneRecipe};
 use rayon::prelude::*;
 
@@ -21,15 +22,18 @@ fn main() {
         std::process::exit(2);
     };
     let mut want = [None; 12];
-    let (mut kind, mut rocks, mut all) = (None, Vec::new(), false);
+    let (mut kind, mut rocks, mut all, mut views) = (None, Vec::new(), false, false);
+    let mut colour = None;
     for a in &args[2..] {
         match a.split_once('=') {
             Some(("kind", v)) => kind = Kind::by_name(v),
             Some(("rock", v)) => rocks = v.split(',').map(str::to_string).collect(),
+            Some(("colour", v)) => colour = Some(v.to_string()),
             Some((name, v)) => match NAMES.iter().position(|n| n.0 == name) {
                 Some(k) => want[k] = v.parse().ok(),
                 None => eprintln!("no number has the name {name}"),
             },
+            None if a == "views" => views = true,
             None => all = a == "all",
         }
     }
@@ -69,7 +73,11 @@ fn main() {
             );
             let z = bf_worldgen::highlands::generate(r.zone_seed(), 512, 4.0, &r.highlands);
             let m = Measures::of(&z);
-            let (off, parts) = m.off(&want);
+            let (mut off, parts) = m.off(&want);
+            if let Some(name) = &colour {
+                let seen = z.ground_colours_in(&r.looks.ground);
+                off += 0.6 * colour_off(&seen, name).expect("a colour of measure.rs");
+            }
             (off, seed, format!("{land} on {rock}"), m, parts)
         })
         .collect();
@@ -90,5 +98,17 @@ fn main() {
             })
             .collect();
         println!("  {}", line.join(", "));
+    }
+    // The spots need the zone of the game, so only for a few.
+    for (_, seed, ..) in found.iter().take(if views { 3 } else { 0 }) {
+        let r = ZoneRecipe::seeded(*seed, 0, 0, &Base::default());
+        let z = bf_worldgen::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+        let wet = want[7].map_or(0.08, |w| (w * 0.7).min(0.35));
+        for v in bf_worldgen::vista::best(&z, wet, 3) {
+            println!(
+                "look {seed},{:.0},{:.0},{:.0},{:.0},2 (score {:.2})",
+                v.x, v.z, v.yaw, v.pitch, v.score
+            );
+        }
     }
 }

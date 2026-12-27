@@ -55,6 +55,7 @@ pub mod stones;
 pub mod strata;
 pub mod sun_map;
 pub mod terraces;
+pub mod vista;
 pub mod water;
 pub mod water_far;
 pub mod water_mesh;

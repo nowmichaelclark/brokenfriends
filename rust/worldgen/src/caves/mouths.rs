@@ -193,6 +193,31 @@ fn heal_the_crust(value: &mut [f32], nx: usize) {
 /// planet, in metres.
 const WIDE_M: f32 = 1.6;
 
+/// Cuts the thin slivers of ground between two parts of one opening: from the
+/// side they were fins of rock as thin as paper, with a jagged edge.
+fn close_slivers(value: &mut [f32], nx: usize, nz: usize) {
+    /// The cut samples on both sides are this near, in samples.
+    const NEAR: isize = 2;
+    let old = value.to_vec();
+    let cut = |x: isize, z: isize| {
+        x >= 0
+            && z >= 0
+            && x < nx as isize
+            && z < nz as isize
+            && old[z as usize * nx + x as usize] < 0.0
+    };
+    for (i, v) in value.iter_mut().enumerate().filter(|(_, v)| **v >= 0.0) {
+        let (x, z) = ((i % nx) as isize, (i / nx) as isize);
+        let side = |dx: isize, dz: isize| (1..=NEAR).any(|k| cut(x + k * dx, z + k * dz));
+        let between = [(1, 0), (0, 1), (1, 1), (1, -1)]
+            .iter()
+            .any(|&(dx, dz)| side(dx, dz) && side(-dx, -dz));
+        if between {
+            *v = -0.4;
+        }
+    }
+}
+
 /// One light blur (1, 2, 1) along both sides of a patch.
 fn blur(value: &mut [f32], nx: usize) {
     let nz = value.len() / nx;
@@ -274,6 +299,7 @@ impl Patch {
                     }
                 }
             }
+            close_slivers(&mut value, nx, nz);
         }
         Self {
             x0,

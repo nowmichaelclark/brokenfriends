@@ -28,7 +28,7 @@ const REACH_CELLS: f32 = 2.2;
 /// sharp bend of the shore was up to 0.4 m off the rock.
 const SUB: i32 = 2;
 /// The rough floors of a planet need smaller squares: their shore has corners.
-const SUB_ROUGH: i32 = 3;
+const SUB_ROUGH: i32 = 4;
 /// The shore distance is not measured past this.
 const SHORE_MAX_M: f32 = 5.0;
 /// Farther than this from the rock, a still surface has one large square

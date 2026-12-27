@@ -257,7 +257,7 @@ fn around(i: usize, n: usize) -> [usize; 8] {
 /// Settles a river that hangs over a hole: the pool of a fall was dug under an
 /// older piece of it, 4 to 30 m deep. If the hole is closed, the water fills it
 /// and there is a pool. If not, this piece of the river is gone.
-pub(crate) fn settle_hanging(water: &mut Water, heights: &HeightMap) {
+pub(crate) fn settle_hanging(water: &mut Water, heights: &mut HeightMap) {
     /// The ground beside the water is this far under it, in metres.
     const HANG_M: f32 = 0.6;
     /// The most samples of a new pool.
@@ -343,6 +343,7 @@ pub(crate) fn settle_hanging(water: &mut Water, heights: &HeightMap) {
         let (x, z) = (at(i % n), at(i / n));
         water.falls.iter().any(|f| f.covers(x, z, 2.0))
     };
+    let mut sills = Vec::new();
     for (k, &s) in water.river_samples.iter().enumerate() {
         let i = s as usize;
         let own = water.river_sample_level[k];
@@ -354,7 +355,15 @@ pub(crate) fn settle_hanging(water: &mut Water, heights: &HeightMap) {
         });
         if step && !covered(i) {
             gone.insert(k);
+            // In a deep bed the water above the step then stood against air: a
+            // sill of rock holds it back.
+            if own - heights.data[i] > 1.2 {
+                sills.push((i, own + 0.25));
+            }
         }
+    }
+    for (i, top) in sills {
+        heights.data[i] = top;
     }
     if gone.is_empty() && pools.is_empty() {
         return;
@@ -408,6 +417,23 @@ pub(crate) fn settle_hanging(water: &mut Water, heights: &HeightMap) {
     sort_river(water);
     add_edges(water, &edges);
     drop_edges(water);
+    // A dam between two reaches of a river: its samples had the level of the
+    // upper one, so the lower water went up the face of the dam.
+    let level = water.level_field();
+    let owner = &water.owner;
+    for e in &mut water.river_edge {
+        let i = e.sample as usize;
+        if !(1..n - 1).contains(&(i % n)) || !(1..n - 1).contains(&(i / n)) {
+            continue;
+        }
+        let low = around(i, n)
+            .iter()
+            .filter(|&&j| owner[j] == e.body + 1)
+            .fold(f32::MAX, |l, &j| l.min(level[j]));
+        if low < e.level - STEP_M && heights.data[i] > e.level {
+            e.level = low;
+        }
+    }
 }
 
 /// Takes away the arms of a river that are one sample wide and go nowhere: the

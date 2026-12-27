@@ -1267,9 +1267,13 @@ pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
         // The network of a sponge room has open lanes for them.
         for sponge in &mut s.extra.sponges {
             let (at, r) = (sponge.at, sponge.rx + 14.0);
-            let others = lines.iter().enumerate().filter(|(j, _)| *j != i);
-            let new: Vec<_> = others
-                .flat_map(|(_, l)| l)
+            // Its own cave can have got new ways since it was made.
+            let new: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .flat_map(|(j, l)| l.iter().map(move |l| (j == i, l)))
+                .filter(|(own, l)| !own || !sponge.lanes.iter().any(|k| k.0 == l.0 && k.1 == l.1))
+                .map(|(_, l)| l)
                 .filter(|l| flat(l.0, at).min(flat(l.1, at)) < r)
                 .copied()
                 .collect();
@@ -1281,7 +1285,9 @@ pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
             let (c, r) = stone.shape.ball();
             let near =
                 |b: &[V3; 2]| (0..3).all(|k| c[k] > b[0][k] - r - 2.0 && c[k] < b[1][k] + r + 2.0);
-            !(0..ways.len()).any(|j| j != i && near(&boxes[j]) && closes(stone, &ways[j]))
+            // A way that joined two caves later can go through a pile of its own.
+            let pile = matches!(stone.shape, StoneShape::Block { .. });
+            !(0..ways.len()).any(|j| (j != i || pile) && near(&boxes[j]) && closes(stone, &ways[j]))
         });
     }
 }

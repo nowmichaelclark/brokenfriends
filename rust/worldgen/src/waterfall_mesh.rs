@@ -654,6 +654,33 @@ fn even_out(runs: &mut [Vec<Drop>]) {
     }
 }
 
+/// A high fall comes down on ledges at one side and past them at the other, so
+/// two columns side by side were tens of metres apart in height: torn water.
+/// The lower one hangs from the higher one then, as the edge of a curtain does.
+fn hold_together(runs: &mut [Vec<Drop>], across: impl Fn(usize, usize) -> f32) {
+    /// The most height for each metre across.
+    const MOST: f32 = 6.0;
+    let n = runs.len();
+    for k in 0..runs[0].len() {
+        let raise = |runs: &mut [Vec<Drop>], j: usize, by: usize| {
+            let far = (across(k, j) - across(k, by)).abs();
+            let least = runs[by][k].y - MOST * far;
+            if runs[j][k].y < least {
+                runs[j][k] = Drop {
+                    y: least,
+                    ..runs[by][k]
+                };
+            }
+        };
+        for j in 1..n {
+            raise(runs, j, j - 1);
+        }
+        for j in (0..n - 1).rev() {
+            raise(runs, j, j + 1);
+        }
+    }
+}
+
 /// `true` if the river mesh or a lake draws the water at a place, and for
 /// `reach` cells around it: the river mesh leaves out each triangle with a
 /// corner in `Water::river_sample_fall`. So the two meshes always overlap a
@@ -769,6 +796,8 @@ pub fn sheet_of(
         .collect();
 
     even_out(&mut runs);
+    let places: Vec<f32> = (0..columns).map(place_of).collect();
+    hold_together(&mut runs, |k, j| fr.across(k, places[j]));
     // The edge columns do not show: they only end the sheet softly, so
     // they go with the column beside them.
     runs[0] = runs[1].clone();

@@ -54,7 +54,11 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
             let mut r = Rng::new(seed ^ sys.key.rotate_left(9) ^ n as u32, 0xBA5);
             // They lie along one set of cracks, more to one side.
             let crack = g.geology.joints[usize::from(r.f() < 0.5)];
-            let turn = if r.f() < 0.5 { 0.0 } else { std::f32::consts::PI };
+            let turn = if r.f() < 0.5 {
+                0.0
+            } else {
+                std::f32::consts::PI
+            };
             let first = heading(crack) + turn;
             let count = 2 + (wide / 9.0) as usize;
             for k in 0..count.min(5) {
@@ -92,7 +96,14 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
                 }
                 d.add(n, from, end, sect);
             }
-            fallen(&mut d, &mut r, floor, first + std::f32::consts::PI, wide, high);
+            fallen(
+                &mut d,
+                &mut r,
+                floor,
+                first + std::f32::consts::PI,
+                wide,
+                high,
+            );
             // The ways of the whole system stay open.
             d.nodes = sys.nodes.clone();
             d.edges = sys.edges.clone();
@@ -183,9 +194,10 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
             let half = (wide * r).clamp(1.3, 7.0);
             let high = (tall * r).clamp(1.8, 14.0);
             let floor = [p[0], p[1] - 0.45 * r, p[2]];
-            let clear = sys.mouths.iter().all(|m| {
-                (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + MOUTH_M
-            });
+            let clear = sys
+                .mouths
+                .iter()
+                .all(|m| (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + MOUTH_M);
             let fits = clear && d.fits(floor, &Sect::slot(half, high));
             at.push(fits.then_some((floor, half, high)));
         }

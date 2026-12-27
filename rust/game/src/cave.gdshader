@@ -272,19 +272,34 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			stone = mix(stone, pale * 1.15, gem * 0.35 * near);
 		}
 	} else if (form == 3) {
-		// Salt: cubes that grew faster at their edges, so each face is a pit
-		// with square steps.
-		vec2 q = at / size;
-		vec2 cell = floor(q);
-		float own = hash3(vec3(cell, 6.0));
-		// Some places have four small cubes in the place of a large one.
-		float half_size = own < 0.45 ? 2.0 : 1.0;
-		vec2 f = abs(fract(q * half_size) - 0.5) * 2.0;
-		float e = max(f.x, f.y);
-		float steps = floor(e * 5.0) / 5.0;
-		float line_at = smoothstep(0.93, 0.97, e);
-		stone *= 1.0 + ((steps - 0.45) * 0.55 + (own - 0.5) * 0.22 - 0.5 * line_at) * seen;
-		relief += (steps * 0.16 / half_size + 0.05 * own) * seen;
+		// Salt: a floor that dried in plates, with white ridges that the salt
+		// pushed up between them. On a wall, nests of cubes whose faces are pits
+		// with square steps, because the edges of a cube grow faster.
+		float floor_part = smoothstep(0.6, 0.85, n.y);
+		if (floor_part > 0.0) {
+			vec2 q = p.xz / (size * 1.7);
+			q += 0.3 * sin(q.yx * 1.9 + 1.5 * sin(q * 0.9));
+			vec3 cell = hexagon(q);
+			float high = noise3(vec3(q * 1.3, 4.0));
+			float ridge = smoothstep(0.47 - 0.07 * high - px / size, 0.5, cell.z) * smoothstep(0.2, 0.5, high);
+			stone = mix(stone, pale * 1.25, (0.12 + 0.5 * ridge) * seen * floor_part);
+			relief += 0.07 * ridge * seen * floor_part;
+		}
+		float nest = smoothstep(0.57, 0.64, noise3(p * 0.21 + 9.0)) * (1.0 - floor_part) * seen;
+		if (nest > 0.0) {
+			vec2 q = at / size * 1.6;
+			vec2 cell = floor(q);
+			float own = hash3(vec3(cell, 6.0));
+			// Some places have four small cubes in the place of a large one.
+			float half_size = own < 0.45 ? 2.0 : 1.0;
+			vec2 f = abs(fract(q * half_size) - 0.5) * 2.0;
+			float e = max(f.x, f.y);
+			float steps = floor(e * 4.0) / 4.0;
+			float grown = step(0.3, hash3(vec3(floor(q * half_size), 2.0)));
+			stone = mix(stone, pale * (0.8 + 0.4 * own), 0.55 * nest);
+			stone *= 1.0 + (steps - 0.5) * 0.4 * grown * nest;
+			relief += steps * 0.1 / half_size * grown * nest;
+		}
 	} else if (form == 4) {
 		// Sandstone: old dunes. Each set of thin beds leans its own way, and the
 		// next set cuts it off.
@@ -324,7 +339,8 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			float rim = smoothstep(0.36, 0.5, cell.z);
 			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
 			stone *= 1.0 + (0.16 * (blade - 0.5) - 0.12 * rim) * crust;
-			relief += (0.1 * own + 0.06 * blade - 0.1 * rim) * crust;
+			// The slope of the wall comes from this: a jump in it is a dark line.
+			relief += (0.09 * blade * (1.0 - rim) - 0.1 * rim) * crust;
 		}
 	} else if (form == 7) {
 		// Mud: plates with open cracks between them, curled up at the edge. On a
@@ -342,16 +358,23 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		}
 	} else if (form == 8) {
 		// Ironstone: a box of thin hard plates stays where the soft rock between
-		// them went.
-		vec2 q = at / size;
-		q += 0.2 * sin(q.yx * 2.1 + 1.2 * sin(q * 0.8));
-		vec3 cell = hexagon(q);
-		float own = hash3(vec3(cell.xy, 4.0));
-		float wide = 0.05 + 0.05 * own;
-		float fin = smoothstep(0.5 - wide - px / size, 0.5 - wide * 0.5, cell.z);
-		stone *= 1.0 + (0.3 * (own - 0.5) - 0.42 * (1.0 - fin) * smoothstep(0.0, 0.4, cell.z)) * seen;
-		stone = mix(stone, pale * 1.15, 0.6 * fin * seen);
-		relief += (0.16 * fin - 0.05 * own) * seen;
+		// them went. It comes in nests, small and large. The rest is smooth, with
+		// rings of rust.
+		float where_to = noise3(p * 0.15 + 21.0);
+		float nest = smoothstep(0.47, 0.56, where_to) * (1.0 - 0.75 * smoothstep(0.6, 0.85, n.y)) * seen;
+		float ring = abs(fract(where_to * 9.0) - 0.5) * 2.0;
+		stone *= 1.0 + 0.28 * (ring - 0.5) * (1.0 - nest) * seen;
+		if (nest > 0.0) {
+			vec2 q = at / size * (where_to > 0.62 ? 1.0 : 1.8);
+			q += 0.24 * sin(q.yx * 2.1 + 1.2 * sin(q * 0.8));
+			vec3 cell = hexagon(q);
+			float own = hash3(vec3(cell.xy, 4.0));
+			float wide = 0.03 + 0.05 * own;
+			float fin = smoothstep(0.5 - wide - px / size, 0.5 - wide * 0.5, cell.z);
+			stone *= 1.0 + (0.3 * (own - 0.5) - 0.42 * (1.0 - fin) * smoothstep(0.0, 0.4, cell.z)) * nest;
+			stone = mix(stone, pale * 1.1, 0.45 * fin * nest);
+			relief += 0.16 * fin * nest;
+		}
 	}
 }
 

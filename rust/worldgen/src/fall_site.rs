@@ -1360,7 +1360,11 @@ pub(crate) fn build_sites(
                 let t = smooth((i - lip) as f32 / (foot - lip).max(1) as f32);
                 top_w + (foot_w - top_w) * t
             } else {
-                let t = smooth((i - foot) as f32 * COURSE_STEP_M / down_ramp);
+                let far = (i - foot) as f32 * COURSE_STEP_M;
+                let t = smooth(far / down_ramp);
+                // A narrow fall can end in the sea or in a wide arm of it. Its
+                // own water does not reach from shore to shore there.
+                let own = own.min(foot_w.max(10.0) * 2.0 + 0.12 * far);
                 foot_w + (own - foot_w) * t
             };
             // It takes in more water all the way down.

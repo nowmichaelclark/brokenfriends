@@ -1029,6 +1029,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     if params.land.is_some() {
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
+        crate::rims::settle_hanging(&mut water, &heights);
+        crate::rims::drop_thin_arms(&mut water, &mut heights);
         crate::rims::fill_pits(&water, &mut heights);
         crate::rims::part_rivers(&mut water, &mut heights);
         crate::rims::ease_mouths(&mut water);

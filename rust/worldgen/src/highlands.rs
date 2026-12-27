@@ -463,7 +463,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     };
     if let (Some(l), Some(g)) = (&params.land, &params.geology) {
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
-        if !l.kind.great() {
+        // The wide fall needs its river bed as it is.
+        if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
         }

@@ -1032,7 +1032,7 @@ fn add_sheet(t: &mut Surface, f: &Waterfall, s: &Sheet) {
             t.positions.push(s.positions[i]);
             t.normals.push(normals[i]);
             t.colours.push([tint[0], tint[1], tint[2], s.edge[i]]);
-            t.uvs.push([s.across[i], time[i]]);
+            t.uvs.push([s.across[i] + f.course.beside_m, time[i]]);
             t.uvs2.push([w.speed, s.rows[r]]);
             t.custom.push([w.white, w.broken, w.lying, flags]);
         }

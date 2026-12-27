@@ -234,9 +234,23 @@ mod tests {
 
     #[test]
     fn the_logs_of_a_world_are_closed_solids_near_and_far() {
-        let recipe = crate::recipe::ZoneRecipe::seeded(30, 0, 0, &Default::default());
-        let zone = crate::highlands::generate(recipe.zone_seed(), 2048, 1.0, &recipe.highlands);
-        let rocks = super::super::place(&zone, None, &[], &recipe);
+        // The first world from 30 on that has logs.
+        let (zone, rocks) = (30..60)
+            .filter_map(|seed| {
+                let recipe = crate::recipe::ZoneRecipe::seeded(seed, 0, 0, &Default::default());
+                let style = super::super::RockStyle::for_recipe(&recipe);
+                if style.weights[super::super::Kind::Logs.index()] <= 0.0 {
+                    return None;
+                }
+                let zone =
+                    crate::highlands::generate(recipe.zone_seed(), 2048, 1.0, &recipe.highlands);
+                let rocks = super::super::place(&zone, None, &[], &recipe);
+                let own =
+                    |f: &super::super::Form| matches!(&f.own, Some(super::super::Own::Logs(_)));
+                rocks.forms.iter().any(own).then_some((zone, rocks))
+            })
+            .next()
+            .expect("a world with logs");
         let ground = Ground {
             heights: &zone.heights,
             colours: &[],

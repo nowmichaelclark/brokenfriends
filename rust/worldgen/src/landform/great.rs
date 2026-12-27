@@ -19,6 +19,11 @@ const CLIFF: f32 = 4.6;
 /// Loose rock and soft beds: 31 degrees.
 const LOOSE: f32 = 0.6;
 
+/// A canyon is at most this deep, and its inner V at least this, in metres.
+/// (The check of the lands allows 750 m from the lowest to the highest place.)
+const MOST_M: f32 = 575.0;
+const INNER_M: f32 = 90.0;
+
 /// The side of a canyon as a list of (distance from the river, height over it).
 /// Each layer keeps its height in the whole zone: that is what makes a canyon
 /// of layers look real.
@@ -32,8 +37,21 @@ pub struct Stack {
 }
 
 impl Stack {
-    /// `u` gives a random number for each number.
+    /// `u` gives a random number for each number. The layers keep their real
+    /// thickness. If all of them are more than `MOST_M`, the river did not cut
+    /// so far into the old rock under them.
     pub fn new(u: impl Fn(i32) -> f32, tall: f32) -> Self {
+        let inner = (120.0 + 230.0 * u(1)) * tall;
+        let whole = Self::build(&u, tall, inner);
+        let over = (whole.high - MOST_M).max(0.0);
+        let stack = Self::build(&u, tall, (inner - over).max(INNER_M));
+        if stack.high <= MOST_M + 1.0 {
+            return stack;
+        }
+        Self::build(&u, tall * MOST_M / stack.high, INNER_M)
+    }
+
+    fn build(u: &impl Fn(i32) -> f32, tall: f32, inner: f32) -> Self {
         let mut p = vec![(0.0f32, 0.0f32)];
         let mut go = |run: f32, up: f32| {
             let last = p[p.len() - 1];
@@ -42,7 +60,6 @@ impl Stack {
         };
         let cliff = |up: f32| (up / CLIFF, up);
         // The oldest rock has no layers: a plain steep V down to the river.
-        let inner = (120.0 + 230.0 * u(1)) * tall;
         go(inner / 1.05, inner);
         let (a, b) = cliff((38.0 + 62.0 * u(2)) * tall);
         go(a, b);
@@ -224,7 +241,8 @@ impl<'a> Land<'a> {
     /// cones of loose rock at the foot of each wall.
     pub(super) fn horns(&'a self) -> Form<'a> {
         let k = Kind::Horns;
-        let high = (620.0 + 330.0 * self.u(k, 1)) * self.tall.min(1.15);
+        // (The peaks go to half as much again over the crest.)
+        let high = ((520.0 + 170.0 * self.u(k, 1)) * self.tall).min(620.0);
         let floor_m = 120.0 + 90.0 * self.u(k, 2);
         let turn = if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
         // The trough on one side of the zone, the crest on the other.
@@ -285,6 +303,10 @@ impl<'a> Land<'a> {
                 + 0.10 * gradient_noise(f / 90.0, 2.2, self.seed ^ 0xB04).value;
             let r = ridged(wx / 380.0, wz / 380.0, self.seed ^ 0xB05, 3, 0.05, 0.6);
             let mut h = 16.0 + high * peak - 0.72 * l.abs() + 95.0 * (r - 0.5);
+            // Behind the crest the land goes down to a valley of its own.
+            let back = 46.0 + 30.0 * n(330.0, 0xB0C);
+            let k = smoothstep(120.0, -60.0, h - back);
+            h += k * (back + 0.12 * (h - back) - h);
             // The trough.
             let q = main.near(wx, wz);
             let cone = 60.0 + 120.0 * (0.5 + n(260.0, 0xB06)).clamp(0.0, 1.0);

@@ -275,9 +275,9 @@ impl Kind {
             Kind::Canyon | Kind::Horns | Kind::GreatFall => (0.88, 1.08),
             Kind::Tables | Kind::Domes => (0.7, 2.5),
             Kind::Towers => (0.7, 2.3),
-            Kind::Goosenecks | Kind::Glacial | Kind::Hogbacks | Kind::Coulees | Kind::Chaos => {
-                (0.7, 2.1)
-            }
+            // Its ridges are high already: `Horns` has the real height.
+            Kind::Glacial => (0.7, 1.4),
+            Kind::Goosenecks | Kind::Hogbacks | Kind::Coulees | Kind::Chaos => (0.7, 2.1),
             Kind::Fins | Kind::LavaStairs | Kind::Grabens | Kind::Ridges => (0.65, 1.9),
             Kind::Blades | Kind::Maze | Kind::LakeStair | Kind::Rims => (0.65, 1.7),
             Kind::Cockpit | Kind::Caldera | Kind::Inverted | Kind::Yardangs => (0.7, 1.5),

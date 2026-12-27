@@ -359,6 +359,7 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
     }
 
     // The curtain.
+    let mut beside = 0.0f32;
     for (a, b, way) in pieces.iter().copied() {
         let wide = (a[0] - b[0]).hypot(a[1] - b[1]);
         // The middle of the arc, not of the chord.
@@ -405,6 +406,9 @@ pub(crate) fn build(plan: &Plan, water: &mut Water, h: &mut HeightMap, seed: u32
         let down = |y: f32| course.pts.iter().position(|p| p.water < y).unwrap_or(last);
         let (from, to) = (down(level - 0.05), down(foot + 0.12));
         course.lip = from.saturating_sub(1);
+        let turn = (b[0] - a[0]) * -way[1] + (b[1] - a[1]) * way[0];
+        course.beside_m = (beside + 0.5 * wide) * turn.signum();
+        beside += wide;
         course.foot = to.max(from + 1).min(last);
         for p in &mut course.pts {
             p.bed = h.sample_world(p.x, p.z).min(p.water - 0.3);

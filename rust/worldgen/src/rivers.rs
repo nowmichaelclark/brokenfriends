@@ -263,7 +263,8 @@ pub fn add_rivers(
             if !wet[i] {
                 return 0.0;
             }
-            (part[sys[i] as usize] * (inp.natural_width[i] * inp.depth_ratio).min(inp.max_depth_m))
+            (part[sys[i] as usize] * inp.natural_width[i] * inp.depth_ratio)
+                .min(part[sys[i] as usize].max(1e-3) * inp.max_depth_m)
                 .clamp(ch.depth_min_m, ch.depth_max_m)
         })
         .collect();

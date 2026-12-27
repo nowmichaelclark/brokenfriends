@@ -453,6 +453,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     });
 
     let mut eroded = remove_spikes(eroded, params.max_bend_m);
+    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+        if !l.kind.great() {
+            crate::landform::flats::roll(&mut eroded, g);
+        }
+    }
+    let sea = match (&params.land, &params.geology) {
+        (Some(l), Some(g)) if l.sea > 0.0 => {
+            Some(crate::landform::sea::flood(&mut eroded, l.sea, g))
+        }
+        _ => None,
+    };
     // The places where water and rock made each other.
     let places = match (&params.land, &params.geology) {
         (Some(_), Some(g)) => {
@@ -524,6 +535,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     basins.extend(places.behind_of(&basins, cell_at));
     let place_of = |c: usize| [c % csize, c / csize].map(|i| ((i * step) as f32 - half) * spacing);
     own.water.stands = places.stands_of(&basins, place_of);
+    if let Some(level) = sea {
+        let mut all = crate::landform::sea::stands(level, &basins);
+        all.extend(&own.water.stands);
+        all.sort_by_key(|s| s.0);
+        all.dedup_by_key(|s| s.0);
+        own.water.stands = all;
+    }
     let params = &own;
     let surface: Vec<f32> = coarse.iter().zip(&fill).map(|(h, f)| h + f).collect();
     // The wet flow (S-162): a full lake passes its water on at its spill
@@ -987,6 +1005,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
         crate::rims::fill_pits(&water, &mut heights);
         crate::rims::part_rivers(&mut water, &mut heights);
+        crate::rims::ease_mouths(&mut water);
         crate::rims::mend(&mut water, &mut heights);
         crate::rims::ease_floors(&water, &mut heights);
         crate::rims::shave_fins(&water, &mut heights);

@@ -439,19 +439,13 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
 /// count and the worst. These rules count samples on steep banks, and a drowned
 /// maze has walls along kilometres of shore. The other gates came from the old
 /// ranges with their gentle shores. The numbers are the worst of 20 seeds
-/// (2026-12-26) and a little more. A change must not make them larger.
-const LAND_GATES: [(&str, u64, f32); 11] = [
-    // The slit of a salt canyon is a trench by nature.
-    ("mouth_open_top", 8, 5.0),
-    ("bank_ribs", 14_500, 57.4),
-    ("rim_crest", 2600, 28.3),
+/// (2026-12-26) and a little more, and six rules went back to their old gates
+/// (2026-12-27). A change must not make them larger.
+const LAND_GATES: [(&str, u64, f32); 5] = [
+    ("bank_ribs", 2500, 57.4),
     ("water_shore_jag", 350, 3.4),
-    ("lake_floor_wall", 30, 62.5),
-    ("lake_mouth_dry", 110, 0.4),
     ("water_query", 2, 0.08),
-    ("water_colour_edge", 75, 0.26),
     ("water_end_in_air", 5, 0.7),
-    ("ground_spike", 1500, 59.0),
     ("mouth_ring_gap", 260, 50.0),
 ];
 

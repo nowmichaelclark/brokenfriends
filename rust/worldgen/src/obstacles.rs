@@ -333,6 +333,29 @@ impl Zone {
                 }
             }
         }
+        // The middle of a zone can lie under a sea. Then the bear starts on
+        // the nearest land that is more than a rock in the water.
+        if best.0 == f32::MAX {
+            let dry = |x: f32, z: f32| self.water.body_at(x, z).is_none();
+            for iz in -30..=30 {
+                for ix in -30..=30 {
+                    let (x, z) = (ix as f32 * 20.0, iz as f32 * 20.0);
+                    let land = [3.0, 12.0, 25.0].iter().all(|r| {
+                        let on = |d: &&[f32; 2]| dry(x + d[0] * r, z + d[1] * r);
+                        DIRS8.iter().filter(on).count() >= if *r > 20.0 { 5 } else { 8 }
+                    });
+                    if !land || !dry(x, z) {
+                        continue;
+                    }
+                    let h0 = h(x, z);
+                    let rise = (h(x + 2.0, z) - h0).abs() + (h(x, z + 2.0) - h0).abs();
+                    let score = rise + x.hypot(z) * 0.004;
+                    if score < best.0 {
+                        best = (score, x, z);
+                    }
+                }
+            }
+        }
         // A rugged seeded zone (`plan/variety.md`) can have no flat place
         // on the 20 m grid. Then a finer, wider search uses the slope of
         // the audit (both sides, 4 m). Plain zones do not do this.

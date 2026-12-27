@@ -1053,7 +1053,7 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         out.colours.push([c[0], c[1], c[2], sky]);
         out.grounds.push([c[0], c[1], c[2], ALL_ROCK_M]);
         // No minerals: at 4 m a glow would be a large flat patch.
-        out.uvs.push([0.0, 0.0]);
+        out.uvs.push(with_skin(input.caves, pos, [0.0, 0.0]));
         let own = rock_side(input.caves, pos, own_colour(input.caves, pos).is_some());
         out.baked.push(baked(input, pos, nrm, own));
     }
@@ -1081,6 +1081,18 @@ fn rock_side(caves: &Caves, pos: [f32; 3], own: bool) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Puts the skin of the wall beside the hue of a mineral: under 0, the whole
+/// part is -1 less the skin, and the rest is 0.4 for the second hue. Only on a
+/// planet: the plain caves have one skin.
+fn with_skin(caves: &Caves, pos: [f32; 3], [glow, hue]: [f32; 2]) -> [f32; 2] {
+    if caves.grain.is_none() {
+        return [glow, hue];
+    }
+    let skin = caves.kind_at(pos).map_or(0, |k| k.skin());
+    let second = if hue >= 0.5 { 0.4 } else { 0.1 };
+    [glow, -(1.0 + skin as f32 + second)]
 }
 
 /// Gives the rock colour of a cave vertex: the colour of its rock layer,
@@ -1417,11 +1429,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         } else {
             own_colour(input.caves, pos)
         };
-        out.uvs.push(if nrm[1] > 0.6 || own.is_some() {
+        let glow = if nrm[1] > 0.6 || own.is_some() {
             [0.0, 0.0]
         } else {
             mineral(pos, sky, p)
-        });
+        };
+        out.uvs.push(with_skin(input.caves, pos, glow));
         out.baked.push(baked(
             input,
             pos,

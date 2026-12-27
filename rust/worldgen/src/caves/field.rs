@@ -1769,6 +1769,18 @@ impl Caves {
         best.map(|(_, r)| r)
     }
 
+    /// The kind of the cave that a point in or beside a wall belongs to.
+    pub fn kind_at(&self, p: [f32; 3]) -> Option<CaveKind> {
+        self.grid
+            .at(p[0], p[2])
+            .iter()
+            .map(|&i| &self.shapes[i as usize])
+            .filter(|s| !s.outside_box(p))
+            .map(|s| (s.base(p), s.system))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| self.systems[i as usize].kind)
+    }
+
     /// Gives how much sky a point sees, from 0 (none) to 1 (open sky).
     /// The value falls with the distance along the tunnels to the
     /// nearest mouth (`sky_falloff_m`). Rock gives 0. Open air above the

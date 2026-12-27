@@ -520,6 +520,85 @@ pub(crate) fn ease_slabs(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Lets a river run down to the still water that it ends in. Where it stood
+/// up to a metre over it, the sheet had a step there of one sample.
+pub(crate) fn ease_mouths(water: &mut Water) {
+    /// A higher river ends in a fall.
+    const STEP_M: f32 = 0.9;
+    /// The fall of the water for each sample.
+    const FALL_M: f32 = 0.16;
+    let n = water.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let around = |i: usize| {
+        let (x, z) = (i % n, i / n);
+        let all = [
+            (x > 0, i.wrapping_sub(1)),
+            (z > 0, i.wrapping_sub(n)),
+            (x + 1 < n, i + 1),
+            (z + 1 < n, i + n),
+        ];
+        all.into_iter().filter(|c| c.0).map(|c| c.1)
+    };
+    let level: std::collections::BTreeMap<usize, f32> = water
+        .river_samples
+        .iter()
+        .zip(&water.river_sample_level)
+        .zip(&water.river_sample_fall)
+        .filter(|(_, &fall)| !fall)
+        .map(|((&s, &l), _)| (s as usize, l))
+        .collect();
+    // The most that the water may stand at a sample, from the mouths out.
+    let mut most = std::collections::BTreeMap::new();
+    let mut front: Vec<(usize, f32)> = Vec::new();
+    for (&i, &l) in &level {
+        let still = around(i).filter_map(|j| {
+            let b = water
+                .bodies
+                .get((water.owner[j] as usize).checked_sub(1)?)?;
+            (b.kind != WaterKind::River && b.level < l && l - b.level < STEP_M).then_some(b.level)
+        });
+        if let Some(low) = still.min_by(f32::total_cmp) {
+            most.insert(i, low + 0.02);
+            front.push((i, low + 0.02));
+        }
+    }
+    while !front.is_empty() {
+        let mut next = Vec::new();
+        for (i, l) in front {
+            for j in around(i) {
+                let up = l + FALL_M;
+                if level.get(&j).is_some_and(|&own| own > up)
+                    && most.get(&j).is_none_or(|&m| m > up)
+                {
+                    most.insert(j, up);
+                    next.push((j, up));
+                }
+            }
+        }
+        front = next;
+    }
+    if most.is_empty() {
+        return;
+    }
+    for (s, l) in water
+        .river_samples
+        .iter()
+        .zip(water.river_sample_level.iter_mut())
+    {
+        if let Some(&m) = most.get(&(*s as usize)) {
+            *l = l.min(m);
+        }
+    }
+    for e in &mut water.river_edge {
+        let near = around(e.sample as usize).filter_map(|j| most.get(&j));
+        if let Some(&m) = near.min_by(|a, b| a.total_cmp(b)) {
+            e.level = e.level.min(m);
+        }
+    }
+}
+
 /// Makes a ramp of each sheer step in the floor of a lake: the edge of a pass
 /// that changed the ground in a box stayed there as a straight wall.
 pub(crate) fn ease_floors(water: &Water, heights: &mut HeightMap) {
@@ -530,6 +609,14 @@ pub(crate) fn ease_floors(water: &Water, heights: &mut HeightMap) {
         return;
     }
     let lake = |o: u16| o != 0 && water.bodies[o as usize - 1].kind != WaterKind::River;
+    // The ground right beside the shore draws the shore line, so it stays:
+    // where it went down, the line got the steps of the grid.
+    let shore = |i: usize| {
+        let o = water.owner[i];
+        [2, 2 * n, n + 1, n - 1]
+            .iter()
+            .any(|&d| i < d || i + d >= n * n || water.owner[i - d] != o || water.owner[i + d] != o)
+    };
     for _ in 0..6 {
         let old = heights.data.clone();
         let mut moved = false;
@@ -541,8 +628,12 @@ pub(crate) fn ease_floors(water: &Water, heights: &mut HeightMap) {
                 }
                 let step = old[i + d] - old[i];
                 if step.abs() > STEP_M {
-                    heights.data[i] += 0.22 * step;
-                    heights.data[i + d] -= 0.22 * step;
+                    // The deeper one comes up, and the other goes down.
+                    let (low, high) = if step > 0.0 { (i, i + d) } else { (i + d, i) };
+                    heights.data[low] += 0.22 * step.abs();
+                    if !shore(high) {
+                        heights.data[high] -= 0.22 * step.abs();
+                    }
                     moved = true;
                 }
             }

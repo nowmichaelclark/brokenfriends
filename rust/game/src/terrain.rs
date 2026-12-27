@@ -11,6 +11,7 @@ use bf_worldgen::cave_mesh::mesh_floor;
 use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
+use bf_worldgen::looks::GroundPalette;
 use bf_worldgen::obstacles::{place_obstacles, Obstacle, ObstacleParams, KIND_NAMES};
 use bf_worldgen::recipe::{Base as RecipeBase, ZoneRecipe, RECIPE_VERSION};
 use bf_worldgen::rocks::Rocks;
@@ -64,6 +65,68 @@ fn grain_bytes() -> PackedByteArray {
         px.copy_from_slice(&[v, v, v, 128]);
     }
     albedo
+}
+
+/// The side of the ground tile in pixels, and how much of the ground it covers
+/// in metres.
+const GROUND_PX: i32 = 256;
+const GROUND_M: f32 = 9.0;
+
+/// The RGBA bytes of the ground tile: dust in soft clumps, with small stones
+/// that lie on it, lit from one side. It repeats with no seam, and the shader
+/// makes up for its mean (`grain_gain`), so the ground far away keeps its
+/// colour.
+fn ground_bytes() -> PackedByteArray {
+    use bf_worldgen::noise::hash01;
+    let n = GROUND_PX;
+    // Noise of `cells` cells on a side, that repeats.
+    let soft = |x: f32, y: f32, cells: i32, seed: u32| {
+        let (u, v) = (x * cells as f32 / n as f32, y * cells as f32 / n as f32);
+        let (i, j) = (u.floor() as i32, v.floor() as i32);
+        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (s, t) = (ease(u.fract()), ease(v.fract()));
+        let at =
+            |a: i32, b: i32| hash01((i + a).rem_euclid(cells), (j + b).rem_euclid(cells), seed);
+        let top = at(0, 0) + (at(1, 0) - at(0, 0)) * s;
+        let low = at(0, 1) + (at(1, 1) - at(0, 1)) * s;
+        top + (low - top) * t - 0.5
+    };
+    let mut tone = vec![0.0f32; (n * n) as usize];
+    for (i, t) in tone.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % n) as f32, (i as i32 / n) as f32);
+        let clump = soft(x, y, 7, 3) + 0.7 * soft(x, y, 17, 5) + 0.5 * soft(x, y, 41, 7);
+        let fine = hash01(x as i32, y as i32, 17) - 0.5;
+        *t = 0.10 * clump + 0.05 * fine + 0.04 * soft(x, y, 97, 11);
+    }
+    for k in 0..230 {
+        let h = |s: u32| hash01(k, 77, s);
+        // Many small stones and few big ones: 3 to 20 cm.
+        let r = 0.9 + 2.4 * h(1) * h(1) * h(1);
+        let (cx, cy) = (h(2) * n as f32, h(3) * n as f32);
+        let (own, flat) = (0.12 * (h(4) - 0.55), 0.6 + 0.4 * h(5));
+        let reach = r as i32 + 2;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (px, py) = (cx.floor() as i32 + dx, cy.floor() as i32 + dy);
+                let (u, v) = ((px as f32 - cx) / r, (py as f32 - cy) / (r * flat));
+                let i = (py.rem_euclid(n) * n + px.rem_euclid(n)) as usize;
+                if u * u + v * v < 1.0 {
+                    tone[i] = own - 0.08 * (u + v);
+                } else if (u - 0.5).powi(2) + (v - 0.5).powi(2) < 1.0 {
+                    // Its shade.
+                    tone[i] = tone[i].min(-0.12);
+                }
+            }
+        }
+    }
+    let mean = tone.iter().sum::<f32>() / tone.len() as f32;
+    let mut bytes = PackedByteArray::new();
+    bytes.resize((n * n * 4) as usize);
+    for (t, px) in tone.iter().zip(bytes.as_mut_slice().chunks_exact_mut(4)) {
+        let v = (221.0 * (1.0 + t - mean)).clamp(0.0, 255.0) as u8;
+        px.copy_from_slice(&[v, v, v, 128]);
+    }
+    bytes
 }
 
 /// Gives the grain texture of the ground, with mipmaps. The cave walls
@@ -1066,6 +1129,37 @@ impl BfTerrain {
         }
     }
 
+    /// Gives the layers of the rock to the light terrain shader. The colour map
+    /// has one colour for each metre of the plan, and a cliff goes up 4 m and
+    /// more in that: with the colours by height, a wall is sharp close by.
+    fn set_strata(terrain: &Gd<Node3D>, zone: &Zone, palette: &GroundPalette) {
+        const PX: usize = 2048;
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `strata_m` is 0 in a world with no layers.
+        give("strata_m", 0.0.to_variant());
+        let Some(strata) = &zone.strata else {
+            return;
+        };
+        let (low, high) = zone.heights.min_max();
+        let (low, high) = (low - 6.0, high + 6.0);
+        let bytes = PackedByteArray::from(strata.wall(palette, (low, high), PX).as_slice());
+        if let Some(mut image) = Image::create_from_data(1, PX as i32, false, Format::RGB8, &bytes)
+        {
+            image.generate_mipmaps();
+            let map = ImageTexture::create_from_image(&image);
+            give("strata_map", map.to_variant());
+            give("strata_low", low.to_variant());
+            let [x, z] = strata.lean();
+            give("strata_lean", Vector2::new(x, z).to_variant());
+            give("strata_m", (high - low).to_variant());
+        }
+    }
+
     /// Shows the copy of the ground that throws shadows (`ground_shade.rs`).
     fn set_shade(&mut self, pieces: &[ShadePiece]) {
         if let Some(mut old) = self.shade.take() {
@@ -1337,8 +1431,8 @@ impl BfTerrain {
     /// Gives Terrain3D one plain ground texture. Without a texture,
     /// Terrain3D draws a checker pattern. The colour map gives the colour.
     fn add_ground_texture(terrain: &Gd<Node3D>) {
-        const SIZE: i32 = GRAIN_SIZE;
-        let albedo = grain_bytes();
+        const SIZE: i32 = GROUND_PX;
+        let albedo = ground_bytes();
         let mut normal = PackedByteArray::new();
         normal.resize((SIZE * SIZE * 4) as usize);
         for px in normal.as_mut_slice().chunks_exact_mut(4) {
@@ -1362,7 +1456,7 @@ impl BfTerrain {
         asset.set("name", &"Ground".to_variant());
         asset.set("albedo_texture", &albedo.to_variant());
         asset.set("normal_texture", &normal.to_variant());
-        asset.set("uv_scale", &0.25.to_variant());
+        asset.set("uv_scale", &(1.0 / GROUND_M).to_variant());
         if let Ok(mut assets) = terrain.get("assets").try_to::<Gd<Object>>() {
             assets.call("set_texture_asset", &[0.to_variant(), asset.to_variant()]);
         }
@@ -1496,6 +1590,7 @@ impl BfTerrain {
         Self::set_ripples(&terrain, wind_of_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
         Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
+        Self::set_strata(&terrain, &zone, &recipe.looks.ground);
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

@@ -149,6 +149,10 @@ uniform vec4 beds[16];
 uniform vec4 bed_lie = vec4(3.0, 0.0, 0.0, 3.0);
 // The folds: the direction (x, z), the height, radians for each metre.
 uniform vec4 bed_fold = vec4(1.0, 0.0, 0.0, 0.1);
+// The skins (`SKINS` in caves/kinds/mod.rs): how much shows of the beds, the
+// cracks, the drips and the veins; the colour of the coat and its part.
+uniform vec4 skin_how[8];
+uniform vec4 skin_coat[8];
 // The two directions of the cracks (x, z).
 uniform vec4 crack_ways = vec4(1.0, 0.0, 0.0, 1.0);
 #ifdef FAR_WALLS
@@ -282,7 +286,8 @@ void fragment() {
 	// The edge of a layer is wavy and soft (`family_edge` of a layer),
 	// so on a column it does not look like a painted line.
 	float broad = noise3(world_pos * 0.04);
-	float warp = broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
+	// Only the plain worlds have the bands and the families.
+	float warp = planet > 0.5 ? 0.0 : broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
 	vec3 family = vec3(0.0);
 	if (planet > 0.5) {
 		// The rock of a planet has its own colours, below.
@@ -302,6 +307,9 @@ void fragment() {
 	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
 	float own = planet > 0.5 ? clamp(baked.a * 2.5 - 1.5, 0.0, 1.0) : baked.a;
 	bool crystal = UV.y > 1.5;
+	// Under 0 is the skin of the wall (`with_skin` in cave_mesh.rs).
+	float coded = max(-UV.y - 1.0, 0.0);
+	int skin = min(int(coded + 0.02), 7);
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
 	// The minerals of the world, in beds. The rock of a cave is dim: a white
 	// bed is made darker, so it does not glow. Far away the beds go over
@@ -309,6 +317,9 @@ void fragment() {
 	if (planet > 0.5) {
 		vec4 how = rock_break[side];
 		vec4 look = rock_look[side];
+		vec4 worn = skin_how[skin];
+		how.yz *= worn.xy;
+		look.yw *= vec2(worn.w, worn.z);
 		vec2 at = world_pos.xz;
 		float steep = 1.0 - smoothstep(0.75, 0.95, abs(nw.y));
 		// The height over the lowest bed (`GrainWorld::bed_base`).
@@ -361,12 +372,32 @@ void fragment() {
 			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.5;
 			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, 0.05, fwidth(swirl));
 			vein *= smoothstep(0.35, 0.65, broad + 0.4 * (cloud - 0.5));
+			// A wall that lies along a vein does not get a blot.
+			vec3 lean = vec3(0.45, 0.6, 0.38);
+			vein *= smoothstep(0.12, 0.4, length(lean - nw * dot(lean, nw)));
 			stone = mix(rock_hard[side], rock_soft[side], smoothstep(0.45, 0.8, cloud) * 0.8 * look.y);
 			stone = mix(stone, rock_soft[side] * 0.45, vein * look.y);
 		}
-		if (look.w > 0.0) {
-			float drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
-			stone *= 1.0 + (drip - 0.55) * look.w * steep;
+		vec4 coat = skin_coat[skin];
+		float drip = 0.55;
+		if (look.w + worn.z > 0.01) {
+			drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
+			stone *= 1.0 + (drip - 0.55) * (look.w + 0.25 * worn.z) * steep;
+		}
+		if (coat.a > 0.0) {
+			// The coat lies in patches with an edge. Where water runs it has
+			// folds, and elsewhere it has knobs.
+			bool run = worn.z > 0.9;
+			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
+			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
+			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
+			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
+			float e = where + coat.a - 0.88;
+			float on = smoothstep(-0.015, 0.025, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			// The rock under its edge lies in its shadow.
+			stone *= 1.0 - 0.4 * smoothstep(-0.1, 0.0, e);
+			float lit = 0.72 + 0.56 * knob + 0.3 * smoothstep(0.12, 0.0, e);
+			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);
 		}
 		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));
 		// In the open light the beds keep a part of their tone.
@@ -396,12 +427,16 @@ void fragment() {
 	// The bands: a small change of tone for each band of rock. Not on a
 	// floor: there its low bumps cross the bands, and each crossing showed
 	// as a flat patch with a hard edge.
-	float band = floor((world_pos.y + warp) / strata_m);
-	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
-	rock *= 1.0 + s * strata_part * (1.0 - planet) * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
+	if (planet < 0.5) {
+		float band = floor((world_pos.y + warp) / strata_m);
+		float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
+		rock *= 1.0 + s * strata_part * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
+	}
 	// Wet patches.
-	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
-	wet *= 1.0 - own;
+	float wet = 0.0;
+	if (wet_part * inside * (1.0 - own) > 0.0) {
+		wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside * (1.0 - own);
+	}
 	if (own > 0.5 && !crystal) {
 		// Water ran down the side: thin upright lines, and darker folds.
 		float steep = 1.0 - smoothstep(0.5, 0.85, abs(normalize(world_nrm).y));
@@ -433,7 +468,8 @@ void fragment() {
 	float far_g = smoothstep(mineral_near_m * 0.2, mineral_near_m, dist);
 	float glow = pow(UV.x, mineral_sharpness);
 	glow *= crystal ? 0.0 : 1.0;
-	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, UV.y));
+	float hue = UV.y < 0.0 ? 2.0 * fract(coded + 0.001) : UV.y;
+	vec3 mineral = mix(mineral_colour_a, mineral_colour_b, step(0.5, hue));
 	vec3 emission = mineral * (glow * mineral_strength + UV.x * UV.x * 0.25) * mix(mineral_near_part, 1.0, far_g);
 
 	// The light of the cave itself: tops lighter than undersides, one

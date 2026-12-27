@@ -1,4 +1,4 @@
-//! Ledges on the cliffs and gullies on the slopes (2026-12-27).
+//! Joints and ledges on the cliffs, and gullies on the slopes (2026-12-27).
 //!
 //! The bands of a cliff were only paint on a smooth wall. In real rock a hard
 //! layer keeps a ledge on its top, because the soft layer over it went back.
@@ -11,6 +11,7 @@ use crate::geology::Geology;
 use crate::heightmap::HeightMap;
 use crate::noise::{fbm, hash01};
 use crate::strata::Strata;
+use crate::water::Water;
 use rayon::prelude::*;
 
 /// The widest ledge, in metres.
@@ -143,6 +144,64 @@ pub fn ledges(map: &mut HeightMap, strata: Option<&Strata>, geo: &Geology) {
     }
 }
 
+/// Breaks the walls along their upright joints: some blocks fell out, so the
+/// wall has bays, chimneys and buttresses. A block only goes back, never out.
+pub fn joints(map: &mut HeightMap, geo: &Geology) {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 / 2.0;
+    let seed = geo.seed ^ 0x1019;
+    let old = map.data.clone();
+    let r = (3.0 / m).round().max(1.0) as usize;
+    let edge = r + 10;
+    // How far the bays and the chimneys go into the wall.
+    let bay_m = 3.0 + 5.0 * hash01(1, 0x1019, seed);
+    let chimney_m = 1.5 + 2.5 * hash01(2, 0x1019, seed);
+    let (bay_long, chimney_long) = (
+        34.0 + 40.0 * hash01(3, 0x1019, seed),
+        9.0 + 7.0 * hash01(4, 0x1019, seed),
+    );
+    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+        if z < edge || z + edge >= n {
+            return;
+        }
+        let wz = (z as f32 - half) * m;
+        for (x, h) in row.iter_mut().enumerate().take(n - edge).skip(edge) {
+            let i = z * n + x;
+            let run = 2.0 * r as f32 * m;
+            let (gx, gz) = (
+                (old[i + r] - old[i - r]) / run,
+                (old[i + r * n] - old[i - r * n]) / run,
+            );
+            let slope = gx.hypot(gz);
+            let on = smoothstep(1.1, 1.9, slope);
+            if on <= 0.0 {
+                continue;
+            }
+            let wx = (x as f32 - half) * m;
+            let part = |long: f32, s: u32, low: f32, high: f32| {
+                smoothstep(
+                    low,
+                    high,
+                    fbm(wx / long, wz / long, seed ^ s, 2, 2.0, 0.5).value,
+                )
+            };
+            let back = on
+                * (bay_m * part(bay_long, 1, 0.0, 0.16)
+                    + chimney_m * part(chimney_long, 2, 0.06, 0.26));
+            let to = (
+                x as f32 - gx / slope * back / m,
+                z as f32 - gz / slope * back / m,
+            );
+            let (x0, z0) = (to.0.floor(), to.1.floor());
+            let (fx, fz) = (to.0 - x0, to.1 - z0);
+            let j = z0 as usize * n + x0 as usize;
+            let v = (old[j] * (1.0 - fx) + old[j + 1] * fx) * (1.0 - fz)
+                + (old[j + n] * (1.0 - fx) + old[j + n + 1] * fx) * fz;
+            *h = h.min(v);
+        }
+    });
+}
+
 /// Gives the long slopes runnels that go down with them, and low steps of rock
 /// on gentle ground.
 pub fn runnels(map: &mut HeightMap, geo: &Geology) {
@@ -190,6 +249,146 @@ pub fn runnels(map: &mut HeightMap, geo: &Geology) {
                     *h += (stair - t) * STEP_M * part * (1.0 - 0.6 * exp(-slope * 9.0));
                 }
             }
+        }
+    });
+}
+
+/// How far from water the ground starts to change, and where it does so fully.
+const DRY_M: (f32, f32) = (5.0, 13.0);
+
+/// How far each sample is from water, in metres, up to `most`.
+fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
+    let mut d: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| match water.body_at_sample(i % n, i / n) {
+            Some(_) => 0.0,
+            None => most,
+        })
+        .collect();
+    let (a, b) = (m, m * std::f32::consts::SQRT_2);
+    for z in 1..n {
+        for x in 1..n - 1 {
+            let i = z * n + x;
+            let near = (d[i - 1] + a)
+                .min(d[i - n] + a)
+                .min((d[i - n - 1] + b).min(d[i - n + 1] + b));
+            d[i] = d[i].min(near);
+        }
+    }
+    for z in (0..n - 1).rev() {
+        for x in (1..n - 1).rev() {
+            let i = z * n + x;
+            let near = (d[i + 1] + a)
+                .min(d[i + n] + a)
+                .min((d[i + n - 1] + b).min(d[i + n + 1] + b));
+            d[i] = d[i].min(near);
+        }
+    }
+    d
+}
+
+/// Gives the ground that water and the places cut its own rock: blocks that
+/// stand out, ribs, and ledges at the layers. The valleys and the bowls were
+/// smooth, with the same slope all along. `before` is the ground before the
+/// cuts. This only adds rock and stays off the water, so no lake runs out.
+pub fn weather(
+    map: &mut HeightMap,
+    before: &[f32],
+    water: &Water,
+    strata: Option<&Strata>,
+    geo: &Geology,
+) {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 / 2.0;
+    let seed = geo.seed ^ 0x3EA7;
+    let lean = strata.map_or([0.0; 2], |s| s.lean());
+    let all: Vec<f32> = shelves(strata, geo, map.min_max())
+        .into_iter()
+        .map(|s| s.0)
+        .collect();
+    let wet = to_water(water, n, m, DRY_M.1 + 2.0);
+    let old = map.data.clone();
+    let r = (4.0 / m).round().max(1.0) as usize;
+    let edge = r + 8;
+    let bay_m = 2.5 + 3.0 * hash01(1, 0x3EA7, seed);
+    let long = 11.0 + 14.0 * hash01(2, 0x3EA7, seed);
+    let params = ErosionParams {
+        strength: 0.15,
+        ..ErosionParams::default()
+    };
+    const LONG_M: f32 = 120.0;
+    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+        if z < edge || z + edge >= n {
+            return;
+        }
+        let wz = (z as f32 - half) * m;
+        for (x, h) in row.iter_mut().enumerate().take(n - edge).skip(edge) {
+            let i = z * n + x;
+            // A cut is wide: a sample that only lost a spike is not one.
+            let less = |j: usize| (old[j] - before[j]).abs();
+            let round = [i, i - r, i + r, i - r * n, i + r * n];
+            let cut = round.map(less).into_iter().fold(f32::MAX, f32::min);
+            let cut = smoothstep(0.5, 1.8, cut);
+            let on = cut * smoothstep(DRY_M.0, DRY_M.1, wet[i]);
+            if on <= 0.0 {
+                continue;
+            }
+            let run = 2.0 * r as f32 * m;
+            let (gx, gz) = (
+                (old[i + r] - old[i - r]) / run,
+                (old[i + r * n] - old[i - r * n]) / run,
+            );
+            let slope = gx.hypot(gz);
+            if slope < 0.16 {
+                continue;
+            }
+            let wx = (x as f32 - half) * m;
+            let mut new = old[i];
+            // The blocks that stayed when the ones beside them fell.
+            let steep = smoothstep(0.7, 1.4, slope);
+            if steep > 0.0 {
+                let block = fbm(wx / long, wz / long, seed ^ 1, 2, 2.0, 0.5).value;
+                let out = steep * on * bay_m * smoothstep(-0.02, 0.14, block);
+                let to = (
+                    x as f32 + gx / slope * out / m,
+                    z as f32 + gz / slope * out / m,
+                );
+                let (x0, z0) = (to.0.floor(), to.1.floor());
+                let (fx, fz) = (to.0 - x0, to.1 - z0);
+                let j = z0 as usize * n + x0 as usize;
+                let v = (old[j] * (1.0 - fx) + old[j + 1] * fx) * (1.0 - fz)
+                    + (old[j + n] * (1.0 - fx) + old[j + n + 1] * fx) * fz;
+                new = new.max(v);
+            }
+            // The ribs between the gullies.
+            let ribs = on * smoothstep(0.16, 0.4, slope) * (1.0 - smoothstep(1.3, 2.0, slope));
+            if ribs > 0.0 {
+                let e = erosion_filter((wx / LONG_M, wz / LONG_M), (gx, gz), 0.0, &params, seed);
+                new += (e.height * LONG_M + 1.5).clamp(0.0, 4.0) * ribs;
+            }
+            // A layer that stands out: the ground gets up to its top soon and
+            // goes on flat from there.
+            let bed = new - lean[0] * wx - lean[1] * wz;
+            let k = all.partition_point(|b| *b <= bed);
+            if k > 0 && k < all.len() {
+                let (low, high) = (all[k - 1], all[k]);
+                let t = (bed - low) / (high - low);
+                let part =
+                    0.5 + 1.6 * fbm(wx / 48.0, wz / 48.0, seed ^ k as u32, 2, 2.0, 0.5).value;
+                let to = smoothstep(0.0, 0.62, t).max(t);
+                let part = part.clamp(0.0, 1.0) * on * smoothstep(0.35, 0.7, slope);
+                new += ((to - t) * (high - low) * part).min(5.0);
+            }
+            *h = h.max(new);
+        }
+    });
+    // Round the new edges as the land has them, but not at the water.
+    let mut round = map.clone();
+    super::dress(&mut round);
+    let all = map.data.par_iter_mut().zip(&round.data).enumerate();
+    all.for_each(|(i, (h, to))| {
+        if *h != old[i] {
+            *h = to.max(old[i]);
         }
     });
 }

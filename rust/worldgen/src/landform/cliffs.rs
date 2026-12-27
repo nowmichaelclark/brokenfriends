@@ -263,9 +263,9 @@ const MOST_M: f32 = 7.0;
 fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
     let mut d: Vec<f32> = (0..n * n)
         .into_par_iter()
-        .map(|i| match water.body_at_sample(i % n, i / n) {
-            Some(_) => 0.0,
-            None => most,
+        .map(|i| match water.owner.get(i) {
+            Some(o) if *o != 0 => 0.0,
+            _ => most,
         })
         .collect();
     let (a, b) = (m, m * std::f32::consts::SQRT_2);
@@ -407,4 +407,87 @@ pub fn weather(
     }
     let all = map.data.par_iter_mut().zip(&old).zip(&more);
     all.for_each(|((h, o), v)| *h = o + v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const N: usize = 256;
+
+    /// A plain, a wall of 60 m with a slope of 3, and a plateau.
+    fn wall() -> HeightMap {
+        HeightMap::from_fn(N, 1.0, |x, _| ((x as f32 - 100.0) * 3.0).clamp(0.0, 60.0))
+    }
+
+    fn geology() -> Geology {
+        let base = crate::recipe::Base::default();
+        let r = crate::recipe::ZoneRecipe::seeded(7, 0, 0, &base);
+        r.highlands.geology.expect("a seeded world has rock")
+    }
+
+    /// The dry samples of the wall that are nearly flat.
+    fn flats(h: &HeightMap) -> usize {
+        (10..N - 10)
+            .flat_map(|z| (102..118).map(move |x| z * N + x))
+            .filter(|i| (h.data[i + 1] - h.data[i - 1]).abs() < 1.2)
+            .count()
+    }
+
+    #[test]
+    fn a_wall_gets_ledges_that_the_bear_can_stand_on() {
+        let (mut h, g) = (wall(), geology());
+        assert_eq!(flats(&h), 0);
+        let before = h.clone();
+        ledges(&mut h, None, &g);
+        assert!(flats(&h) > 20, "{} flat samples", flats(&h));
+        // They only take rock away, and the wall still goes up.
+        assert!(h.data.iter().zip(&before.data).all(|(a, b)| a <= b));
+        assert!(h.data[128 * N + 160] > 59.0);
+        let mut again = before;
+        ledges(&mut again, None, &g);
+        assert_eq!(h.data, again.data, "the same seed gives the same ledges");
+    }
+
+    #[test]
+    fn joints_only_take_blocks_out_of_a_wall() {
+        let (mut h, g) = (wall(), geology());
+        let before = h.clone();
+        joints(&mut h, &g);
+        assert!(h.data.iter().zip(&before.data).all(|(a, b)| a <= b));
+        let cut = h
+            .data
+            .iter()
+            .zip(&before.data)
+            .filter(|(a, b)| *b - *a > 1.0);
+        assert!(cut.count() > 300);
+        // The flat ground stays.
+        assert_eq!(h.data[128 * N + 60], before.data[128 * N + 60]);
+        assert_eq!(h.data[128 * N + 200], before.data[128 * N + 200]);
+    }
+
+    #[test]
+    fn the_rock_in_a_cut_only_adds_and_stays_off_the_water() {
+        let (mut h, g) = (wall(), geology());
+        let before = vec![90.0; N * N];
+        let old = h.clone();
+        // A lake along the middle of the wall.
+        let mut water = Water {
+            size: N,
+            spacing: 1.0,
+            ..Water::default()
+        };
+        water.owner = (0..N * N)
+            .map(|i| u16::from((120..130).contains(&(i / N))))
+            .collect();
+        weather(&mut h, &before, &water, None, &g);
+        let more = h.data.iter().zip(&old.data).filter(|(a, b)| *a - *b > 0.5);
+        assert!(more.count() > 300);
+        assert!(h.data.iter().zip(&old.data).all(|(a, b)| a >= b));
+        for z in 118..132 {
+            for x in 0..N {
+                assert_eq!(h.data[z * N + x], old.data[z * N + x]);
+            }
+        }
+    }
 }

@@ -422,6 +422,19 @@ impl RockStyle {
             &recipe.looks.ground,
             recipe.looks.palette_name(),
         );
+        // The bare lands show what rock and water make by themselves: no
+        // lattices, no ribs like bones, and no ring that someone set up (Mikey,
+        // 2026-12-26: plain worlds, no skeletons).
+        if recipe.highlands.land.is_some() {
+            for k in Kind::ALL.into_iter().take(DICE_KINDS) {
+                if k.is_strange() || k == Kind::StoneCircle {
+                    style.weights[k.index()] = 0.0;
+                }
+            }
+            if style.weights.iter().all(|w| *w <= 0.0) {
+                style.weights[Kind::Boulders.index()] = 1.0;
+            }
+        }
         if let Some(own) = &recipe.looks.mineral {
             style.weights[DICE_KINDS..][..MINERAL_KINDS].copy_from_slice(&own.rock_forms());
         }
@@ -1470,7 +1483,8 @@ fn place_in(
                 && form.feet.iter().any(|foot| {
                     let w = form.to_world([foot[0], 0.0, foot[1]]);
                     let y = zone.heights.sample_world(w[0], w[2]) - 0.3;
-                    form.shape(&style.look, [w[0], y, w[2]], form.voxel_m) > 0.0
+                    // `fit_budget` can make its voxels larger, and that moves it.
+                    form.shape(&style.look, [w[0], y, w[2]], form.voxel_m) > -0.1
                 });
             if hangs {
                 continue;

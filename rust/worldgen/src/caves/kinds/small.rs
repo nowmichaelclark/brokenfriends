@@ -366,13 +366,13 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
             for i in 0..n as i32 {
                 let t = i as f32 / n;
                 let c = [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * t);
-                if far + l * t < 45.0 && d.ground(c) < c[1] + w[0].1.high + 1.0 {
+                if far + l * t < 45.0 && d.ground(c) < c[1] + w[0].1.high + 2.0 {
                     bare += l / n;
                 }
             }
             far += l;
         }
-        let long = bare > 5.0 * s.half + 6.0;
+        let long = bare > 3.6 * s.half + 6.0;
         if long && c.kind != CarveKind::Bridge && !d.wet(q, s.half + 4.0) {
             return None;
         }

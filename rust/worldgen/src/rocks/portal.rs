@@ -333,7 +333,7 @@ fn choose(zone: &Zone, m: &Mouth, style: &RockStyle, wild: f32, r: &mut Rng) -> 
     };
     // In a calm world one mouth in thirty is strange, in the wildest world
     // more than half of them.
-    let strange = r.f() < 0.03 + 0.55 * wild * wild;
+    let strange = r.f() < 0.03 + 0.55 * wild * wild && zone.land.is_none();
     if m.kind != MouthKind::Hillside {
         if strange {
             return pick(&[(PortalKind::Petals, 1.0), (PortalKind::Chimney, 1.0)], r);

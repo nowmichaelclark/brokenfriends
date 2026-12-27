@@ -208,3 +208,5 @@ walls; opaque water. What came of it:
   `sink_bumps` gives a steep river a deeper bed.
 - `Dig::way_out`: no door in a cliff so sheer that the ground has no hole for it,
   and no long trench where a gully lies beside the way.
+- The bare lands have no lattices, no knots, no stone rings and no ribs like
+  bones, among the rocks or at the cave mouths (`rocks/mod.rs`, `portal.rs`).

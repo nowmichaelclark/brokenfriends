@@ -7,6 +7,7 @@
 //! no caves, so a thousand seeds take a few minutes
 //! (`tools/find-place.py`, `--example find_place`).
 
+use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::water::WaterKind;
 
@@ -80,8 +81,45 @@ impl Measures {
         ]
     }
 
+    /// The numbers of a whole zone.
     pub fn of(z: &Zone) -> Self {
-        let h = &z.heights;
+        let mut out = Self::of_land(&z.heights);
+        let water = &z.water;
+        let wet = water.owner.iter().filter(|o| **o != 0).count();
+        let lake = water
+            .bodies
+            .iter()
+            .filter(|b| b.kind == WaterKind::Lake)
+            .map(|b| b.area_m2)
+            .fold(0.0, f32::max);
+        // Falls side by side are one fall.
+        let mut best = (0.0f32, 0.0f32);
+        for f in &water.falls {
+            let t = f.top();
+            let near = |g: &&crate::waterfalls::Waterfall| {
+                let o = g.top();
+                (g.height_m - f.height_m).abs() < 0.02 * f.height_m
+                    && (o[1] - t[1]).abs() < 0.1
+                    && (o[0] - t[0]).hypot(o[2] - t[2]) < 900.0
+            };
+            let wide: f32 = water.falls.iter().filter(near).map(|g| g.width_m).sum();
+            if wide * f.height_m > best.0 * best.1 {
+                best = (f.height_m, wide);
+            }
+        }
+        out.water = wet as f32 / z.heights.data.len() as f32;
+        out.lake = lake.sqrt();
+        (out.fall, out.fall_width) = best;
+        out.river_width = water
+            .river_cells
+            .iter()
+            .map(|c| c.width_m)
+            .fold(0.0, f32::max);
+        out
+    }
+
+    /// The numbers of bare ground. The ones of the water stay 0.
+    pub fn of_land(h: &HeightMap) -> Self {
         let (n, m) = (h.size, h.spacing);
         let mut sorted = h.data.clone();
         sorted.sort_unstable_by(f32::total_cmp);
@@ -146,12 +184,11 @@ impl Measures {
         } else {
             falls[(falls.len() - 1) * 98 / 100]
         };
-        // Even ground with a wall over it and one under it, in 60 m.
+        // Even ground with a wall over it and one under it, in 250 m.
         let far = (60.0 / m) as isize;
-        let mut benches = 0usize;
-        let mut seen = 0usize;
-        for y in (0..n).step_by(4) {
-            for x in (0..n).step_by(4) {
+        let (mut benches, mut seen) = (0usize, 0usize);
+        for y in (0..n).step_by(5) {
+            for x in (0..n).step_by(5) {
                 seen += 1;
                 if slopes[y * n + x] > 0.3 {
                     continue;
@@ -168,9 +205,14 @@ impl Measures {
                     (-1, 1),
                     (-1, -1),
                 ] {
-                    let d = h.get(x as isize + dx * far, y as isize + dy * far) - here;
-                    up |= d > 32.0;
-                    down |= d < -32.0;
+                    for k in 1..=4 {
+                        let r = k * far;
+                        let d = h.get(x as isize + dx * r, y as isize + dy * r) - here;
+                        // Steeper than 27 degrees on the whole way.
+                        let least = 0.5 * r as f32 * m;
+                        up |= d > least.max(40.0);
+                        down |= d < -least.max(40.0);
+                    }
                 }
                 benches += usize::from(up && down);
             }
@@ -197,18 +239,6 @@ impl Measures {
         let mean = tops.iter().sum::<f32>() / tops.len().max(1) as f32;
         let var = tops.iter().map(|t| (t - mean).powi(2)).sum::<f32>() / tops.len().max(1) as f32;
         let area = (n as f32 * m).powi(2);
-        let water = &z.water;
-        let wet = water.owner.iter().filter(|o| **o != 0).count() as f32;
-        let lake = water
-            .bodies
-            .iter()
-            .filter(|b| b.kind == WaterKind::Lake)
-            .map(|b| b.area_m2)
-            .fold(0.0, f32::max);
-        let best = water
-            .falls
-            .iter()
-            .max_by(|a, b| (a.height_m * a.width_m).total_cmp(&(b.height_m * b.width_m)));
         Self {
             relief,
             wall,
@@ -221,15 +251,7 @@ impl Measures {
                 1.0 - (var.sqrt() / (0.25 * relief).max(1.0)).min(1.0)
             },
             spacing: (area / tops.len().max(1) as f32).sqrt(),
-            water: wet / (n * n) as f32,
-            lake: lake.sqrt(),
-            fall: best.map_or(0.0, |f| f.height_m),
-            fall_width: best.map_or(0.0, |f| f.width_m),
-            river_width: water
-                .river_cells
-                .iter()
-                .map(|c| c.width_m)
-                .fold(0.0, f32::max),
+            ..Self::default()
         }
     }
 

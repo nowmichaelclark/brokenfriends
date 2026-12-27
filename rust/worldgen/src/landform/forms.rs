@@ -62,6 +62,10 @@ pub struct Land<'a> {
     pub beds: Beds,
     /// Where the large river comes into the zone.
     pub inlet: OnceLock<[f32; 2]>,
+    /// The heights where the layers of a stack end.
+    pub breaks: OnceLock<Vec<f32>>,
+    /// The great fall of the land.
+    pub cataract: OnceLock<crate::cataract::Plan>,
 }
 
 fn dot(a: [f32; 2], x: f32, z: f32) -> f32 {
@@ -201,6 +205,8 @@ impl<'a> Land<'a> {
             stream,
             beds: Beds::new(geo.bed_m.clamp(8.0, 26.0), cliff, lean, seed),
             inlet: OnceLock::new(),
+            breaks: OnceLock::new(),
+            cataract: OnceLock::new(),
         }
     }
 
@@ -210,6 +216,20 @@ impl<'a> Land<'a> {
         let first = line.p.iter().find(|q| q[0].abs().max(q[1].abs()) < edge);
         if let Some(q) = first {
             self.inlet.get_or_init(|| *q);
+        }
+    }
+
+    /// Makes the ground higher behind the place where the river comes in, so it
+    /// does not run back out of the zone.
+    pub fn tip(&self, line: &mut Line) {
+        let edge = self.half - 26.0;
+        let first = line
+            .p
+            .iter()
+            .position(|q| q[0].abs().max(q[1].abs()) < edge);
+        let from = first.map_or(0.0, |i| line.s[i]);
+        for (y, s) in line.y.iter_mut().zip(&line.s) {
+            *y += 6.0 * smoothstep(from + 6.0, from - 30.0, *s);
         }
     }
 

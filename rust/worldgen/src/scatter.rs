@@ -526,6 +526,16 @@ pub fn chunk_instances(
                         * (1.0 - 0.5 * ground.sand)
                 }
                 Class::Pebble => {
+                    // Nobody sees a pebble on the floor of a deep river.
+                    if zone.land.is_some()
+                        && ground.water >= 0.5
+                        && zone
+                            .water
+                            .at(&zone.heights, x, z)
+                            .is_some_and(|w| w.depth > 1.4)
+                    {
+                        continue;
+                    }
                     (0.5 + 1.2 * ground.sand)
                         * (0.6 + 0.8 * ground.rock)
                         * (0.2 + 1.6 * clump)

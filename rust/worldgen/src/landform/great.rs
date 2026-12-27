@@ -90,6 +90,20 @@ impl Stack {
 }
 
 impl<'a> Land<'a> {
+    /// The height of a river line at each place: true at the line, and an even
+    /// slope far from it. (The nearest point of a line jumps where two bends are
+    /// equally near.)
+    fn along_plane(&self, line: &Line) -> Grid {
+        let along = |q: [f32; 2]| q[0] * self.down[0] + q[1] * self.down[1];
+        let (a, b) = (line.p[0], line.p[line.p.len() - 1]);
+        let k = (line.y[line.y.len() - 1] - line.y[0]) / (along(b) - along(a)).max(1.0);
+        Grid::new(self.half, |x, z| {
+            let q = line.near(x, z);
+            let far = line.y[0] + k * (along([x, z]) - along(a));
+            q.y + (far - q.y) * smoothstep(40.0, 260.0, q.d)
+        })
+    }
+
     /// One side of a great canyon: a river in a dark V, a wide bench over it,
     /// and cliffs of unequal layers up to a rim that can be near the edge of
     /// the zone. Side canyons leave pointed headlands and lone hills between
@@ -98,17 +112,27 @@ impl<'a> Land<'a> {
         let k = Kind::Canyon;
         let tall = self.tall.min(1.15);
         let stack = Stack::new(|i| self.u(k, 100 + i), tall);
-        let half_m = 16.0 + 12.0 * self.u(k, 1);
+        // Where a cliff starts or ends, a layer ends.
+        let mut ends: Vec<f32> = Vec::new();
+        for p in &stack.points {
+            if p.1 > 60.0 && ends.last().is_none_or(|e| p.1 > e + 9.0) {
+                ends.push(p.1 + 14.0);
+            }
+        }
+        self.breaks.get_or_init(|| ends);
+        let half_m = 38.0 + 14.0 * self.u(k, 1);
         // The river runs on one side of the zone, so one wall is whole.
-        let side =
-            (0.18 + 0.34 * self.u(k, 2)) * self.half * if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
+        // Its rim stands in the part where the bear can go.
+        let side = (stack.wide - 400.0 - 170.0 * self.u(k, 2)).clamp(180.0, 500.0)
+            * if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
         let bends = Bends {
             turn: 0.55 + 0.4 * self.u(k, 4),
             wave_m: 1100.0 + 700.0 * self.u(k, 5),
             room_m: 380.0,
         };
         let mut line = river(self.half, self.down, side, bends, self.seed ^ 0xCA0);
-        line.fall(10.0, 0.0035, &[]);
+        line.fall(10.0, 0.005, &[]);
+        self.tip(&mut line);
         self.flows_in(&line);
         let long = line.long_m();
         // Side canyons, one for each 300 to 600 m of a bank.
@@ -135,13 +159,19 @@ impl<'a> Land<'a> {
                 p.push(q);
             }
             let mut l = Line::new(p);
-            // `y` is how far out on the stack its floor is: it is flat where
-            // the bench is, and climbs at the cliffs.
+            // `y` is how far out on the stack its floor is. The floor of a large
+            // one stays low until its head: it cuts through the bench. A
+            // small one hangs over the river.
+            let large = u(5) < 0.45;
             let end = reach * (0.86 + 0.1 * u(4));
             let all = l.long_m().max(1.0);
             for (y, s) in l.y.iter_mut().zip(&l.s) {
                 let t = s / all;
-                *y = end * t * (0.55 + 0.45 * t);
+                *y = if large {
+                    end * (0.12 * t + 0.88 * t * t * t)
+                } else {
+                    end * t * (0.55 + 0.45 * t)
+                };
             }
             sides.push(l);
         }
@@ -156,7 +186,7 @@ impl<'a> Land<'a> {
             for (l, end) in sides.iter().zip(&ends) {
                 let s = l.near(x, z);
                 // Its walls are steeper than those of the main canyon.
-                let d = s.y + 1.45 * (s.d - 3.0 - 9.0 * (1.0 - s.y / end)).max(0.0);
+                let d = s.y + 1.9 * (s.d - 3.0 - 9.0 * (1.0 - s.y / end)).max(0.0);
                 e = e.min(d);
             }
             // Alcoves and points, wide in the soft layers. None in the V.
@@ -164,7 +194,12 @@ impl<'a> Land<'a> {
             e + free * (120.0 * n(420.0, 0xCA2) + 62.0 * n(150.0, 0xCA3))
                 + (6.0 + 12.0 * free) * n(44.0, 0xCA4)
         });
-        let bed = Grid::new(self.half, |x, z| line.near(x, z).y);
+        // The fall of the river tips the whole land a little.
+        let bed = self.along_plane(&line);
+        let roll = Grid::new(self.half, |x, z| {
+            // Low swells.
+            9.0 * fbm(x / 260.0, z / 260.0, self.seed ^ 0xCA6, 2, 2.0, 0.4).value
+        });
         // The layers lean a little, all the same way.
         let lean = 0.35 * self.geo.dip.min(0.06);
         let d = self.geo.dip_dir;
@@ -174,14 +209,13 @@ impl<'a> Land<'a> {
             let e = near.at(p.wx * 0.7 + p.x * 0.3, p.wz * 0.7 + p.z * 0.3);
             let up = stack.at(e.max(0.0));
             let y = bed.at(p.x, p.z);
+            let shelf = smoothstep(stack.bench.0, stack.bench.0 + 50.0, e)
+                * smoothstep(stack.bench.1 + 90.0, stack.bench.1 - 40.0, e);
             let tilt = lean * (d[0] * p.x + d[1] * p.z) * smoothstep(60.0, 260.0, up);
             let top = 7.0
                 * smoothstep(rim - 30.0, rim, up)
                 * gradient_noise(p.x / 130.0, p.z / 130.0, self.seed ^ 0xCA5).value;
-            [
-                y + up + tilt + top,
-                0.25 * smoothstep(0.0, 40.0, up) * smoothstep(stack.bench.0, 60.0, e),
-            ]
+            [y + up + tilt + top + shelf * roll.at(p.x, p.z), 0.0]
         })
     }
 
@@ -199,9 +233,10 @@ impl<'a> Land<'a> {
             wave_m: 2100.0,
             room_m: 420.0,
         };
-        let side = turn * (0.46 + 0.14 * self.u(k, 4)) * self.half;
+        let side = turn * (0.34 + 0.11 * self.u(k, 4)) * self.half;
         let mut main = river(self.half, self.down, side, bends, self.seed ^ 0xB0A);
         main.fall(16.0, 0.007, &[]);
+        self.tip(&mut main);
         self.flows_in(&main);
         let down = self.down;
         let across = [-down[1], down[0]];
@@ -212,7 +247,7 @@ impl<'a> Land<'a> {
         for i in 0..14 {
             let u = |s: i32| hash01(i, s, self.seed ^ 0xB0B);
             let front = i % 2 == 0;
-            let r = 118.0 + 125.0 * u(1);
+            let r = 85.0 + 190.0 * u(1) * u(8);
             let f = (-1.02 + 0.3 * (i / 2) as f32 + 0.16 * (u(2) - 0.5)) * self.half;
             let to = if front { turn } else { -turn };
             // A thin wall stays between two bowls that stand back to back.
@@ -262,8 +297,14 @@ impl<'a> Land<'a> {
                 let ahead = dx * out[0] + dz * out[1];
                 let lateral = (dx * out[1] - dz * out[0]).abs();
                 let e = if ahead > 0.0 { lateral } else { d };
-                let hollow = -13.0 * smoothstep(1.0, 0.4, d / (0.62 * r));
-                let lip = 7.0 * smoothstep(0.25, 0.0, ((d / (0.75 * r)) - 1.0).abs());
+                let deep = if hash01(i as i32, 10, self.seed ^ 0xB0B) < 0.45 {
+                    13.0
+                } else {
+                    -2.0
+                };
+                let hollow = -deep * smoothstep(1.0, 0.4, d / (0.62 * r));
+                let lip =
+                    0.5 * deep.max(0.0) * smoothstep(0.25, 0.0, ((d / (0.75 * r)) - 1.0).abs());
                 let slope = 0.30 * (ahead - 0.8 * r).max(0.0);
                 let steep = 1.5 + 0.8 * hash01(i as i32, 9, self.seed ^ 0xB0B);
                 h = h.min(low + hollow + lip - slope + wall(e - 0.72 * r, 0.16 * r, steep));
@@ -311,63 +352,93 @@ impl<'a> Land<'a> {
             room_m: 300.0,
         };
         let line = river(self.half, self.down, 0.0, bends, self.seed ^ 0xFA0);
-        self.flows_in(&line);
         let long = line.long_m();
         let lip = long * (0.42 + 0.14 * self.u(k, 4));
         // A horseshoe: the middle went back faster than the sides.
         let bow = (0.35 + 0.9 * self.u(k, 5)) * wide;
         let top = 34.0 + drop;
         let shale = 0.35 + 0.25 * self.u(k, 6);
-        // The talus of a fall with little water, or a clean deep pool.
-        let island = self.u(k, 7);
+        let noise =
+            |x: f32, z: f32, m: f32, s: u32| fbm(x / m, z / m, self.seed ^ s, 3, 2.0, 0.5).value;
+        let q = Grid::with_cell(self.half, 4.0, |x, z| line.near(x, z).d);
+        let along = Grid::with_cell(self.half, 4.0, |x, z| line.near(x, z).s);
+        // How far a place is past the edge.
+        let edge_of = |x: f32, z: f32| {
+            let side = (q.at(x, z) / wide).min(1.2);
+            along.at(x, z) - lip
+                + bow * (side * side - 0.35)
+                + 16.0 * noise(x, z, 70.0, 0xFA4)
+                + 5.0 * noise(x, z, 18.0, 0xFA5)
+        };
+        let shore_of = |x: f32, z: f32| {
+            let up = lip - along.at(x, z);
+            q.at(x, z) - wide * (1.0 + 0.22 * noise(x, z, 260.0, 0xFA2)) - 0.10 * up.max(0.0)
+        };
+        let wall_of = |x: f32, z: f32, edge: f32| {
+            let open = gorge + 26.0 * noise(x, z, 150.0, 0xFA6) + 9.0 * noise(x, z, 30.0, 0xFA7);
+            // Just under the fall the gorge is as wide as the fall.
+            let mouth =
+                open + (1.1 * wide - open).max(0.0) * smoothstep(1.5 * wide, 0.1 * wide, edge);
+            q.at(x, z) - mouth
+        };
+        // The edge from side to side.
+        let mut crest = Vec::new();
+        let steps = (1.15 * wide / 2.0) as i32;
+        for i in -steps..=steps {
+            let o = i as f32 * 2.0;
+            let mut s = lip;
+            let mut at = [0.0; 2];
+            let mut way = [0.0; 2];
+            for _ in 0..12 {
+                let (p, w) = line.point(s);
+                at = [p[0] - w[1] * o, p[1] + w[0] * o];
+                way = w;
+                s -= 0.8 * edge_of(at[0], at[1]);
+            }
+            if edge_of(at[0], at[1]).abs() < 1.5 {
+                crest.push((at, way));
+            }
+        }
+        self.cataract.get_or_init(|| crate::cataract::Plan {
+            edge: Grid::with_cell(self.half, 2.0, edge_of),
+            shore: Grid::with_cell(self.half, 4.0, shore_of),
+            wall: Grid::with_cell(self.half, 4.0, |x, z| wall_of(x, z, edge_of(x, z))),
+            lip: crest,
+            level: top,
+            big: 1.0,
+        });
+        // The river flows on from the pool.
+        let (out, _) = line.point(lip + 0.45 * wide);
+        self.inlet.get_or_init(|| out);
         let smooth = Grid::with_cell(self.half, 2.0, |x, z| {
             let n = |m: f32, s: u32| fbm(x / m, z / m, self.seed ^ s, 3, 2.0, 0.5).value;
-            let q = line.near(x, z);
-            let land = top + 7.0 + 5.0 * n(420.0, 0xFA1);
-            // Up the river: wide and flat, with low steps of rapids.
-            let up = lip - q.s;
-            let shore = wide * (1.0 + 0.22 * n(260.0, 0xFA2)) + 0.10 * up.max(0.0);
-            let bed =
-                top - 2.0 + 0.006 * up.max(0.0) + 1.3 * smoothstep(-0.1, 0.25, n(46.0, 0xFA3));
-            let banks = bed + 0.35 * (q.d - shore).max(0.0);
-            let mut h = land.min(banks);
-            // An island at the lip parts the fall in two.
-            if island < 0.6 {
-                let (at, w) = line.point(lip - 30.0);
-                let o = wide * (0.25 + 0.5 * island) * if island < 0.3 { 1.0 } else { -1.0 };
-                let c = [at[0] - w[1] * o, at[1] + w[0] * o];
-                let (dx, dz) = (x - c[0], z - c[1]);
-                let (a, b) = (dx * w[0] + dz * w[1], dx * w[1] - dz * w[0]);
-                let r = (a / 130.0).hypot(b / 34.0);
-                h = h.max(top + 5.0 * smoothstep(1.15, 0.8, r) - 6.0 * smoothstep(0.9, 1.3, r));
-            }
+            let (d, s) = (q.at(x, z), along.at(x, z));
+            // Up the river: wide and flat, under a plain with no hills.
+            let up = lip - s;
+            let land = top + 5.0 + 4.0 * n(420.0, 0xFA1) + 0.004 * up.max(0.0);
+            let shore = shore_of(x, z);
+            let bed = top - 2.0 * smoothstep(0.0, 14.0, -shore);
+            let mut h = land.min(bed + 0.22 * shore.max(0.0));
             // Down the river: the gorge, one cliff over a foot of soft rock.
-            let side = (q.d / wide).min(1.2);
-            let edge =
-                -up + bow * (side * side - 0.35) + 16.0 * n(70.0, 0xFA4) + 5.0 * n(18.0, 0xFA5);
-            let open = gorge + 26.0 * n(150.0, 0xFA6) + 9.0 * n(30.0, 0xFA7);
-            // Just under the fall the gorge is as wide as the fall.
-            let mouth = open + (wide - open).max(0.0) * smoothstep(1.5 * wide, 0.1 * wide, edge);
-            let into = edge.min(1.0 * (mouth - q.d));
+            let edge = edge_of(x, z);
+            let wall = wall_of(x, z, edge);
+            let into = edge.min(-wall);
             if into > 0.0 {
                 let floor = 34.0 - 0.004 * edge;
-                let foot = shale * drop;
+                // The water takes the loose rock away under the fall itself.
+                let foot = shale * drop * smoothstep(0.35 * wide, 0.9 * wide, edge);
                 // From the edge: the hard cap falls sheer, then soft rock.
                 let cap = top - 5.5 * into;
                 let soft = floor + (foot - LOOSE * (into - (drop - foot) / 5.5).max(0.0)).max(0.0);
-                let river = (q.d - 0.55 * gorge).max(0.0) * 0.12;
-                let scour =
-                    14.0 * smoothstep(150.0, 40.0, edge) * smoothstep(wide, 0.5 * wide, q.d);
+                let river = (d - 0.55 * gorge).max(0.0) * 0.12;
+                let scour = 14.0
+                    * smoothstep(0.6 * wide, 0.2 * wide, edge)
+                    * smoothstep(1.1 * wide, 0.7 * wide, d);
                 h = h.min(cap.max(soft + river - scour));
             }
             h
         });
-        Box::new(move |p| {
-            [
-                smooth.at(p.x * 0.8 + p.wx * 0.2, p.z * 0.8 + p.wz * 0.2),
-                0.0,
-            ]
-        })
+        Box::new(move |p| [smooth.at(p.x, p.z), 0.0])
     }
 }
 

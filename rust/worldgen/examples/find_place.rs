@@ -33,7 +33,11 @@ fn main() {
             None => all = a == "all",
         }
     }
-    let mut found: Vec<_> = (from..to)
+    // First the bare ground of each seed, which is quick: the water does not
+    // count yet. Then the whole zone of the seeds that come nearest.
+    let mut dry = want;
+    dry[7..].fill(None);
+    let mut near: Vec<_> = (from..to)
         .into_par_iter()
         .filter_map(|seed| {
             let r = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
@@ -43,11 +47,30 @@ fn main() {
             {
                 return None;
             }
-            let name = format!("{} on {}", land.describe(), geo.rock.name());
+            if all {
+                return Some((0.0, seed));
+            }
+            let ground = bf_worldgen::landform::base(&land, &r.highlands, 512, 4.0);
+            Some((Measures::of_land(&ground.heights).off(&dry).0, seed))
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    println!("{} seeds looked at", near.len());
+    if !all {
+        near.truncate(24);
+    }
+    let mut found: Vec<_> = near
+        .into_par_iter()
+        .map(|(_, seed)| {
+            let r = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
+            let (land, rock) = (
+                r.highlands.land.map_or(String::new(), |l| l.describe()),
+                r.highlands.geology.as_ref().map_or("", |g| g.rock.name()),
+            );
             let z = bf_worldgen::highlands::generate(r.zone_seed(), 512, 4.0, &r.highlands);
             let m = Measures::of(&z);
             let (off, parts) = m.off(&want);
-            Some((off, seed, name, m, parts))
+            (off, seed, format!("{land} on {rock}"), m, parts)
         })
         .collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -68,5 +91,4 @@ fn main() {
             .collect();
         println!("  {}", line.join(", "));
     }
-    println!("{} seeds looked at", found.len());
 }

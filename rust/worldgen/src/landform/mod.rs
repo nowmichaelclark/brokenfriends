@@ -14,7 +14,7 @@ mod forms;
 pub mod great;
 mod levels;
 pub mod places;
-mod tools;
+pub(crate) mod tools;
 
 use crate::detmath::smoothstep;
 use crate::geology::{Carve, CarveKind, Crust, Geology, Rock, Wear};
@@ -332,31 +332,29 @@ impl Kind {
                 w.dry_chance = 0.45 * (1.0 - geo.wet);
             }
             Kind::Canyon => {
-                p.river_min_area_m2 = 40_000.0;
-                p.river_max_width_m = 46.0;
-                w.full_lake_chance = 0.6;
+                // A dry land: most side canyons have no river.
+                p.river_min_area_m2 = 160_000.0;
+                p.river_min_width_m = 2.0;
+                p.river_max_width_m = 84.0;
+                p.river_max_depth_m = 5.0;
+                p.river_max_bank_m = 14.0;
+                w.full_lake_chance = 1.0;
+                // The falls of the side streams are thin and tall.
+                p.falls.width_per_drop = 0.1;
             }
             Kind::Horns => {
+                p.falls.width_per_drop = 0.1;
                 p.max_bend_m = 2.0;
                 p.river_min_area_m2 = 20_000.0;
                 w.wet_min_area_m2 = 26_000.0;
                 w.full_lake_chance = 1.0;
             }
-            // The one fall is as wide as its river.
+            // The one fall is as wide as its river (`cataract.rs`).
             Kind::GreatFall => {
-                p.river_max_width_m = 210.0;
-                let f = &mut p.falls;
-                f.class_widths[4] = (220.0, 640.0);
-                f.class_weights = [0.4, 0.4, 0.4, 0.6, 9.0];
-                f.width_per_drop = 16.0;
-                f.wall_m = 14.0;
-                f.wall_part = 0.12;
-                f.spill_m = 8.0;
-                f.ramp_max_m = 420.0;
-                f.ramp_up_widths = 1.6;
-                f.lip_curve_part = 0.3;
-                f.scour_max_m = 16.0;
-                f.border_m = 160.0;
+                p.river_max_width_m = 95.0;
+                p.river_max_depth_m = 4.0;
+                p.river_max_bank_m = 14.0;
+                w.full_lake_chance = 1.0;
             }
             Kind::Badlands => {
                 p.max_bend_m = 1.0;
@@ -427,7 +425,12 @@ impl LandParams {
 
     pub fn describe(&self) -> String {
         match self.second {
-            Some(b) => format!("{} and {}, size {:.1}", self.kind.name(), b.name(), self.size),
+            Some(b) => format!(
+                "{} and {}, size {:.1}",
+                self.kind.name(),
+                b.name(),
+                self.size
+            ),
             None => format!("{}, size {:.1}", self.kind.name(), self.size),
         }
     }
@@ -475,6 +478,12 @@ pub struct Base {
     /// before, in square metres. Without it the river of a deep canyon was a
     /// brook.
     pub inflow: Option<([f32; 2], f32)>,
+    /// The heights where the layers of its own stack end.
+    pub breaks: Option<Vec<f32>>,
+    /// How the layers lean, in metres up for each metre to x and to z.
+    pub lean: [f32; 2],
+    /// A fall as wide as its river.
+    pub cataract: Option<crate::cataract::Plan>,
 }
 
 impl Base {
@@ -554,6 +563,24 @@ pub fn base(land: &LandParams, params: &HighlandsParams, size: usize, spacing: f
             .inlet
             .get()
             .map(|at| (at.map(|v| v * big), inflow_m2(land.kind))),
+        lean: {
+            let dip = match land.kind {
+                Kind::Canyon => -0.35 * geo.dip.min(0.06),
+                Kind::Horns => geo.dip.clamp(0.08, 0.42),
+                Kind::Hogbacks => geo.dip.clamp(0.34, 0.85),
+                _ => geo.dip.min(0.05),
+            };
+            geo.dip_dir.map(|d| -dip * d)
+        },
+        breaks: all
+            .breaks
+            .get()
+            .map(|b| b.iter().map(|h| h * big).collect()),
+        cataract: all
+            .cataract
+            .get()
+            .cloned()
+            .map(|p| crate::cataract::Plan { big, ..p }),
     }
 }
 
@@ -722,11 +749,20 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -
 }
 
 /// How much land the large river drained before it came in, in square metres.
+/// How much smog hangs in the air of a world, as a part of that of the others:
+/// a dry world and a world with weak gravity keep little of it, and over a
+/// land of real size the far wall has to show.
+pub fn air(g: &Geology, land: Option<LandParams>) -> f32 {
+    let thin = (0.5 + 0.35 * g.wet + 0.4 * g.gravity.min(1.5)).clamp(0.6, 1.25);
+    let far = land.is_some_and(|l| matches!(l.kind, Kind::Canyon | Kind::Horns | Kind::GreatFall));
+    thin * if far { 0.26 } else { 1.0 }
+}
+
 fn inflow_m2(kind: Kind) -> f32 {
     match kind {
         Kind::Goosenecks => 1.6e6,
         // A large river. (The natural width goes with the root of the area.)
-        Kind::Canyon => 8.0e6,
+        Kind::Canyon => 3.2e8,
         Kind::GreatFall => 9.0e7,
         Kind::Glacial | Kind::LakeStair => 0.7e6,
         _ => 0.6e6,

@@ -83,6 +83,10 @@ pub struct HighlandsParams {
     pub river_max_width_m: f32,
     /// The depth of a riverbed, as a part of its width.
     pub river_depth_ratio: f32,
+    /// A riverbed is never deeper than this, in metres.
+    pub river_max_depth_m: f32,
+    /// The bank that a riverbed cuts beside itself is never wider, in metres.
+    pub river_max_bank_m: f32,
     /// The settings of the lakes and ponds (S-160).
     pub water: WaterParams,
     /// The widths of the waterfalls (`fall_shape.rs`).
@@ -152,6 +156,8 @@ impl Default for HighlandsParams {
             river_min_width_m: 3.0,
             river_max_width_m: 18.0,
             river_depth_ratio: 0.22,
+            river_max_depth_m: f32::INFINITY,
+            river_max_bank_m: f32::INFINITY,
             water: WaterParams::default(),
             falls: FallShapeParams::default(),
             bed_spike_m: 4.0,
@@ -218,6 +224,8 @@ pub struct Zone {
     pub cones: Vec<crate::cones::Cone>,
     /// The slot canyons (`slots.rs`).
     pub slots: Vec<crate::slots::Slot>,
+    /// The layers of the rock and their colours (`strata.rs`).
+    pub strata: Option<crate::strata::Strata>,
 }
 
 /// The ground types at one place. Each value is a part from 0 to 1.
@@ -451,7 +459,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             let w = &params.water;
             let part = 0.5 * (w.lake_part_min + w.lake_part_max);
             let fill = part + (1.0 - part) * w.full_lake_chance;
-            crate::landform::places::choose(&eroded, g, fill)
+            let plan = land.as_ref().and_then(|l| l.cataract.as_ref());
+            crate::landform::places::choose(&eroded, g, fill, |at, r| {
+                plan.is_none_or(|p| p.far_from(at, r + 20.0))
+            })
         }
         _ => Default::default(),
     };
@@ -588,10 +599,16 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // For each sample, the stamp with the most effect wins, then the
     // nearest river line, then the lower bed. Thus the order of the
     // stamps does not change the result.
+    let cataract = land.as_ref().and_then(|l| l.cataract.as_ref());
     let natural_width = |i: usize| {
         let area = rain.area[i] * cell_area;
         // A river stops at the shore of a dry lake and of a full lake.
         if area < params.river_min_area_m2 || lake[i] || !full[i].is_nan() {
+            return 0.0;
+        }
+        // No river cuts the bed of the wide one.
+        let [x, z] = place_of(i);
+        if cataract.is_some_and(|c| c.keeps(x, z)) {
             return 0.0;
         }
         (params.river_min_width_m * (area / params.river_min_area_m2).sqrt())
@@ -636,7 +653,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // The band of a bed stamp outside its flat bed: 0.9 widths for a
     // natural river, but a wide fall channel gets steeper sides (a
     // gorge), so it does not cut away the hills beside it.
-    let band = |w: f32, w0: f32| (w * 0.9).min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0));
+    let band = |w: f32, w0: f32| {
+        (w * 0.9)
+            .min(w0 * 0.9 + 6.0 + 0.3 * (w - w0).max(0.0))
+            .min(params.river_max_bank_m)
+    };
     // The level of each riverbed. Go from the lowest cell to the highest
     // cell. A bed is never lower than the bed after it, thus a river
     // does not cut a hole where it stops. The depth comes from the
@@ -647,7 +668,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         let width = river_width(i);
         if width > 0.0 {
             let after = bed_level[rain.receiver[i] as usize];
-            bed_level[i] = (surface[i] - natural[i] * params.river_depth_ratio).max(after);
+            bed_level[i] = (surface[i]
+                - (natural[i] * params.river_depth_ratio).min(params.river_max_depth_m))
+            .max(after);
         }
     }
     // The cliff of each fall: the bed drops in the first part of the
@@ -933,6 +956,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             natural_width: &natural,
             bed: &bed_level,
             depth_ratio: params.river_depth_ratio,
+            max_depth_m: params.river_max_depth_m,
+            max_bank_m: params.river_max_bank_m,
             stamp_cell: &best_cell,
         },
         seed,
@@ -960,6 +985,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::mend(&mut water, &mut heights);
         crate::rims::ease_floors(&water, &mut heights);
         crate::rims::shave_fins(&water, &mut heights);
+        if let Some(plan) = cataract {
+            crate::cataract::build(plan, &mut water, &mut heights, seed);
+        }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
@@ -973,7 +1001,15 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         _ => Default::default(),
     };
 
+    let strata = match (&land, &params.geology) {
+        (Some(l), Some(g)) => {
+            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, heights.min_max())
+        }
+        _ => None,
+    };
+
     Zone {
+        strata,
         seed,
         fine_start: params.fine_start,
         start: None,
@@ -1287,7 +1323,17 @@ impl Zone {
                 // Thin layers in the steep rock, in the lie of the ledges.
                 let u = (self.heights.data[z * size + x] + lies[x] * 9.0) / 2.3 * 16.0;
                 let mut c = mix(ochre, dust, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
-                c = mix(c, mix(rust, ash, g.ash), g.rock);
+                match &self.strata {
+                    // A layer also shows on the loose rock of its own slope.
+                    Some(layers) => {
+                        let (sx, sz) = self.slope(x, z);
+                        let part = smoothstep(0.34, 0.66, sx.hypot(sz)) * (1.0 - 0.5 * g.sand);
+                        let at = |i: usize| (i as f32 - half) * spacing;
+                        let h = self.heights.data[z * size + x] + lies[x] * 3.0;
+                        c = mix(c, layers.at(h, at(x), at(z), palette), part);
+                    }
+                    None => c = mix(c, mix(rust, ash, g.ash), g.rock),
+                }
                 if let (Some(m), true) = (&minerals, bare > 0.0) {
                     let h = |x: usize, z: usize| {
                         self.heights.data[z.min(size - 1) * size + x.min(size - 1)]

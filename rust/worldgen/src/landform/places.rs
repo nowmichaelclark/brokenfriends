@@ -402,7 +402,13 @@ fn water_at(
 /// Chooses the places of a zone.
 ///
 /// `fill` is how full the lakes of this land are.
-pub fn choose(h: &HeightMap, geo: &Geology, fill: f32) -> Places {
+/// `free` says if a circle is free of the great water of the land.
+pub fn choose(
+    h: &HeightMap,
+    geo: &Geology,
+    fill: f32,
+    free: impl Fn([f32; 2], f32) -> bool,
+) -> Places {
     let lakes = Lakes::of(h);
     let seed = geo.seed ^ 0x91AC_E500;
     let u = |k: i32| hash01(k, 0x91, seed);
@@ -442,9 +448,11 @@ pub fn choose(h: &HeightMap, geo: &Geology, fill: f32) -> Places {
         let kind = PlaceKind::ALL[i];
         let own = (hash01(t, 0x93, seed) * 9.0e6) as u32 ^ seed;
         let clear = |at: [f32; 2], r: f32| {
-            out.list
-                .iter()
-                .all(|p| far(p.at, at) > p.reach_m + r + APART_M)
+            free(at, r)
+                && out
+                    .list
+                    .iter()
+                    .all(|p| far(p.at, at) > p.reach_m + r + APART_M)
         };
         let found = if kind.at_a_cliff() {
             // The one that suits best: a clear step, not too high.

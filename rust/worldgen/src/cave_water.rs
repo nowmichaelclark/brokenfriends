@@ -1166,6 +1166,11 @@ impl Gen<'_> {
             self.note("pool: too small");
             return None;
         }
+        // (The plain worlds keep their pools.)
+        if self.caves.grain.is_some() && self.open_ends(&wet, level) {
+            self.note("pool: goes on under a ledge");
+            return None;
+        }
         Some((wet, level))
     }
 }

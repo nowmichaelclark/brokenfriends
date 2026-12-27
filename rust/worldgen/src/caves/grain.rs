@@ -272,7 +272,7 @@ impl GrainWorld {
         let at = |m: f32, s: u32| noise3(p[0] / m, p[1] / 40.0, p[2] / m, seed ^ s);
         let big = at(11.0, 0);
         let v = match grain {
-            Grain::Beds | Grain::Slabs | Grain::Blocks | Grain::Columns => {
+            Grain::Beds | Grain::Slabs | Grain::Blocks => {
                 // Two layers of slabs that lie across each other, in piles.
                 let pile = smoothstep(-0.12, 0.16, big);
                 let mut top = 0.0f32;
@@ -288,7 +288,7 @@ impl GrainWorld {
                     let edge = f.map(|v| v.min(1.0 - v)).into_iter().fold(1.0, f32::min) * side;
                     // A slab leans on the one below it.
                     let lean = 0.3 * (f[0] - 0.5) * (own - 0.7);
-                    top = top.max(smoothstep(0.2, 1.0, edge) * (0.35 + 0.65 * own + lean));
+                    top = top.max(smoothstep(0.1, 1.5, edge) * (0.35 + 0.65 * own + lean));
                 }
                 -0.42 + 0.12 * at(4.3, 1) + 0.9 * pile * top
             }
@@ -299,17 +299,18 @@ impl GrainWorld {
             }
             Grain::Cups | Grain::Flutes => {
                 // The bed of the last stream winds through the floor.
-                let bed = 1.0 - smoothstep(0.05, 0.2, at(17.0, 3).abs());
-                0.22 + 0.36 * big + 0.12 * at(4.3, 1) - 0.72 * bed
+                let bed = 1.0 - smoothstep(0.03, 0.26, at(17.0, 3).abs());
+                0.2 + 0.36 * big + 0.1 * at(4.3, 1) - 0.64 * bed
             }
             Grain::Knobs => {
                 // Basins in steps, each with a rim that holds its water.
-                let f = 3.4 * at(13.0, 4);
+                let f = 2.4 * at(17.0, 4);
                 let t = f - f.floor();
-                let rim = smoothstep(0.62, 0.8, t) * (1.0 - smoothstep(0.86, 1.0, t));
-                (f.floor() + smoothstep(0.7, 0.95, t)) / 3.4 + 0.22 * rim
+                let rim = smoothstep(0.45, 0.75, t) * (1.0 - smoothstep(0.8, 1.0, t));
+                (f.floor() + smoothstep(0.55, 0.95, t)) / 2.4 + 0.2 * rim
             }
-            Grain::Soft => {
+            // (The broken columns of a floor are steps already.)
+            Grain::Soft | Grain::Columns => {
                 let v = ((1.7 * big + 0.5 * at(4.3, 1)) * 0.5).clamp(-0.5, 0.5) * 3.0;
                 (v.floor() + step_of(v - v.floor(), 0.45)) / 3.0
             }

@@ -629,8 +629,8 @@ fn slant(
     part: f32,
 ) -> usize {
     let (base, next) = (tread.start, tread.end);
-    // A gentler slide than this shows as a river, not as falling water.
-    const LEAST: f32 = 0.55;
+    // A gentler slide than this is a river that flies over the head of the bear.
+    const LEAST: f32 = 0.74;
     let sill = (base..next)
         .rev()
         .find(|&i| pool[i] > 0.0)
@@ -638,8 +638,8 @@ fn slant(
     let run = (inp.foot - sill.min(inp.foot)) as f32 * COURSE_STEP_M;
     let end = inp.nat[inp.foot];
     let steep = (inp.nat[sill] - end) / run.max(1.0);
-    let slope = part * steep;
-    if inp.form == FallForm::Slide || slope < LEAST || run < 4.0 {
+    let slope = (part * steep).max(LEAST);
+    if inp.form == FallForm::Slide || part <= 0.0 || steep < LEAST + 0.2 || run < 4.0 {
         return next;
     }
     let mut j = sill;

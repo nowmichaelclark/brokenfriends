@@ -27,6 +27,8 @@ const REACH_CELLS: f32 = 2.2;
 /// The grid has this many squares for each side of a water cell. With 1, a
 /// sharp bend of the shore was up to 0.4 m off the rock.
 const SUB: i32 = 2;
+/// The rough floors of a planet need smaller squares: their shore has corners.
+const SUB_ROUGH: i32 = 3;
 /// The shore distance is not measured past this.
 const SHORE_MAX_M: f32 = 5.0;
 /// Farther than this from the rock, a still surface has one large square
@@ -41,8 +43,8 @@ const OPEN_EDGE_M: f32 = -0.3;
 /// goes a little under the stream that leaves it, so no dry strip shows.
 const OPEN_WET_STREAM: (f32, f32) = (0.1, 0.5);
 const OPEN_WET_POOL: (f32, f32) = (0.04, 0.4);
-/// The place around, in grid points.
-const OPEN_REACH: i32 = 4;
+/// The place around, in water cells.
+const OPEN_REACH: i32 = 2;
 /// The kind of a grid point: past the grid, in rock, or in air with no water
 /// or with water.
 const PAST: u8 = 0;
@@ -102,7 +104,11 @@ type Key = (i32, i32, u8);
 /// Makes the surface of a body. `cell` is the side of a water cell.
 pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) -> Surface {
     let cells: HashMap<(i32, i32), WaterCell> = body.cells.iter().copied().collect();
-    let sub = SUB;
+    let sub = if caves.grain.is_some() {
+        SUB_ROUGH
+    } else {
+        SUB
+    };
     let step = cell / sub as f32;
     // The grid points near the wet cells, in a fixed order.
     let ring = (REACH_CELLS * sub as f32).ceil() as i32;
@@ -351,7 +357,7 @@ fn fade_open_ends(
         cells.get(&(c(q.0), c(q.1))).is_some_and(|w| w.wet)
     };
     // The kind of each point, in a flat grid with a rim of `OPEN_REACH`.
-    let r = OPEN_REACH;
+    let r = OPEN_REACH * sub;
     let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
     for q in nodes.keys() {
         lo = (lo.0.min(q.0 - 2 * r), lo.1.min(q.1 - 2 * r));

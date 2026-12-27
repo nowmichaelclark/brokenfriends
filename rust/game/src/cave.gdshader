@@ -217,6 +217,17 @@ float line(float v, float wide, float px) {
 		* min(1.0, 2.5 * wide / max(px, 0.0001));
 }
 
+// The cell of a grid of hexagons at `p` (its sides are 1 wide): the number of
+// the cell, and 0 in its middle to 0.5 at its edge.
+vec3 hexagon(vec2 p) {
+	const vec2 s = vec2(1.0, 1.7320508);
+	vec4 c = floor(vec4(p, p - vec2(0.5, 1.0)) / s.xyxy) + 0.5;
+	vec4 h = vec4(p - c.xy * s, p - (c.zw + 0.5) * s);
+	vec4 r = dot(h.xy, h.xy) < dot(h.zw, h.zw) ? vec4(h.xy, c.xy) : vec4(h.zw, c.zw + 9.73);
+	vec2 q = abs(r.xy);
+	return vec3(r.zw, max(dot(q, s * 0.5), q.x));
+}
+
 float luma(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -371,6 +382,22 @@ void fragment() {
 		stone *= 1.0 - (0.5 * hash3(vec3(floor(v), 3.0, 1.0)) + 0.15) * seam * how.y * mix(0.35, 1.0, steep);
 		// The cracks: upright planes. In a bedded rock those of one bed do not
 		// meet those of the next.
+		if (how.z < 0.0 && own < 0.5 && !crystal) {
+			// Columns of lava, six-sided and upright. Each has its own tone, and
+			// breaks at its own heights.
+			vec2 lava = at / how.w;
+			lava += 0.17 * sin(lava.yx * 1.9 + 1.3 * sin(lava * 0.7));
+			vec3 cell = hexagon(lava);
+			float cell_px = max(length(fwidth(at)), 0.001) / how.w;
+			float near_cell = (1.0 - smoothstep(0.12, 0.45, cell_px)) * -how.z;
+			float own_r = hash3(vec3(cell.xy, 4.0));
+			float wide = max(0.03 + 0.04 * own_r, cell_px);
+			float groove = smoothstep(0.5 - wide, 0.5 - wide * 0.3, cell.z);
+			float tall = 1.3 + 2.2 * hash3(vec3(cell.yx, 8.0));
+			float joint = line((fract(world_pos.y / tall + own_r) - 0.5) * tall, 0.045, px) * steep;
+			stone *= 1.0 + (0.42 * (own_r - 0.5) - 0.62 * max(groove, 0.7 * joint)) * near_cell;
+			relief -= 0.1 * max(groove, joint) * near_cell;
+		}
 		if (how.z > 0.0) {
 			float shift = how.y > 0.5 ? 0.5 * mod(k, 2.0) : 0.0;
 			vec2 q = vec2(dot(at, crack_ways.xy), dot(at, crack_ways.zw)) / bed_lie.w * how.w + shift;

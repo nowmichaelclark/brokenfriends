@@ -245,14 +245,90 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
             // The water on one side of the line, the band in the rock on
             // the other. All points are on the sides of the square, so both
             // parts are convex.
-            fan(&poly[i..=j]);
             let rest: Vec<u32> = poly[j..].iter().chain(&poly[..=i]).copied().collect();
-            fan(&rest);
+            let ends = [poly[i], poly[j]].map(|k| out.vertices[k as usize]);
+            if let Some(v) = bend(&ends, caves, step).filter(|_| caves.grain.is_some()) {
+                // The rock has a corner in this square: the line bends there.
+                let m = out.vertices.len() as u32;
+                out.vertices.push(v);
+                for p in [&poly[i..=j], &rest[..]] {
+                    for w in p.windows(2) {
+                        out.indices.extend_from_slice(&[m, w[1], w[0]]);
+                    }
+                }
+            } else {
+                fan(&poly[i..=j]);
+                fan(&rest);
+            }
+        } else if line.len() == 4 && caves.grain.is_some() {
+            // Rock at two corners that are not neighbours: the middle tells if
+            // the water goes through between them.
+            let mut v = SurfaceVertex::mix(
+                &SurfaceVertex::mix(&n[0].0, &n[2].0, 0.5),
+                &SurfaceVertex::mix(&n[1].0, &n[3].0, 0.5),
+                0.5,
+            );
+            // Not farther from the shore than the corners say: at an open end
+            // they fade out.
+            let most = n.iter().map(|c| c.0.shore_m).fold(f32::MIN, f32::max);
+            v.shore_m = (-caves.cave_value(v.pos)).min(most);
+            // Past the wet cells there is no water for the bear.
+            let own = [v.pos[0], v.pos[2]].map(|p| (p / cell).round() as i32);
+            if !cells.get(&(own[0], own[1])).is_some_and(|w| w.wet) {
+                v.shore_m = v.shore_m.min(0.0);
+            }
+            v.in_air = v.shore_m > 0.0;
+            let m = out.vertices.len() as u32;
+            out.vertices.push(v);
+            for k in 0..poly.len() {
+                let next = poly[(k + 1) % poly.len()];
+                out.indices.extend_from_slice(&[m, next, poly[k]]);
+            }
         } else {
             fan(&poly);
         }
     }
     out
+}
+
+/// The true place of the middle of a piece of the water line, if the straight
+/// piece is far off it.
+fn bend(ends: &[SurfaceVertex; 2], caves: &Caves, step: f32) -> Option<SurfaceVertex> {
+    /// A straight piece this near to the rock is good, in metres.
+    const NEAR_M: f32 = 0.1;
+    let [a, b] = ends;
+    let mut v = SurfaceVertex::mix(a, b, 0.5);
+    v.shore_m = 0.0;
+    let d = [b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]];
+    let l = d[0].hypot(d[1]);
+    let first = caves.cave_value(v.pos);
+    if first.abs() < NEAR_M || l < 1e-3 || a.in_air || b.in_air {
+        return None;
+    }
+    let across = [-d[1] / l, d[0] / l];
+    let at = |t: f32| [v.pos[0] + across[0] * t, v.pos[1], v.pos[2] + across[1] * t];
+    // It stays in the square: from its middle, half a side and no more.
+    let mid = [v.pos[0], v.pos[2]].map(|p| (p / step).floor() * step + 0.5 * step);
+    let room = |k: usize, w: f32| {
+        let p = [v.pos[0], v.pos[2]][k];
+        let left = 0.48 * step - (p - mid[k]) * w.signum();
+        left.max(0.0) / w.abs().max(1e-3)
+    };
+    let most = [1.0f32, -1.0].map(|t| t * room(0, across[0] * t).min(room(1, across[1] * t)));
+    let end = most
+        .into_iter()
+        .find(|t| (caves.cave_value(at(*t)) < 0.0) != (first < 0.0))?;
+    let (mut near, mut far) = (0.0, end);
+    for _ in 0..6 {
+        let t = 0.5 * (near + far);
+        if (caves.cave_value(at(t)) < 0.0) == (first < 0.0) {
+            near = t;
+        } else {
+            far = t;
+        }
+    }
+    v.pos = at(0.5 * (near + far));
+    Some(v)
 }
 
 /// Fades the water where it ends in open air (it meets another water, or a

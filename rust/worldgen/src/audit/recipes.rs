@@ -440,8 +440,7 @@ pub fn part_of<T>(list: Vec<T>, part: usize, parts: usize) -> Vec<T> {
 /// maze has walls along kilometres of shore. The other gates came from the old
 /// ranges with their gentle shores. The numbers are the worst of 20 seeds
 /// (2026-12-26) and a little more. A change must not make them larger.
-const LAND_GATES: [(&str, u64, f32); 13] = [
-    ("cave_rim_step", 6, 0.2),
+const LAND_GATES: [(&str, u64, f32); 11] = [
     // The slit of a salt canyon is a trench by nature.
     ("mouth_open_top", 8, 5.0),
     ("bank_ribs", 14_500, 57.4),
@@ -454,7 +453,6 @@ const LAND_GATES: [(&str, u64, f32); 13] = [
     ("water_end_in_air", 5, 0.7),
     ("ground_spike", 1500, 59.0),
     ("mouth_ring_gap", 260, 50.0),
-    ("rock_foot_light", 6, 60.0),
 ];
 
 /// The rules that a zone breaks, with the gates of the 50 seeds. The seeds
@@ -469,10 +467,9 @@ pub fn wide_gate_faults(a: &SeedAudit) -> Vec<String> {
             let own = LAND_GATES.iter().find(|g| g.0 == r.id);
             let (count, worst) = own.map_or((r.gate_count, r.gate_worst), |g| (g.1, g.2));
             // A planet has five times the mouths of a plain zone, and many are
-            // in the steep walls of fins and mazes: the gates for their
-            // outlines count for each point of them.
+            // in the steep walls of fins and mazes: the gate for the gaps
+            // counts for each point of their outlines.
             let more = match r.id {
-                "mouth_outline_jag" => f.checked / 20,
                 "mouth_ring_gap" => f.checked / 8,
                 _ => 0,
             };

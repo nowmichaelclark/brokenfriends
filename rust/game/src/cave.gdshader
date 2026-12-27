@@ -332,7 +332,7 @@ void fragment() {
 		// Thin beds in the thick ones.
 		float thin_m = bed_lie.x * mix(0.09, 0.2, bed.w);
 		float v = h / thin_m;
-		float seam = line((fract(v) - 0.5) * thin_m, 0.035, px);
+		float seam = line((fract(v) - 0.5) * thin_m, 0.022, px);
 		stone *= 1.0 - (0.5 * hash3(vec3(floor(v), 3.0, 1.0)) + 0.15) * seam * how.y * mix(0.35, 1.0, steep);
 		// The cracks: upright planes. In a bedded rock those of one bed do not
 		// meet those of the next.
@@ -349,7 +349,7 @@ void fragment() {
 			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));
 			// A wall that lies along a crack does not get dark all over.
 			vec2 along = 1.0 - pow(abs(vec2(dot(nw.xz, crack_ways.xy), dot(nw.xz, crack_ways.zw))), vec2(4.0));
-			float c = max(line(off.x, 0.05, w.x) * along.x * open.x, line(off.y, 0.05, w.y) * along.y * open.y);
+			float c = max(line(off.x, 0.028, w.x) * along.x * open.x, line(off.y, 0.028, w.y) * along.y * open.y);
 			stone *= 1.0 - 0.6 * how.z * c * mix(0.4, 1.0, steep);
 		}
 		// Speckles of a grainy rock.

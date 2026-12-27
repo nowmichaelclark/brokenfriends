@@ -1821,6 +1821,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             mat: Mat::Wall,
             far: false,
             ball: None,
+            calm: Vec::new(),
+            shores: Vec::new(),
         });
     }
     let rock = |form: Form, noise: f32, rough: f32, lip: f32, mat: Mat| {
@@ -1848,6 +1850,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             mat,
             far,
             ball: None,
+            calm: Vec::new(),
+            shores: Vec::new(),
         }
     };
     for b in &e.mounds {
@@ -1980,6 +1984,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             };
             around(&mut s, mid, add(mid, ex, l), half.max(w) + 1.5 * half);
             out.push(s);
@@ -2028,6 +2034,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             };
             around(&mut s, a, b, ra.max(rb));
             out.push(s);

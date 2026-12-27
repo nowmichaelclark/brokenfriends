@@ -1131,9 +1131,9 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     best
 }
 
-/// The surface of the ground is never farther than this under the height map,
-/// also in the voxels of a cliff, in metres.
-const GROUND_REACH_M: f32 = 6.0;
+/// The surface of the ground is never farther than this under the lowest
+/// ground beside it, in metres.
+const GROUND_REACH_M: f32 = 2.0;
 
 /// Tells if a corner of the voxel at `pos` is in cave air. The step of a hard
 /// rock can put a vertex on the face between two voxels: then both count.
@@ -1210,7 +1210,15 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // pinholes (the audit rule `cave_open_edge`).
         // Deep under the ground there is no ground surface at all.
         let rock = input.caves.wall_value(pos);
-        let deep = pos[1] < h - GROUND_REACH_M;
+        let deep = pos[1] < h - GROUND_REACH_M && {
+            // On a cliff the surface is near the lowest ground beside it.
+            let e = 1.5;
+            let low = [[e, 0.0], [-e, 0.0], [0.0, e], [0.0, -e]]
+                .iter()
+                .map(|o| g.sample_world(pos[0] + o[0], pos[2] + o[1]))
+                .fold(h, f32::min);
+            pos[1] < low - GROUND_REACH_M
+        };
         if d > ring && !deep && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
             continue;
         }
@@ -1236,6 +1244,11 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             pos[1] += (h - deep - pos[1]) * flat;
             let n = terrain_normal(g, pos[0], pos[2]);
             nrm = unit([0, 1, 2].map(|k| nrm[k] + (n[k] - nrm[k]) * flat));
+        }
+        // Beside a mouth no corner stands over the terrain, which draws the
+        // ground there: it showed as a step.
+        if planet && !deep && d >= 1 && d <= ring {
+            pos[1] = pos[1].min(g.sample_world(pos[0], pos[2]));
         }
         let sky = if on_ground {
             1.0

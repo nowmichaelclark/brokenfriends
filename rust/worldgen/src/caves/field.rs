@@ -14,6 +14,7 @@ use super::grain::{Grain, GrainWorld};
 use super::noise3::{fbm3, noise3};
 use super::{CaveKind, CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
 use crate::detmath::exp;
+use crate::detmath::smoothstep;
 use crate::heightmap::HeightMap;
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -195,6 +196,11 @@ pub(crate) struct Shape {
     pub far: bool,
     /// A block of rock is in this ball, with its bumps: a quick test.
     pub ball: Option<([f32; 3], f32)>,
+    /// The mouths near it (the middle and the radius) and the heights of the
+    /// pools in it. The grain dies away there: the edge of the terrain and the
+    /// shore need an even wall.
+    pub calm: Vec<([f32; 3], f32)>,
+    pub shores: Vec<f32>,
 }
 
 /// A rock form is on the far walls only if it is at least this thick from
@@ -402,6 +408,14 @@ impl Shape {
             || p[2] > self.hi[2]
     }
 
+    /// 0 at a mouth, 1 where the walls have all their bumps.
+    fn far_from_mouths(&self, p: [f32; 3]) -> f32 {
+        self.calm.iter().fold(1.0, |part, (c, r)| {
+            let d = sub(p, *c);
+            part.min(smoothstep(*r, r + CALM_M, dot(d, d).sqrt()))
+        })
+    }
+
     /// The distance to the nearest mouth at the point of the shape that
     /// is nearest to `p`.
     fn path_at(&self, p: [f32; 3]) -> f32 {
@@ -475,6 +489,8 @@ pub(crate) fn make_shapes(
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             });
         }
         for e in &sys.edges {
@@ -544,6 +560,8 @@ pub(crate) fn make_shapes(
                     mat: Mat::Wall,
                     far: false,
                     ball: None,
+                    calm: Vec::new(),
+                    shores: Vec::new(),
                 });
                 along += seg;
             }
@@ -605,6 +623,8 @@ pub(crate) fn make_shapes(
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             });
         }
         // The hollows: air cylinders that join the chamber air.
@@ -639,6 +659,8 @@ pub(crate) fn make_shapes(
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             });
         }
         for rock in &sys.rocks {
@@ -680,6 +702,8 @@ pub(crate) fn make_shapes(
                     mat: Mat::Wall,
                     far,
                     ball: None,
+                    calm: Vec::new(),
+                    shores: Vec::new(),
                 }
             };
             if matches!(rock.kind, RockKind::Mesa | RockKind::Ledge) {
@@ -819,10 +843,48 @@ pub(crate) fn make_shapes(
     }
     if let Some(w) = world {
         for s in &mut shapes {
-            dress(s, w, systems[s.system as usize].kind, params);
+            let sys = &systems[s.system as usize];
+            dress(s, w, sys.kind, params);
+            if s.grain != Grain::Soft {
+                calm(s, sys);
+                // The corners at a mouth and at a pool are round: a sharp one
+                // is a kink in the edge of the terrain and in the shore.
+                if !s.calm.is_empty() || !s.shores.is_empty() {
+                    s.join_m = params.smooth_m;
+                }
+            }
         }
     }
     shapes
+}
+
+/// The grain comes back over this distance from a mouth, in metres.
+const CALM_M: f32 = 4.0;
+/// The wall is even this far over and under a shore, and has its whole grain
+/// at the second distance, in metres.
+const SHORE_M: (f32, f32) = (0.7, 1.9);
+
+/// Notes the mouths and the pools of a shape.
+fn calm(s: &mut Shape, sys: &CaveSystem) {
+    let gap = |p: [f32; 3]| {
+        let d = [0, 1, 2].map(|k| (s.lo[k] - p[k]).max(p[k] - s.hi[k]).max(0.0));
+        dot(d, d).sqrt()
+    };
+    s.calm = sys
+        .mouths
+        .iter()
+        .map(|m| (m.pos, 1.3 * m.radius_m + 2.0))
+        .filter(|(p, r)| gap(*p) < r + CALM_M)
+        .collect();
+    s.shores = sys
+        .extra
+        .pools
+        .iter()
+        .filter(|p| gap([p.at[0], p.level, p.at[2]]) < 1.0)
+        .map(|p| p.level)
+        .collect();
+    s.shores.sort_by(f32::total_cmp);
+    s.shores.dedup();
 }
 
 /// Gives a shape the grain of the rock at its middle.
@@ -954,6 +1016,8 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
             mat: Mat::Wall,
             far: false,
             ball: None,
+            calm: Vec::new(),
+            shores: Vec::new(),
         });
     }
     for s in &sys.stones {
@@ -1014,6 +1078,8 @@ fn ducts(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>) {
                 }
                 StoneShape::Duct(_) => None,
             },
+            calm: Vec::new(),
+            shores: Vec::new(),
         });
     }
 }
@@ -1168,10 +1234,16 @@ impl Caves {
         let Some(w) = self.grain.as_ref().filter(|_| s.grain != Grain::Soft) else {
             return n;
         };
+        let mouth = s.far_from_mouths(p);
         // Far from its surface the grain changes nothing that shows.
         let deep = -(GRAIN_DEEP_M + s.bumps_m());
         if parts.0.max(parts.1) < deep {
-            return Bumps { layer: 0.0, ..n };
+            return Bumps {
+                n: n.n * (0.4 + 0.6 * mouth),
+                ridge: n.ridge * mouth,
+                layer: 0.0,
+                tread: 0.0,
+            };
         }
         let bed = w.bed_base(p[0], p[2]);
         let layer = match *last {
@@ -1187,7 +1259,16 @@ impl Caves {
         } else {
             0.0
         };
-        Bumps { layer, tread, ..n }
+        let mut part = mouth;
+        for y in &s.shores {
+            part = part.min(smoothstep(SHORE_M.0, SHORE_M.1, (p[1] - y).abs()));
+        }
+        Bumps {
+            n: n.n * (0.4 + 0.6 * mouth),
+            ridge: n.ridge * mouth,
+            layer: layer * part,
+            tread: tread * part,
+        }
     }
 
     /// Gives the number of the rock layer at a point, the place in the

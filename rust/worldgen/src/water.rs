@@ -28,6 +28,9 @@ pub struct WaterParams {
     /// The chance that a lake is full (part 1), so it spills at its
     /// spill cell. The other lakes get a part from `lake_part_min` to 1.
     pub full_lake_chance: f32,
+    /// The part of the bodies with cloudy water that are clear instead: on a
+    /// bare world the shape of the ground goes on under the water (0: none).
+    pub clear_part: f32,
     /// The highest seeded fill part of a lake that is not full.
     pub lake_part_max: f32,
     /// The part of the deep basins that hold no lake: the water sinks into the
@@ -116,6 +119,7 @@ impl Default for WaterParams {
         Self {
             lake_part_min: 0.2,
             full_lake_chance: 0.25,
+            clear_part: 0.0,
             lake_part_max: 1.0,
             dry_chance: 0.0,
             low_lakes: Vec::new(),
@@ -737,7 +741,7 @@ pub fn make_water(
                 max = (max.0.max(x), max.1.max(z));
             }
             let key = spill_index(&f) as u32;
-            let look = pick_look(&f, spacing, key, seed);
+            let look = clear_up(pick_look(&f, spacing, key, seed), params.clear_part, key, seed);
             let v = look_values(look, key, seed);
             WaterBody {
                 number: number as u32,
@@ -896,6 +900,25 @@ fn pick_look(f: &Found, spacing: f32, key: u32, seed: u32) -> Look {
         WaterKind::River => crate::rivers::RIVER_LOOK_WEIGHTS,
     };
     look_from_weights(&weights, key, seed)
+}
+
+/// Lets the mud settle in a part of the bodies.
+pub(crate) fn clear_up(look: Look, part: f32, key: u32, seed: u32) -> Look {
+    let cloudy = matches!(
+        look,
+        Look::SiltyBrown
+            | Look::MilkyAlkaline
+            | Look::RustOrange
+            | Look::GreenAlgae
+            | Look::GreyMud
+    );
+    if !cloudy || rand(key, seed, 77) >= part {
+        look
+    } else if rand(key, seed, 78) < 0.25 {
+        Look::CopperBlue
+    } else {
+        Look::ClearSpring
+    }
 }
 
 /// Selects a seeded look from weights in the order of `LOOKS`.
@@ -1643,7 +1666,7 @@ mod tests {
         let coarse: Vec<f32> = (0..cs * cs)
             .map(|i| map.get(((i % cs) * step) as isize, ((i / cs) * step) as isize))
             .collect();
-        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2, None);
+        let r = partial_fill_basins(&coarse, cs, 1e-3, 6.0, 0.2, None, None);
         let cands: Vec<Candidate> = r
             .basins
             .iter()

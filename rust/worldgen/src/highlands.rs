@@ -552,6 +552,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         params.shallow_basin_m,
         params.lake_floor_part,
         keep.as_deref(),
+        params.land.map(|_| seed ^ 0x0BE2_D5A1),
     );
     let mut basins = basins;
     let cell_at = |p: [f32; 2]| index(p[1]) * csize + index(p[0]);
@@ -1041,6 +1042,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::ease_slabs(&water, &mut heights);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
+            crate::landform::pavement::show(&mut heights, &water, g);
         }
         crate::rims::clear_lost_falls(&mut water);
         crate::rims::share_looks(&mut water);

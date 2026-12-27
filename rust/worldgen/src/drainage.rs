@@ -4,6 +4,7 @@
 //! finds the paths that rain takes down the terrain. Paths that collect
 //! much rain become dry riverbeds.
 
+use crate::noise::fbm;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -50,6 +51,17 @@ pub fn fill_basins(
     epsilon: f32,
     outlets: Option<&[bool]>,
 ) -> Vec<f32> {
+    fill_with(heights, size, |_| epsilon, outlets)
+}
+
+/// As `fill_basins`, with its own small rise for each cell. The water takes
+/// the way with the least rise, so an uneven rise makes a river that bends.
+fn fill_with(
+    heights: &[f32],
+    size: usize,
+    rise: impl Fn(usize) -> f32,
+    outlets: Option<&[bool]>,
+) -> Vec<f32> {
     let n = size * size;
     assert_eq!(heights.len(), n);
     let mut filled = heights.to_vec();
@@ -91,8 +103,9 @@ pub fn fill_basins(
                 continue;
             }
             closed[ni] = true;
-            if filled[ni] < level + epsilon {
-                filled[ni] = level + epsilon;
+            let least = level + rise(ni);
+            if filled[ni] < least {
+                filled[ni] = least;
             }
             open.push(Reverse((sort_key(filled[ni]), ni as u32)));
         }
@@ -147,6 +160,8 @@ pub fn flow(surface: &[f32], size: usize) -> Flow {
 const RECORD_MIN_DEPTH: f32 = 0.2;
 /// A hollow that the land asks for is at least this deep, in metres.
 const KEEP_MIN_DEPTH: f32 = 1.2;
+/// The size of the hard places that a river on flat ground goes round, in cells.
+const BEND_CELLS: f32 = 38.0;
 /// And only so much of it is filled up with soil, in metres.
 const KEEP_FILL_M: f32 = 0.6;
 
@@ -202,7 +217,7 @@ pub fn partial_fill(
     shallow: f32,
     floor_part: f32,
 ) -> (Vec<f32>, Vec<bool>) {
-    let r = partial_fill_basins(heights, size, epsilon, shallow, floor_part, None);
+    let r = partial_fill_basins(heights, size, epsilon, shallow, floor_part, None, None);
     (r.fill, r.lake)
 }
 
@@ -215,6 +230,7 @@ pub fn partial_fill_basins(
     shallow: f32,
     floor_part: f32,
     keep: Option<&[bool]>,
+    bends: Option<u32>,
 ) -> PartialFill {
     let n = size * size;
     let mut surface = heights.to_vec();
@@ -222,11 +238,25 @@ pub fn partial_fill_basins(
     let mut label = vec![u32::MAX; n];
     let mut stack: Vec<u32> = Vec::new();
     let mut basins: Vec<Basin> = Vec::new();
+    // On the flat ground of a filled basin the rivers ran in straight lines
+    // along the grid. With `bends` (a seed), the ground there has soft and
+    // hard places, and the river goes round the hard ones.
+    let uneven: Option<Vec<f32>> = bends.map(|seed| {
+        let one = |i: usize| {
+            let (x, z) = ((i % size) as f32, (i / size) as f32);
+            let v = fbm(x / BEND_CELLS, z / BEND_CELLS, seed, 2, 2.0, 0.5).value;
+            0.12 + 34.0 * v * v
+        };
+        (0..n).map(one).collect()
+    });
     // A basin can have smaller basins inside it. Each pass finds the
     // basins that the pass before left open. The lake beds of the passes
     // before are outlets, thus a pass does not fill them again.
     for pass in 0..3u32 {
-        let filled = fill_basins(&surface, size, epsilon, Some(&lake));
+        let filled = match &uneven {
+            Some(part) => fill_with(&surface, size, |i| epsilon * part[i], Some(&lake)),
+            None => fill_basins(&surface, size, epsilon, Some(&lake)),
+        };
         label.fill(u32::MAX);
         let mut depths: Vec<f32> = Vec::new();
         let mut kept: Vec<bool> = Vec::new();
@@ -481,7 +511,7 @@ mod tests {
             };
             bowl - hole
         });
-        let r = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None);
+        let r = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None, None);
         let deep: Vec<&Basin> = r.basins.iter().filter(|b| b.deep).collect();
         assert_eq!(deep.len(), 1);
         let bowl = deep[0];
@@ -500,7 +530,7 @@ mod tests {
         assert!(!shallow.deep && shallow.pass == 0);
         assert!(shallow.depth > 1.0 && shallow.depth < 4.5);
         // The same input gives the same records.
-        let again = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None);
+        let again = partial_fill_basins(&h, size, 1e-3, 5.0, 0.25, None, None);
         assert_eq!(again.basins, r.basins);
     }
 }

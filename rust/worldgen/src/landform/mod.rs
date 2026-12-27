@@ -15,6 +15,7 @@ pub mod flats;
 mod forms;
 pub mod great;
 mod levels;
+pub mod pavement;
 pub mod places;
 pub mod sea;
 pub(crate) mod tools;
@@ -480,6 +481,12 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
         size,
         sea,
     });
+    // Water over hard rock is clear, and soft rock gives it mud.
+    all.water.clear_part = match geo.rock {
+        Rock::Mudstone => 0.25,
+        Rock::Ironstone | Rock::Sandstone | Rock::Salt | Rock::Gypsum => 0.5,
+        _ => 0.75,
+    };
 }
 
 /// The base of a zone.

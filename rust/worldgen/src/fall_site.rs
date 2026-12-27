@@ -589,10 +589,11 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
             *b = b.min(z);
         }
         dig_pool(&mut bed, &mut pool, base, next.max(base), h, inp, p);
+        let next = slant(&mut bed, &pool, base, next.max(base), inp, deeper);
         // The last step of a tread keeps the bed going down.
         i = next.max(base + 1);
         if i < inp.foot {
-            bed[i] = bed[i].min(z);
+            bed[i] = bed[i].min(z).min(bed[i - 1].max(end));
         }
         // A chute: the water runs down the open slope for a while.
         if inp.form == FallForm::Tiered && r(k, 88) < p.chute_chance {
@@ -606,6 +607,47 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
         }
     }
     Profile { bed, pool }
+}
+
+/// On a steep slope the water does not rest on a level tread: past the sill
+/// of its pool it slides on down the rock to the next lip, so the steps of a
+/// tall fall are one line of water (2026-12-27: they were white strips with
+/// dry gaps between them). Gives the end of the tread.
+fn slant(
+    bed: &mut [f32],
+    pool: &[f32],
+    base: usize,
+    next: usize,
+    inp: &ProfileInput,
+    deeper: f32,
+) -> usize {
+    // A gentler slide than this shows as a river, not as falling water.
+    const LEAST: f32 = 0.55;
+    let sill = (base..next)
+        .rev()
+        .find(|&i| pool[i] > 0.0)
+        .map_or(base, |i| (i + 1).min(next));
+    let run = (inp.foot - sill.min(inp.foot)) as f32 * COURSE_STEP_M;
+    let end = inp.nat[inp.foot];
+    let steep = (inp.nat[sill] - end) / run.max(1.0);
+    let slope = 0.62 * steep;
+    if inp.form == FallForm::Slide || slope < LEAST || run < 4.0 {
+        return next;
+    }
+    let mut j = sill;
+    while j < inp.foot {
+        j += 1;
+        let most = inp.cut[j] + if inp.cut[j] > 2.0 { deeper } else { 0.0 };
+        let y = (bed[j - 1] - slope * COURSE_STEP_M)
+            .max(inp.nat[j] - most)
+            .max(end)
+            .min(bed[j - 1]);
+        if inp.nat[j] <= y + 0.02 {
+            break;
+        }
+        bed[j] = y;
+    }
+    j
 }
 
 /// Digs the plunge pool of a step: where the jet lands, as deep as the

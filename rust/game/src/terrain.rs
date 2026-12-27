@@ -138,6 +138,14 @@ pub fn grain_texture() -> Option<Gd<ImageTexture>> {
     ImageTexture::create_from_image(&image)
 }
 
+/// Gives the ground tile, with mipmaps: the ground of a cave mouth has it too.
+pub fn ground_texture() -> Option<Gd<ImageTexture>> {
+    let mut image =
+        Image::create_from_data(GROUND_PX, GROUND_PX, false, Format::RGBA8, &ground_bytes())?;
+    image.generate_mipmaps();
+    ImageTexture::create_from_image(&image)
+}
+
 /// The water at one place (S-160).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterAt {
@@ -1432,7 +1440,6 @@ impl BfTerrain {
     /// Terrain3D draws a checker pattern. The colour map gives the colour.
     fn add_ground_texture(terrain: &Gd<Node3D>) {
         const SIZE: i32 = GROUND_PX;
-        let albedo = ground_bytes();
         let mut normal = PackedByteArray::new();
         normal.resize((SIZE * SIZE * 4) as usize);
         for px in normal.as_mut_slice().chunks_exact_mut(4) {
@@ -1444,7 +1451,7 @@ impl BfTerrain {
             image.generate_mipmaps();
             ImageTexture::create_from_image(&image)
         };
-        let (Some(albedo), Some(normal)) = (texture(&albedo), texture(&normal)) else {
+        let (Some(albedo), Some(normal)) = (ground_texture(), texture(&normal)) else {
             godot_error!("BfTerrain: could not make the ground texture.");
             return;
         };

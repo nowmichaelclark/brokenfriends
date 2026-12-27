@@ -211,7 +211,8 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Basalt => (
             [0.32, 0.34, 0.39],
             [0.19, 0.18, 0.20],
-            [0.85, 0.45, 0.0, 1.0],
+            // Columns: upright cracks (`COLUMN_M`), and nearly no beds.
+            [0.85, 0.1, 1.0, 1.0],
             [0.25, 0.0, 0.0, 0.4],
         ),
         Rock::Granite => (
@@ -1025,6 +1026,7 @@ impl BfCaves {
         });
         self.set_families(world.caves.seed, ground);
         self.set_rocks(&world.caves, ground);
+        self.set_sun_map();
         self.set_stars(&world.caves);
         for &key in &world.wall_chunks {
             self.chunks.entry(key).or_default();
@@ -1386,6 +1388,20 @@ impl BfCaves {
         self.haze_now().1
     }
 
+    /// Gives the big shadows of the hills to the materials.
+    fn set_sun_map(&mut self) {
+        let sun = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().sun_texture().cloned());
+        if let Some((map, side_m)) = sun {
+            for mut m in [self.material(), self.far_material()] {
+                m.set_shader_parameter("sun_map", &map.to_variant());
+                m.set_shader_parameter("sun_map_m", &side_m.to_variant());
+            }
+        }
+    }
+
     /// Gives the rocks of a planet to the materials: their colours, their
     /// beds and their cracks (`caves/grain.rs`).
     fn set_rocks(&mut self, caves: &Caves, ground: Option<GroundPalette>) {
@@ -1420,7 +1436,18 @@ impl BfCaves {
         // A little cooler than the rock.
         self.rock_air = [0, 1, 2].map(|k| (h[k] + s[k]) * [0.075, 0.085, 0.1][k]);
         let v4 = |v: [f32; 4]| Vector4::new(v[0], v[1], v[2], v[3]);
-        let how: PackedVector4Array = looks.iter().map(|l| v4(l.breaks)).collect();
+        // The lines between the columns of basalt lie in their grooves.
+        let how: PackedVector4Array = [g.rock, g.other]
+            .iter()
+            .zip(&looks)
+            .map(|(rock, l)| {
+                let mut breaks = l.breaks;
+                if *rock == Rock::Basalt {
+                    breaks[3] = w.block_m / bf_worldgen::caves::grain::COLUMN_M;
+                }
+                v4(breaks)
+            })
+            .collect();
         let look: PackedVector4Array = looks.iter().map(|l| v4(l.look)).collect();
         let beds: PackedVector4Array = w.beds.iter().map(|b| v4(*b)).collect();
         let (d, j) = (g.dip_dir, g.joints);
@@ -2061,6 +2088,9 @@ impl BfCaves {
         );
         if let Some(grain) = crate::terrain::grain_texture() {
             material.set_shader_parameter("grain", &grain.to_variant());
+        }
+        if let Some(tile) = crate::terrain::ground_texture() {
+            material.set_shader_parameter("ground_tile", &tile.to_variant());
         }
         material
     }

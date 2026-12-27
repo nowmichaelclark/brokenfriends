@@ -156,3 +156,15 @@ places where one kind breaks into another. A younger process cuts an older cave.
 
 Weak gravity lets crystals and columns grow larger than on Earth: a guess of
 ours for this game [unverified].
+
+### The giants out of doors (batch 5, 2026-12-27, `giants/`)
+
+A planet has places where a mineral stands as one giant thing that the bear
+climbs. The rock of the place picks the kind: beams of gypsum, a fan of quartz
+columns, cubes of salt, walls of vein rock, basalt columns, boxwork, towers of
+tufa, tilted slabs and roses of gypsum. They stand 20 to 50 m tall. Each has a
+way up on foot or by hand: fallen columns are ramps, cubes are stairs. A cave of
+gypsum can have a hall that beams cross from wall to wall.
+
+`--bf-test=giant-check` walks the test bear up each one and notes the height
+that it reached in 40 seconds. `--example giants` draws them with no game.

@@ -679,7 +679,7 @@ fn layer_texture(style: &RockStyle) -> Option<Gd<ImageTexture>> {
 
 /// The detail texture of the rock: layers of value noise that repeat, with
 /// thin dark cracks. 128 is the middle.
-fn detail_texture() -> Option<Gd<ImageTexture>> {
+pub(crate) fn detail_texture() -> Option<Gd<ImageTexture>> {
     let n = DETAIL_SIZE;
     let mut raw = vec![0.0f32; (n * n) as usize];
     // Value noise on a grid of `c` cells that repeats.

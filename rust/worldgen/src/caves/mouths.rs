@@ -184,6 +184,24 @@ fn heal_the_crust(value: &mut [f32], nx: usize) {
     }
 }
 
+/// The ground is cut this far round each sample in the air of a cave of a
+/// planet, in metres.
+const WIDE_M: f32 = 1.6;
+
+/// One light blur (1, 2, 1) along both sides of a patch.
+fn blur(value: &mut [f32], nx: usize) {
+    let nz = value.len() / nx;
+    for (step, n) in [(1usize, nx), (nx, nz)] {
+        let old = value.to_vec();
+        for i in 0..value.len() {
+            let k = if step == 1 { i % nx } else { i / nx };
+            if k > 0 && k + 1 < n {
+                value[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
+            }
+        }
+    }
+}
+
 /// The samples around one mouth.
 struct Patch {
     x0: usize,
@@ -224,18 +242,32 @@ impl Patch {
         // wide on the ground plane: the blur would close it.
         let sharp = if own { value.clone() } else { Vec::new() };
         // One light blur (1, 2, 1): a bump of one sample makes no tooth.
-        for (step, n) in [(1usize, nx), (nx, nz)] {
-            let old = value.clone();
-            for i in 0..value.len() {
-                let k = if step == 1 { i % nx } else { i / nx };
-                if k > 0 && k + 1 < n {
-                    value[i] = 0.25 * old[i - step] + 0.5 * old[i] + 0.25 * old[i + step];
-                }
+        blur(&mut value, nx);
+        for (v, raw) in value.iter_mut().zip(&sharp) {
+            if *raw < -CUT_M {
+                *v = v.min(raw + 0.5 * CUT_M);
             }
         }
-        for (v, raw) in value.iter_mut().zip(sharp) {
-            if raw < -CUT_M {
-                *v = v.min(raw + 0.5 * CUT_M);
+        // In a steep wall the opening was a slit of one sample, with corners
+        // all round. It is at least this wide on the ground plane.
+        if own {
+            let r = (WIDE_M / spacing).ceil() as isize;
+            let old = value.clone();
+            for (i, v) in value.iter_mut().enumerate() {
+                let (x, z) = ((i % nx) as isize, (i / nx) as isize);
+                for dz in -r..=r {
+                    for dx in -r..=r {
+                        let (a, b) = (x + dx, z + dz);
+                        if a < 0 || b < 0 || a >= nx as isize || b >= nz as isize {
+                            continue;
+                        }
+                        let k = b as usize * nx + a as usize;
+                        if sharp[k] < -CUT_M {
+                            let d = ((dx * dx + dz * dz) as f32).sqrt() * spacing;
+                            *v = v.min((d - WIDE_M).max(old[k]));
+                        }
+                    }
+                }
             }
         }
         Self {

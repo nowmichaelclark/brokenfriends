@@ -638,7 +638,48 @@ pub fn mesh_field(
         out.colours.push(c);
         out.uvs.push(uv);
     }
+    let above: Vec<f32> = out.positions.iter().map(|p| -depth(*p)).collect();
+    split_creases(&mut out, &above);
     out
+}
+
+/// Gives each face at a crease near the ground its own corners. One normal for
+/// the two sides of a ledge fits neither: the sun light and the shadow map
+/// disagree there (stripes, dark shards).
+fn split_creases(out: &mut RockMesh, above: &[f32]) {
+    /// The faces up to this high over the ground, in metres.
+    const FOOT_M: f32 = 1.5;
+    /// The cosine of the angle from which a corner is a crease.
+    const CREASE: f32 = 0.74;
+    for t in 0..out.indices.len() / 3 {
+        let ids = [0, 1, 2].map(|k| out.indices[3 * t + k] as usize);
+        if ids.iter().all(|&i| above[i] < 0.0) || ids.iter().any(|&i| above[i] > FOOT_M) {
+            continue;
+        }
+        let [a, b, c] = ids.map(|i| out.positions[i]);
+        let n = cross(super::sdf::sub(c, a), super::sdf::sub(b, a));
+        let l = dot(n, n).sqrt();
+        if l < 1e-6 {
+            continue;
+        }
+        let face = scale(n, 1.0 / l);
+        for (k, &i) in ids.iter().enumerate() {
+            let own = out.normals[i];
+            let along = dot(own, face);
+            if along >= CREASE {
+                continue;
+            }
+            // Turned to the face until it is well inside the limit.
+            let side = add(own, scale(face, -along));
+            let s = dot(side, side).sqrt().max(1e-6);
+            let normal = normalize(add(scale(face, 0.85), scale(side, 0.5 / s)));
+            out.indices[3 * t + k] = out.positions.len() as u32;
+            out.positions.push(out.positions[i]);
+            out.normals.push(normal);
+            out.colours.push(out.colours[i]);
+            out.uvs.push(out.uvs[i]);
+        }
+    }
 }
 
 /// Moves a vertex onto the true surface. Gives its place and its normal.

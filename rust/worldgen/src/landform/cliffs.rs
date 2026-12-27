@@ -256,6 +256,9 @@ pub fn runnels(map: &mut HeightMap, geo: &Geology) {
 /// How far from water the ground starts to change, and where it does so fully.
 const DRY_M: (f32, f32) = (5.0, 13.0);
 
+/// The most rock that comes on the ground, in metres.
+const MOST_M: f32 = 7.0;
+
 /// How far each sample is from water, in metres, up to `most`.
 fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
     let mut d: Vec<f32> = (0..n * n)
@@ -382,13 +385,26 @@ pub fn weather(
             *h = h.max(new);
         }
     });
-    // Round the new edges as the land has them, but not at the water.
-    let mut round = map.clone();
-    super::dress(&mut round);
-    let all = map.data.par_iter_mut().zip(&round.data).enumerate();
-    all.for_each(|(i, (h, to))| {
-        if *h != old[i] {
-            *h = to.max(old[i]);
-        }
-    });
+    // The new rock ends softly: a block at the side of a wall was a spike.
+    let mut more: Vec<f32> = map
+        .data
+        .par_iter()
+        .zip(&old)
+        .map(|(h, o)| (h - o).min(MOST_M))
+        .collect();
+    for _ in 0..2 {
+        let last = more.clone();
+        more.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+            if z == 0 || z + 1 >= n {
+                return;
+            }
+            for (x, v) in row.iter_mut().enumerate().take(n - 1).skip(1) {
+                let i = z * n + x;
+                let side = last[i - 1] + last[i + 1] + last[i - n] + last[i + n];
+                *v = 0.36 * last[i] + 0.16 * side;
+            }
+        });
+    }
+    let all = map.data.par_iter_mut().zip(&old).zip(&more);
+    all.for_each(|((h, o), v)| *h = o + v);
 }

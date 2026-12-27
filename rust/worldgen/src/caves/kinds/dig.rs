@@ -645,6 +645,12 @@ impl<'a> Dig<'a> {
             high: (s.high * LIP_PART).max(2.8).min(s.high),
             ..*s
         };
+        let most = (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M);
+        // The lowest ground over the way and its two sides.
+        let least = |q: V3, way: f32| {
+            let side = |m: f32| self.ground(go(q, way + 0.5 * PI, m * s.half));
+            self.ground(q).min(side(0.8)).min(side(-0.8))
+        };
         let mut open = 0.0;
         let mut out: Vec<Step> = Vec::new();
         let (mut p, mut thin) = (from, 0.0);
@@ -666,19 +672,34 @@ impl<'a> Dig<'a> {
                 if !self.mouth_free(p[0], p[2], s.half.min(6.0)) || self.wet(p, s.half + 3.0) {
                     return None;
                 }
+                // In a sheer cliff no sample of the ground lies in a low
+                // opening, so there would be a door with no hole.
+                let seen = |k: &i32| {
+                    let g = self.ground(go(p, way, 1.0 - *k as f32));
+                    g > p[1] - 0.3 && g < p[1] + low.high - 0.3
+                };
+                if (0..9).filter(seen).count() < 2 {
+                    return None;
+                }
                 out.push((go(p, way, 1.0), low));
                 let n = out.len();
                 for (i, st) in out.iter_mut().enumerate() {
                     let t = ((n - 1 - i) as f32 / 4.0).min(1.0);
                     st.1.high = low.high + (s.high - low.high) * t;
                 }
+                // With its real heights: only a short part is open.
+                let bare = |(q, t): &&Step| least(*q, way) < q[1] + t.high + CRUST_M;
+                if out.iter().filter(bare).count() as f32 * STEP_M > most + STEP_M {
+                    return None;
+                }
                 return Some(out);
             }
             // No roof here, or a crust that the mouth takes away: only a short
             // part of the way may be so.
-            if g < p[1] + low.high + CRUST_M {
+            // A gully beside the way takes the roof too.
+            if least(p, way) < p[1] + low.high + CRUST_M {
                 open += STEP_M;
-                if open > (OPEN_WIDTHS * 2.0 * s.half.min(3.0)).max(OPEN_LEAST_M) {
+                if open > most {
                     return None;
                 }
             }

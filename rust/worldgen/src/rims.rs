@@ -453,6 +453,103 @@ pub(crate) fn thicken(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Lowers the bumps of the bed that come up through the water of a river: they
+/// were holes in it. A river that runs down a steep slope gets a deeper bed:
+/// the mesh of a thin sheet of water lies partly under the slope.
+pub(crate) fn sink_bumps(water: &Water, heights: &mut HeightMap) {
+    /// The water goes down this much for each metre at a steep place.
+    const STEEP_M: f32 = 0.45;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let level = water.level_field();
+    let river = |i: usize| {
+        let o = water.owner[i] as usize;
+        o != 0 && water.bodies[o - 1].kind == WaterKind::River
+    };
+    let half = n as f32 * 0.5;
+    for z in 1..n - 1 {
+        for i in z * n + 1..(z + 1) * n - 1 {
+            if !river(i) {
+                continue;
+            }
+            let round = [i - 1, i + 1, i - n, i + n];
+            let inner = round.iter().all(|j| river(*j));
+            let steep = round
+                .iter()
+                .filter(|j| water.owner[**j] == water.owner[i])
+                .map(|j| (level[*j] - level[i]).abs())
+                .fold(0.0, f32::max);
+            let deep = if steep > STEEP_M * water.spacing {
+                0.5
+            } else if inner && heights.data[i] > level[i] - 0.05 {
+                0.25
+            } else {
+                continue;
+            };
+            let at = |v: usize| (v as f32 - half) * water.spacing;
+            let (x, z) = (at(i % n), at(i / n));
+            if !water.falls.iter().any(|f| f.covers(x, z, 2.0)) {
+                heights.data[i] = heights.data[i].min(level[i] - deep);
+            }
+        }
+    }
+}
+
+/// Takes the teeth off the sharp crests beside water. A crest that crosses the
+/// grid at an angle is a row of spikes.
+pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
+    /// A sample is at most this much over the mean of the four round it.
+    const OVER_MEAN_M: f32 = 0.7;
+    const NEAR: usize = 6;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let level = water.level_field();
+    // The crests near water, each with the lowest that it may be: over all the
+    // water within two samples, so no rim opens.
+    let crests: Vec<(usize, f32)> = (NEAR..n - NEAR)
+        .into_par_iter()
+        .flat_map_iter(|z| (z * n + NEAR..(z + 1) * n - NEAR).collect::<Vec<_>>())
+        .filter_map(|i| {
+            let wet = |j: usize| water.owner[j] != 0;
+            if wet(i) || [i - 1, i + 1, i - n, i + n].into_iter().any(wet) {
+                return None;
+            }
+            let round = |r: usize| {
+                (0..=2 * r).flat_map(move |a| {
+                    let from = i - r * n - r + a * n;
+                    from..=from + 2 * r
+                })
+            };
+            if !round(NEAR).any(wet) {
+                return None;
+            }
+            let high = round(2).filter(|j| wet(*j)).map(|j| level[j]);
+            Some((i, high.fold(f32::MIN, f32::max) + 2.0 * OVER_M))
+        })
+        .collect();
+    for _ in 0..6 {
+        let y = &heights.data;
+        let lower: Vec<(usize, f32)> = crests
+            .par_iter()
+            .filter_map(|&(i, least)| {
+                let mean = 0.25 * (y[i - 1] + y[i + 1] + y[i - n] + y[i + n]);
+                let to = (mean + OVER_MEAN_M).max(least);
+                (y[i] > to + 0.02).then_some((i, to))
+            })
+            .collect();
+        if lower.is_empty() {
+            break;
+        }
+        for (i, to) in lower {
+            heights.data[i] = to;
+        }
+    }
+}
+
 /// Makes each slab of ground a cliff: between two samples there is at most
 /// `MOST_M`. That is still a slope of 86 degrees, but the wall has rows of
 /// triangles in it, and not one long smeared row.

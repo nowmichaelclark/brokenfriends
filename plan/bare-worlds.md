@@ -191,8 +191,20 @@ walls; opaque water. What came of it:
   ledge lies at the height of its band. It ends and starts again along the wall.
 - `landform/cliffs.rs`, `runnels`: gullies that go down with the slope, and low
   steps of rock on gentle ground.
+- `landform/cliffs.rs`, `joints`: blocks fell out of the walls along upright
+  cracks, so a wall has bays, chimneys and buttresses.
+- `landform/cliffs.rs`, `weather`: the valleys and the bowls that water and the
+  places cut were smooth. They get blocks, ribs and ledges too. This only adds
+  rock, and it stays 5 m off the water, so no lake runs out.
 - `Dig::varied` (`caves/kinds/dig.rs`): a passage has squeezes, wide low rooms
   and tall slots along its way. Its ends and the parts under a thin roof stay.
 - `GrainWorld::bank` (`caves/grain.rs`): low flat banks on cave floors, with lanes
   between them.
 - The coat of a cave wall is thin at its edge, with no outline.
+- The rock of the caves has small relief in the light (`relief` in
+  `cave.gdshader`), the dark rocks are lighter, and the glow of a mineral is a
+  nest of small gems.
+- `rims.rs`: `round_crests` takes the teeth off the crests beside water, and
+  `sink_bumps` gives a steep river a deeper bed.
+- `Dig::way_out`: no door in a cliff so sheer that the ground has no hole for it,
+  and no long trench where a gully lies beside the way.

@@ -20,6 +20,8 @@ const ROOM_M: f32 = 640.0;
 const FAR_M: f32 = 70.0;
 /// The ground is flat for about this much over and under the water, in metres.
 const BEACH_M: f32 = 2.6;
+/// The waves smooth the ground this far over and under the water, in metres.
+const WEAR_M: f32 = 2.4;
 /// From here down the floor gets deeper more slowly, to about the double.
 const DEEP_M: f32 = 26.0;
 /// The mean depth is this much at least: water to swim and dive in.
@@ -29,17 +31,17 @@ const MEAN_M: f32 = 8.5;
 pub fn share(kind: Kind, geo: &Geology) -> f32 {
     let (least, most) = match kind {
         // Islands in a bay.
-        Kind::Towers | Kind::Domes | Kind::Blades => (0.55, 0.85),
+        Kind::Towers | Kind::Domes | Kind::Blades => (0.5, 0.72),
         // Fjords, with the high ground over them.
         Kind::Glacial | Kind::Horns => (0.24, 0.42),
-        Kind::Cockpit | Kind::Yardangs | Kind::Chaos | Kind::Fins => (0.45, 0.75),
+        Kind::Cockpit | Kind::Yardangs | Kind::Chaos | Kind::Fins => (0.4, 0.6),
         Kind::Tables
         | Kind::LavaStairs
         | Kind::Hogbacks
         | Kind::Grabens
         | Kind::Badlands
         | Kind::Ridges
-        | Kind::Inverted => (0.35, 0.65),
+        | Kind::Inverted => (0.3, 0.5),
         // These have their own water, or a great river that needs its fall.
         _ => return 0.0,
     };
@@ -97,7 +99,35 @@ pub fn flood(map: &mut HeightMap, share: f32, geo: &Geology) -> f32 {
             *h = level + d;
         }
     });
+    wear_shore(map, level);
     level
+}
+
+/// Waves wear the shore: the teeth of the ground near the water go.
+fn wear_shore(map: &mut HeightMap, level: f32) {
+    let n = map.size;
+    let r = (3.0 / map.spacing).round().max(1.0) as usize;
+    let near = |h: f32| (h - level).abs() < WEAR_M * 2.2;
+    for _ in 0..2 {
+        let old = map.data.clone();
+        map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+            for (x, h) in row.iter_mut().enumerate() {
+                if !near(*h) || x < r || z < r || x + r >= n || z + r >= n {
+                    continue;
+                }
+                let (mut sum, mut k) = (0.0, 0.0);
+                for j in z - r..=z + r {
+                    for v in &old[j * n + x - r..=j * n + x + r] {
+                        // A cliff over the shore does not run down into it.
+                        sum += v.clamp(level - 2.0 * WEAR_M, level + 2.0 * WEAR_M);
+                        k += 1.0;
+                    }
+                }
+                let d = (*h - level) / WEAR_M;
+                *h += (sum / k - *h) * exp(-d * d);
+            }
+        });
+    }
 }
 
 /// How full each hollow under the level of the sea is, by its floor cell.

@@ -83,6 +83,9 @@ uniform vec2 strata_lean = vec2(0.0);
 uniform sampler2D strata_map : source_color, filter_linear_mipmap, repeat_disable;
 // One over the mean of the ground tile.
 uniform float grain_gain = 1.2;
+// How strong the tile is, near and as the patches.
+uniform float grain_more = 1.5;
+uniform float patch_gain = 0.2;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -270,7 +273,13 @@ void fragment() {
 		discard;
 	}
 	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
-	grain *= grain_gain;
+	// The same tile again, turned and much larger: patches of some metres with
+	// worn, warmer ground between them. One tile alone reads as one flat tone.
+	vec2 far_uv = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * v_vertex.xz * _texture_uv_scale_array[0];
+	float patchy = texture(_texture_array_albedo, vec3(far_uv * 0.11, 0.0), 2.5).r * grain_gain - 1.0;
+	patchy = clamp(patchy * 9.0, -1.0, 1.0) * patch_gain;
+	colour.rgb *= 1.0 + patchy * vec3(0.55, 0.8, 1.05);
+	grain = 1.0 + (grain * grain_gain - 1.0) * grain_more;
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest

@@ -100,7 +100,7 @@ pub struct FallParams {
 impl Default for FallParams {
     fn default() -> Self {
         Self {
-            tile_m: 1024.0,
+            tile_m: 256.0,
             row_m: 0.4,
             row_far_m: 3.0,
             column_m: 0.9,

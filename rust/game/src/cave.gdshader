@@ -241,26 +241,35 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		return;
 	}
 	if (form == 2) {
-		// Granite: blocks between three sets of cracks, with worn corners, and
-		// large pale crystals in the stone.
-		vec3 q = vec3(dot(p.xz, crack_ways.xy), h, dot(p.xz, crack_ways.zw)) / size;
-		float row = floor(q.y * 1.25);
-		q = vec3(q.x + 0.5 * mod(row, 2.0), q.y * 1.25, q.z + 0.37 * mod(row, 2.0));
-		vec3 cell = floor(q);
-		vec3 d = (0.5 - abs(fract(q) - 0.5)) * size * vec3(1.0, 0.8, 1.0);
+		// Granite: three sets of cracks. No two lie the same way apart, each
+		// one opens and closes along its way, and some are only a hair wide.
+		vec3 q = vec3(dot(p.xz, crack_ways.xy), h * 0.8, dot(p.xz, crack_ways.zw)) / size;
+		q += 0.09 * sin(q.yzx * 1.9 + 2.0);
+		vec3 k = floor(q);
+		vec3 at_k = 0.15 + 0.7 * vec3(hash3(vec3(k.x, 1.0, 5.0)), hash3(vec3(k.y, 2.0, 5.0)),
+				hash3(vec3(k.z, 3.0, 5.0)));
+		vec3 off = fract(q) - at_k;
+		vec3 block = k + step(vec3(0.0), off);
+		vec3 d = abs(off) * size;
 		// A face does not show the set of cracks that it lies along.
 		vec3 lies = abs(vec3(dot(n.xz, crack_ways.xy), n.y, dot(n.xz, crack_ways.zw)));
-		d += step(vec3(0.8), lies) * 9.0;
-		float edge = min(d.x, min(d.y, d.z));
-		float crack = 1.0 - smoothstep(0.03, 0.03 + max(0.05, px), edge);
-		float worn = 1.0 - smoothstep(0.0, 0.5, edge);
-		float own = hash3(cell + 2.0);
-		stone *= 1.0 + ((own - 0.5) * 0.3 - 0.62 * crack - 0.12 * worn) * seen;
-		relief -= (0.12 * worn * worn + 0.05 * crack) * seen;
-		float near = 1.0 - smoothstep(0.012, 0.04, px);
+		d += step(vec3(0.75), lies) * 9.0;
+		vec3 open_to = vec3(noise3(vec3(k.x * 5.3, q.yz * 0.7)), noise3(vec3(k.y * 5.3, q.zx * 0.7)),
+				noise3(vec3(k.z * 5.3, q.xy * 0.7)));
+		open_to = smoothstep(vec3(0.42), vec3(0.75), open_to);
+		vec3 wide = 0.008 + 0.07 * open_to * open_to;
+		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
+		gap *= wide / max(wide, vec3(px));
+		float crack = max(gap.x, max(gap.y, gap.z));
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.45), d)) * open_to;
+		float worn = max(round_off.x, max(round_off.y, round_off.z));
+		float own = hash3(block + 2.0);
+		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
+		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
+		float near = (1.0 - smoothstep(0.008, 0.03, px)) * (1.0 - crack);
 		if (near > 0.0) {
-			float gem = smoothstep(0.70, 0.74, noise3(p * 15.0));
-			stone = mix(stone, pale * 1.25, gem * 0.55 * near);
+			float gem = smoothstep(0.68, 0.78, noise3(p * 26.0));
+			stone = mix(stone, pale * 1.15, gem * 0.35 * near);
 		}
 	} else if (form == 3) {
 		// Salt: cubes that grew faster at their edges, so each face is a pit
@@ -300,17 +309,23 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		stone = mix(stone, pale * 1.45, max(white.x, 0.5 * white.y) * 0.7 * seen);
 		relief += 0.04 * white.x * seen;
 	} else if (form == 6) {
-		// Gypsum: fans of long blades that grew from one point.
-		vec3 cell = hexagon(at / size + 0.2 * sin(at.yx * 1.1));
-		vec2 seed = (vec2(hash3(vec3(cell.xy, 1.0)), hash3(vec3(cell.yx, 2.0))) - 0.5) * 9.0;
-		vec2 q = at / size * 2.0 + seed;
-		float turn = 6.283 * hash3(vec3(cell.xy, 5.0));
-		float across = dot(q, vec2(cos(turn), sin(turn))) * 4.5 + 0.8 * length(fract(at / size) - 0.5);
-		float blade = abs(fract(across) - 0.5) * 2.0;
-		float own = hash3(vec3(floor(across), cell.x, cell.y));
-		float rim = smoothstep(0.44, 0.5, cell.z);
-		stone *= 1.0 + (0.42 * (own - 0.4) + 0.22 * (blade - 0.5) - 0.3 * rim) * seen;
-		relief += (0.1 * own + 0.07 * blade - 0.08 * rim) * seen;
+		// Gypsum: a crust of long blades, in patches. Between them the beds of
+		// the rock stay bare, and feet wore the blades of a floor flat.
+		float crust = smoothstep(0.46, 0.6, noise3(p * 0.16 + 3.0));
+		crust *= mix(1.0, 0.3, smoothstep(0.5, 0.8, n.y));
+		crust *= 1.0 - smoothstep(0.03, 0.12, px / size);
+		if (crust > 0.0) {
+			vec3 cell = hexagon(at / size + 0.25 * sin(at.yx * 1.1));
+			float turn = 6.283 * hash3(vec3(cell.xy, 5.0));
+			vec2 q = at / size + 0.12 * sin(at.yx / size * 2.0);
+			float across = dot(q, vec2(cos(turn), sin(turn))) * 6.0;
+			float blade = abs(fract(across) - 0.5) * 2.0;
+			float own = hash3(vec3(floor(across), cell.x, cell.y));
+			float rim = smoothstep(0.36, 0.5, cell.z);
+			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
+			stone *= 1.0 + (0.16 * (blade - 0.5) - 0.12 * rim) * crust;
+			relief += (0.1 * own + 0.06 * blade - 0.1 * rim) * crust;
+		}
 	} else if (form == 7) {
 		// Mud: plates with open cracks between them, curled up at the edge. On a
 		// wall only the thin beds show.

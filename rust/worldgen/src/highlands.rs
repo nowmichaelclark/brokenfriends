@@ -1042,6 +1042,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
         }
+        crate::rims::clear_lost_falls(&mut water);
+        crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
         crate::rims::round_crests(&water, &mut heights);
     }

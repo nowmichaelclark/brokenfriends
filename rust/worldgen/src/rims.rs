@@ -497,11 +497,83 @@ pub(crate) fn sink_bumps(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// A fall that went away leaves its samples: the mesh of the river has holes
+/// there, because the sheet of the fall was to draw them.
+pub(crate) fn clear_lost_falls(water: &mut Water) {
+    let n = water.size;
+    let half = n as f32 * 0.5;
+    let Water {
+        river_samples,
+        river_sample_fall,
+        falls,
+        spacing,
+        ..
+    } = water;
+    for (s, f) in river_samples.iter().zip(river_sample_fall.iter_mut()) {
+        let at = |v: usize| (v as f32 - half) * *spacing;
+        let (x, z) = (at(*s as usize % n), at(*s as usize / n));
+        let near = |f: &crate::waterfalls::Waterfall| {
+            let reach = f.width_m + f.length_m + 10.0;
+            let t = f.path[0];
+            (x - t[0]).hypot(z - t[2]) < reach
+        };
+        *f = *f && falls.iter().any(near);
+    }
+}
+
+/// Two lakes with the same level and only a bar of ground between them are one
+/// water: the small one gets the look of the large one. Else two strong
+/// colours met in one row of the mesh.
+pub(crate) fn share_looks(water: &mut Water) {
+    let n = water.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let mut pairs = std::collections::BTreeSet::new();
+    for z in 0..n - 2 {
+        for i in z * n..(z + 1) * n - 2 {
+            let a = water.owner[i];
+            if a == 0 {
+                continue;
+            }
+            for j in [i + 1, i + 2, i + n, i + 2 * n, i + n + 1, i + 2 * n + 2] {
+                let b = water.owner[j];
+                if b != 0 && b != a {
+                    pairs.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+    for (a, b) in pairs {
+        let (a, b) = (a as usize - 1, b as usize - 1);
+        let lake = |k: usize| water.bodies[k].kind != WaterKind::River;
+        let step = water.bodies[a].level - water.bodies[b].level;
+        if !lake(a) || !lake(b) || step.abs() > SAME_M {
+            continue;
+        }
+        let (to, from) = if water.bodies[a].wet_samples < water.bodies[b].wet_samples {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let of = water.bodies[from].clone();
+        let to = &mut water.bodies[to];
+        to.look = of.look;
+        to.deep_colour = of.deep_colour;
+        to.clarity_m = of.clarity_m;
+        to.viscosity = of.viscosity;
+        to.density = of.density;
+        to.temperature = of.temperature;
+    }
+}
+
 /// Takes the teeth off the sharp crests beside water. A crest that crosses the
 /// grid at an angle is a row of spikes.
 pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
     /// A sample is at most this much over the mean of the four round it.
     const OVER_MEAN_M: f32 = 0.7;
+    /// A square of four samples is off its plane by this much at most.
+    const TWIST_M: f32 = 1.2;
     const NEAR: usize = 6;
     let n = heights.size;
     if water.owner.len() != n * n {
@@ -531,6 +603,28 @@ pub(crate) fn round_crests(water: &Water, heights: &mut HeightMap) {
             Some((i, high.fold(f32::MIN, f32::max) + 2.0 * OVER_M))
         })
         .collect();
+    // A wall that follows the steps of the grid has a rib at each step: the
+    // squares of four samples there are twisted.
+    for _ in 0..4 {
+        let y = &heights.data;
+        let even: Vec<(usize, f32)> = crests
+            .par_iter()
+            .filter_map(|&(i, least)| {
+                let twist = |a: usize| (y[a] - y[a + 1] - y[a + n] + y[a + n + 1]).abs();
+                let most = [i, i - 1, i - n, i - n - 1].map(twist);
+                if most.into_iter().fold(0.0, f32::max) < TWIST_M {
+                    return None;
+                }
+                let side = y[i - 1] + y[i + 1] + y[i - n] + y[i + n];
+                let corner = y[i - n - 1] + y[i - n + 1] + y[i + n - 1] + y[i + n + 1];
+                let to = 0.25 * y[i] + 0.125 * side + 0.0625 * corner;
+                Some((i, to.max(least.min(y[i]))))
+            })
+            .collect();
+        for (i, to) in even {
+            heights.data[i] = to;
+        }
+    }
     for _ in 0..6 {
         let y = &heights.data;
         let lower: Vec<(usize, f32)> = crests

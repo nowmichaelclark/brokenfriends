@@ -380,6 +380,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_thin_sliver_between_two_holes_goes_and_a_bank_stays() {
+        // A row of nine samples: hole, a fin of two samples, hole, and a bank.
+        let row = [-1.0, -1.0, 0.4, 0.4, -1.0, -1.0, 1.0, 2.0, 3.0];
+        let mut value: Vec<f32> = [row; 3].concat();
+        close_slivers(&mut value, 9, 3);
+        assert!(value[9 + 2] < 0.0 && value[9 + 3] < 0.0);
+        assert_eq!(&value[9 + 6..18], &row[6..]);
+    }
+
+    #[test]
     fn a_byte_keeps_the_sign_and_the_value() {
         for i in -400..=400 {
             let v = i as f32 * 0.01;

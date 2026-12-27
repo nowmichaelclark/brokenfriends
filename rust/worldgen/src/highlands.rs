@@ -1005,6 +1005,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
         crate::rims::fill_pits(&water, &mut heights);
         crate::rims::part_rivers(&mut water, &mut heights);
+        crate::rims::ease_mouths(&mut water);
         crate::rims::mend(&mut water, &mut heights);
         crate::rims::ease_floors(&water, &mut heights);
         crate::rims::shave_fins(&water, &mut heights);

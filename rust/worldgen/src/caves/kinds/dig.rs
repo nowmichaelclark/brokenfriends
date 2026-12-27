@@ -33,10 +33,10 @@ const THIN_MAX_M: f32 = 30.0;
 /// The roof of a mouth is this part of the height of its passage.
 const LIP_PART: f32 = 0.56;
 /// The open part of the way in is at most so many widths long.
-const OPEN_WIDTHS: f32 = 2.0;
+const OPEN_WIDTHS: f32 = 1.7;
 const OPEN_LEAST_M: f32 = 6.0;
 /// The ground is cut where the cave air is nearer than this.
-const CRUST_M: f32 = 1.7;
+const CRUST_M: f32 = 2.2;
 /// How far the heading of a way out swings to both sides.
 const SWING: f32 = 0.32;
 /// The step of a way out, in metres.
@@ -546,7 +546,7 @@ impl<'a> Dig<'a> {
     // ---- the day ----
 
     fn mouth_free(&self, x: f32, z: f32, r: f32) -> bool {
-        let near = |m: &[f32; 3]| dist2([m[0], m[1]], [x, z]) < m[2] + r + 9.0;
+        let near = |m: &[f32; 3]| dist2([m[0], m[1]], [x, z]) < m[2] + r + 16.0;
         !self.on.mouths.iter().any(near)
             && !self
                 .mouths

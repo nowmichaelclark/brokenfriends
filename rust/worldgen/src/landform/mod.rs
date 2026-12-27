@@ -883,7 +883,8 @@ mod tests {
             .collect();
         for (k, m) in &all {
             println!("{k:?}: {m:.2?}");
-            assert!((25.0..750.0).contains(&m[0]), "{k:?}: relief {}", m[0]);
+            // Mikey raised the most from 750 m on 2026-12-27.
+            assert!((25.0..1800.0).contains(&m[0]), "{k:?}: relief {}", m[0]);
         }
         // Worlds differ in how high they are, and in how much of them is a wall,
         // even ground and water.

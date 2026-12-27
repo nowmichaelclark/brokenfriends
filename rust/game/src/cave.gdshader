@@ -132,6 +132,25 @@ uniform float star_haze : hint_range(0.0, 1.0) = 0.05;
 uniform float star_glow : hint_range(0.0, 8.0) = 1.6;
 // One point has a cell of this size, in metres.
 uniform float star_cell_m = 2.2;
+// A planet with a geology (`caves/grain.rs`): 1 turns this on. The rock then
+// shows its beds and its cracks at the places where the mesh has them.
+uniform float planet : hint_range(0.0, 1.0) = 0.0;
+// The colours of the two rocks (linear light): the hard beds and the soft.
+uniform vec3 rock_hard[2];
+uniform vec3 rock_soft[2];
+// For each rock: how flat its faces are, how strong its beds show, how strong
+// its cracks show, the cracks for each block side.
+uniform vec4 rock_break[2];
+// For each rock: speckles, veins, the shine of ice, the drips of water.
+uniform vec4 rock_look[2];
+// The beds: hard part, how far it stands out, tone, colour.
+uniform vec4 beds[16];
+// The thickness of a bed, the rise of the beds (x, z), the side of a block.
+uniform vec4 bed_lie = vec4(3.0, 0.0, 0.0, 3.0);
+// The folds: the direction (x, z), the height, radians for each metre.
+uniform vec4 bed_fold = vec4(1.0, 0.0, 0.0, 0.1);
+// The two directions of the cracks (x, z).
+uniform vec4 crack_ways = vec4(1.0, 0.0, 0.0, 1.0);
 #ifdef FAR_WALLS
 // The far walls show only past this distance from the camera, where the
 // near walls may have no mesh (BfCaves `mesh_radius_m`).
@@ -181,6 +200,12 @@ vec4 seam_of(float bed) {
 	return vec4(c, 1.0) * step(r, seam_part) * (0.35 + 0.65 * fract(r * 391.0));
 }
 
+// A thin dark line where `v` (in metres) is 0. `px` is one pixel in metres.
+float line(float v, float wide, float px) {
+	return (1.0 - smoothstep(wide * 0.5, wide * 0.5 + max(px, wide * 0.6), abs(v)))
+		* min(1.0, 2.5 * wide / max(px, 0.0001));
+}
+
 float luma(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -220,6 +245,27 @@ void fragment() {
 	// The ground colour goes over the lip and ends about a metre down. A
 	// flat floor under the open sky keeps some of its dust.
 	vec3 nw = normalize(world_nrm);
+	// The rock of the other side of the contact has 0.4 here.
+	int side = 0;
+	if (planet > 0.5) {
+		side = baked.a > 0.2 && baked.a < 0.7 ? 1 : 0;
+		// Flat faces: the normal of the triangle itself.
+		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
+		face *= dot(face, nw) < 0.0 ? -1.0 : 1.0;
+		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.02, 0.5, ground.a)));
+		NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+		// The grain lies on the plane that each triangle faces most. By the
+		// corners, it was drawn out over the edges of the blocks. Close to the
+		// eye it gets a finer layer.
+		vec3 flat_to = abs(face);
+		vec3 gp = world_pos * grain_scale;
+		vec2 guv = flat_to.y >= max(flat_to.x, flat_to.z) ? gp.xz : (flat_to.x >= flat_to.z ? gp.zy : gp.xy);
+		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
+		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
+		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
+		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
+	}
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
 		float bare = smoothstep(0.12, 1.3, edge_m);
@@ -237,8 +283,10 @@ void fragment() {
 	// so on a column it does not look like a painted line.
 	float broad = noise3(world_pos * 0.04);
 	float warp = broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
-	vec3 family;
-	if (seam_part > 0.0) {
+	vec3 family = vec3(0.0);
+	if (planet > 0.5) {
+		// The rock of a planet has its own colours, below.
+	} else if (seam_part > 0.0) {
 		// In a mineral world the beds of the minerals make the layers.
 		family = family_of(broad);
 	} else {
@@ -252,13 +300,79 @@ void fragment() {
 	// A light family is made a little darker and a dark one a little
 	// lighter, so no region glows in the dim light.
 	family *= pow(luma(rock_base) / max(luma(family), 0.001), family_level);
-	float own = baked.a;
+	float own = planet > 0.5 ? clamp(baked.a * 2.5 - 1.5, 0.0, 1.0) : baked.a;
 	bool crystal = UV.y > 1.5;
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
 	// The minerals of the world, in beds. The rock of a cave is dim: a white
 	// bed is made darker, so it does not glow. Far away the beds go over
 	// into their mean.
-	if (seam_part > 0.0) {
+	if (planet > 0.5) {
+		vec4 how = rock_break[side];
+		vec4 look = rock_look[side];
+		vec2 at = world_pos.xz;
+		float steep = 1.0 - smoothstep(0.75, 0.95, abs(nw.y));
+		// The height over the lowest bed (`GrainWorld::bed_base`).
+		float h = world_pos.y + bed_fold.z * sin(dot(at, bed_fold.xy) * bed_fold.w) - dot(at, bed_lie.yz);
+		float u = h / bed_lie.x;
+		float px = fwidth(h);
+		float k = floor(u);
+		float f = u - k;
+		vec4 bed = beds[int(mod(k, 16.0))];
+		float soft = clamp(px / bed_lie.x, 0.015, 0.5);
+		float hard = smoothstep(0.0, soft, f) * (1.0 - smoothstep(bed.x, bed.x + soft, f));
+		// Far away the beds go over into their mean.
+		hard = mix(hard, 0.5, smoothstep(0.2, 0.7, px / bed_lie.x));
+		float part = mix(0.5 + 0.5 * (broad - 0.3), hard, how.y);
+		vec3 stone = mix(rock_soft[side], rock_hard[side], part);
+		stone *= 1.0 + bed.z * 0.16 * how.y;
+		// The upper edge of a hard bed is worn light, and the soft bed under
+		// the next one lies in its shade.
+		stone *= 1.0 + 0.35 * how.y * steep * hard * smoothstep(bed.x - 0.12, bed.x, f);
+		stone *= 1.0 - 0.5 * how.y * (1.0 - hard) * smoothstep(mix(bed.x, 1.0, 0.35), 1.0, f);
+		// Thin beds in the thick ones.
+		float thin_m = bed_lie.x * mix(0.09, 0.2, bed.w);
+		float v = h / thin_m;
+		float seam = line((fract(v) - 0.5) * thin_m, 0.022, px);
+		stone *= 1.0 - (0.5 * hash3(vec3(floor(v), 3.0, 1.0)) + 0.15) * seam * how.y * mix(0.35, 1.0, steep);
+		// The cracks: upright planes. In a bedded rock those of one bed do not
+		// meet those of the next.
+		if (how.z > 0.0) {
+			float shift = how.y > 0.5 ? 0.5 * mod(k, 2.0) : 0.0;
+			vec2 q = vec2(dot(at, crack_ways.xy), dot(at, crack_ways.zw)) / bed_lie.w * how.w + shift;
+			vec2 off = (fract(q) - 0.5) * bed_lie.w / how.w;
+			vec2 w = fwidth(q) * bed_lie.w / how.w;
+			// The line is rough, and not each crack opened: it runs over one
+			// bed or a few blocks, and ends.
+			off += (g - 0.7) * 0.22;
+			vec2 cell = floor(q);
+			float row = how.y > 0.5 ? k : floor(h / (bed_lie.w * 1.3));
+			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));
+			// A wall that lies along a crack does not get dark all over.
+			vec2 along = 1.0 - pow(abs(vec2(dot(nw.xz, crack_ways.xy), dot(nw.xz, crack_ways.zw))), vec2(4.0));
+			float c = max(line(off.x, 0.028, w.x) * along.x * open.x, line(off.y, 0.028, w.y) * along.y * open.y);
+			stone *= 1.0 - 0.6 * how.z * c * mix(0.4, 1.0, steep);
+		}
+		// Speckles of a grainy rock.
+		stone *= 1.0 + look.x * (g - 0.7) * 1.3;
+		// Veins and drips are lines in a slow swirl.
+		if (look.y > 0.0) {
+			// Broad grey clouds, and thin dark lines that come and go.
+			float cloud = noise3(world_pos * vec3(0.16, 0.3, 0.16) + 40.0);
+			float swirl = dot(world_pos, vec3(0.45, 0.6, 0.38)) + 7.0 * cloud + (g - 0.7) * 0.5;
+			float vein = line((fract(swirl * 0.4) - 0.5) / 0.4, 0.05, fwidth(swirl));
+			vein *= smoothstep(0.35, 0.65, broad + 0.4 * (cloud - 0.5));
+			stone = mix(rock_hard[side], rock_soft[side], smoothstep(0.45, 0.8, cloud) * 0.8 * look.y);
+			stone = mix(stone, rock_soft[side] * 0.45, vein * look.y);
+		}
+		if (look.w > 0.0) {
+			float drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
+			stone *= 1.0 + (drip - 0.55) * look.w * steep;
+		}
+		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));
+		// In the open light the beds keep a part of their tone.
+		rock *= mix(1.0, luma(stone) / max(luma(mix(rock_soft[side], rock_hard[side], 0.5)), 0.001),
+			0.55 * (1.0 - inside) * (1.0 - own) * smoothstep(0.3, 1.5, ground.a));
+	} else if (seam_part > 0.0) {
 		float u = (world_pos.y + warp) / seam_m;
 		// Some beds are thick, and the most are thin.
 		u += 1.2 * sin(u * 0.37) + 0.5 * sin(u * 0.83 + 2.0);
@@ -284,7 +398,7 @@ void fragment() {
 	// as a flat patch with a hard edge.
 	float band = floor((world_pos.y + warp) / strata_m);
 	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
-	rock *= 1.0 + s * strata_part * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
+	rock *= 1.0 + s * strata_part * (1.0 - planet) * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
 	// Wet patches.
 	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
 	wet *= 1.0 - own;
@@ -329,11 +443,22 @@ void fragment() {
 	shape *= mix(1.0, 0.55 + 0.9 * max(dot(nw, normalize(cave_key_dir)), 0.0), cave_key_part);
 	float q = dist / max(near_light_m, 0.1);
 	float near = 1.0 + near_light_gain / (1.0 + q * q);
+	float gleam_ice = 0.0;
+	if (planet > 0.5) {
+		// The light round the camera falls on the faces that look at it, so
+		// each ledge and corner shows.
+		float facing = max(dot(nw, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0);
+		near = 0.95 + near_light_gain * (0.2 + 1.5 * facing) / (1.0 + q * q);
+		shape = mix(0.22, 1.0, up * up) * (0.6 + 0.75 * max(dot(nw, normalize(cave_key_dir)), 0.0));
+		float edge = 1.0 - facing;
+		gleam_ice = rock_look[side].z * edge * edge * edge * inside * (1.0 - own);
+	}
 	// Under the lip of a mouth the sun does not come, and the light of the
 	// cave starts deeper. The bright ground below throws light up there:
 	// without it, the lip was a dark band with teeth.
 	float bounce = 0.8 * (1.0 - smoothstep(-0.35, 0.25, nw.y));
 	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce * smoothstep(0.4, 0.8, sky)) * max(eye, mouth_dark);
+	emission += rock_hard[side] * gleam_ice * 0.22;
 	// The cavern with the stars: small points on the roof in long drifts,
 	// and their cool light from above on all below.
 	float in_star = 0.0;

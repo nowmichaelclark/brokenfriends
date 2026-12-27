@@ -167,7 +167,15 @@ fn main() {
                 }
             }
         }
-        println!("{i} {} {}", s.kind.name(), out.join(";"));
+        let g = zone.zone.geology.as_ref().expect("a geology");
+        println!(
+            "{i} {} {} {:.0}..{:.0} {}",
+            s.kind.name(),
+            g.rock_at(m.pos[0], m.pos[2]).name(),
+            s.lowest_y,
+            s.highest_y,
+            out.join(";")
+        );
         if args.len() > 3 {
             shots.resize(views + 1, ([0.0, -9000.0, 0.0], [1.0, 0.0, 0.0]));
             sheet.extend(shots.iter().map(|(e, d)| picture(caves, h, *e, *d)));

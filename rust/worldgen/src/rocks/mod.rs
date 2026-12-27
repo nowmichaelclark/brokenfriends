@@ -1464,6 +1464,17 @@ fn place_in(
             if !shows(&form, &style.look, zone) {
                 continue;
             }
+            // In the steep lands of a planet a foot can end over a hollow: then
+            // it would hang. (The plain worlds keep what they had.)
+            let hangs = zone.geology.is_some()
+                && form.feet.iter().any(|foot| {
+                    let w = form.to_world([foot[0], 0.0, foot[1]]);
+                    let y = zone.heights.sample_world(w[0], w[2]) - 0.3;
+                    form.shape(&style.look, [w[0], y, w[2]], form.voxel_m) > 0.0
+                });
+            if hangs {
+                continue;
+            }
             forms.push(form);
             placed = true;
             break;

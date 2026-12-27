@@ -42,7 +42,8 @@ pub fn water_building() -> bool {
 }
 
 /// The meshes that a worker made, and its time in milliseconds.
-type Built = (Vec<TileMesh>, f32);
+/// The near meshes and the far ones of the same tiles.
+type Built = (Vec<TileMesh>, Vec<TileMesh>, f32);
 
 /// The water shader. `/*EXTRA_MODES*/` gets the render modes of the
 /// exported switches.
@@ -85,6 +86,13 @@ pub struct BfWater {
     #[export]
     #[init(val = MeshParams::default().tile_m)]
     tile_m: f32,
+
+    /// A tile whose middle is farther than this has the far mesh: the same
+    /// water on every second sample (`water_far.rs`), in metres. 0 turns the
+    /// far meshes off.
+    #[export]
+    #[init(val = 360.0)]
+    far_from_m: f32,
 
     /// A water triangle that drops more than this is white water: it is
     /// never opaque, in metres.
@@ -414,12 +422,19 @@ impl BfWater {
         // thrown away.
         self.pending = Some(receiver);
         WATER_BUILDING.store(true, Ordering::Release);
+        let far_m = self.far_from_m;
         std::thread::spawn(move || {
             let t = Instant::now();
             let meshes = build_meshes(&water, &heights, &params);
+            let far = if far_m > 0.0 {
+                let (w, h) = bf_worldgen::water_far::half(&water, &heights);
+                build_meshes(&w, &h, &bf_worldgen::water_far::params(&params))
+            } else {
+                Vec::new()
+            };
             // If the game stopped or a new rebuild started, nobody receives
             // it. That is not an error.
-            let _ = sender.send((meshes, t.elapsed().as_secs_f32() * 1000.0));
+            let _ = sender.send((meshes, far, t.elapsed().as_secs_f32() * 1000.0));
         });
         self.main_ms = start.elapsed().as_secs_f32() * 1000.0;
     }
@@ -429,7 +444,7 @@ impl BfWater {
         let Some(receiver) = &self.pending else {
             return;
         };
-        let (meshes, build_ms) = match receiver.try_recv() {
+        let (meshes, far, build_ms) = match receiver.try_recv() {
             Ok(built) => built,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
@@ -443,9 +458,25 @@ impl BfWater {
         let start = Instant::now();
         let (material, deep_material) = self.materials();
         self.triangles = meshes.iter().map(TileMesh::triangles).sum();
-        for tile in meshes {
+        let from = self.far_from_m;
+        // A tile with no far mesh shows its near one at all distances.
+        let two: std::collections::HashSet<(i32, i32)> = far.iter().map(|t| t.tile).collect();
+        let near = meshes.into_iter().map(|t| {
+            let end = if two.contains(&t.tile) { from } else { 0.0 };
+            (t, 0.0, end)
+        });
+        let near: Vec<_> = near.collect();
+        let known: std::collections::HashSet<(i32, i32)> = near.iter().map(|t| t.0.tile).collect();
+        let far = far
+            .into_iter()
+            .filter(|t| known.contains(&t.tile))
+            .map(|t| (t, from, 0.0));
+        for (tile, begin, end) in near.into_iter().chain(far) {
             let mut node = MeshInstance3D::new_alloc();
-            node.set_name(&format!("Water_{}_{}", tile.tile.0, tile.tile.1));
+            let kind = if begin > 0.0 { "Far" } else { "Water" };
+            node.set_name(&format!("{kind}_{}_{}", tile.tile.0, tile.tile.1));
+            node.set_visibility_range_begin(begin);
+            node.set_visibility_range_end(end);
             let mut mesh = make_mesh(&tile);
             set_surface_materials(&mut mesh, &tile, &material, &deep_material);
             node.set_mesh(&mesh);
@@ -497,7 +528,16 @@ impl BfWater {
         let falls = self.falls.as_ref().map_or(0, |f| f.bind().drawn_meshes());
         self.tiles
             .iter()
-            .filter(|(_, t)| aabb_in_view(&camera, t.aabb))
+            .filter(|(n, t)| {
+                let middle = [0, 1, 2].map(|k| 0.5 * (t.aabb.0[k] + t.aabb.1[k]));
+                let d = camera
+                    .get_global_position()
+                    .distance_to(Vector3::new(middle[0], middle[1], middle[2]));
+                let end = n.get_visibility_range_end();
+                d >= n.get_visibility_range_begin()
+                    && (end <= 0.0 || d < end)
+                    && aabb_in_view(&camera, t.aabb)
+            })
             .count() as i32
             + falls
     }
@@ -644,6 +684,7 @@ impl BfWater {
             }
             "fog_off" => self.fog_off_test = on,
             "depth_error_m" => self.depth_error_m = value.parse().unwrap_or(self.depth_error_m),
+            "far_from_m" => self.far_from_m = value.parse().unwrap_or(self.far_from_m),
             "tile_m" => self.tile_m = value.parse().unwrap_or(self.tile_m),
             "max_quad_drop_m" => {
                 self.max_quad_drop_m = value.parse().unwrap_or(self.max_quad_drop_m)

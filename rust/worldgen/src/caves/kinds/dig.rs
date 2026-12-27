@@ -8,7 +8,9 @@
 
 use super::super::build::{dist2, Land, Rng};
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
+use super::super::field::grain_depth;
 use super::super::forms::{PoolPlan, Sponge};
+use super::super::grain::GrainWorld;
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
@@ -97,6 +99,8 @@ pub(super) struct Ground<'a> {
     pub params: &'a CaveParams,
     /// The height of the lowest level where the water stood.
     pub level_y: f32,
+    /// The halls of the caves so far.
+    pub rooms: Vec<super::deep::Room>,
 }
 
 impl Ground<'_> {
@@ -227,6 +231,8 @@ pub(super) struct Dig<'a> {
     /// How smooth the walls are, next to the usual rock (1).
     pub rough: f32,
     pub seed: u32,
+    /// The kind has its own rock wherever it is (lava).
+    pub one_rock: bool,
 }
 
 impl<'a> Dig<'a> {
@@ -242,35 +248,43 @@ impl<'a> Dig<'a> {
             extra: CaveExtra::default(),
             rough: 1.0,
             seed,
+            one_rock: false,
         }
     }
 
-    /// The bumps of a wall of this rock in a passage of this size.
-    pub fn skin(&self, half: f32, high: f32) -> Skin {
-        // The big bumps and the ridges as parts of the size, the layers in
-        // metres.
-        let (bumps, rough, layers): (f32, f32, f32) = match self.rock {
-            Rock::Limestone => (0.16, 0.12, 0.9),
-            Rock::Marble => (0.2, 0.05, 0.0),
-            Rock::Gypsum => (0.1, 0.1, 0.5),
-            Rock::Salt => (0.12, 0.05, 0.3),
-            Rock::Sandstone => (0.13, 0.05, 1.0),
-            Rock::Quartzite => (0.07, 0.1, 1.3),
-            Rock::Mudstone => (0.14, 0.08, 0.2),
-            Rock::Basalt => (0.1, 0.07, 0.3),
-            Rock::Granite => (0.08, 0.1, 0.0),
-            Rock::Ironstone => (0.13, 0.15, 0.4),
-            Rock::Ice => (0.13, 0.02, 0.0),
+    /// The bumps of a wall in a passage of this size at `p`: the rock there
+    /// gives them.
+    pub fn skin(&self, p: V3, half: f32, high: f32) -> Skin {
+        // The big bumps and the ridges as parts of the size. A hard rock has
+        // few of them: its shape comes from its grain (`grain.rs`).
+        let rock = if self.one_rock {
+            self.rock
+        } else {
+            self.on.geology.rock_at(p[0], p[2])
+        };
+        let (bumps, rough): (f32, f32) = match rock {
+            Rock::Limestone => (0.08, 0.0),
+            Rock::Marble => (0.12, 0.0),
+            Rock::Gypsum => (0.05, 0.0),
+            Rock::Salt => (0.12, 0.05),
+            Rock::Sandstone => (0.07, 0.0),
+            Rock::Quartzite => (0.03, 0.0),
+            Rock::Mudstone => (0.14, 0.08),
+            Rock::Basalt => (0.06, 0.0),
+            Rock::Granite => (0.03, 0.0),
+            Rock::Ironstone => (0.1, 0.0),
+            Rock::Ice => (0.1, 0.0),
         };
         let s = half.min(high * 0.5);
+        let grain = GrainWorld::of(rock);
         let mut k = Skin {
             bumps: (bumps * s).min(2.5) * self.rough,
             rough: (rough * s).min(1.4) * self.rough,
-            layers: layers.min(0.25 * s) * self.rough,
+            layers: grain_depth(grain, s),
         };
         // A narrow way stays open: 1 m voxels.
         let all = k.bumps + k.rough + 0.5 * k.layers;
-        let most = if s < 1.6 { 0.22 * s } else { 0.4 * s };
+        let most = if s < 1.6 { 0.25 * s } else { 0.4 * s };
         if all > most {
             let f = most / all;
             k = Skin {
@@ -297,7 +311,7 @@ impl<'a> Dig<'a> {
 
     /// True if a passage fits here with a roof of `roof` metres.
     pub fn fits_with(&self, p: V3, s: &Sect, roof: f32) -> bool {
-        let skin = self.skin(s.half, s.high);
+        let skin = self.skin(p, s.half, s.high);
         let cover = self.cover(p, s) - skin.bumps - 0.5 * skin.layers;
         cover >= roof
             && self.on.deep_at(p[0], p[2], s.half + 8.0)
@@ -366,7 +380,7 @@ impl<'a> Dig<'a> {
 
     /// Adds air to a room: a line from `a` to `b` (the same point: round).
     pub fn add(&mut self, node: usize, a: V3, b: V3, s: Sect) {
-        let skin = self.skin(s.half, s.high);
+        let skin = self.skin(a, s.half, s.high);
         self.air.push(AirForm {
             duct: Duct {
                 a,
@@ -460,7 +474,7 @@ impl<'a> Dig<'a> {
         let n = steps.len().saturating_sub(1).max(1) as f32;
         for (i, w) in steps.windows(2).enumerate() {
             let ((a, s), (b, t)) = (w[0], w[1]);
-            let skin = self.skin(s.half.min(t.half), s.high.min(t.high));
+            let skin = self.skin(a, s.half.min(t.half), s.high.min(t.high));
             self.air.push(AirForm {
                 duct: Duct {
                     a,
@@ -510,7 +524,7 @@ impl<'a> Dig<'a> {
         let path = vec![top, foot, from];
         let radii = vec![r, s.half * s.prof[0], self.nodes[low].radius_m.min(s.half)];
         let e = self.edge(n, low, path, radii, EdgeKind::Shaft, true);
-        let mut skin = self.skin(s.half, s.half * 2.0);
+        let mut skin = self.skin(floor, s.half, s.half * 2.0);
         skin.layers *= 0.5;
         self.air.push(AirForm {
             duct: Duct {
@@ -943,7 +957,7 @@ impl<'a> Dig<'a> {
 
     /// A solid of rock with the shape of a duct.
     pub fn pillar(&mut self, a: V3, b: V3, s: Sect) {
-        let mut skin = self.skin(s.half, s.half * 2.0);
+        let mut skin = self.skin(a, s.half, s.half * 2.0);
         skin.bumps = skin.bumps.min(0.18 * s.half);
         self.stones.push(Stone {
             shape: StoneShape::Duct(Duct {
@@ -1094,14 +1108,29 @@ impl<'a> Dig<'a> {
         // A shaft stays open down to the pile under it.
         for e in self.edges.iter().filter(|e| e.kind == EdgeKind::Shaft) {
             let (top, foot) = (e.path[0], e.path[1]);
+            // No block lies on the place where the ways go on.
+            if let Some(low) = e.path.get(2) {
+                ways.push((*low, 1.2));
+            }
             let mut y = foot[1] + 4.0;
             while y < top[1] {
                 ways.push(([foot[0], y, foot[2]], (0.8 * e.radii[0]).min(1.8)));
                 y += 1.5;
             }
         }
+        // No block fills the middle of a room.
+        let rooms: Vec<V3> = self
+            .nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::Chamber)
+            .map(|n| n.pos)
+            .collect();
         self.stones.retain(|s| {
             let (c, r) = s.shape.ball();
+            let block = matches!(s.shape, StoneShape::Block { .. });
+            if block && rooms.iter().any(|q| s.shape.dist(*q) < 1.0) {
+                return false;
+            }
             !ways.iter().any(|(q, free)| {
                 let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
                 let far = r + free;

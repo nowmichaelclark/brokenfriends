@@ -1806,6 +1806,9 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             rough_m: rough,
             layer_m: 0.0,
             relief_m: 0.0,
+            grain: super::grain::Grain::Soft,
+            tread_m: 0.0,
+            join_m: params.smooth_m,
             detail_m: rough,
             reach_m: reach,
             lip: 1.0,
@@ -1818,6 +1821,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             mat: Mat::Wall,
             far: false,
             ball: None,
+            calm: Vec::new(),
+            shores: Vec::new(),
         });
     }
     let rock = |form: Form, noise: f32, rough: f32, lip: f32, mat: Mat| {
@@ -1830,6 +1835,9 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             rough_m: rough,
             layer_m: 0.0,
             relief_m: 0.0,
+            grain: super::grain::Grain::Soft,
+            tread_m: 0.0,
+            join_m: params.smooth_m,
             detail_m: rough,
             reach_m: reach,
             lip,
@@ -1842,6 +1850,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
             mat,
             far,
             ball: None,
+            calm: Vec::new(),
+            shores: Vec::new(),
         }
     };
     for b in &e.mounds {
@@ -1959,6 +1969,9 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 rough_m: rough,
                 layer_m: params.strata_depth_m * 0.35,
                 relief_m: 0.0,
+                grain: super::grain::Grain::Soft,
+                tread_m: 0.0,
+                join_m: params.smooth_m,
                 detail_m: rough + 0.5 * params.strata_depth_m * 0.35,
                 reach_m: reach,
                 lip: 1.0,
@@ -1971,6 +1984,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             };
             around(&mut s, mid, add(mid, ex, l), half.max(w) + 1.5 * half);
             out.push(s);
@@ -2004,6 +2019,9 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 rough_m: rough,
                 layer_m: 0.0,
                 relief_m: 0.0,
+                grain: super::grain::Grain::Soft,
+                tread_m: 0.0,
+                join_m: params.smooth_m,
                 detail_m: rough,
                 reach_m: FAR_M + CARVE_SMOOTH_M + noise + rough,
                 lip: 1.0 + (rb - ra).abs() / l2.sqrt(),
@@ -2016,6 +2034,8 @@ pub(super) fn shapes(sys: &CaveSystem, params: &CaveParams, out: &mut Vec<Shape>
                 mat: Mat::Wall,
                 far: false,
                 ball: None,
+                calm: Vec::new(),
+                shores: Vec::new(),
             };
             around(&mut s, a, b, ra.max(rb));
             out.push(s);

@@ -286,7 +286,8 @@ void fragment() {
 	// The edge of a layer is wavy and soft (`family_edge` of a layer),
 	// so on a column it does not look like a painted line.
 	float broad = noise3(world_pos * 0.04);
-	float warp = broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
+	// Only the plain worlds have the bands and the families.
+	float warp = planet > 0.5 ? 0.0 : broad * 6.0 + (noise3(world_pos * 0.3) - 0.5) * 2.0;
 	vec3 family = vec3(0.0);
 	if (planet > 0.5) {
 		// The rock of a planet has its own colours, below.
@@ -387,7 +388,7 @@ void fragment() {
 			// The coat lies in patches with an edge. Where water runs it has
 			// folds, and elsewhere it has knobs.
 			bool run = worn.z > 0.9;
-			float knob = noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
+			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
 			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
@@ -426,12 +427,16 @@ void fragment() {
 	// The bands: a small change of tone for each band of rock. Not on a
 	// floor: there its low bumps cross the bands, and each crossing showed
 	// as a flat patch with a hard edge.
-	float band = floor((world_pos.y + warp) / strata_m);
-	float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
-	rock *= 1.0 + s * strata_part * (1.0 - planet) * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
+	if (planet < 0.5) {
+		float band = floor((world_pos.y + warp) / strata_m);
+		float s = hash3(vec3(band, 7.0, 3.0)) * 2.0 - 1.0;
+		rock *= 1.0 + s * strata_part * inside * (1.0 - own) * (1.0 - smoothstep(0.75, 0.97, nw.y));
+	}
 	// Wet patches.
-	float wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside;
-	wet *= 1.0 - own;
+	float wet = 0.0;
+	if (wet_part * inside * (1.0 - own) > 0.0) {
+		wet = smoothstep(0.62, 0.72, noise3(world_pos * 0.09 + vec3(11.0))) * wet_part * inside * (1.0 - own);
+	}
 	if (own > 0.5 && !crystal) {
 		// Water ran down the side: thin upright lines, and darker folds.
 		float steep = 1.0 - smoothstep(0.5, 0.85, abs(normalize(world_nrm).y));

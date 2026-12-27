@@ -533,14 +533,13 @@ pub(crate) fn ease_mouths(water: &mut Water) {
     }
     let around = |i: usize| {
         let (x, z) = (i % n, i / n);
-        [(x > 0, 1), (z > 0, n)]
-            .into_iter()
-            .filter_map(move |(ok, d)| ok.then(|| i - d))
-            .chain(
-                [(x + 1 < n, 1), (z + 1 < n, n)]
-                    .into_iter()
-                    .filter_map(move |(ok, d)| ok.then(|| i + d)),
-            )
+        let all = [
+            (x > 0, i.wrapping_sub(1)),
+            (z > 0, i.wrapping_sub(n)),
+            (x + 1 < n, i + 1),
+            (z + 1 < n, i + n),
+        ];
+        all.into_iter().filter(|c| c.0).map(|c| c.1)
     };
     let level: std::collections::BTreeMap<usize, f32> = water
         .river_samples

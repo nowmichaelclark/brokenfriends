@@ -126,6 +126,16 @@ places where one kind breaks into another. A younger process cuts an older cave.
 - Look: `--example cave_kinds` (plan, side, numbers), `--example cave_eyes`
   (pictures from inside with no game) and `--example cave_costs`.
 
+### The rock of the walls and the depth (batch 4, 2026-12-27)
+
+- `caves/grain.rs`: the rock breaks the walls in its own way. Limestone,
+  gypsum and mudstone show beds as ledges, granite blocks along its cracks,
+  basalt columns, soft rock flutes, and ice cups. A ledge is a step that the
+  bear can stand on. The same rule draws the lines in `cave.gdshader`.
+- `caves/kinds/deep.rs`: a large system goes 80 to 250 m down, also under flat
+  land. It has shafts with ledges, a last great room, and links into its
+  neighbours. The way down has a way for the bear on foot.
+
 ## The crystals that shape a space (`caves/crystals`)
 
 - Gypsum beams grow in a pool that stays still and warm for ages: few and huge,

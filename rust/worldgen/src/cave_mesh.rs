@@ -985,7 +985,7 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         out.grounds.push([c[0], c[1], c[2], ALL_ROCK_M]);
         // No minerals: at 4 m a glow would be a large flat patch.
         out.uvs.push([0.0, 0.0]);
-        let own = f32::from(own_colour(input.caves, pos).is_some());
+        let own = rock_side(input.caves, pos, own_colour(input.caves, pos).is_some());
         out.baked.push(baked(input, pos, nrm, own));
     }
     for tri in raw.indices.chunks_exact(3) {
@@ -999,6 +999,19 @@ pub fn build_far_chunk(input: &ChunkInput, key: ChunkKey, push_m: f32) -> ChunkM
         }
     }
     out
+}
+
+/// What the shader has to know of the rock of a vertex: 1 for a form with its
+/// own colour, 0.4 for the other rock of a planet.
+fn rock_side(caves: &Caves, pos: [f32; 3], own: bool) -> f32 {
+    let other = |w: &crate::caves::grain::GrainWorld| w.geology.contact_m(pos[0], pos[2]) > 0.0;
+    if own {
+        1.0
+    } else if caves.grain.as_ref().is_some_and(other) {
+        0.4
+    } else {
+        0.0
+    }
 }
 
 /// Gives the rock colour of a cave vertex: the colour of its rock layer,
@@ -1027,6 +1040,11 @@ pub fn rock_look(
     let (a, b) = (colour_of(layer), colour_of(layer + 1));
     let wall = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * edge);
     let flat = ((nrm[1] - 0.5) / 0.35).clamp(0.0, 1.0);
+    // On a planet the shader draws the beds: only the shade comes from here.
+    let (wall, ridge) = match caves.grain {
+        Some(_) => (p.rock_colour, 0.6),
+        None => (wall, ridge),
+    };
     let base = own_colour(caves, pos)
         .unwrap_or([0, 1, 2].map(|k| wall[k] + (p.rock_colour[k] - wall[k]) * flat * 0.8));
     let fold = 0.88 + 0.12 * ridge;
@@ -1113,12 +1131,19 @@ pub fn mineral(pos: [f32; 3], sky: f32, p: &CaveMeshParams) -> [f32; 2] {
     best
 }
 
-/// Tells if a corner of the voxel at `pos` is in cave air.
+/// The surface of the ground is never farther than this under the lowest
+/// ground beside it, in metres.
+const GROUND_REACH_M: f32 = 2.0;
+
+/// Tells if a corner of the voxel at `pos` is in cave air. The step of a hard
+/// rock can put a vertex on the face between two voxels: then both count.
 fn cell_has_cave(caves: &Caves, pos: [f32; 3]) -> bool {
-    let base = pos.map(|v| (v / VOXEL_M).floor());
-    CORNERS
-        .iter()
-        .any(|c| caves.wall_value([0, 1, 2].map(|k| (base[k] + c[k] as f32) * VOXEL_M)) < 0.0)
+    let near = if caves.grain.is_some() { 0.02 } else { 0.0 };
+    let from = pos.map(|v| (v / VOXEL_M - near).floor() as i32);
+    let to = pos.map(|v| (v / VOXEL_M + near).floor() as i32 + 1);
+    let air =
+        |x: i32, y: i32, z: i32| caves.wall_value([x, y, z].map(|v| v as f32 * VOXEL_M)) < 0.0;
+    (from[2]..=to[2]).any(|z| (from[1]..=to[1]).any(|y| (from[0]..=to[0]).any(|x| air(x, y, z))))
 }
 
 /// Keeps the ground part of a raw mesh only near the mouths, joins it to
@@ -1183,13 +1208,25 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // in the rock. So the vertex goes only if its cell has no cave air
         // at all: without this test, thin walls deep in the rock got
         // pinholes (the audit rule `cave_open_edge`).
+        // Deep under the ground there is no ground surface at all.
         let rock = input.caves.wall_value(pos);
-        if d > ring && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
+        let deep = pos[1] < h - GROUND_REACH_M && {
+            // On a cliff the surface is near the lowest ground beside it.
+            let e = 1.5;
+            let low = [[e, 0.0], [-e, 0.0], [0.0, e], [0.0, -e]]
+                .iter()
+                .map(|o| g.sample_world(pos[0] + o[0], pos[2] + o[1]))
+                .fold(h, f32::min);
+            pos[1] < low - GROUND_REACH_M
+        };
+        if d > ring && !deep && rock > p.ground_eps_m && !cell_has_cave(input.caves, pos) {
             continue;
         }
         // The part of the ground in this vertex: 0 on the lip and the
         // walls, 1 from about a metre into the rock.
-        let flat = if d > ring {
+        // Not the wall of a cave deep under a mouth: a corner of a hard rock
+        // can have a high value there too, and it was pulled up to the ground.
+        let flat = if d > ring || deep {
             0.0
         } else {
             smoothstep(0.35, CUT_M * 0.85, rock)
@@ -1207,6 +1244,11 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             pos[1] += (h - deep - pos[1]) * flat;
             let n = terrain_normal(g, pos[0], pos[2]);
             nrm = unit([0, 1, 2].map(|k| nrm[k] + (n[k] - nrm[k]) * flat));
+        }
+        // Beside a mouth no corner stands over the terrain, which draws the
+        // ground there: it showed as a step.
+        if planet && !deep && d >= 1 && d <= ring {
+            pos[1] = pos[1].min(g.sample_world(pos[0], pos[2]));
         }
         let sky = if on_ground {
             1.0
@@ -1311,8 +1353,12 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         } else {
             mineral(pos, sky, p)
         });
-        out.baked
-            .push(baked(input, pos, nrm, f32::from(own.is_some())));
+        out.baked.push(baked(
+            input,
+            pos,
+            nrm,
+            rock_side(input.caves, pos, own.is_some()),
+        ));
     }
     out.indices.reserve(raw.indices.len());
     for tri in raw.indices.chunks_exact(3) {
@@ -1321,9 +1367,16 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
             remap[tri[1] as usize],
             remap[tri[2] as usize],
         ];
-        if t.iter().all(|&i| i != u32::MAX) {
-            out.indices.extend(t);
+        if t.contains(&u32::MAX) {
+            continue;
         }
+        // The step of a hard rock can put two corners on one place, on the
+        // side of a voxel: that triangle has no area, and nobody sees it.
+        let q = t.map(|i| out.positions[i as usize].map(|v| (v * 1000.0).round() as i32));
+        if planet && (q[0] == q[1] || q[1] == q[2] || q[2] == q[0]) {
+            continue;
+        }
+        out.indices.extend(t);
     }
     // Vertices of dropped triangles stay; they cost little and keep the
     // code simple.

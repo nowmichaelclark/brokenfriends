@@ -205,13 +205,13 @@ vec3 ripple_normal(vec2 p, float churn, out float pattern) {
 	// Far ripples are weaker: at a flat view they turn into dark smudges.
 	float far = smoothstep(15.0, 120.0, cam_dist);
 	float strength = ripple_strength * (1.0 + speed * flow_ripple_gain) * calm * (1.0 + churn * 1.2) * mix(1.0, 0.45, far);
+	vec2 px = dFdx(p);
+	vec2 py = dFdy(p);
 	if (ripple_layers > 0) {
 		// Still water has one plain layer. A river has the layers of the two
 		// nearest directions, stretched along the flow, so it shows streaks.
 		// Each one changes its direction only while its weight is 0.
 		vec2 drift = vec2(t, t * 0.6);
-		vec2 px = dFdx(p);
-		vec2 py = dFdy(p);
 		vec3 a = vec3(0.0);
 		if (river < 1.0) {
 			vec3 still = textureGrad(ripples, p / ripple_scale_m + drift, px / ripple_scale_m, py / ripple_scale_m).xyz;
@@ -228,8 +228,13 @@ vec3 ripple_normal(vec2 p, float churn, out float pattern) {
 		n.xz += a.xy * strength * w0;
 		pattern = a.z;
 	}
-	if (ripple_layers > 1) {
-		vec3 b = texture(ripples, (p / ripple_scale_m - move1) * 2.3 + vec2(-t * 0.8, t * 1.1) + vec2(0.37, 0.61)).xyz;
+	// The small second layer is one grey mean far away: it is not read there.
+	float small = 1.0 - smoothstep(90.0, 140.0, cam_dist);
+	if (ripple_layers > 1 && small > 0.0) {
+		w1 *= small;
+		vec2 size = vec2(2.3 / ripple_scale_m);
+		vec3 b = textureGrad(ripples, (p / ripple_scale_m - move1) * 2.3 + vec2(-t * 0.8, t * 1.1) + vec2(0.37, 0.61),
+				px * size, py * size).xyz;
 		n.xz += (b.xy * 2.0 - 1.0) * strength * w1;
 		pattern = mix(pattern, b.z, 0.35 * w1 / (w0 + w1));
 	}

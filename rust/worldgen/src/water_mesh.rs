@@ -102,7 +102,7 @@ impl Default for MeshParams {
             depth_error_part: 0.12,
             level_error_m: 0.02,
             river_block: 4,
-            tile_m: 512.0,
+            tile_m: 256.0,
             max_quad_drop_m: 1.0,
             curtain_upstream_m: crate::rivers::CURTAIN_LINE_M,
             curtain_side_m: 0.5,

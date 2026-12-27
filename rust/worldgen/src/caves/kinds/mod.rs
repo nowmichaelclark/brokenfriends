@@ -11,6 +11,7 @@
 //! that ran), `rooms.rs` (rooms and halls), and `small.rs`. They dig with the
 //! tools of `dig.rs`.
 
+mod deep;
 mod dig;
 mod flow;
 mod rooms;
@@ -254,15 +255,15 @@ fn small_weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
         (TwoDoors, 0.8),
         (Shelter, 0.8),
         (Arch, 1.2),
-        (Slit, 0.4),
-        (BellPit, 0.4),
+        (Slit, 0.12),
+        (BellPit, 0.15),
     ];
     match rock {
         Rock::Limestone | Rock::Marble => {
             w.extend([(Stream, 1.0), (Spheres, 0.4)]);
         }
-        Rock::Gypsum => w.extend([(Maze, 1.4), (BellPit, 0.8)]),
-        Rock::Salt | Rock::Mudstone => w.extend([(Salt, 1.4), (BellPit, 0.6)]),
+        Rock::Gypsum => w.extend([(Maze, 1.4), (BellPit, 0.3)]),
+        Rock::Salt | Rock::Mudstone => w.extend([(Salt, 1.4), (BellPit, 0.2)]),
         Rock::Sandstone | Rock::Quartzite => {
             w.extend([(Shelter, 1.2), (Pillars, 1.2), (Cracks, 0.7)]);
         }
@@ -287,6 +288,7 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
     };
     let key = hash2(p.key as i32, kind as i32 * 7 + size as i32, 0xCA5E);
     let mut d = Dig::new(g, rock, key);
+    d.one_rock = kind == LavaTube;
     let mut rng = Rng::new(key, 3);
     let (d1, r) = (&mut d, &mut rng);
     match kind {
@@ -315,6 +317,10 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
         Shelter | Arch | BellPit | Den | TwoDoors | Slit | Vent | Spheres => 0,
         _ => size.of([2, 3, 5]) + rng.below(size.of([1, 2, 4])) as usize,
     };
+    if goal > 0 && size != Size::Small {
+        deep::go_deep(&mut d, &mut rng, size);
+        deep::break_into(&mut d, &mut rng, kind);
+    }
     d.more_doors(&mut rng, goal, size.of([24.0, 80.0, 130.0]));
     done(d, kind, key, index)
 }
@@ -358,6 +364,20 @@ fn done(mut d: Dig, kind: CaveKind, key: u32, index: usize) -> Option<CaveSystem
     })
 }
 
+/// The halls of a cave that another cave can break into.
+fn rooms_of(s: &CaveSystem) -> Vec<deep::Room> {
+    s.chambers()
+        .map(|n| &s.nodes[n])
+        .filter(|n| n.radius_m > 5.0 && n.pos[1] + n.half_height_m - n.floor_y > 6.0)
+        .map(|n| deep::Room {
+            floor: [n.pos[0], n.floor_y, n.pos[2]],
+            half: n.radius_m,
+            high: n.pos[1] + n.half_height_m - n.floor_y,
+            kind: s.kind,
+        })
+        .collect()
+}
+
 /// How many tries a system of one kind gets before another kind has its turn.
 const TRIES: usize = 60;
 /// The small caves near the start point: how many, and how far.
@@ -392,6 +412,7 @@ pub(super) fn build(
         geology,
         params: p,
         level_y: 0.0,
+        rooms: made.iter().flat_map(rooms_of).collect(),
     };
     let all = places(&g);
     // The lowest stand of the water: just over the valley floors.
@@ -402,6 +423,7 @@ pub(super) fn build(
     let add = |g: &mut Ground, s: CaveSystem, made: &mut Vec<CaveSystem>| {
         g.mouths
             .extend(s.mouths.iter().map(|m| [m.pos[0], m.pos[2], m.radius_m]));
+        g.rooms.extend(rooms_of(&s));
         made.push(s);
     };
     // The ways that the land asks for come first: a river needs them.
@@ -467,8 +489,18 @@ pub(super) fn build(
             let mut tries = 0;
             let n = all.len();
             let mut found = None;
+            // Every second one starts near a large one, so that the two can
+            // break into each other.
+            let beside = (i % 2 == 1)
+                .then(|| made.iter().rfind(|s| s.nodes.len() > 25))
+                .flatten()
+                .map(|s| [s.nodes[0].pos[0], s.nodes[0].pos[2]]);
+            let near = |q: &Place| beside.is_none_or(|b| dist2(b, [q.x, q.z]) < BESIDE_M);
             for k in 0..n {
                 let q = &all[(from + k) % n];
+                if !near(q) {
+                    continue;
+                }
                 if !suits(kind, q)
                     || !weights(geology, geology.rock_at(q.x, q.z))
                         .iter()
@@ -495,7 +527,7 @@ pub(super) fn build(
         }
     }
     // The small ones: a few near the start first, then all over the land.
-    let count = 16 + rng.below(20) as usize;
+    let count = 12 + rng.below(9) as usize;
     let start = g.start;
     let mut near: Vec<&Place> = all
         .iter()
@@ -542,6 +574,9 @@ pub(super) fn build(
     }
     small::melt(&g, made, &mut rng);
 }
+
+/// A cave that starts beside another one is at most this far from it.
+const BESIDE_M: f32 = 260.0;
 
 /// The step of the search for holes that no recipe planned, in metres.
 const HOLE_STEP_M: f32 = 1.5;

@@ -1983,6 +1983,18 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
                 0.0,
                 mid_r * 1.7,
             ]);
+            // Each foot stands in the ground, also where the bank is rough.
+            for (end, at) in [(0, 1), (m + 2, m + 1)] {
+                let [ax, ay, _, ar] = pts[at];
+                let [bx, by, _, br] = pts[end];
+                let t = 0.6;
+                let (y, rad) = (ay + (by - ay) * t, ar + (br - ar) * t);
+                let want = g(d, ax + (bx - ax) * t) - gc - 0.3;
+                if (y - want).abs() > 0.85 * rad {
+                    let y = want + (y - want).signum() * 0.7 * rad;
+                    pts[end][1] = ay + (y - ay) / t;
+                }
+            }
             // The ground must stay under the slab: a bridge that lies on
             // the bank for half its way is no bridge.
             let open = (1..m)
@@ -2289,6 +2301,15 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
                 // Not smaller than two voxels, so the mesh can show it.
                 let size_b = r.range(0.8, 2.2) * (1.0 + r.f() * r.f() * 2.0) * k.min(1.5);
                 let gy = ground_local(zone, x, z, turn, px, pz) - s.centre;
+                // No boulder rests on the edge of a cliff.
+                let edge = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]].map(|e| {
+                    let (qx, qz) = (px + e[0] * size_b, pz + e[1] * size_b);
+                    ground_local(zone, x, z, turn, qx, qz) - s.centre - gy
+                });
+                let drop = edge.iter().fold(0.0f32, |a, e| a.max(e.abs()));
+                if zone.geology.is_some() && drop > 2.0 * size_b {
+                    continue;
+                }
                 let ry = size_b * r.range(0.5, 0.9);
                 // A third of the boulder is under the ground, and at least
                 // 0.8 m, so the mesh keeps it (`GROUNDED_M`).

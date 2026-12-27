@@ -1014,7 +1014,7 @@ impl Water {
             Some((j, _)) => j,
             None => [i, n, e, s].into_iter().find(|&j| self.owner[j] != 0)?,
         };
-        let here = self.sheet_at(heights, (wx, wz), corners, main);
+        let here = self.sheet_at(heights, (wx, wz), corners, main, None);
         if here.is_some() {
             return here;
         }
@@ -1022,17 +1022,19 @@ impl Water {
         // point: the mesh draws the other one here.
         let other = |&&(j, _): &&(usize, f32)| ![0, self.owner[main]].contains(&self.owner[j]);
         let j = corners.iter().find(other)?.0;
-        self.sheet_at(heights, (wx, wz), corners, j)
+        self.sheet_at(heights, (wx, wz), corners, j, self.level_of(main))
     }
 
     /// The water of the wet sample `main` at a position in a triangle with
-    /// these corners and weights.
+    /// these corners and weights. `beside` is the level of another water in the
+    /// cell: over a dry corner the sheet stands between the two.
     fn sheet_at(
         &self,
         heights: &HeightMap,
         (wx, wz): (f32, f32),
         corners: [(usize, f32); 3],
         main: usize,
+        beside: Option<f32>,
     ) -> Option<WaterHere<'_>> {
         let id = self.owner[main];
         let body = self.bodies.get(id as usize - 1)?;
@@ -1044,6 +1046,7 @@ impl Water {
                     .damp_level(j, heights)
                     .or_else(|| self.dry_level(j, id))
                     .or_else(|| self.bank_level(j, id))
+                    .map(|l| beside.map_or(l, |b| 0.5 * (l + b)))
                     .unwrap_or(own)
                     .min(heights.data[j] - DRY_UNDER_M),
                 _ => {

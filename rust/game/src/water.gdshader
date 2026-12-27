@@ -261,6 +261,13 @@ void fragment() {
 	// Even full foam keeps holes from the noise: the foam of a cascade
 	// filled whole quads, so a red river read as red and white blocks
 	// (seed 7 river #49, playtest 2026-12-20).
+	if (all_foam > 0.01) {
+		// The same noise, turned and larger: from a height the foam showed the
+		// tile of the ripples as rows of dashes.
+		vec2 wide = mat2(vec2(0.31, 0.17), vec2(-0.17, 0.31)) * world_pos.xz / ripple_scale_m - vec2(TIME * 0.011);
+		float broad = textureGrad(ripples, wide, dFdx(wide), dFdy(wide)).z;
+		pattern = mix(pattern, broad, 0.55);
+	}
 	float froth = clamp((pattern - 0.5) * 4.0 + all_foam * 1.5 - 0.6, 0.0, 1.0) * foam_strength * step(0.01, all_foam);
 	froth = max(froth, smoothstep(0.6, 0.72, pattern) * clamp((speed - 1.0) / 2.0, 0.0, 1.0) * streak_strength);
 	// The wash at the shore: a band of foam that laps in and out, as wide

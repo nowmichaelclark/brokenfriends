@@ -150,6 +150,9 @@ uniform vec3 rock_soft[2];
 uniform vec4 rock_break[2];
 // For each rock: speckles, veins, the shine of ice, the drips of water.
 uniform vec4 rock_look[2];
+// For each rock: the form that its minerals or its layers draw on a wall
+// (`Pattern` in caves.rs), and its size in metres.
+uniform vec2 rock_form[2];
 // The beds: hard part, how far it stands out, tone, colour.
 uniform vec4 beds[16];
 // The thickness of a bed, the rise of the beds (x, z), the side of a block.
@@ -172,6 +175,11 @@ varying vec2 grain_uv;
 varying vec3 world_pos;
 varying vec3 world_nrm;
 varying vec4 baked;
+// The skin of the wall, one for each triangle: between two corners with other
+// skins the number went through the skins between, a bright fringe.
+varying flat float skin_here;
+// 1 on the rock of the other side of the contact, for each triangle too.
+varying flat float side_here;
 // The ground above the wall: its colour, and the depth of the wall under it
 // in metres (at most GROUND_DEPTH_M).
 varying vec4 ground;
@@ -228,6 +236,191 @@ vec3 hexagon(vec2 p) {
 	return vec3(r.zw, max(dot(q, s * 0.5), q.x));
 }
 
+// The forms of the rocks (`Pattern` in caves.rs). Each changes the colour of
+// the stone and how far its surface stands out, in metres. `at` is the place on
+// the wall (across, up), `h` the height over the beds, `px` a pixel in metres.
+void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
+		vec3 pale, inout vec3 stone, inout float relief) {
+	float seen = 1.0 - smoothstep(0.1, 0.4, px / size);
+	if (seen <= 0.0) {
+		return;
+	}
+	if (form == 2) {
+		// Granite: three sets of cracks. No two lie the same way apart, each
+		// one opens and closes along its way, and some are only a hair wide.
+		vec3 q = vec3(dot(p.xz, crack_ways.xy), h * 0.8, dot(p.xz, crack_ways.zw)) / size;
+		q += 0.09 * sin(q.yzx * 1.9 + 2.0);
+		vec3 k = floor(q);
+		vec3 at_k = 0.15 + 0.7 * vec3(hash3(vec3(k.x, 1.0, 5.0)), hash3(vec3(k.y, 2.0, 5.0)),
+				hash3(vec3(k.z, 3.0, 5.0)));
+		vec3 off = fract(q) - at_k;
+		vec3 block = k + step(vec3(0.0), off);
+		vec3 d = abs(off) * size;
+		// A face does not show the set of cracks that it lies along.
+		vec3 lies = abs(vec3(dot(n.xz, crack_ways.xy), n.y, dot(n.xz, crack_ways.zw)));
+		d += step(vec3(0.75), lies) * 9.0;
+		vec3 open_to = vec3(noise3(vec3(k.x * 5.3, q.yz * 0.7)), noise3(vec3(k.y * 5.3, q.zx * 0.7)),
+				noise3(vec3(k.z * 5.3, q.xy * 0.7)));
+		open_to = smoothstep(vec3(0.42), vec3(0.75), open_to);
+		vec3 wide = 0.008 + 0.07 * open_to * open_to;
+		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
+		gap *= wide / max(wide, vec3(px));
+		float crack = max(gap.x, max(gap.y, gap.z));
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.45), d)) * open_to;
+		float worn = max(round_off.x, max(round_off.y, round_off.z));
+		float own = hash3(block + 2.0);
+		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
+		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
+		float near = (1.0 - smoothstep(0.008, 0.03, px)) * (1.0 - crack);
+		if (near > 0.0) {
+			float gem = smoothstep(0.68, 0.78, noise3(p * 26.0));
+			stone = mix(stone, pale * 1.15, gem * 0.35 * near);
+		}
+	} else if (form == 3) {
+		// Salt: a floor that dried in plates, with white ridges that the salt
+		// pushed up between them. On a wall, nests of cubes whose faces are pits
+		// with square steps, because the edges of a cube grow faster.
+		float floor_part = smoothstep(0.6, 0.85, n.y);
+		if (floor_part > 0.0) {
+			vec2 q = p.xz / (size * 1.7);
+			q += 0.3 * sin(q.yx * 1.9 + 1.5 * sin(q * 0.9));
+			vec3 cell = hexagon(q);
+			float high = noise3(vec3(q * 1.3, 4.0));
+			float ridge = smoothstep(0.47 - 0.07 * high - px / size, 0.5, cell.z) * smoothstep(0.2, 0.5, high);
+			stone = mix(stone, pale * 1.25, (0.12 + 0.5 * ridge) * seen * floor_part);
+			relief += 0.07 * ridge * seen * floor_part;
+		}
+		float nest = smoothstep(0.57, 0.64, noise3(p * 0.21 + 9.0)) * (1.0 - floor_part) * seen;
+		if (nest > 0.0) {
+			vec2 q = at / size * 1.6;
+			vec2 cell = floor(q);
+			float own = hash3(vec3(cell, 6.0));
+			// Some places have four small cubes in the place of a large one.
+			float half_size = own < 0.45 ? 2.0 : 1.0;
+			vec2 f = abs(fract(q * half_size) - 0.5) * 2.0;
+			float e = max(f.x, f.y);
+			float steps = floor(e * 4.0) / 4.0;
+			float grown = step(0.3, hash3(vec3(floor(q * half_size), 2.0)));
+			stone = mix(stone, pale * (0.8 + 0.4 * own), 0.55 * nest);
+			stone *= 1.0 + (steps - 0.5) * 0.4 * grown * nest;
+			relief += steps * 0.1 / half_size * grown * nest;
+		}
+	} else if (form == 4) {
+		// Sandstone: old dunes. Each set of thin beds leans its own way, and the
+		// next set cuts it off.
+		float u = h / size + 0.35 * sin(p.x * 0.11) + 0.3 * sin(p.z * 0.09);
+		float k = floor(u);
+		float a = 6.283 * hash3(vec3(k, 3.0, 9.0));
+		float lean = 0.25 + 0.4 * hash3(vec3(k, 8.0, 1.0));
+		float c = (h + lean * dot(p.xz, vec2(cos(a), sin(a)))) / 0.17;
+		float thin = 1.0 - smoothstep(0.03, 0.12, px);
+		float wave = 0.5 + 0.5 * sin(c * 6.283);
+		float band = hash3(vec3(floor(c * 0.25), k, 5.0)) - 0.5;
+		float cut = 1.0 - smoothstep(0.0, 0.05, fract(u));
+		stone *= 1.0 + (0.24 * (wave - 0.5) * thin + 0.34 * band - 0.4 * cut) * seen;
+		relief += 0.03 * wave * thin * seen;
+	} else if (form == 5) {
+		// Ice: white sheets of old cracks, and rows of bubbles between them.
+		vec3 b = p + 0.35 * sin(p.yzx * 0.8);
+		vec2 far = vec2(dot(b, vec3(0.62, 0.55, 0.56)), dot(b, vec3(-0.51, 0.74, 0.44))) / size;
+		vec2 d = abs(fract(far) - 0.5) * size;
+		vec2 open_to = step(vec2(hash3(vec3(floor(far), 2.0)), hash3(vec3(floor(far), 7.0))), vec2(0.7));
+		vec2 white = (1.0 - smoothstep(vec2(0.0), vec2(0.05 + px, 0.16 + px), d)) * open_to;
+		stone = mix(stone, pale * 1.45, max(white.x, 0.5 * white.y) * 0.7 * seen);
+		relief += 0.04 * white.x * seen;
+	} else if (form == 6) {
+		// Gypsum: a crust of long blades, in patches. Between them the beds of
+		// the rock stay bare, and feet wore the blades of a floor flat.
+		float crust = smoothstep(0.46, 0.6, noise3(p * 0.16 + 3.0));
+		crust *= mix(1.0, 0.3, smoothstep(0.5, 0.8, n.y));
+		crust *= 1.0 - smoothstep(0.03, 0.12, px / size);
+		if (crust > 0.0) {
+			vec3 cell = hexagon(at / size + 0.25 * sin(at.yx * 1.1));
+			float turn = 6.283 * hash3(vec3(cell.xy, 5.0));
+			vec2 q = at / size + 0.12 * sin(at.yx / size * 2.0);
+			float across = dot(q, vec2(cos(turn), sin(turn))) * 6.0;
+			float blade = abs(fract(across) - 0.5) * 2.0;
+			float own = hash3(vec3(floor(across), cell.x, cell.y));
+			float rim = smoothstep(0.36, 0.5, cell.z);
+			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
+			stone *= 1.0 + (0.16 * (blade - 0.5) - 0.12 * rim) * crust;
+			// The slope of the wall comes from this: a jump in it is a dark line.
+			relief += (0.09 * blade * (1.0 - rim) - 0.1 * rim) * crust;
+		}
+	} else if (form == 7) {
+		// Mud: plates with open cracks between them, curled up at the edge. On a
+		// wall only the thin beds show.
+		float floor_part = smoothstep(0.6, 0.85, n.y);
+		if (floor_part > 0.0) {
+			vec2 q = p.xz / size;
+			q += 0.24 * sin(q.yx * 2.3 + 1.7 * sin(q * 1.1));
+			vec3 cell = hexagon(q);
+			float own = hash3(vec3(cell.xy, 4.0));
+			float gap = 0.02 + 0.045 * noise3(vec3(p.xz * 0.3, 7.0));
+			float crack = smoothstep(0.485 - gap - 0.5 * px / size, 0.505 - gap, cell.z);
+			float curl = smoothstep(0.28, 0.45 - gap, cell.z) * (1.0 - crack);
+			stone *= 1.0 + (0.2 * (own - 0.5) + 0.14 * curl - 0.68 * crack) * seen * floor_part;
+			relief += (0.05 * curl - 0.08 * crack) * seen * floor_part;
+		}
+	} else if (form == 8) {
+		// Ironstone: a box of thin hard plates stays where the soft rock between
+		// them went. It comes in nests, small and large. The rest is smooth, with
+		// rings of rust.
+		float where_to = noise3(p * 0.15 + 21.0);
+		float nest = smoothstep(0.47, 0.56, where_to) * (1.0 - 0.75 * smoothstep(0.6, 0.85, n.y)) * seen;
+		float ring = abs(fract(where_to * 9.0) - 0.5) * 2.0;
+		stone *= 1.0 + 0.28 * (ring - 0.5) * (1.0 - nest) * seen;
+		if (nest > 0.0) {
+			vec2 q = at / size * (where_to > 0.62 ? 1.0 : 1.8);
+			q += 0.24 * sin(q.yx * 2.1 + 1.2 * sin(q * 0.8));
+			vec3 cell = hexagon(q);
+			float own = hash3(vec3(cell.xy, 4.0));
+			float wide = 0.03 + 0.05 * own;
+			float fin = smoothstep(0.5 - wide - px / size, 0.5 - wide * 0.5, cell.z);
+			stone *= 1.0 + (0.3 * (own - 0.5) - 0.42 * (1.0 - fin) * smoothstep(0.0, 0.4, cell.z)) * nest;
+			stone = mix(stone, pale * 1.1, 0.45 * fin * nest);
+			relief += 0.16 * fin * nest;
+		}
+	} else if (form == 9) {
+		// Limestone: running water leaves hollows like the print of a spoon, with
+		// sharp rims. Fast water makes small ones, slow water large ones. Where
+		// it only drips, it cuts grooves with ribs between them.
+		float where_to = noise3(p * vec3(0.17, 0.3, 0.17) + 11.0);
+		float steep = 1.0 - smoothstep(0.55, 0.8, abs(n.y));
+		float spoon = smoothstep(0.47, 0.58, where_to) * seen;
+		float groove = smoothstep(0.44, 0.34, where_to) * steep * (1.0 - smoothstep(0.03, 0.11, px));
+		if (spoon > 0.0) {
+			float grow = where_to > 0.66 ? 0.55 : 1.15;
+			vec2 q = at / (size * grow) * vec2(0.75, 1.1);
+			q += 0.26 * sin(q.yx * 1.7 + 1.4 * sin(q * 0.9));
+			vec3 cell = hexagon(q);
+			float bowl = min(cell.z * 2.0, 1.0);
+			bowl *= bowl;
+			float own = hash3(vec3(cell.xy, 4.0));
+			stone *= 1.0 + (0.34 * bowl * bowl - 0.16 + 0.12 * (own - 0.5)) * spoon;
+			relief += 0.17 * size * grow * bowl * spoon;
+		}
+		if (groove > 0.0) {
+			float across = at.x + 0.12 * sin(h * 0.9 + at.x) + 0.05 * sin(h * 2.7);
+			float rib = abs(fract(across / 0.42) - 0.5) * 2.0;
+			rib *= rib;
+			stone *= 1.0 + (0.3 * rib - 0.12) * groove;
+			relief += 0.075 * rib * groove;
+		}
+		// Rows of flint, dark and round, in some of the beds.
+		float row = floor(h / 2.3);
+		if (hash3(vec3(row, 2.0, 7.0)) > 0.6 && steep > 0.0 && px < 0.2) {
+			float x = at.x / 0.9 + 3.0 * hash3(vec3(row, 5.0, 1.0));
+			float own = hash3(vec3(floor(x), row, 3.0));
+			vec2 d = vec2((fract(x) - 0.5) * 0.9, (fract(h / 2.3) - 0.35 - 0.1 * own) * 2.3);
+			float knob = 1.0 - smoothstep(0.05 + 0.13 * own, 0.09 + 0.16 * own + px, length(d * vec2(0.7, 1.4)));
+			knob *= step(0.35, own) * steep;
+			stone *= 1.0 - 0.62 * knob;
+			relief += 0.05 * knob;
+		}
+	}
+}
+
 float luma(vec3 c) {
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
@@ -240,6 +433,8 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	baked = CUSTOM1;
+	side_here = baked.a > 0.2 && baked.a < 0.7 ? 1.0 : 0.0;
+	skin_here = floor(max(-UV.y - 1.0, 0.0) + 0.02);
 	// The colour is stored as its square root (8 bits hold dark tones better).
 	ground = vec4(CUSTOM0.rgb * CUSTOM0.rgb, CUSTOM0.a * GROUND_DEPTH_M);
 	// On the ground of a mouth the grain lies as on the terrain, also on a
@@ -272,7 +467,7 @@ void fragment() {
 	// The rock of the other side of the contact has 0.4 here.
 	int side = 0;
 	if (planet > 0.5) {
-		side = baked.a > 0.2 && baked.a < 0.7 ? 1 : 0;
+		side = int(side_here + 0.5);
 		// Flat faces: the normal of the triangle itself.
 		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
@@ -288,12 +483,15 @@ void fragment() {
 		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
 		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
 		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
-		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
+		// Far away only the large blots of the grain are left: they looked like a
+		// picture out of focus.
+		float blot = 0.55 * (1.0 - 0.7 * smoothstep(5.0, 18.0, dist));
+		g = mix(mix(1.0, 0.8, 0.55), mix(1.0, rough_g, 0.55), blot / 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
 		// Some rock is worn smooth, and some is rough.
 		float worn_to = smoothstep(0.3, 0.7, noise3(world_pos * 0.23 + 60.0));
 		// One bump all over looked like leather. A floor of dust is nearly flat.
 		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-		relief = rough_g * mix(0.01, 0.08, worn_to) + fine_g * mix(0.008, 0.024, worn_to) * fine;
+		relief = rough_g * mix(0.01, 0.07, worn_to) + fine_g * mix(0.003, 0.014, worn_to) * fine;
 	}
 	vec2 tile = world_pos.xz / ground_tile_m;
 	vec2 tile_dx = dFdx(tile);
@@ -344,7 +542,7 @@ void fragment() {
 	bool crystal = UV.y > 1.5;
 	// Under 0 is the skin of the wall (`with_skin` in cave_mesh.rs).
 	float coded = max(-UV.y - 1.0, 0.0);
-	int skin = min(int(coded + 0.02), 7);
+	int skin = min(int(skin_here + 0.5), 7);
 	vec3 rock = mix(base, family * tone, family_part * inside * (1.0 - own));
 	// The minerals of the world, in beds. The rock of a cave is dim: a white
 	// bed is made darker, so it does not glow. Far away the beds go over
@@ -398,6 +596,21 @@ void fragment() {
 			stone *= 1.0 + (0.42 * (own_r - 0.5) - 0.62 * max(groove, 0.7 * joint)) * near_cell;
 			relief -= 0.1 * max(groove, joint) * near_cell;
 		}
+		int form = int(rock_form[side].x + 0.5);
+		if (form > 1 && own < 0.5 && !crystal) {
+			// The plane that the face lies on most: a map of it has no seams in
+			// a flat wall.
+			vec3 to = abs(nw);
+			vec2 on = to.y > max(to.x, to.z) ? world_pos.xz : (to.x > to.z ? world_pos.zy : world_pos.xy);
+			float pixel = max(length(dFdx(world_pos)), length(dFdy(world_pos)));
+			vec3 plain = stone;
+			float level = relief;
+			draw_form(form, rock_form[side].y, world_pos, nw, on, h, pixel, rock_hard[side], stone, relief);
+			// A glazed or a coated wall has less of it.
+			float bare_part = mix(0.35, 1.0, clamp(max(worn.x, worn.y), 0.0, 1.0));
+			stone = mix(plain, stone, bare_part);
+			relief = mix(level, relief, bare_part);
+		}
 		if (how.z > 0.0) {
 			float shift = how.y > 0.5 ? 0.5 * mod(k, 2.0) : 0.0;
 			vec2 q = vec2(dot(at, crack_ways.xy), dot(at, crack_ways.zw)) / bed_lie.w * how.w + shift;
@@ -448,8 +661,9 @@ void fragment() {
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
 			float e = where + coat.a - 0.88;
-			float on = smoothstep(-0.14, 0.2, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
-			float lit = 0.72 + 0.56 * knob;
+			float on = smoothstep(-0.05, 0.09, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			// From afar the knobs were soft blots.
+			float lit = mix(0.72 + 0.56 * knob, 0.86 + 0.2 * g, smoothstep(4.0, 16.0, dist));
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);
 			relief += on * (0.05 + 0.12 * knob);
 		}
@@ -462,11 +676,18 @@ void fragment() {
 			vec3 r1 = cross(px_y, nw);
 			vec3 r2 = cross(nw, px_x);
 			float det = dot(px_x, r1);
-			vec3 turn = sign(det) * (dFdx(relief) * r1 + dFdy(relief) * r2);
+			// Where one form ends and the next starts, the relief jumps: such a
+			// line had a row of dark dashes.
+			vec2 rise = vec2(dFdx(relief), dFdy(relief));
+			rise *= step(abs(rise), vec2(1.4 * max(length(px_x), length(px_y))));
+			vec3 turn = sign(det) * (rise.x * r1 + rise.y * r2);
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		}
-		rock = mix(base, stone * tone, family_part * inside * (1.0 - own));
+		// The colour of a crust or a sinter runs over into the last triangle of
+		// the rock. As a tone it made a bright fringe there.
+		float plain_tone = side == 1 ? tone : mix(tone, min(tone, 1.0), smoothstep(0.02, 0.2, baked.a));
+		rock = mix(base, stone * plain_tone, family_part * inside * (1.0 - own));
 		// In the open light the beds keep a part of their tone.
 		rock *= mix(1.0, luma(stone) / max(luma(mix(rock_soft[side], rock_hard[side], 0.5)), 0.001),
 			0.55 * (1.0 - inside) * (1.0 - own) * smoothstep(0.3, 1.5, ground.a));

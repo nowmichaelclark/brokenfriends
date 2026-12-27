@@ -39,9 +39,10 @@ version" are still valid.
 | R28 | The play gate: when two play rows are ready for Mikey, the Builder session starts no new feature row. It can finish the rows of a play row that is ready, and it can make tools. The other sessions can run. The gate opens after Mikey plays. | Mikey, 2026-11-15 |
 | R29 | We make tools for Claude during the whole project: tools to test, to see, to measure and to make things. A session uses a tool and makes it better when the tool is weak. It is OK if Mikey finds a bug first; the session then also adds a check for that kind of bug (`tools/README.md`). Skills too: a session writes or updates a skill when it follows the same procedure the second time (2026-11-30). | Mikey, 2026-11-15; 2026-11-30 |
 | R30 | A steep river step that is not a fall is a white cascade (S-248). Other cascade colours can come later. | Mikey, 2026-11-29 |
-| R31 | The status pages of Broken Friends and Ballad Falls have the same shape: "Phase", "Next session", "Waits on Mikey", then the work tables. Both projects keep a "Decided against" list (here, below). Both status pages are called `QUEUE.md` (here `plan/QUEUE.md`, was `STATE.md`). Each project keeps its own row numbers. There is no handoff file: "Next session" and the commit messages carry what the next session needs. | Mikey, 2026-11-30 |
-| R32 | Sessions do not stop on safe prompts or on checks that do not apply. `.claude/settings.json` allows the repo's checks and tests, read-only git and gh, commit, push and opening a PR; a force push still asks. The `/cycle start` conductor tells Mikey at once when a session shows no activity for about 15 minutes, because it probably waits on a prompt. A session does not wait for a run that does not apply: when CI was green on an earlier commit and the commits since then change only docs, it stops waiting and says why. Same in Ballad Falls. | Mikey, 2026-11-30; 2026-12-01 |
+| R31 | The status pages of Broken Friends and Ballad Falls have the same shape: "Phase", "Next session", "Waits on Mikey", then the work tables. Both projects keep a "Decided against" list (here, below). Both are called `QUEUE.md`. Each project keeps its own row numbers. There is no handoff file: "Next session" and the commit messages carry what the next session needs. | Mikey, 2026-11-30 |
+| R32 | Sessions do not stop on safe prompts or on checks that do not apply. `.claude/settings.json` allows the repo's checks and tests, read-only git and gh, commit, push and opening a PR; a force push still asks. The `/cycle start` conductor tells Mikey at once when a session shows no activity for about 15 minutes. When CI was green on an earlier commit and the commits since then change only docs, a session stops waiting and says why. Same in Ballad Falls. | Mikey, 2026-11-30; 2026-12-01 |
 | R33 | Landscape first: plain worlds that are interesting to move, climb and swim in, from real geology. Decoration is not variety; small things stay. | Mikey, 2026-12-26 |
+| R34 | Landscapes have their real size; only the play area is limited. A land can be 1,800 m from low to high, if the speed holds. | Mikey, 2026-12-27 |
 
 ## Decided against
 
@@ -56,10 +57,10 @@ Ideas that Mikey said no to, so that no session opens them again.
 - **Renderer:** Mobile. Compatibility if Mobile fails.
 - **Terrain renderer:** Terrain3D. Our own clipmap if Terrain3D fails.
 - **Versions:** Godot 4.7.1 and `godot` 0.5.x, both pinned.
-- **Demo zone:** 2 × 2 km. The biome is scorched highlands.
+- **Demo zone:** 2 × 2 km. Scorched highlands.
 - **Camera:** third person.
 - **Art:** no imported art in demo 1. Code makes all art.
-- **Visual style:** still open. A later Bird's-eye session proposes options
+- **Visual style:** still open. A later session proposes options
   inside the R15 budget.
 - **Erosion filter:** keep the MPL-2.0 port for now. Write our own
   erosion simulation later, for the dynamic world (avalanches, sand,

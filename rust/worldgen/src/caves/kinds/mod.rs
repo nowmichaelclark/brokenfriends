@@ -11,6 +11,7 @@
 //! that ran), `rooms.rs` (rooms and halls), and `small.rs`. They dig with the
 //! tools of `dig.rs`.
 
+mod bays;
 mod deep;
 mod dig;
 mod flow;
@@ -626,6 +627,7 @@ pub(super) fn build(
             }
         }
     }
+    bays::open(&g, made, zone.seed);
     small::melt(&g, made, &mut rng);
     dig::free_the_others(made);
 }

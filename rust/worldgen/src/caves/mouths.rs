@@ -193,6 +193,31 @@ fn heal_the_crust(value: &mut [f32], nx: usize) {
 /// planet, in metres.
 const WIDE_M: f32 = 1.6;
 
+/// Cuts the thin slivers of ground between two parts of one opening: from the
+/// side they were fins of rock as thin as paper, with a jagged edge.
+fn close_slivers(value: &mut [f32], nx: usize, nz: usize) {
+    /// The cut samples on both sides are this near, in samples.
+    const NEAR: isize = 2;
+    let old = value.to_vec();
+    let cut = |x: isize, z: isize| {
+        x >= 0
+            && z >= 0
+            && x < nx as isize
+            && z < nz as isize
+            && old[z as usize * nx + x as usize] < 0.0
+    };
+    for (i, v) in value.iter_mut().enumerate().filter(|(_, v)| **v >= 0.0) {
+        let (x, z) = ((i % nx) as isize, (i / nx) as isize);
+        let side = |dx: isize, dz: isize| (1..=NEAR).any(|k| cut(x + k * dx, z + k * dz));
+        let between = [(1, 0), (0, 1), (1, 1), (1, -1)]
+            .iter()
+            .any(|&(dx, dz)| side(dx, dz) && side(-dx, -dz));
+        if between {
+            *v = -0.4;
+        }
+    }
+}
+
 /// One light blur (1, 2, 1) along both sides of a patch.
 fn blur(value: &mut [f32], nx: usize) {
     let nz = value.len() / nx;
@@ -274,6 +299,7 @@ impl Patch {
                     }
                 }
             }
+            close_slivers(&mut value, nx, nz);
         }
         Self {
             x0,
@@ -352,6 +378,16 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thin_sliver_between_two_holes_goes_and_a_bank_stays() {
+        // A row of nine samples: hole, a fin of two samples, hole, and a bank.
+        let row = [-1.0, -1.0, 0.4, 0.4, -1.0, -1.0, 1.0, 2.0, 3.0];
+        let mut value: Vec<f32> = [row; 3].concat();
+        close_slivers(&mut value, 9, 3);
+        assert!(value[9 + 2] < 0.0 && value[9 + 3] < 0.0);
+        assert_eq!(&value[9 + 6..18], &row[6..]);
+    }
 
     #[test]
     fn a_byte_keeps_the_sign_and_the_value() {

@@ -19,9 +19,11 @@ const CLIFF: f32 = 4.6;
 /// Loose rock and soft beds: 31 degrees.
 const LOOSE: f32 = 0.6;
 
-/// A canyon is at most this deep, and its inner V at least this, in metres.
-/// (The check of the lands allows 750 m from the lowest to the highest place.)
-const MOST_M: f32 = 575.0;
+/// How deep a canyon can be, and the least height of its inner V, in metres.
+/// Mikey (2026-12-27) let the land go over the old 750 m: the deepest canyon
+/// now has the depth of the one on Earth. (The check of the lands allows
+/// 1800 m from the lowest to the highest place.)
+const MOST_M: (f32, f32) = (560.0, 1450.0);
 const INNER_M: f32 = 90.0;
 
 /// The side of a canyon as a list of (distance from the river, height over it).
@@ -38,17 +40,17 @@ pub struct Stack {
 
 impl Stack {
     /// `u` gives a random number for each number. The layers keep their real
-    /// thickness. If all of them are more than `MOST_M`, the river did not cut
+    /// thickness. If all of them are more than `most`, the river did not cut
     /// so far into the old rock under them.
-    pub fn new(u: impl Fn(i32) -> f32, tall: f32) -> Self {
+    pub fn new(u: impl Fn(i32) -> f32, tall: f32, most: f32) -> Self {
         let inner = (120.0 + 230.0 * u(1)) * tall;
         let whole = Self::build(&u, tall, inner);
-        let over = (whole.high - MOST_M).max(0.0);
+        let over = (whole.high - most).max(0.0);
         let stack = Self::build(&u, tall, (inner - over).max(INNER_M));
-        if stack.high <= MOST_M + 1.0 {
+        if stack.high <= most + 1.0 {
             return stack;
         }
-        Self::build(&u, tall * MOST_M / stack.high, INNER_M)
+        Self::build(&u, tall * most / stack.high, INNER_M)
     }
 
     fn build(u: &impl Fn(i32) -> f32, tall: f32, inner: f32) -> Self {
@@ -127,8 +129,9 @@ impl<'a> Land<'a> {
     /// them.
     pub(super) fn canyon(&'a self) -> Form<'a> {
         let k = Kind::Canyon;
-        let tall = self.tall.min(1.15);
-        let stack = Stack::new(|i| self.u(k, 100 + i), tall);
+        let tall = self.tall.min(1.4);
+        let most = MOST_M.0 + (MOST_M.1 - MOST_M.0) * self.u(k, 200);
+        let stack = Stack::new(|i| self.u(k, 100 + i), tall, most);
         // Where a cliff starts or ends, a layer ends.
         let mut ends: Vec<f32> = Vec::new();
         for p in &stack.points {
@@ -140,7 +143,7 @@ impl<'a> Land<'a> {
         let half_m = 38.0 + 14.0 * self.u(k, 1);
         // The river runs on one side of the zone, so one wall is whole.
         // Its rim stands in the part where the bear can go.
-        let side = (stack.wide - 400.0 - 170.0 * self.u(k, 2)).clamp(180.0, 500.0)
+        let side = (stack.wide - 400.0 - 170.0 * self.u(k, 2)).clamp(180.0, 800.0)
             * if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
         let bends = Bends {
             turn: 0.55 + 0.4 * self.u(k, 4),
@@ -242,7 +245,11 @@ impl<'a> Land<'a> {
     pub(super) fn horns(&'a self) -> Form<'a> {
         let k = Kind::Horns;
         // (The peaks go to half as much again over the crest.)
-        let high = ((600.0 + 170.0 * self.u(k, 1)) * self.tall).clamp(560.0, 700.0);
+        let u1 = self.u(k, 1);
+        let high = ((580.0 + 620.0 * u1 * u1) * self.tall).clamp(560.0, 1150.0);
+        // Higher peaks are steeper too: the zone has no room for wider ones.
+        let grow = high / 640.0;
+        let side_slope = 0.92 * grow.clamp(1.0, 1.5);
         let floor_m = 120.0 + 90.0 * self.u(k, 2);
         let turn = if self.u(k, 3) < 0.5 { 1.0 } else { -1.0 };
         // The trough on one side of the zone, the crest on the other.
@@ -302,7 +309,7 @@ impl<'a> Land<'a> {
                 + 0.34 * gradient_noise(f / 330.0, 7.7, self.seed ^ 0xB03).value
                 + 0.10 * gradient_noise(f / 90.0, 2.2, self.seed ^ 0xB04).value;
             let r = ridged(wx / 380.0, wz / 380.0, self.seed ^ 0xB05, 3, 0.05, 0.6);
-            let mut h = 16.0 + high * peak - 0.92 * l.abs() + 110.0 * (r - 0.5);
+            let mut h = 16.0 + high * peak - side_slope * l.abs() + 110.0 * grow * (r - 0.5);
             // Behind the crest the land goes down to a valley of its own.
             let back = 46.0 + 30.0 * n(330.0, 0xB0C);
             let k = smoothstep(120.0, -60.0, h - back);
@@ -471,7 +478,7 @@ mod tests {
     #[test]
     fn a_stack_has_a_wide_bench_and_unequal_cliffs() {
         for seed in 0..40 {
-            let s = Stack::new(|i| hash01(i, seed, 77), 1.0);
+            let s = Stack::new(|i| hash01(i, seed, 77), 1.0, 1300.0);
             assert!(s.high > 600.0 && s.high < 1300.0, "{}", s.high);
             assert!(s.bench.1 - s.bench.0 > 150.0);
             // It never goes down on the way out.

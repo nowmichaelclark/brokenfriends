@@ -749,6 +749,10 @@ fn in_field(kind: PlaceKind, f: &([f32; 2], f32, f32), r: f32, geo: &Geology, se
     }
 }
 
+/// The land round a place goes down to it at most this steep, in metres for
+/// each metre.
+const ROUND_SLOPE: f32 = 4.0;
+
 impl Place {
     /// Adds what the place asks of the water and of the caves.
     fn asks(&self, out: &mut Places) {
@@ -1296,7 +1300,11 @@ impl Places {
                         if far < r {
                             // It ends softly in the land round it.
                             let t = smoothstep(r, r - 14.0, far);
-                            *h += (p.shape(wx, wz, *h) - *h) * t;
+                            let more = (p.shape(wx, wz, *h) - *h) * t;
+                            // A deep cut ends in a steep slope, not in a
+                            // sheer wall round the whole place.
+                            let most = ROUND_SLOPE * (r - far);
+                            *h += more.clamp(-most, most);
                         }
                     }
                 });

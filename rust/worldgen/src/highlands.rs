@@ -954,6 +954,13 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
     );
     crate::water::deepen_shelves(&water, &mut heights);
+    if params.land.is_some() {
+        crate::rims::drop_undercut_falls(&mut water, &mut heights);
+        crate::rims::part_rivers(&mut water, &mut heights);
+        crate::rims::mend(&mut water, &mut heights);
+        crate::rims::ease_floors(&water, &mut heights);
+        crate::rims::shave_fins(&water, &mut heights);
+    }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
     let (carves, swims) = match (&params.land, &params.geology) {

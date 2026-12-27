@@ -720,7 +720,7 @@ mod tests {
         }
         // Worlds differ in how high they are, and in how much of them is a wall,
         // even ground and water.
-        for (i, least) in [5.0, 6.0, 4.0, 6.0].into_iter().enumerate() {
+        for (i, least) in [8.0, 6.0, 4.0, 6.0].into_iter().enumerate() {
             let v = |f: fn(f32, f32) -> f32, from: f32| all.iter().map(|a| a.1[i]).fold(from, f);
             let (lo, hi) = (v(f32::min, f32::MAX), v(f32::max, 0.0));
             assert!(hi > least * lo.max(0.005), "{i}: {lo} to {hi}");

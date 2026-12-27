@@ -2649,7 +2649,7 @@ fn join_strips(water: &mut Water) {
 }
 
 /// Takes samples out of the lists of the rivers.
-fn drop_river_samples(water: &mut Water, gone: &HashSet<usize>) {
+pub(crate) fn drop_river_samples(water: &mut Water, gone: &HashSet<usize>) {
     fn keep<T>(v: &mut Vec<T>, gone: &HashSet<usize>) {
         let mut k = 0;
         v.retain(|_| {

@@ -84,7 +84,7 @@ impl Levels {
                     let e = 6.0;
                     let gx = (line.at(x + e, z) - line.at(x - e, z)) / (2.0 * e);
                     let gz = (line.at(x, z + e) - line.at(x, z - e)) / (2.0 * e);
-                    v / gx.hypot(gz).clamp(0.8, 3.0)
+                    v / gx.hypot(gz).clamp(0.8, 8.0)
                 });
                 let soft = Grid::new(half, |x, z| {
                     let l = x * down[1] - z * down[0];

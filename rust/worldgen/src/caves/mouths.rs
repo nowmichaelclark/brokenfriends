@@ -146,6 +146,10 @@ pub fn porch_m(radius_m: f32) -> f32 {
     3.0 * radius_m + 6.0
 }
 
+/// A crust thinner than this is open in the mesh: half of `LIP_ROUND_M`, in
+/// metres.
+const THIN_M: f32 = 0.9;
+
 /// Where the crust over a way in is thin but whole, its bumps would cut the
 /// ground into a row of small holes. A cut with no open air in it goes away.
 fn heal_the_crust(value: &mut [f32], nx: usize) {
@@ -161,8 +165,9 @@ fn heal_the_crust(value: &mut [f32], nx: usize) {
         while k < cut.len() {
             let i = cut[k];
             k += 1;
-            // The cave air is over the ground here.
-            open |= value[i] < -CUT_M;
+            // The cave air is over the ground here, or so near under it that
+            // the round lip (`LIP_ROUND_M`) opens the crust.
+            open |= value[i] < THIN_M - CUT_M;
             let near = [
                 (i % nx > 0).then(|| i - 1),
                 (i % nx + 1 < nx).then_some(i + 1),

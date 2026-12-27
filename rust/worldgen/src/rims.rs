@@ -453,6 +453,73 @@ pub(crate) fn thicken(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Makes each slab of ground a cliff: between two samples there is at most
+/// `MOST_M`. That is still a slope of 86 degrees, but the wall has rows of
+/// triangles in it, and not one long smeared row.
+pub(crate) fn ease_slabs(water: &Water, heights: &mut HeightMap) {
+    const MOST_M: f32 = 13.5;
+    let n = heights.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let fixed = |i: usize| {
+        let at = |v: usize| (v as f32 - half) * water.spacing;
+        let (x, z) = (at(i % n), at(i / n));
+        water.owner[i] != 0 || water.falls.iter().any(|f| f.covers(x, z, 5.0))
+    };
+    let pairs = |h: &[f32], i: usize| {
+        let mut out = [None; 2];
+        for (o, d) in out.iter_mut().zip([1, n]) {
+            let there = i + d < n * n && (d == n || i % n + 1 < n);
+            if there && (h[i] - h[i + d]).abs() > MOST_M {
+                *o = Some((i, i + d));
+            }
+        }
+        out.into_iter().flatten()
+    };
+    let mut work: Vec<usize> = {
+        let h = &heights.data;
+        (0..n * n)
+            .into_par_iter()
+            .filter(|&i| pairs(h, i).next().is_some())
+            .collect()
+    };
+    for _ in 0..60 {
+        let mut next = std::collections::BTreeSet::new();
+        for &i in &work {
+            let found: Vec<_> = pairs(&heights.data, i).collect();
+            for (a, b) in found {
+                let step = heights.data[b] - heights.data[a];
+                let more = step - step.signum() * MOST_M;
+                // Water, and what a fall made, stay as they are.
+                let (pa, pb) = match (fixed(a), fixed(b)) {
+                    (false, false) => (0.5, 0.5),
+                    (false, true) => (1.0, 0.0),
+                    (true, false) => (0.0, 1.0),
+                    (true, true) => continue,
+                };
+                heights.data[a] += more * pa;
+                heights.data[b] -= more * pb;
+                for k in [a, b] {
+                    let (x, z) = (k % n, k / n);
+                    next.insert(k);
+                    if x > 0 {
+                        next.insert(k - 1);
+                    }
+                    if z > 0 {
+                        next.insert(k - n);
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        work = next.into_iter().collect();
+    }
+}
+
 /// Makes a ramp of each sheer step in the floor of a lake: the edge of a pass
 /// that changed the ground in a box stayed there as a straight wall.
 pub(crate) fn ease_floors(water: &Water, heights: &mut HeightMap) {

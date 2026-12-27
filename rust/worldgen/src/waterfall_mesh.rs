@@ -853,8 +853,31 @@ pub fn sheet_of(
             out.water.push(w);
             out.edge.push(edge);
         }
+        hang_together(&mut out, r * columns);
     }
     Some(out)
+}
+
+/// One column of a row on a ledge and the next one far under it: the lower one
+/// hangs from the ledge, or the sheet is a wall across the current.
+fn hang_together(s: &mut Sheet, row: usize) {
+    const TORN: f32 = 12.0;
+    let n = s.columns;
+    let ahead = (1..n).map(|j| (row + j - 1, row + j));
+    let back = (1..n).rev().map(|j| (row + j, row + j - 1));
+    for (a, b) in ahead.chain(back) {
+        if s.water[a].lying > 0.5 && s.water[b].lying > 0.5 {
+            continue;
+        }
+        let (p, q) = (s.positions[a], s.positions[b]);
+        let low = p[1] - TORN * (p[0] - q[0]).hypot(p[2] - q[2]).max(0.5);
+        if q[1] < low {
+            s.positions[b][1] = low;
+            s.water[b].y = low;
+            s.water[b].air = true;
+            s.water[b].lying = 0.0;
+        }
+    }
 }
 
 /// How much of the sheet shows at a vertex, 0 to 1.

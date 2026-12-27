@@ -828,6 +828,16 @@ impl Gen<'_> {
         f
     }
 
+    /// The cave floor of a cell where the ground is only a little over the
+    /// lake outside: the last cells before the shore of that lake.
+    fn floor_at_shore(&self, c: (i32, i32), level: f32) -> Option<f32> {
+        let (x, z) = self.world(c);
+        let g = self.ground.sample_world(x, z);
+        let p = [x, level - 0.02, z];
+        (g > level && g < level + 1.6 && self.caves.cave_value(p) < 0.0)
+            .then(|| self.caves.floor_below(self.ground, p, FLOOR_SEARCH_M))?
+    }
+
     /// `true` if the cell is in the air of a cave, but `floor` found no floor
     /// there: a shaft that is deeper than its search. Water drains into it.
     fn no_bottom(&self, c: (i32, i32), from_y: f32) -> bool {
@@ -996,7 +1006,9 @@ impl Gen<'_> {
             if wet.contains_key(&c) || wet.len() > 9000 {
                 continue;
             }
-            let Some(f) = self.floor(c, level + 0.6).filter(|f| *f < level - 0.02) else {
+            let found = self.floor(c, level + 0.6);
+            let found = found.or_else(|| self.floor_at_shore(c, level));
+            let Some(f) = found.filter(|f| *f < level - 0.02) else {
                 continue;
             };
             if self.is_taken(c, f, level) {

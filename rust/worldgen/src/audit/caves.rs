@@ -93,13 +93,7 @@ fn water(world: &CaveWorld) -> [(&'static str, Finding); 3] {
                 world.caves.cave_value(q) < -0.1
                     && world.water.at(q[0], q[1] - 0.05, q[2], 0.3).is_none()
             });
-            // The water of a way under the rock goes on as the lake out there.
-            let lake = crate::cave_water::is_under_rock(body)
-                && [-3.0f32, 0.0, 3.0].iter().any(|k| {
-                    let q = [p[0] + n[0] * k, p[2] + n[1] * k];
-                    world.ground.sample_world(q[0], q[1]) < body.level + 1.5
-                });
-            edge.see(if bare && !lake { shows } else { 0.0 }, || {
+            edge.see(if bare { shows } else { 0.0 }, || {
                 place(p, "the open end of the water")
             });
         }

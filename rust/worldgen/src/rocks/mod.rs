@@ -1999,7 +1999,7 @@ fn make_form(kind: Kind, cx: &Ctx, number: u32, seed: u32, r: &mut Rng) -> Optio
             // the bank for half its way is no bridge.
             let open = (1..m)
                 .filter(|i| {
-                    let p = pts[*i as usize + 1];
+                    let p = pts[*i + 1];
                     p[1] - p[3] > g(d, p[0]) - gc + 1.0
                 })
                 .count();

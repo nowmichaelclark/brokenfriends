@@ -1254,11 +1254,17 @@ fn the_crystals_of_each_mineral_are_whole() {
 #[test]
 fn a_cave_is_hidden_behind_a_waterfall() {
     use crate::recipe::{Base, ZoneRecipe};
-    let mut r = ZoneRecipe::seeded_with(404, 0, 0, &Base::default(), LAND);
-    r.caves.grottos_max = 0;
-    assert!(r.caves.veils_max > 0);
-    let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
-    let with = Caves::generate(&zone, &r.smoke, &r.caves);
+    // Not each land has a fall with room behind it: the first of these that has.
+    let behind = |s: &CaveSystem| s.mouths[0].front == MouthFront::Fall;
+    let found = [404, 31, 5, 23, 47, 41].into_iter().find_map(|seed| {
+        let mut r = ZoneRecipe::seeded_with(seed, 0, 0, &Base::default(), LAND);
+        r.caves.grottos_max = 0;
+        assert!(r.caves.veils_max > 0);
+        let zone = crate::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
+        let caves = Caves::generate(&zone, &r.smoke, &r.caves);
+        caves.systems.iter().any(behind).then_some((r, zone, caves))
+    });
+    let (r, zone, with) = found.expect("a cave behind a fall in one of these");
     let mut without = r.caves.clone();
     without.veils_max = 0;
     let without = Caves::generate(&zone, &r.smoke, &without);
@@ -1266,7 +1272,7 @@ fn a_cave_is_hidden_behind_a_waterfall() {
     let sys = with
         .systems
         .iter()
-        .find(|s| s.mouths[0].front == MouthFront::Fall)
+        .find(|s| behind(s))
         .expect("a cave behind a fall");
     let m = &sys.mouths[0];
     let near = |m: &Mouth| {

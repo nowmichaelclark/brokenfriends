@@ -373,7 +373,7 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
             far += l;
         }
         let long = bare > 3.6 * s.half + 6.0;
-        if long && c.kind != CarveKind::Bridge && !d.wet(q, s.half + 4.0) {
+        if long && c.kind != CarveKind::Bridge {
             return None;
         }
         let into = order[1].0;

@@ -268,6 +268,20 @@ fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
             _ => most,
         })
         .collect();
+    // The face of a fall has no wet samples, but its sheet lies there.
+    let half = n as f32 / 2.0;
+    for c in water.falls.iter().flat_map(|f| &f.course.pts) {
+        let r = c.half + c.pool + 3.0;
+        let at = |v: f32| (v / m + half).clamp(0.0, n as f32 - 1.0) as usize;
+        for z in at(c.z - r)..=at(c.z + r) {
+            for x in at(c.x - r)..=at(c.x + r) {
+                let (dx, dz) = ((x as f32 - half) * m - c.x, (z as f32 - half) * m - c.z);
+                if dx.hypot(dz) < r {
+                    d[z * n + x] = 0.0;
+                }
+            }
+        }
+    }
     let (a, b) = (m, m * std::f32::consts::SQRT_2);
     for z in 1..n {
         for x in 1..n - 1 {

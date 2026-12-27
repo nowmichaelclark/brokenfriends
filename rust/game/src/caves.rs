@@ -1424,6 +1424,25 @@ impl BfCaves {
             m.set_shader_parameter("rock_break", &how.to_variant());
             m.set_shader_parameter("rock_look", &look.to_variant());
             m.set_shader_parameter("beds", &beds.to_variant());
+            let skins = bf_worldgen::caves::SKINS;
+            let four = |k: usize| -> PackedVector4Array {
+                skins
+                    .iter()
+                    .map(|(how, coat)| {
+                        let c = [coat[0], coat[1], coat[2]];
+                        let l = luma(c).max(1e-3);
+                        let to = ROCK_MIDDLE * (l / ROCK_MIDDLE).powf(ROCK_CONTRAST);
+                        let c = c.map(|v| v * to / l);
+                        v4(if k == 0 {
+                            *how
+                        } else {
+                            [c[0], c[1], c[2], coat[3]]
+                        })
+                    })
+                    .collect()
+            };
+            m.set_shader_parameter("skin_how", &four(0).to_variant());
+            m.set_shader_parameter("skin_coat", &four(1).to_variant());
             let lie = v4([w.bed_m, w.dip[0], w.dip[1], w.block_m]);
             m.set_shader_parameter("bed_lie", &lie.to_variant());
             let fold = v4([d[0], d[1], w.fold[0], w.fold[1]]);

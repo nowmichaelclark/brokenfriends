@@ -2400,7 +2400,7 @@ pub fn free_kind(i: usize) -> String {
 /// The height of the eye of a free view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EyeHeight {
-    /// Metres above the ground at the eye.
+    /// Metres above the ground at the eye, or above the water there.
     AboveGround(f32),
     /// A world height in metres (a mark knows it).
     At(f32),
@@ -2455,8 +2455,8 @@ fn numbers(text: &str, what: &str) -> Result<Vec<f32>, String> {
         .collect()
 }
 
-/// Reads `seed,x,z,yaw,pitch[,height[,1]]` (the height above the ground,
-/// default 1.5 m; with a 1 at the end, the height in the world, for an eye
+/// Reads `seed,x,z,yaw,pitch[,height[,1]]` (the height above the ground or
+/// the water, default 1.5 m; with a 1 at the end, the height in the world, for an eye
 /// in a cave).
 pub fn parse_look_at(text: &str) -> Result<FreeView, String> {
     let n = numbers(text, "--bf-look-at")?;
@@ -2531,7 +2531,11 @@ pub fn mark_view(events: &str, frames: &str, n: u32) -> Result<FreeView, String>
 /// The camera view of a free view in its zone.
 pub fn free_look_view(zone: &Zone, f: &FreeView, i: usize) -> LookView {
     let eye_y = match f.height {
-        EyeHeight::AboveGround(h) => ground(zone, f.x, f.z) + h,
+        EyeHeight::AboveGround(h) => {
+            let water = zone.water.at(&zone.heights, f.x, f.z);
+            let water = water.map_or(f32::MIN, |w| w.level);
+            ground(zone, f.x, f.z).max(water) + h
+        }
         EyeHeight::At(y) => y,
     };
     let eye = [f.x, eye_y, f.z];

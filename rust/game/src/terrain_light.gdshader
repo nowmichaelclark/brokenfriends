@@ -75,6 +75,14 @@ uniform float lava_light : hint_range(0.0, 8.0) = 2.2;
 // the height of the tile in metres (0: none).
 uniform float wall_map_m = 0.0;
 uniform sampler2D wall_map : hint_default_white, filter_linear_mipmap, repeat_enable;
+// The layers of the rock by height (`strata.rs`): the map goes from
+// `strata_low` up over `strata_m` metres (0: none).
+uniform float strata_m = 0.0;
+uniform float strata_low = 0.0;
+uniform vec2 strata_lean = vec2(0.0);
+uniform sampler2D strata_map : source_color, filter_linear_mipmap, repeat_disable;
+// One over the mean of the ground tile.
+uniform float grain_gain = 1.2;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -242,7 +250,7 @@ void vertex() {
 	}
 
 	v_bed = 0.0;
-	if (wall_map_m > 0.0) {
+	if (wall_map_m > 0.0 || strata_m > 0.0) {
 		vec3 p = v_vertex;
 		v_bed = p.y + 1.5 * sin(p.x * 0.071 + 1.3 * sin(p.z * 0.043)) + 0.8 * sin(p.z * 0.19 + p.x * 0.05);
 	}
@@ -262,6 +270,7 @@ void fragment() {
 		discard;
 	}
 	float grain = texture(_texture_array_albedo, vec3(v_vertex.xz * _texture_uv_scale_array[0], 0.0)).r;
+	grain *= grain_gain;
 	// Godot moves the shadow test along the smooth normal, and more on a
 	// slope [unverified: the docs give only the first part]. A steep triangle with a nearly flat smooth normal got too
 	// little, so it lay in its own shadow: a dark shard. It gets the rest
@@ -283,6 +292,25 @@ void fragment() {
 		colour.rgb *= 1.0 + r.r * sand;
 		vec2 lean = (ripple_wind * r.g + across * r.b) * sand;
 		NORMAL = normalize(n - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+	}
+	// The colour map and the ground tile lie on the plan. On a wall both are
+	// drawn out, so a wall has its layers by height and a tile of its own.
+	float wall = 1.0 - smoothstep(0.52, 0.76, dot(n, VIEW_MATRIX[1].xyz));
+	vec2 along = (v_vertex.xz + v_vertex.yy) * _texture_uv_scale_array[0];
+	vec2 along_dx = dFdx(along);
+	vec2 along_dy = dFdy(along);
+	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
+	float bed_wide = fwidth(bed_at);
+	if (wall > 0.0) {
+		vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
+		vec2 on = (out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy) * _texture_uv_scale_array[0];
+		float own = textureGrad(_texture_array_albedo, vec3(on, 0.0), along_dx, along_dy).r;
+		grain = mix(grain, own * grain_gain, wall);
+		if (strata_m > 0.0) {
+			float px = bed_wide / strata_m * 2048.0;
+			vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;
+			colour.rgb = mix(colour.rgb, bed, 0.8 * wall);
+		}
 	}
 	if (wall_map_m > 0.0) {
 		// The colour map has one colour for each metre of the plan, and a wall

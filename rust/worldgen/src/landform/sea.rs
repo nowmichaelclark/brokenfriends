@@ -84,9 +84,10 @@ pub fn flood(map: &mut HeightMap, share: f32, geo: &Geology) -> f32 {
             if d < 0.0 {
                 let swell = fbm(wx / 90.0, wz / 90.0, geo.seed ^ 0x5EAF, 3, 2.0, 0.5).value;
                 d *= 1.0 + (more - 1.0) * smoothstep(0.0, 1.6, -d);
-                d *= 1.0 + 0.35 * swell;
                 let deep = (-d - DEEP_M).max(0.0);
                 d += deep - DEEP_M * deep / (deep + DEEP_M);
+                // Banks and holes: a floor at one depth looks like a plate.
+                d *= 1.0 + 0.45 * swell;
             }
             let edge = half * m - wx.abs().max(wz.abs());
             if edge < FAR_M {

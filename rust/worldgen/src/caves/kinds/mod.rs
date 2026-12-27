@@ -75,6 +75,29 @@ pub enum CaveKind {
     Slit,
 }
 
+/// The skins of the walls of a cave, for the shader. The first four numbers:
+/// how much shows of the beds and of the cracks of the rock, of the lines that
+/// water draws down, and of its veins. Then the colour of the coat (linear
+/// light) and how much of the wall it covers.
+/// - 0: broken rock, as it is.
+/// - 1: worn smooth by a stream, with its mud.
+/// - 2: eaten by damp air: bare and even.
+/// - 3: acid left a crust of white gypsum.
+/// - 4: glazed and burnt by heat.
+/// - 5: rust from ore.
+/// - 6: calcite that ran down the walls.
+/// - 7: weathered by wind and rain, with dark streaks.
+pub const SKINS: [([f32; 4], [f32; 4]); 8] = [
+    ([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0]),
+    ([0.4, 0.45, 0.8, 0.7], [0.27, 0.19, 0.12, 0.3]),
+    ([0.07, 0.1, 0.4, 0.4], [0.50, 0.44, 0.36, 0.42]),
+    ([0.1, 0.2, 0.0, 0.0], [0.66, 0.65, 0.60, 0.72]),
+    ([0.0, 0.0, 1.6, 0.0], [0.105, 0.04, 0.03, 0.62]),
+    ([0.3, 0.9, 1.0, 0.5], [0.34, 0.12, 0.035, 0.6]),
+    ([0.12, 0.15, 2.6, 0.3], [0.56, 0.45, 0.29, 0.66]),
+    ([0.65, 0.5, 2.2, 0.6], [0.075, 0.05, 0.042, 0.34]),
+];
+
 impl CaveKind {
     pub const ALL: [CaveKind; 19] = [
         CaveKind::Halls,
@@ -97,6 +120,22 @@ impl CaveKind {
         CaveKind::Den,
         CaveKind::TwoDoors,
     ];
+
+    /// The skin of its walls (`SKINS`): what made the cave also finished it.
+    pub fn skin(self) -> usize {
+        match self {
+            CaveKind::Halls | CaveKind::Maze | CaveKind::Blocks | CaveKind::Cracks => 0,
+            // The rock itself has the look.
+            CaveKind::Salt | CaveKind::Ice => 0,
+            CaveKind::Stream | CaveKind::TwoDoors | CaveKind::Arch => 1,
+            CaveKind::Spheres => 2,
+            CaveKind::Acid => 3,
+            CaveKind::LavaTube | CaveKind::Vent => 4,
+            CaveKind::OreDome => 5,
+            CaveKind::Beads | CaveKind::Pillars => 6,
+            CaveKind::Shelter | CaveKind::Den | CaveKind::Slit | CaveKind::BellPit => 7,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {

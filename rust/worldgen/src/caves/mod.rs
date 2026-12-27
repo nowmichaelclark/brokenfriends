@@ -41,7 +41,7 @@ mod walk;
 pub use duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
 pub use field::{Block, Fill};
 pub use forms::{CaveExtra, FormParams, Habit, Mat, MineralCrystal, RoomKind};
-pub use kinds::CaveKind;
+pub use kinds::{CaveKind, SKINS};
 pub use landing::{mouths_by_distance, sees_mouth, Landing, LANDING_MAX_SLOPE};
 pub use walk::{Tour, TourPoint, TOUR_PARTS, TOUR_REACH_M};
 

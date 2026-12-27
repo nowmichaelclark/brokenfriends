@@ -107,4 +107,35 @@ impl Strata {
         let under = self.colour(i - 1, p);
         [0, 1, 2].map(|c| under[c] + (own[c] - under[c]) * t)
     }
+
+    /// How the layers lean, in metres up for each metre to x and to z.
+    pub fn lean(&self) -> [f32; 2] {
+        self.lean
+    }
+
+    /// The colours of a wall from low to high, as RGB bytes. Each layer is a
+    /// pile of beds of half a metre to four metres, with a dark line where a
+    /// soft bed went back.
+    pub fn wall(&self, p: &GroundPalette, (low, high): (f32, f32), px: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(px * 3);
+        let (mut i, mut end, mut tone, mut start) = (0, low, 1.0, low);
+        for k in 0..px {
+            let h = low + (high - low) * (k as f32 + 0.5) / px as f32;
+            while h >= end {
+                i += 1;
+                let u = hash01(i, 0x57A9, 5);
+                start = end;
+                end += 0.5 + 3.5 * u * u;
+                tone = 0.9 + 0.2 * hash01(i, 0x57AA, 5);
+            }
+            let line = if h - start < 0.3 && end - start > 1.2 {
+                0.8
+            } else {
+                1.0
+            };
+            let c = self.at(h, 0.0, 0.0, p);
+            out.extend(c.map(|v| (v * tone * line * 255.0).clamp(0.0, 255.0) as u8));
+        }
+        out
+    }
 }

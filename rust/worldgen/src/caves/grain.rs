@@ -61,7 +61,7 @@ pub struct GrainWorld {
 /// The height from the lanes to the tops of what lies on a floor, in metres.
 const BANK_M: f32 = 1.8;
 /// The side of a column. A real one is half a metre: the voxels are 1 m.
-const COLUMN_M: f32 = 2.7;
+pub const COLUMN_M: f32 = 2.7;
 /// The size of a cup and of a flute.
 const CUP_M: f32 = 3.4;
 const FLUTE_M: f32 = 3.6;

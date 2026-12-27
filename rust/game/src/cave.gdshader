@@ -19,6 +19,13 @@ uniform sampler2D grain : source_color, filter_linear_mipmap, repeat_enable;
 // The grain repeats each 1 / grain_scale metres (the terrain uses 0.25).
 uniform float grain_scale = 0.25;
 uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
+// The ground tile and the big shadows of the hills, as `terrain_light.gdshader`
+// has them (the numbers too), so the ground of a mouth does not show as a ring.
+uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform float ground_tile_m = 9.0;
+uniform float ground_gain = 1.2;
+uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
+uniform float sun_map_m = 2048.0;
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
 // The share of the sun and the sky of the zone that a wall with no sky
 // gets (the AO floor). Low, so the light of the cave is its own.
@@ -277,6 +284,9 @@ void fragment() {
 		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
 		relief = rough_g * mix(0.01, 0.08, worn_to) + fine_g * mix(0.008, 0.024, worn_to) * fine;
 	}
+	vec2 tile = world_pos.xz / ground_tile_m;
+	vec2 tile_dx = dFdx(tile);
+	vec2 tile_dy = dFdy(tile);
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);
 		float bare = smoothstep(0.12, 1.3, edge_m);
@@ -284,7 +294,14 @@ void fragment() {
 		// fade it stopped at once there: a floor patch with a zigzag edge.
 		float dust = smoothstep(0.55, 0.9, nw.y) * smoothstep(0.7, 0.95, sky)
 			* (1.0 - smoothstep(1.5, GROUND_DEPTH_M - 0.1, ground.a));
-		base = mix(ground.rgb, base, bare * (1.0 - 0.6 * dust));
+		float own_rock = bare * (1.0 - 0.6 * dust);
+		// The terrain has its own tile, near as it is and far as patches.
+		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
+		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r * ground_gain - 1.0;
+		patchy = clamp(patchy * 9.0, -1.0, 1.0) * 0.2;
+		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0) * 1.5;
+		base = mix(ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05)), base, own_rock);
+		g = mix(near_tone, g, own_rock);
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
 	// The families go in thick layers of rock: in height a family
@@ -649,4 +666,14 @@ void fragment() {
 		air += shaft_air[i].w * r2 / (r2 + dot(off, off) + past * past) * min(t * 0.02, 1.0);
 	}
 	EMISSION += shaft_colour * air * camera_in_cave;
+}
+
+// The same as `diffuse_lambert`, but the sun does not reach a mouth behind a
+// hill: the shadow map of the renderer ends at 100 m.
+void light() {
+	float shine = ATTENUATION;
+	if (LIGHT_IS_DIRECTIONAL) {
+		shine = min(shine, textureLod(sun_map, world_pos.xz / sun_map_m + 0.5, 0.0).r);
+	}
+	DIFFUSE_LIGHT += clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * shine * LIGHT_COLOR / PI;
 }

@@ -589,7 +589,14 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
             *b = b.min(z);
         }
         dig_pool(&mut bed, &mut pool, base, next.max(base), h, inp, p);
-        let next = slant(&mut bed, &pool, base, next.max(base), inp, deeper);
+        let next = slant(
+            &mut bed,
+            &pool,
+            base..next.max(base),
+            inp,
+            deeper,
+            p.slant_part,
+        );
         // The last step of a tread keeps the bed going down.
         i = next.max(base + 1);
         if i < inp.foot {
@@ -616,13 +623,14 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
 fn slant(
     bed: &mut [f32],
     pool: &[f32],
-    base: usize,
-    next: usize,
+    tread: std::ops::Range<usize>,
     inp: &ProfileInput,
     deeper: f32,
+    part: f32,
 ) -> usize {
-    // A gentler slide than this shows as a river, not as falling water.
-    const LEAST: f32 = 0.55;
+    let (base, next) = (tread.start, tread.end);
+    // A gentler slide than this is a river that flies over the head of the bear.
+    const LEAST: f32 = 0.74;
     let sill = (base..next)
         .rev()
         .find(|&i| pool[i] > 0.0)
@@ -630,8 +638,8 @@ fn slant(
     let run = (inp.foot - sill.min(inp.foot)) as f32 * COURSE_STEP_M;
     let end = inp.nat[inp.foot];
     let steep = (inp.nat[sill] - end) / run.max(1.0);
-    let slope = 0.62 * steep;
-    if inp.form == FallForm::Slide || slope < LEAST || run < 4.0 {
+    let slope = (part * steep).max(LEAST);
+    if inp.form == FallForm::Slide || part <= 0.0 || steep < LEAST + 0.2 || run < 4.0 {
         return next;
     }
     let mut j = sill;

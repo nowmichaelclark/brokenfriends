@@ -273,7 +273,9 @@ void fragment() {
 		g = mix(1.0, rough_g, 0.55) * mix(1.0, 0.35 + 1.1 * fine_g, 0.7 * fine);
 		// Some rock is worn smooth, and some is rough.
 		float worn_to = smoothstep(0.3, 0.7, noise3(world_pos * 0.23 + 60.0));
-		relief = rough_g * mix(0.025, 0.11, worn_to) + fine_g * mix(0.012, 0.03, worn_to) * fine;
+		// One bump all over looked like leather. A floor of dust is nearly flat.
+		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+		relief = rough_g * mix(0.01, 0.08, worn_to) + fine_g * mix(0.008, 0.024, worn_to) * fine;
 	}
 	if (ground.a < GROUND_DEPTH_M - 0.01) {
 		float edge_m = ground.a + (noise3(world_pos * 0.9) - 0.5) * 0.9 * min(ground.a * 2.0, 1.0);

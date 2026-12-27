@@ -49,7 +49,8 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let lift = bend * 3.4 + geo.dip.min(0.12) * (wx * geo.dip_dir[0] + wz * geo.dip_dir[1]);
             // The edge of a bed breaks along the cracks: it runs in corners.
             let side = 3.5 + 4.0 * u(2);
-            let wild = 0.6 * (hash01((a / side).floor() as i32, (b / side).floor() as i32, seed) - 0.5);
+            let wild =
+                0.6 * (hash01((a / side).floor() as i32, (b / side).floor() as i32, seed) - 0.5);
             let f = (h + lift) / step + wild;
             let k = f.floor();
             let t = f - k;
@@ -76,13 +77,27 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let e = (p.edge * 2.4).clamp(0.0, 1.0);
             let high = 0.35 + 2.1 * own * own;
             // The top broke open when the lava below pushed it up.
-            let split = 1.0 - smoothstep(0.03, 0.09, (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs());
-            let open = if own > 0.45 { 0.6 * split * smoothstep(0.25, 0.7, e) } else { 0.0 };
+            let split = 1.0
+                - smoothstep(
+                    0.03,
+                    0.09,
+                    (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs(),
+                );
+            let open = if own > 0.45 {
+                0.6 * split * smoothstep(0.25, 0.7, e)
+            } else {
+                0.0
+            };
             high * (e * (2.0 - e)).sqrt() - open - 0.35 * (1.0 - smoothstep(0.0, 0.14, p.edge))
         }
         Rock::Granite | Rock::Marble => {
             let (long, wide) = (30.0 + 22.0 * u(7), 10.0 + 7.0 * u(8));
-            let p = poly((a + bend * 14.0) / long, (b + bend * 8.0) / wide, 0.95, seed ^ 7);
+            let p = poly(
+                (a + bend * 14.0) / long,
+                (b + bend * 8.0) / wide,
+                0.95,
+                seed ^ 7,
+            );
             let own = hash01(p.id.0, p.id.1, seed ^ 8);
             // The ice or the wind came along the first crack: the far end of
             // the hump is broken off.
@@ -95,7 +110,12 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
         }
         Rock::Salt | Rock::Mudstone | Rock::Ice => {
             let size = 6.0 + 7.0 * u(9);
-            let p = poly(wx / size + bend * 0.6, wz / size + bend * 0.5, 0.75, seed ^ 9);
+            let p = poly(
+                wx / size + bend * 0.6,
+                wz / size + bend * 0.5,
+                0.75,
+                seed ^ 9,
+            );
             let own = hash01(p.id.0, p.id.1, seed ^ 10);
             let e = p.edge * size;
             // The edges are pushed up, with a crack in the middle of them.
@@ -150,7 +170,8 @@ pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) {
                 add += part * bare(rock, geo, old[i], wx, wz, slope);
             }
             let add = (add * on).clamp(-1.6, 2.6);
-            *out = old[i] + add.max(0.0) + add.min(0.0) * smoothstep(HOLLOW_M.0, HOLLOW_M.1, wet[i]);
+            *out =
+                old[i] + add.max(0.0) + add.min(0.0) * smoothstep(HOLLOW_M.0, HOLLOW_M.1, wet[i]);
         }
     });
 }
@@ -175,7 +196,9 @@ mod tests {
             let most = d.iter().fold(0.0f32, |a, b| a.max(b.abs()));
             assert!((0.5..=2.7).contains(&most), "{rock:?}: {most}");
             // A step to climb, but no wall.
-            let step = (0..256 * 255).filter(|i| (d[i + 256] - d[*i]).abs() > 0.3).count();
+            let step = (0..256 * 255)
+                .filter(|i| (d[i + 256] - d[*i]).abs() > 0.3)
+                .count();
             assert!(step > 250, "{rock:?}: only {step} places with a step");
             all.push(d);
         }

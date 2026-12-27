@@ -1144,6 +1144,11 @@ pub fn rock_look(
         })
         .sum::<f32>()
         * 0.5;
+    // Between the ledges of a planet one vertex in a notch made a black blot.
+    let open = match caves.grain {
+        Some(_) => 0.42 + 0.58 * open,
+        None => open,
+    };
     let shade = 1.0 - p.crevice_dark.clamp(0.0, 1.0) * (1.0 - open);
     base.map(|v| v * fold * shade)
 }

@@ -741,7 +741,12 @@ pub fn make_water(
                 max = (max.0.max(x), max.1.max(z));
             }
             let key = spill_index(&f) as u32;
-            let look = clear_up(pick_look(&f, spacing, key, seed), params.clear_part, key, seed);
+            let look = clear_up(
+                pick_look(&f, spacing, key, seed),
+                params.clear_part,
+                key,
+                seed,
+            );
             let v = look_values(look, key, seed);
             WaterBody {
                 number: number as u32,

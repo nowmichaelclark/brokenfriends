@@ -2455,6 +2455,15 @@ impl BfCaves {
         if (inside - self.cam_in_cave).abs() < 1e-3 {
             self.cam_in_cave = inside;
         }
+        // From outside the ground covers the most of a cave: it is drawn first,
+        // so the rock behind it costs nothing. In a cave the rock covers the
+        // ground, and it is drawn first there.
+        let order = if inside > 0.5 { -1 } else { 1 };
+        for mut m in [self.material(), self.far_material()] {
+            if m.get_render_priority() != order {
+                m.set_render_priority(order);
+            }
+        }
         if self.cam_in_cave != was {
             let v = self.cam_in_cave.to_variant();
             self.material().set_shader_parameter("camera_in_cave", &v);

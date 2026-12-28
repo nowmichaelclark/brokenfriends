@@ -751,7 +751,7 @@ void fragment() {
 			// Where one form ends and the next starts, the relief jumps: such a
 			// line had a row of dark dashes.
 			vec2 rise = vec2(dFdx(relief), dFdy(relief));
-			rise *= step(abs(rise), vec2(1.4 * max(length(px_x), length(px_y))));
+			rise *= step(abs(rise), vec2(mix(1.4, 0.45, smoothstep(4.0, 14.0, dist)) * max(length(px_x), length(px_y))));
 			vec3 turn = sign(det) * (rise.x * r1 + rise.y * r2);
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);

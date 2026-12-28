@@ -253,3 +253,19 @@ next, the worst first:
 3. A pit has a neat edge. It needs a broken lip and a ramp of fallen rock.
 4. The first 5 to 50 m round the bear are often empty ground.
 5. Caves need light from above, and floors that differ from the walls.
+
+## Caves with levels, and mouths that belong to the hill (2026-12-28)
+
+A fourth fresh reviewer scored the 2:14 PM build: land 5.3 of 10, caves 4.7. The
+worst were round tunnels, flat empty floors and mouths like drilled holes. So:
+
+- `Dig::events` (`caves/kinds/dig.rs`): along a tunnel there are side loops,
+  alcoves, balconies, chimneys and falls of roof, by the rock. `bays.rs`, `uneven`:
+  a hall has terraces along its wall and the bed of a stream across its floor.
+- `Dig::flare`: a mouth widens to an arch with rubble at one side. `brows.rs`: the
+  hill comes forward over it as a small cliff.
+- `drop_what_floats` (`caves/kinds/mod.rs`): no pile of blocks hangs in the air.
+- `cave.gdshader`: the ground of a mouth has the layers of the terrain, and the
+  depth of a point behind it, so no scraps of it lie on the slope.
+- `mouth_caps.rs`: from outside, the rock past the dark end of a way in is not
+  drawn.

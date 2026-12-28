@@ -5,6 +5,7 @@
 //! in generation, so the results are the same on all computers.
 
 pub mod audit;
+pub mod brows;
 mod cataract;
 pub mod cave_light;
 pub mod cave_mesh;

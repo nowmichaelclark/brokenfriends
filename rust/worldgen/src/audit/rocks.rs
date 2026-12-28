@@ -28,10 +28,9 @@ pub(super) fn run(
         .par_iter()
         .map(|f| {
             let (look, palette) = (&rocks.style.look, &rocks.style.palette);
-            (
-                near_mesh(f, look, palette, &ground),
-                far_mesh(f, look, palette, &ground),
-            )
+            let near = near_mesh(f, look, palette, &ground);
+            let far = far_mesh(f, look, palette, &ground, &near);
+            (near, far)
         })
         .collect();
     let mut float = Acc::new("rock_float");

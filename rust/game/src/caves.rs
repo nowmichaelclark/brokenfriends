@@ -31,7 +31,7 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::cave_mesh::{
     build_far_chunk, far_chunk_centre, far_chunks, ALL_ROCK_M, FAR_CHUNK_M,
 };
-use bf_worldgen::caves::{sees_mouth, Caves, Tour, TOUR_REACH_M};
+use bf_worldgen::caves::{sees_mouth, Caves, Mouth, Tour, TOUR_REACH_M};
 use bf_worldgen::geology::Rock;
 use bf_worldgen::looks::GroundPalette;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
@@ -429,7 +429,17 @@ struct Chunk {
     job: bool,
     mesh: Option<Gd<MeshInstance3D>>,
     body: Option<Gd<StaticBody3D>>,
+    /// The mesh is visible.
+    shown: bool,
 }
+
+/// `true` if a chunk is as near to a mouth as its number says.
+fn seen_from(mouths: &[([f32; 3], f32)], key: ChunkKey) -> bool {
+    mouths.iter().any(|(p, r)| chunk_distance(key, *p) <= *r)
+}
+
+/// The rock shows this much farther than the cap of a mouth, in metres.
+const CAP_STEP_M: f32 = 3.0;
 
 impl Chunk {
     /// The chunk has geometry, and it has no triangles.
@@ -944,8 +954,10 @@ pub struct BfCaves {
     warmup_light: Option<Gd<OmniLight3D>>,
     warmup_frames: u32,
     terrain: Option<Gd<BfTerrain>>,
-    /// The chunks under the ground show now (not only the rim chunks).
+    /// All chunks under the ground show now (not only the rim chunks).
     inside_shown: bool,
+    /// If not, those show that are so near to one of these mouths.
+    shown_from: Vec<([f32; 3], f32)>,
     /// The bear was in a cave in the last frame.
     bear_in_cave: bool,
     /// The time of the last `cave_no_collision` event, in seconds.
@@ -1435,7 +1447,8 @@ impl BfCaves {
         self.haze_now().1
     }
 
-    /// Gives the big shadows of the hills to the materials.
+    /// Gives the big shadows of the hills and the layers of the ground to the
+    /// materials.
     fn set_sun_map(&mut self) {
         let sun = self
             .terrain
@@ -1446,6 +1459,21 @@ impl BfCaves {
                 m.set_shader_parameter("sun_map", &map.to_variant());
                 m.set_shader_parameter("sun_map_m", &side_m.to_variant());
             }
+        }
+        let beds = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().bed_texture().cloned());
+        for mut m in [self.material(), self.far_material()] {
+            // `bed_map_m` is 0 in a world with no layers.
+            let Some((map, [low, high, x, z])) = &beds else {
+                m.set_shader_parameter("bed_map_m", &0.0f32.to_variant());
+                continue;
+            };
+            m.set_shader_parameter("bed_map", &map.to_variant());
+            m.set_shader_parameter("bed_low", &low.to_variant());
+            m.set_shader_parameter("bed_lean", &Vector2::new(*x, *z).to_variant());
+            m.set_shader_parameter("bed_map_m", &high.to_variant());
         }
     }
 
@@ -1703,16 +1731,30 @@ impl BfCaves {
         // From outside, far from all mouths, the chunks under the
         // ground do not show.
         let view = self.outside_view_m.max(0.0);
-        let near_mouth = world.caves.mouths().any(|m| {
+        let near = |m: &&Mouth| {
             let (dx, dz) = (m.pos[0] - cam.x, m.pos[2] - cam.z);
             dx * dx + dz * dz <= view * view
-        });
-        let inside = near_mouth || world.caves.near_cave(cam_a);
-        if inside != self.inside_shown {
-            self.inside_shown = inside;
-            for chunk in self.chunks.values_mut() {
-                if let (false, Some(mesh)) = (chunk.rim, &mut chunk.mesh) {
-                    mesh.set_visible(inside);
+        };
+        // Near a mouth they show up to the cap that closes its way in.
+        let mut from: Vec<([f32; 3], f32)> = Vec::new();
+        let mut inside = world.caves.near_cave(cam_a);
+        for m in world.caves.mouths().filter(near) {
+            match self.caps.closed_at(m.pos) {
+                Some(deep) => from.push((m.pos, deep + CAP_STEP_M)),
+                None => inside = true,
+            }
+        }
+        if inside {
+            from.clear();
+        }
+        self.inside_shown = inside;
+        self.shown_from = from;
+        for (key, chunk) in &mut self.chunks {
+            if let (false, Some(mesh)) = (chunk.rim, &mut chunk.mesh) {
+                let show = inside || seen_from(&self.shown_from, *key);
+                if show != chunk.shown {
+                    chunk.shown = show;
+                    mesh.set_visible(show);
                 }
             }
         }
@@ -1785,7 +1827,7 @@ impl BfCaves {
             }
             if chunk.mesh.is_some() && !free_mesh {
                 stats.meshes += 1;
-                if chunk.rim || self.inside_shown {
+                if chunk.rim || chunk.shown {
                     stats.shown += 1;
                     stats.triangles += chunk.data.as_ref().map_or(0, |d| d.triangles());
                 }
@@ -2148,11 +2190,12 @@ impl BfCaves {
             return false;
         }
         let name = format!("Cave_{}_{}_{}", key[0], key[1], key[2]);
-        let visible = rim || self.inside_shown;
+        let visible = rim || self.inside_shown || seen_from(&self.shown_from, key);
         let material = self.material();
         let node = self.mesh_node(&data, &name, visible, &material);
         if let Some(chunk) = self.chunks.get_mut(&key) {
             chunk.mesh = Some(node);
+            chunk.shown = visible;
         }
         true
     }
@@ -2439,6 +2482,7 @@ impl BfCaves {
             camera,
             &world.caves,
             world.caves.in_cave(&world.ground, [cam.x, cam.y, cam.z]),
+            world.caves.near_cave([cam.x, cam.y, cam.z]),
             reach,
             |points, tris, in_m| cap_mesh(rock, points, tris, (-in_m / falloff).exp()),
         );

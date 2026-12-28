@@ -467,6 +467,8 @@ pub struct BfTerrain {
     shade: Option<Gd<Node3D>>,
     /// See `sun_texture`.
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
+    /// See `bed_texture`.
+    bed_texture: Option<(Gd<ImageTexture>, [f32; 4])>,
     /// The colours of the ground map (`BfRocks` colours the feet of the
     /// forms with them).
     ground_colours: Arc<Vec<[u8; 3]>>,
@@ -1003,6 +1005,12 @@ impl BfTerrain {
         self.sun_texture.as_ref()
     }
 
+    /// The layers of the rock by height, with the lowest height of the map, its
+    /// metres and the lean of the layers (x, z). `None`: a world with no layers.
+    pub fn bed_texture(&self) -> Option<&(Gd<ImageTexture>, [f32; 4])> {
+        self.bed_texture.as_ref()
+    }
+
     /// The node of the sky, the smog and the sun.
     fn atmosphere(&self) -> Option<Gd<crate::atmosphere::BfAtmosphere>> {
         if !self.base().is_inside_tree() {
@@ -1175,7 +1183,8 @@ impl BfTerrain {
     /// Gives the layers of the rock to the light terrain shader. The colour map
     /// has one colour for each metre of the plan, and a cliff goes up 4 m and
     /// more in that: with the colours by height, a wall is sharp close by.
-    fn set_strata(terrain: &Gd<Node3D>, zone: &Zone, palette: &GroundPalette) {
+    fn set_strata(&mut self, terrain: &Gd<Node3D>, zone: &Zone, palette: &GroundPalette) {
+        self.bed_texture = None;
         const PX: usize = 2048;
         let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
             return;
@@ -1200,6 +1209,7 @@ impl BfTerrain {
             let [x, z] = strata.lean();
             give("strata_lean", Vector2::new(x, z).to_variant());
             give("strata_m", (high - low).to_variant());
+            self.bed_texture = map.map(|t| (t, [low, high - low, x, z]));
         }
     }
 
@@ -1614,7 +1624,7 @@ impl BfTerrain {
         Self::set_ripples(&terrain, wind_of_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
         Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
-        Self::set_strata(&terrain, &zone, &recipe.looks.ground);
+        self.set_strata(&terrain, &zone, &recipe.looks.ground);
         self.set_shade(&shade);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;

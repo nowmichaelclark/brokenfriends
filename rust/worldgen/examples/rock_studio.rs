@@ -289,7 +289,7 @@ fn main() {
                 let t = std::time::Instant::now();
                 let near = near_mesh(f, look, palette, &ground);
                 let s = t.elapsed().as_secs_f32();
-                let distant = far_mesh(f, look, palette, &ground);
+                let distant = far_mesh(f, look, palette, &ground, &near);
                 let mut c = Canvas::new(v.eye, v.target);
                 c.ground(zone, colours);
                 c.mesh(if far { &distant } else { &near }, &rocks);

@@ -28,6 +28,8 @@ use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::hash2;
 use dig::{Dig, Ground, LowMap};
+use rayon::prelude::*;
+use std::collections::HashSet;
 
 /// What made a cave system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -651,9 +653,8 @@ pub(super) fn build(
         let halls = s.chambers().filter(|c| !s.nodes[*c].own);
         air.extend(halls.map(|c| dig::boxed(bays::hall_air(&s.nodes[c]))));
     }
-    for s in made.iter_mut() {
-        dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2]));
-    }
+    made.par_iter_mut()
+        .for_each(|s| dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2])));
 }
 
 /// A cave that starts beside another one is at most this far from it.
@@ -663,6 +664,84 @@ const BESIDE_M: f32 = 260.0;
 const HOLE_STEP_M: f32 = 1.5;
 /// Holes nearer to each other than this are one.
 const HOLE_REACH_M: f32 = 11.0;
+
+/// Rock with no air in this distance is no pile of blocks, in metres.
+const THICK_M: f32 = 3.0;
+
+/// Looks if the rock at a place goes on: more than `most` cells of a metre, or
+/// up to rock that does (`solid`, or thick rock). If not, gives its cells.
+fn loose_rock(
+    caves: &Caves,
+    from: [i32; 3],
+    most: usize,
+    solid: &mut HashSet<[i32; 3]>,
+) -> Option<HashSet<[i32; 3]>> {
+    let mut seen = HashSet::from([from]);
+    // The last one goes first, and that is the one below: the floor is there.
+    let mut open = vec![from];
+    while let Some(c) = open.pop() {
+        if solid.contains(&c) || seen.len() > most {
+            solid.extend(seen);
+            return None;
+        }
+        for (axis, step) in [(1, 1), (0, -1), (0, 1), (2, -1), (2, 1), (1, -1)] {
+            let mut n = c;
+            n[axis] += step;
+            if seen.contains(&n) {
+                continue;
+            }
+            let rock = caves.wall_value(n.map(|v| v as f32));
+            if rock > THICK_M {
+                solid.extend(seen);
+                return None;
+            }
+            if rock > 0.0 {
+                seen.insert(n);
+                open.push(n);
+            }
+        }
+    }
+    Some(seen)
+}
+
+/// Takes away the small piles that hang in the air of a cave in the end: the
+/// bumps of a wall can leave a block that its form still holds
+/// ([`dig::drop_the_loose`]). Gives true if there was one: the shapes are then
+/// old.
+pub(super) fn drop_what_floats(caves: &mut Caves) -> bool {
+    /// A larger pile than this lies on the rock, in cubic metres.
+    const PILE: usize = 500;
+    let cell = |s: &Stone| match s.shape {
+        StoneShape::Block { c, .. } => Some(c.map(|v| v.round() as i32)),
+        StoneShape::Duct(_) => None,
+    };
+    let caves_now = &*caves;
+    let floats: HashSet<[i32; 3]> = caves_now
+        .systems
+        .par_iter()
+        .flat_map_iter(|s| {
+            let mut solid = HashSet::new();
+            let mut floats: HashSet<[i32; 3]> = HashSet::new();
+            for at in s.stones.iter().filter_map(cell) {
+                if floats.contains(&at) || caves_now.wall_value(at.map(|v| v as f32)) <= 0.0 {
+                    continue;
+                }
+                if let Some(pile) = loose_rock(caves_now, at, PILE, &mut solid) {
+                    floats.extend(pile);
+                }
+            }
+            floats
+        })
+        .collect();
+    let mut any = false;
+    for s in &mut caves.systems {
+        let before = s.stones.len();
+        s.stones
+            .retain(|s| cell(s).is_none_or(|c| !floats.contains(&c)));
+        any |= s.stones.len() < before;
+    }
+    any
+}
 
 /// The ground over a cave is at least this thick away from the mouths: a
 /// thinner crust breaks up in the voxels of the mesh, which are 1 m.
@@ -674,15 +753,38 @@ const PLATE_HALF_M: f32 = 2.7;
 
 /// Puts plates of rock under the ground where the crust over a cave is thin.
 /// Gives true if it made some: the shapes are then old.
+///
+/// A way in can run just under a steep side of its hill for a long time. There
+/// the crust gets thicker too, but not at the hole itself.
 pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
-    let thin: Vec<(i32, i32, u16)> = caves
-        .open_columns(ground, HOLE_STEP_M, CRUST_M)
+    /// A plate stays this far from a hole, in cells of the search.
+    const RIM_CELLS: i32 = 3;
+    let holes: std::collections::BTreeSet<(i32, i32)> = caves
+        .open_columns(ground, HOLE_STEP_M, 0.1)
+        .into_iter()
+        .map(|(i, j, _)| (i, j))
+        .collect();
+    let by_a_hole = |i: i32, j: i32| {
+        (-RIM_CELLS..=RIM_CELLS)
+            .any(|a| (-RIM_CELLS..=RIM_CELLS).any(|b| holes.contains(&(i + a, j + b))))
+    };
+    // Straight down it is more than the thickness on a steep slope.
+    let steep = |i: i32, j: i32| {
+        let (x, z, e) = (i as f32 * HOLE_STEP_M, j as f32 * HOLE_STEP_M, 1.5);
+        let a = ground.sample_world(x + e, z) - ground.sample_world(x - e, z);
+        let b = ground.sample_world(x, z + e) - ground.sample_world(x, z - e);
+        a.hypot(b) / (2.0 * e) > 1.0
+    };
+    let mut near = caves.open_columns(ground, HOLE_STEP_M, CRUST_M);
+    let beside = caves.open_columns(ground, HOLE_STEP_M, 1.7 * CRUST_M);
+    near.extend(beside.into_iter().filter(|(i, j, _)| steep(*i, *j)));
+    let thin: Vec<(i32, i32, u16)> = near
         .into_iter()
         .filter(|(i, j, _)| {
             let p = [*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M];
-            caves
-                .mouths()
-                .all(|m| dist2([m.pos[0], m.pos[2]], p) > m.exempt_radius_m - 2.5)
+            let apart = |m: &Mouth| dist2([m.pos[0], m.pos[2]], p);
+            caves.mouths().all(|m| apart(m) > m.exempt_radius_m - 2.5)
+                || !by_a_hole(*i, *j) && caves.mouths().all(|m| apart(m) > m.radius_m + 6.0)
         })
         .collect();
     let cell = |v: i32| (v as f32 * HOLE_STEP_M / PLATE_STEP_M).round() as i32;
@@ -711,9 +813,20 @@ pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
         ];
         let thick = 0.5 * CRUST_M + 0.4;
         let y = ground.sample_world(x, z);
+        // No corner of it looks out of a round slope.
+        let out = |a: f32, b: f32| {
+            let q = [0, 1, 2]
+                .map(|k| [x, y, z][k] + (along[k] * a + side[k] * b) * PLATE_HALF_M + 0.2 * up[k]);
+            q[1] - ground.sample_world(q[0], q[2])
+        };
+        let over = [-1.0, -0.5, 0.0, 0.5, 1.0]
+            .iter()
+            .flat_map(|a| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|b| out(*a, b)))
+            .fold(0.0f32, f32::max);
+        let down = thick - 0.2 + (over + 0.1) * up[1];
         caves.systems[*system as usize].stones.push(Stone {
             shape: StoneShape::Block {
-                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * (thick - 0.2)),
+                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * down),
                 axes: [along, side, up],
                 half: [PLATE_HALF_M, PLATE_HALF_M, thick],
             },

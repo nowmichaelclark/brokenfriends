@@ -799,6 +799,10 @@ fn great_halls(p: &CaveParams) -> CaveParams {
         systems_min: 1,
         systems_max: 1,
         hall_way_m: (18.0, 80.0),
+        // No long straight view: a way winds round the hard rock.
+        bend_m: 34.0,
+        bend_wavelength_m: 42.0,
+        segment_m: 5.0,
         ..p.clone()
     }
 }
@@ -808,6 +812,9 @@ fn great_halls(p: &CaveParams) -> CaveParams {
 fn hidden_caves(p: &CaveParams) -> CaveParams {
     CaveParams {
         hall_way_m: (12.0, 40.0),
+        bend_m: 26.0,
+        bend_wavelength_m: 34.0,
+        segment_m: 5.0,
         link_way_min_m: 14.0,
         depth_min_m: 18.0,
         depth_max_m: 80.0,

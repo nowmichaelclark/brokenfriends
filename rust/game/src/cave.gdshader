@@ -26,6 +26,11 @@ uniform float ground_tile_m = 9.0;
 uniform float ground_gain = 1.2;
 uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sun_map_m = 2048.0;
+// The layers in a steep ground (`strata_map` of the terrain).
+uniform sampler2D bed_map : source_color, filter_linear_mipmap, repeat_disable;
+uniform float bed_map_m = 0.0;
+uniform float bed_low = 0.0;
+uniform vec2 bed_lean = vec2(0.0);
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
 // The share of the sun and the sky of the zone that a wall with no sky
 // gets (the AO floor). Low, so the light of the cave is its own.
@@ -278,8 +283,13 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
 		gap *= wide / max(wide, vec3(px));
 		float crack = max(gap.x, max(gap.y, gap.z));
-		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.45), d)) * open_to;
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.32), d)) * open_to;
 		float worn = max(round_off.x, max(round_off.y, round_off.z));
+		// Dust fills the cracks of a floor: with their full depth they looked
+		// like hoses that lie there.
+		float dusty = 1.0 - 0.75 * smoothstep(0.55, 0.85, n.y);
+		crack *= dusty;
+		worn *= dusty;
 		float own = hash3(block + 2.0);
 		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
 		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
@@ -329,8 +339,18 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		float wave = 0.5 + 0.5 * sin(c * 6.283);
 		float band = hash3(vec3(floor(c * 0.25), k, 5.0)) - 0.5;
 		float cut = 1.0 - smoothstep(0.0, 0.05, fract(u));
-		stone *= 1.0 + (0.24 * (wave - 0.5) * thin + 0.34 * band - 0.4 * cut) * seen;
-		relief += 0.03 * wave * thin * seen;
+		// The thin beds stand out in patches that the wind wore, never on a floor:
+		// all over the rock they were the stripes of a zebra.
+		float wall = 1.0 - smoothstep(0.5, 0.75, n.y);
+		thin *= wall;
+		if (thin > 0.0) {
+			thin *= smoothstep(0.4, 0.66, noise3(p * 0.16 + k * 3.7));
+		}
+		float low = 0.45 + 0.55 * wall;
+		stone *= 1.0 + (0.16 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
+		// The light needs a few pixels for each bed: with less, it drew them as
+		// hard stripes.
+		relief += 0.025 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
 	} else if (form == 5) {
 		// Ice: white sheets of old cracks, and rows of bubbles between them.
 		vec3 b = p + 0.35 * sin(p.yzx * 0.8);
@@ -458,6 +478,20 @@ void vertex() {
 	if (ground.a < 0.05) {
 		grain_uv = p.xz;
 	}
+	// The ground of a mouth lies a few centimetres under the terrain, and the
+	// triangles of the two cut each other: scraps of it lay on the slope. So its
+	// depth is that of a point behind it. Its place on the screen stays, and
+	// through the hole in the terrain it looks the same.
+	vec4 seen = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION = PROJECTION_MATRIX * seen;
+	float back = planet * (1.0 - smoothstep(0.6, 1.8, ground.a));
+	if (back > 0.0) {
+		bool flat_view = PROJECTION_MATRIX[3][3] > 0.5;
+		float far_m = flat_view ? 0.0 : length(seen.xyz);
+		vec3 along = flat_view ? vec3(0.0, 0.0, -1.0) : seen.xyz / max(far_m, 0.01);
+		vec4 behind = PROJECTION_MATRIX * vec4(seen.xyz + along * back * (0.6 + 0.02 * far_m), 1.0);
+		POSITION.z = behind.z / behind.w * POSITION.w;
+	}
 }
 
 void fragment() {
@@ -488,7 +522,7 @@ void fragment() {
 		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
 		face *= dot(face, nw) < 0.0 ? -1.0 : 1.0;
-		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.02, 0.5, ground.a)));
+		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.25, 1.8, ground.a)));
 		NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		// The grain lies on the plane that each triangle faces most. By the
 		// corners, it was drawn out over the edges of the blocks. Close to the
@@ -497,8 +531,12 @@ void fragment() {
 		vec3 gp = world_pos * grain_scale;
 		vec2 guv = flat_to.y >= max(flat_to.x, flat_to.z) ? gp.xz : (flat_to.x >= flat_to.z ? gp.zy : gp.xy);
 		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
-		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
-		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
+		// (The size of a pixel by its length: a sum of the axes is 0 on some
+		// slopes, and the fine grain was drawn there as stripes.)
+		vec2 pixel_x = vec2(length(dFdx(gp)), 0.0);
+		vec2 pixel_y = vec2(0.0, length(dFdy(gp)));
+		float rough_g = textureGrad(grain, guv * 1.7, pixel_x * 1.7, pixel_y * 1.7).r;
+		float fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
 		// Far away only the large blots of the grain are left: they looked like a
 		// picture out of focus.
 		float blot = 0.55 * (1.0 - 0.7 * smoothstep(5.0, 18.0, dist));
@@ -524,8 +562,25 @@ void fragment() {
 		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
 		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r * ground_gain - 1.0;
 		patchy = clamp(patchy * 9.0, -1.0, 1.0) * 0.2;
-		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0) * 1.5;
-		base = mix(ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05)), base, own_rock);
+		// On a wall the tile lies on the wall and the layers show by height, as
+		// the terrain has them (`terrain_light.gdshader`).
+		float cliff = planet * (1.0 - smoothstep(0.52, 0.76, nw.y));
+		if (cliff > 0.5) {
+			tile = (abs(nw.x) > abs(nw.z) ? world_pos.zy : world_pos.xy) / ground_tile_m;
+			tile_dx = vec2(length(dFdx(world_pos)), 0.0) / ground_tile_m;
+			tile_dy = vec2(0.0, length(dFdy(world_pos))) / ground_tile_m;
+		}
+		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0)
+			* mix(1.5, 1.0, cliff);
+		vec3 land = ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05));
+		if (cliff > 0.0 && bed_map_m > 0.0) {
+			float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
+				+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
+			float bed_px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
+			vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(bed_px, 1.0))).rgb;
+			land = mix(land, bed, 0.8 * cliff);
+		}
+		base = mix(land, base, own_rock);
 		g = mix(near_tone, g, own_rock);
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
@@ -696,7 +751,7 @@ void fragment() {
 			// Where one form ends and the next starts, the relief jumps: such a
 			// line had a row of dark dashes.
 			vec2 rise = vec2(dFdx(relief), dFdy(relief));
-			rise *= step(abs(rise), vec2(1.4 * max(length(px_x), length(px_y))));
+			rise *= step(abs(rise), vec2(mix(1.4, 0.45, smoothstep(4.0, 14.0, dist)) * max(length(px_x), length(px_y))));
 			vec3 turn = sign(det) * (rise.x * r1 + rise.y * r2);
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
@@ -765,6 +820,8 @@ void fragment() {
 	// there looks for its shadow a little higher, over the edge.
 	float over_edge = shadow_lift_m * (1.0 - smoothstep(0.05, 0.5, ground.a));
 	LIGHT_VERTEX = VERTEX + (VIEW_MATRIX * vec4(0.0, over_edge, 0.0, 0.0)).xyz;
+	// The rock in the open sun drew its own shadow on itself, in thin stripes.
+	LIGHT_VERTEX += NORMAL * planet * (0.06 + 0.004 * min(dist, 60.0)) * (1.0 - inside);
 
 	// The glow is a small sharp core in a faint halo, in two colours.
 	// The glow of a mineral spans metres of rock (`mineral_radius_m`), so

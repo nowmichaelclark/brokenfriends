@@ -302,10 +302,12 @@ impl BfRocks {
                 };
             }
             let f = &forms[i];
+            let near = near_mesh(f, &look, &palette, &ground);
+            let far = far_mesh(f, &look, &palette, &ground, &near);
             Built {
                 index: i,
-                near: near_mesh(f, &look, &palette, &ground),
-                far: far_mesh(f, &look, &palette, &ground),
+                near,
+                far,
             }
         };
         if self.fixed_fps {

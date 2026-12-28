@@ -1835,9 +1835,19 @@ pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: imp
     /// Two points of a block are this deep in the rock that holds it. The
     /// bumps of a wall take less away.
     const HOLD_M: f32 = 0.4;
+    /// One stone goes this deep into another that holds it: the voxels do not
+    /// show a corner that only touches.
+    const TOUCH_M: f32 = 0.25;
     let points = |s: &StoneShape| -> Vec<V3> {
-        let StoneShape::Block { c, axes, half } = s else {
-            return Vec::new();
+        let (c, axes, half) = match s {
+            StoneShape::Block { c, axes, half } => (c, axes, half),
+            // The foot and the top of a pillar, at its two ends.
+            StoneShape::Duct(d) => {
+                return [(d.a, d.high[0]), (d.b, d.high[1])]
+                    .iter()
+                    .flat_map(|(q, high)| [up(*q, 0.1), up(*q, high - 0.1)])
+                    .collect();
+            }
         };
         let at = |k: [f32; 3]| {
             [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
@@ -1866,8 +1876,11 @@ pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: imp
                     wall.max(floor) > HOLD_M
                 })
         };
-        let block = matches!(s.shape, StoneShape::Block { .. });
-        held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
+        let need = match s.shape {
+            StoneShape::Block { .. } => 2,
+            StoneShape::Duct(_) => 1,
+        };
+        held.push(points(&s.shape).iter().filter(|p| in_rock(p)).count() >= need);
     }
     // From the ones that the rock holds to the ones that lie on them.
     let balls: Vec<(V3, f32)> = stones.iter().map(|s| s.shape.ball()).collect();
@@ -1884,7 +1897,10 @@ pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: imp
                 continue;
             }
             let on = &stones[i].shape;
-            if points(&stones[k].shape).iter().any(|p| on.dist(*p) < -0.05) {
+            if points(&stones[k].shape)
+                .iter()
+                .any(|p| on.dist(*p) < -TOUCH_M)
+            {
                 held[k] = true;
                 open.push(k);
             }

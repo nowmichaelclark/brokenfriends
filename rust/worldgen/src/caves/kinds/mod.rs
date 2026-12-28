@@ -28,6 +28,7 @@ use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::hash2;
 use dig::{Dig, Ground, LowMap};
+use std::collections::{HashSet, VecDeque};
 
 /// What made a cave system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -663,6 +664,70 @@ const BESIDE_M: f32 = 260.0;
 const HOLE_STEP_M: f32 = 1.5;
 /// Holes nearer to each other than this are one.
 const HOLE_REACH_M: f32 = 11.0;
+
+/// Looks if the rock at a place goes on: more than `most` cells of a metre, or
+/// up to rock that does (`solid`). If not, gives its cells.
+fn loose_rock(
+    caves: &Caves,
+    from: [i32; 3],
+    most: usize,
+    solid: &mut HashSet<[i32; 3]>,
+) -> Option<HashSet<[i32; 3]>> {
+    let mut seen = HashSet::from([from]);
+    let mut open = VecDeque::from([from]);
+    while let Some(c) = open.pop_front() {
+        if solid.contains(&c) || seen.len() > most {
+            solid.extend(seen);
+            return None;
+        }
+        for axis in 0..3 {
+            for step in [-1, 1] {
+                let mut n = c;
+                n[axis] += step;
+                if caves.wall_value(n.map(|v| v as f32)) > 0.0 && seen.insert(n) {
+                    open.push_back(n);
+                }
+            }
+        }
+    }
+    Some(seen)
+}
+
+/// Takes away the small piles that hang in the air of a cave in the end: the
+/// bumps of a wall can leave a block that its form still holds
+/// ([`dig::drop_the_loose`]). Gives true if there was one: the shapes are then
+/// old.
+pub(super) fn drop_what_floats(caves: &mut Caves) -> bool {
+    /// A larger pile than this lies on the rock, in cubic metres.
+    const PILE: usize = 500;
+    let mut solid = HashSet::new();
+    let mut floats: HashSet<[i32; 3]> = HashSet::new();
+    let cell = |s: &Stone| match s.shape {
+        StoneShape::Block { c, .. } => Some(c.map(|v| v.round() as i32)),
+        StoneShape::Duct(_) => None,
+    };
+    for at in caves
+        .systems
+        .iter()
+        .flat_map(|s| &s.stones)
+        .filter_map(cell)
+    {
+        if floats.contains(&at) || caves.wall_value(at.map(|v| v as f32)) <= 0.0 {
+            continue;
+        }
+        if let Some(pile) = loose_rock(caves, at, PILE, &mut solid) {
+            floats.extend(pile);
+        }
+    }
+    let mut any = false;
+    for s in &mut caves.systems {
+        let before = s.stones.len();
+        s.stones
+            .retain(|s| cell(s).is_none_or(|c| !floats.contains(&c)));
+        any |= s.stones.len() < before;
+    }
+    any
+}
 
 /// The ground over a cave is at least this thick away from the mouths: a
 /// thinner crust breaks up in the voxels of the mesh, which are 1 m.

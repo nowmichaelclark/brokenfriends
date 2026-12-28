@@ -16,7 +16,7 @@ use super::super::{
 };
 use super::Place;
 use crate::caves::noise3::noise3;
-use crate::detmath::sin_cos;
+use crate::detmath::{sin_cos, smoothstep};
 use crate::geology::{Geology, Rock};
 use crate::noise::hash2;
 use std::f32::consts::{PI, TAU};
@@ -236,6 +236,9 @@ pub(super) struct Dig<'a> {
     pub one_rock: bool,
     /// How much the size of a passage changes along its way (0 to 1).
     pub vary: f32,
+    /// How often a way has a gallery along its wall, and how deep the trench in
+    /// its floor is: 1 is normal.
+    pub floors: [f32; 2],
 }
 
 impl<'a> Dig<'a> {
@@ -253,6 +256,7 @@ impl<'a> Dig<'a> {
             seed,
             one_rock: false,
             vary: 0.0,
+            floors: [1.0; 2],
         }
     }
 
@@ -520,7 +524,120 @@ impl<'a> Dig<'a> {
         let radii = steps.iter().map(|(_, s)| s.r()).collect();
         let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
         self.along(e, steps);
+        self.levels(e, steps);
         e
+    }
+
+    /// Old water left more than one floor: a gallery along the wall, some way up,
+    /// that the bear can climb to, and a trench that the last stream cut into the
+    /// floor. Both start and end at nothing.
+    fn levels(&mut self, e: usize, steps: &[Step]) {
+        let n = steps.len();
+        if self.vary <= 0.0 || n < 4 {
+            return;
+        }
+        let along = (n - 1) as f32;
+        let mut add: Vec<AirForm> = Vec::new();
+        for i in 0..n - 1 {
+            let ((a, s), (b, t)) = (steps[i], steps[i + 1]);
+            // Not at the ends, where other ways meet this one.
+            let mid = |k: usize| k > 0 && k + 1 < n;
+            let far = flat(a, b);
+            if !(mid(i) || mid(i + 1)) || far < 1.5 || (a[1] - b[1]).abs() > 0.5 * far {
+                continue;
+            }
+            let at = |p: V3, m: f32, k: u32| {
+                noise3(p[0] / m, p[1] / m, p[2] / m, self.seed ^ k) * self.vary.min(1.0)
+            };
+            let side = [-(b[2] - a[2]) / far, (b[0] - a[0]) / far];
+            // The gallery: on one side for the whole way.
+            let left = if hash2(e as i32, 0x6A1, self.seed) & 1 == 0 {
+                1.0
+            } else {
+                -1.0
+            };
+            let shelf = |k: usize, p: V3, s: &Sect| {
+                let on = if mid(k) {
+                    smoothstep(
+                        0.02,
+                        0.2,
+                        at(p, 31.0, 0x6A2) + 0.12 * (self.floors[0] - 1.0),
+                    )
+                } else {
+                    0.0
+                };
+                let high = (0.42 * s.high).clamp(1.7, 3.2);
+                let up = (0.45 * s.high).clamp(1.8, 5.0);
+                let half = (0.55 * s.half).clamp(0.9, 2.6);
+                let out = left * (s.half * 0.85 + 0.75 * half * on - half * (1.0 - on));
+                let foot = [p[0] + side[0] * out, p[1] + up, p[2] + side[1] * out];
+                (
+                    foot,
+                    Sect {
+                        half,
+                        high,
+                        prof: [1.0, 1.0, 0.9, 0.6],
+                        lean: [0.0; 2],
+                        ..*s
+                    },
+                    on,
+                )
+            };
+            let (p, q) = (shelf(i, a, &s), shelf(i + 1, b, &t));
+            if s.high.min(t.high) > 4.0
+                && p.2.max(q.2) > 0.0
+                && self.fits_with(p.0, &p.1, ROOF_M + 1.0)
+                && self.fits_with(q.0, &q.1, ROOF_M + 1.0)
+            {
+                add.push(self.piece(e, (p.0, p.1), (q.0, q.1), i as f32 / along, along));
+            }
+            // The trench winds in the floor.
+            let slot = |k: usize, p: V3, s: &Sect| {
+                let on = if mid(k) {
+                    smoothstep(0.0, 0.22, at(p, 37.0, 0x6A3))
+                } else {
+                    0.0
+                };
+                let deep = on * (0.35 * s.half + 0.7).min(2.6) * self.floors[1];
+                let half = (0.3 * s.half).clamp(0.7, 1.8);
+                let out = at(p, 9.0, 0x6A4) * (s.half * s.prof[0] - half).max(0.0);
+                let foot = [p[0] + side[0] * out, p[1] - deep, p[2] + side[1] * out];
+                (
+                    foot,
+                    Sect {
+                        half,
+                        high: deep + 1.0,
+                        prof: [0.8, 0.9, 1.0, 1.1],
+                        lean: [0.0; 2],
+                        ..*s
+                    },
+                    on,
+                )
+            };
+            let (p, q) = (slot(i, a, &s), slot(i + 1, b, &t));
+            if self.floors[1] > 0.0 && s.half.min(t.half) > 2.0 && p.2.max(q.2) > 0.0 {
+                add.push(self.piece(e, (p.0, p.1), (q.0, q.1), i as f32 / along, along));
+            }
+        }
+        self.air.extend(add);
+    }
+
+    /// One piece of air along the edge `e`, from the part `t` of it on.
+    fn piece(&self, e: usize, (a, s): Step, (b, t): Step, from: f32, along: f32) -> AirForm {
+        AirForm {
+            duct: Duct {
+                a,
+                b,
+                half: [s.half, t.half],
+                high: [s.high, t.high],
+                prof: s.prof,
+                lean: s.lean,
+                round: s.round.min(t.round),
+            },
+            owner: AirOwner::Way(e, from, from + 1.0 / along),
+            skin: self.skin(a, s.half.min(t.half), s.high.min(t.high)),
+            relief_m: 0.0,
+        }
     }
 
     /// Digs a long passage as a row of edges, each of `every` steps. Gives
@@ -624,6 +741,19 @@ impl<'a> Dig<'a> {
             && dist2(self.on.start, [x, z]) > r + 34.0
     }
 
+    /// True if an opening here comes up to the opening of another mouth than the
+    /// last one: two holes that touch have a blade of ground between them.
+    fn by_another(&self, p: V3, half: f32) -> bool {
+        const GAP_M: f32 = 9.0;
+        let near = |x: f32, z: f32, r: f32| dist2([x, z], [p[0], p[2]]) < r + half + GAP_M;
+        let own = self.mouths.len().saturating_sub(1);
+        self.on.mouths.iter().any(|m| near(m[0], m[1], m[2]))
+            || self.mouths[..own].iter().any(|m| {
+                let r = m.radius_m.max((m.exempt_radius_m - 5.0) / 1.4);
+                near(m.pos[0], m.pos[2], r)
+            })
+    }
+
     /// A hole in the ground over a shaft: a pit. `floor` is the floor under
     /// it, `half` its half width at the ground. Gives false if it does not
     /// fit (water, a mouth beside it, a steep slope).
@@ -654,6 +784,179 @@ impl<'a> Dig<'a> {
         if let Some(e) = self.edges.last_mut() {
             e.path[0] = [x, y + r, z];
         }
+        let wide = self.break_rim([x, y, z], y - floor[1], r, slope);
+        if let Some(m) = self.mouths.last_mut() {
+            m.exempt_radius_m += 1.4 * (wide - r).max(0.0);
+        }
+        true
+    }
+
+    /// The rim of a pit falls in, bed by bed, more on one side: shelves that go
+    /// down round the pit, some open to the sky and some under an overhang. The
+    /// hole gets an uneven outline, and the bear can climb out from shelf to
+    /// shelf. Gives how far the open part goes from the middle. `at` is the
+    /// middle on the ground.
+    fn break_rim(&mut self, at: V3, deep: f32, r: f32, slope: f32) -> f32 {
+        /// From shelf to shelf, in metres.
+        const DROP_M: f32 = 3.4;
+        let mut rng = Rng::new(
+            self.seed ^ (at[0] * 8.0) as i32 as u32,
+            (at[2] * 8.0) as i32,
+        );
+        // Lava leaves round pits, and some pits are young.
+        if self.one_rock || deep < 5.0 || rng.f() < 0.2 {
+            return r;
+        }
+        let e = self.edges.len() - 1;
+        let mut wide = r;
+        let form = rng.f();
+        if form < 0.4 {
+            // One side slid in: a slope of rubble that the bear can walk down.
+            wide = wide.max(self.slump(&mut rng, at, deep, r, slope, e));
+        } else if form < 0.7 {
+            // The roof broke along a joint: the hole is a long gash.
+            let way = self.on.geology.joints[usize::from(rng.f() < 0.4)];
+            let long = r * rng.range(1.2, 2.4) + 1.0;
+            let (back, on) = (long * rng.range(0.6, 1.0), long * rng.range(0.6, 1.0));
+            let floor = at[1] - deep * rng.range(0.45, 0.85);
+            let end = |t: f32| [at[0] + way[0] * t, floor, at[2] + way[1] * t];
+            // As wide as the pit in the middle and narrow at both ends, so its
+            // sides run on from the wall of the pit with no sharp corner.
+            for t in [-back, on] {
+                let tip = (r * rng.range(0.4, 0.7)).clamp(2.4, 4.5).min(r);
+                if self.open_cut(end(t), end(0.0), [tip, 0.93 * r], slope, e, 0.6) {
+                    wide = wide.max(t.abs() + tip);
+                }
+            }
+        }
+        let n = ((deep / DROP_M) as usize).clamp(1, 6);
+        let turn = rng.range(0.9, 1.5) * if rng.f() < 0.5 { 1.0 } else { -1.0 };
+        let mut way = rng.range(0.0, TAU);
+        let open = usize::from(form > 0.7) + usize::from(rng.f() < 0.6);
+        for k in 0..n {
+            // The open ones are wide steps on the side that fell in.
+            let (far, half) = if k < open {
+                (
+                    r * rng.range(0.5, 0.85),
+                    (r * rng.range(0.8, 1.0)).clamp(1.6, 9.0),
+                )
+            } else {
+                (
+                    r * rng.range(0.75, 1.1),
+                    (r * rng.range(0.5, 0.8)).clamp(0.9, 4.5),
+                )
+            };
+            let d = dir(way);
+            way += turn;
+            let c = [at[0] + d[0] * far, at[2] + d[1] * far];
+            let ground = self.ground([c[0], at[1], c[1]]);
+            let floor = at[1] - deep * (k as f32 + rng.range(0.45, 0.8)) / (n as f32 + 0.3);
+            if !self.on.safe_at(c[0], c[1], half + 8.0)
+                || self.wet([c[0], floor, c[1]], half + 3.0)
+                || (k < open && self.by_another([c[0], floor, c[1]], half))
+                || ground - floor < 1.0
+            {
+                continue;
+            }
+            let high = if k < open {
+                wide = wide.max(far + half);
+                ground - floor + 1.5 + slope * (half + 2.0)
+            } else {
+                // A roof of rock stays over it.
+                let most = ground - floor - 2.5 - slope * (half + 1.0);
+                let high = rng.range(2.4, 4.2).min(most);
+                if high < 1.8 {
+                    continue;
+                }
+                high
+            };
+            let s =
+                Sect::slot(half, high).prof([1.0, 0.95, 0.95, if k < open { 1.15 } else { 0.7 }]);
+            let foot = [c[0], floor, c[1]];
+            let skin = self.skin(foot, half, high.min(half * 2.0));
+            self.air.push(AirForm {
+                duct: Duct {
+                    a: foot,
+                    b: foot,
+                    half: [s.half; 2],
+                    high: [s.high; 2],
+                    prof: s.prof,
+                    lean: s.lean,
+                    round: s.round,
+                },
+                owner: AirOwner::Way(e, ((ground - floor) / deep).min(1.0), 0.0),
+                skin,
+                relief_m: 0.0,
+            });
+        }
+        wide
+    }
+
+    /// A slope of fallen rock from the ground down into a pit. Gives how far it
+    /// goes from the middle of the pit.
+    fn slump(&mut self, rng: &mut Rng, at: V3, deep: f32, r: f32, slope: f32, e: usize) -> f32 {
+        let steep = rng.range(0.5, 0.8);
+        let long = (deep * rng.range(0.55, 0.9) / steep).min(15.0);
+        let first = rng.range(0.0, TAU);
+        for k in 0..5 {
+            let d = dir(first + k as f32 * 2.4);
+            let out = [at[0] + d[0] * (r + long), at[1], at[2] + d[1] * (r + long)];
+            // It starts with a step: an edge as thin as soil has no clear line.
+            let top = self.ground(out) - 1.4;
+            // Not up a hill: the trench would be as deep as the pit.
+            if (top - at[1]).abs() > 0.25 * long {
+                continue;
+            }
+            let half = [
+                (r * rng.range(0.75, 1.15)).clamp(2.8, 6.0),
+                r * rng.range(0.85, 0.95),
+            ];
+            let foot = [at[0], top - steep * (r + long), at[2]];
+            if foot[1] < at[1] - deep + 0.5 {
+                continue;
+            }
+            if self.open_cut([out[0], top, out[2]], foot, half, slope, e, 0.3) {
+                return r + long + half[0];
+            }
+        }
+        r
+    }
+
+    /// Air that is open to the sky from `a` to `b`, for the rim of a pit.
+    fn open_cut(&mut self, a: V3, b: V3, half: [f32; 2], slope: f32, e: usize, t: f32) -> bool {
+        let wide = half[0].max(half[1]);
+        let mut over = 0.0f32;
+        for i in 0..=6 {
+            let f = i as f32 / 6.0;
+            let p = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * f);
+            if !self.on.safe_at(p[0], p[2], wide + 8.0)
+                || self.wet(p, wide + 3.0)
+                || self.by_another(p, wide)
+            {
+                return false;
+            }
+            // The roof is a straight line over the ends, and the ground is not.
+            let ends = [a, b].map(|q| self.ground(q) - q[1]);
+            let need = self.ground(p) - p[1];
+            over = over.max(need - (ends[0] + (ends[1] - ends[0]) * f));
+        }
+        let more = over + 1.5 + slope * (wide + 2.0);
+        let high = [a, b].map(|q| (self.ground(q) - q[1]).max(0.0) + more);
+        let skin = self.skin(b, wide, wide * 1.5);
+        self.air.push(AirForm {
+            duct: Duct {
+                a,
+                b,
+                half,
+                high,
+                prof: [0.8, 0.95, 1.0, 1.15],
+                lean: [0.0; 2],
+                round: 0.4,
+            },
+            owner: AirOwner::Way(e, t, 0.0),
+            skin,
+            relief_m: 0.0,
+        });
         true
     }
 
@@ -1088,80 +1391,76 @@ impl<'a> Dig<'a> {
         }));
     }
 
-    /// Takes away the blocks that hang in the air: a block stays if it goes
-    /// into the rock, or lies on one that stays.
-    pub fn drop_the_loose_blocks(&mut self) {
+    /// Puts the blocks on what lies under them: the floor of a hollow, or a
+    /// block below. A block that hangs a little over a floor makes a wedge that
+    /// the bear gets stuck in. `more_air`: rooms that are not in this dig. A gap
+    /// up to `far_m` closes: over it a block can be a bridge.
+    pub fn settle_the_blocks(&mut self, more_air: &[Duct], far_m: f32) {
+        const GAP_M: f32 = 0.15;
+        /// It lies this deep in what holds it: a floor is not even.
+        const SINK_M: f32 = 0.35;
+        const STEP_M: f32 = 0.15;
         let air: Vec<(V3, V3, Duct)> = self
             .air
             .iter()
-            .map(|f| {
-                let (lo, hi) = f.duct.bounds();
-                (lo, hi, f.duct)
+            .map(|f| f.duct)
+            .chain(more_air.iter().copied())
+            .map(|d| {
+                let (lo, hi) = d.bounds();
+                (lo, hi, d)
             })
             .collect();
-        let points = |s: &StoneShape| -> Vec<V3> {
-            let StoneShape::Block { c, axes, half } = s else {
-                return Vec::new();
+        let mut balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
+        let mut order: Vec<usize> = (0..self.stones.len())
+            .filter(|i| matches!(self.stones[*i].shape, StoneShape::Block { .. }))
+            .collect();
+        order.sort_by(|a, b| balls[*a].0[1].total_cmp(&balls[*b].0[1]).then(a.cmp(b)));
+        for i in order {
+            let StoneShape::Block { c, axes, half } = self.stones[i].shape else {
+                continue;
             };
-            let at = |k: [f32; 3]| {
-                [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
-            };
-            let mut out = Vec::with_capacity(14);
-            for a in [-0.9, 0.9] {
-                out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
-                for b in [-0.75, 0.75] {
-                    out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
-                }
-            }
-            out
-        };
-        let mut held: Vec<bool> = Vec::with_capacity(self.stones.len());
-        for s in &self.stones {
-            let (c, r) = s.shape.ball();
+            // How far the block goes down under its middle.
+            let deep = (0..3)
+                .map(|a| half[a] / axes[a][1].abs().max(1e-3))
+                .fold(f32::INFINITY, f32::min);
+            let foot = up(c, -deep);
             let near: Vec<&Duct> = air
                 .iter()
-                .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
+                .filter(|(lo, hi, _)| lo[0] < c[0] && hi[0] > c[0] && lo[2] < c[2] && hi[2] > c[2])
                 .map(|f| &f.2)
                 .collect();
-            let in_rock = |p: &V3| {
-                p[1] < self.ground(*p) - 0.2
-                    && near.iter().all(|d| {
-                        let (wall, floor) = d.parts(*p);
-                        wall.max(floor) > 0.15
-                    })
+            let under: Vec<usize> = (0..balls.len())
+                .filter(|k| {
+                    let ((b, r), d) = (balls[*k], balls[i].1 + far_m);
+                    *k != i && flat(b, c) < r && b[1] < c[1] && c[1] - b[1] < r + d
+                })
+                .collect();
+            let free = |down: f32| {
+                let p = up(foot, -down);
+                near.iter().any(|d| {
+                    let (wall, floor) = d.parts(p);
+                    wall.max(floor) < 0.0
+                }) && under.iter().all(|k| self.stones[*k].shape.dist(p) > 0.0)
             };
-            let block = matches!(s.shape, StoneShape::Block { .. });
-            held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
-        }
-        // From the ones that the rock holds to the ones that lie on them.
-        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
-        let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
-        while let Some(i) = open.pop() {
-            for k in 0..held.len() {
-                if held[k] {
-                    continue;
-                }
-                let ((a, ra), (b, rb)) = (balls[i], balls[k]);
-                let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-                let far = ra + rb;
-                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
-                    continue;
-                }
-                let on = &self.stones[i].shape;
-                if points(&self.stones[k].shape)
-                    .iter()
-                    .any(|p| on.dist(*p) < 0.1)
-                {
-                    held[k] = true;
-                    open.push(k);
+            let steps = (far_m / STEP_M) as usize + 1;
+            let Some(gap) = (0..=steps).map(|k| k as f32 * STEP_M).find(|d| !free(*d)) else {
+                continue;
+            };
+            if gap > GAP_M {
+                if let StoneShape::Block { c, .. } = &mut self.stones[i].shape {
+                    c[1] -= gap + SINK_M;
+                    balls[i].0[1] -= gap + SINK_M;
                 }
             }
         }
-        let mut k = 0;
-        self.stones.retain(|_| {
-            k += 1;
-            held[k - 1]
-        });
+    }
+
+    /// Takes away the blocks that hang in the air (see [`drop_the_loose`]).
+    pub fn drop_the_loose_blocks(&mut self) {
+        let air: Vec<Boxed> = self.air.iter().map(|f| boxed(f.duct)).collect();
+        let mut stones = std::mem::take(&mut self.stones);
+        drop_the_loose(&mut stones, &air, |p| self.ground(p));
+        self.stones = stones;
     }
 
     /// Keeps all the ways through a sponge open, also the ones that came after
@@ -1290,4 +1589,80 @@ pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
             !(0..ways.len()).any(|j| (j != i || pile) && near(&boxes[j]) && closes(stone, &ways[j]))
         });
     }
+}
+
+/// A duct with the corners of its box.
+pub(super) type Boxed = (V3, V3, Duct);
+
+pub(super) fn boxed(d: Duct) -> Boxed {
+    let (lo, hi) = d.bounds();
+    (lo, hi, d)
+}
+
+/// Takes away the blocks that hang in the air: a block stays if it goes
+/// into the rock, or lies on one that stays.
+pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: impl Fn(V3) -> f32) {
+    /// Two points of a block are this deep in the rock that holds it. The
+    /// bumps of a wall take less away.
+    const HOLD_M: f32 = 0.4;
+    let points = |s: &StoneShape| -> Vec<V3> {
+        let StoneShape::Block { c, axes, half } = s else {
+            return Vec::new();
+        };
+        let at = |k: [f32; 3]| {
+            [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
+        };
+        let mut out = Vec::with_capacity(14);
+        for a in [-0.9, 0.9] {
+            out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
+            for b in [-0.75, 0.75] {
+                out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
+            }
+        }
+        out
+    };
+    let mut held: Vec<bool> = Vec::with_capacity(stones.len());
+    for s in stones.iter() {
+        let (c, r) = s.shape.ball();
+        let near: Vec<&Duct> = air
+            .iter()
+            .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
+            .map(|f| &f.2)
+            .collect();
+        let in_rock = |p: &V3| {
+            p[1] < ground(*p) - 0.2
+                && near.iter().all(|d| {
+                    let (wall, floor) = d.parts(*p);
+                    wall.max(floor) > HOLD_M
+                })
+        };
+        let block = matches!(s.shape, StoneShape::Block { .. });
+        held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
+    }
+    // From the ones that the rock holds to the ones that lie on them.
+    let balls: Vec<(V3, f32)> = stones.iter().map(|s| s.shape.ball()).collect();
+    let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
+    while let Some(i) = open.pop() {
+        for k in 0..held.len() {
+            if held[k] {
+                continue;
+            }
+            let ((a, ra), (b, rb)) = (balls[i], balls[k]);
+            let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let far = ra + rb;
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
+                continue;
+            }
+            let on = &stones[i].shape;
+            if points(&stones[k].shape).iter().any(|p| on.dist(*p) < -0.05) {
+                held[k] = true;
+                open.push(k);
+            }
+        }
+    }
+    let mut k = 0;
+    stones.retain(|_| {
+        k += 1;
+        held[k - 1]
+    });
 }

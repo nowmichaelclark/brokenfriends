@@ -36,6 +36,14 @@ const SHORE_MAX_M: f32 = 5.0;
 /// the small squares beside it make no gap.
 const OPEN_WATER_M: f32 = 0.9;
 const BLOCK_CELLS: i32 = 2;
+/// The same on a planet, whose lakes are large: the side of a large square,
+/// in water cells, and the distance from the rock where it starts.
+const BLOCKS_ROUGH: [(f32, f32); 4] = [
+    (4.0, 2.0),
+    (2.0, OPEN_WATER_M),
+    (1.0, OPEN_WATER_M),
+    (0.5, OPEN_WATER_M),
+];
 /// The shore distance at a point in open air with no water under it.
 const OPEN_EDGE_M: f32 = -0.3;
 /// Where the water ends in open air, it fades: this part of the air around
@@ -158,22 +166,31 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
     }
     let mut out = Surface::default();
     let mut ids: HashMap<Key, u32> = HashMap::new();
-    let block = BLOCK_CELLS * sub;
-    let mut large: HashMap<(i32, i32), bool> = HashMap::new();
+    let blocks: Vec<(i32, f32)> = if caves.grain.is_some() {
+        let side = |c: f32| (c * sub as f32) as i32;
+        BLOCKS_ROUGH.map(|(c, far)| (side(c), far)).to_vec()
+    } else {
+        vec![(BLOCK_CELLS * sub, OPEN_WATER_M)]
+    };
+    let mut large: HashMap<(i32, i32, i32), bool> = HashMap::new();
     for &q in &points {
         if body.kind == CaveWaterKind::Pool {
-            let b = (q.0.div_euclid(block), q.1.div_euclid(block));
-            let first = (b.0 * block, b.1 * block);
-            let open = *large.entry(b).or_insert_with(|| {
-                (0..=block).all(|dz| {
-                    (0..=block).all(|dx| {
-                        nodes
-                            .get(&(first.0 + dx, first.1 + dz))
-                            .is_some_and(|n| n.0.shore_m > OPEN_WATER_M)
+            // The largest square here that is all in the open.
+            let found = blocks.iter().find_map(|&(block, far)| {
+                let b = (q.0.div_euclid(block), q.1.div_euclid(block));
+                let first = (b.0 * block, b.1 * block);
+                let open = *large.entry((block, b.0, b.1)).or_insert_with(|| {
+                    (0..=block).all(|dz| {
+                        (0..=block).all(|dx| {
+                            nodes
+                                .get(&(first.0 + dx, first.1 + dz))
+                                .is_some_and(|n| n.0.shore_m > far)
+                        })
                     })
-                })
+                });
+                open.then_some((block, first))
             });
-            if open {
+            if let Some((block, first)) = found {
                 if q == first {
                     let at = [(0, 0), (block, 0), (block, block), (0, block)];
                     let v = at.map(|(dx, dz)| {
@@ -328,7 +345,15 @@ fn bend(ends: &[SurfaceVertex; 2], caves: &Caves, step: f32) -> Option<SurfaceVe
         // No rock in the square and the point is in the air: the water has an
         // open end beside the rock here, and not a shore.
         v.in_air = first < 0.0;
-        return v.in_air.then_some(v);
+        if v.in_air {
+            return Some(v);
+        }
+        // The air is past the side of the square: the line goes as far that way
+        // as it can.
+        let off = most.map(|t| caves.cave_value(at(t)));
+        let k = usize::from(off[1] < off[0]);
+        v.pos = at(most[k]);
+        return (off[k] < first).then_some(v);
     };
     let (mut near, mut far) = (0.0, end);
     for _ in 0..6 {

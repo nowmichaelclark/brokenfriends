@@ -54,10 +54,15 @@ impl EdgeMap {
     pub fn new(caves: &Caves, ground: &HeightMap) -> Self {
         let size = ground.size;
         let mut bytes = vec![255u8; size * size];
+        // A patch that ends inside the opening of another mouth has no line
+        // there, and its last samples read as deep in the hole: the edge of that
+        // opening jumped to the end of the patch. Those samples stay out.
+        let own = caves.systems.iter().any(|s| s.kind != CaveKind::Halls);
+        let rim = if own { EDGE_RANGE_M } else { 0.0 };
         for m in caves.mouths() {
-            let reach = m.exempt_radius_m + CUT_M + EDGE_RANGE_M;
+            let reach = m.exempt_radius_m + CUT_M + EDGE_RANGE_M + rim;
             let patch = Patch::new(caves, ground, [m.pos[0], m.pos[2]], reach);
-            patch.write(&mut bytes, size);
+            patch.write(&mut bytes, size, (rim / ground.spacing) as usize);
         }
         Self {
             size,
@@ -339,8 +344,9 @@ impl Patch {
         out
     }
 
-    /// Writes the edge values of the patch into the map of the zone.
-    fn write(&self, bytes: &mut [u8], size: usize) {
+    /// Writes the edge values of the patch into the map of the zone, but for the
+    /// outer `rim` samples.
+    fn write(&self, bytes: &mut [u8], size: usize, rim: usize) {
         let far = EDGE_RANGE_M / self.spacing;
         let mut dist = vec![far; self.value.len()];
         for [a, b] in self.line() {
@@ -353,8 +359,8 @@ impl Patch {
                 }
             }
         }
-        for z in 0..self.nz {
-            for x in 0..self.nx {
+        for z in rim..self.nz.saturating_sub(rim) {
+            for x in rim..self.nx.saturating_sub(rim) {
                 let i = z * self.nx + x;
                 // A sample on the line keeps the sign of its value.
                 let d = (dist[i] * self.spacing).max(0.02);

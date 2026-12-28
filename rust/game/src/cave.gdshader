@@ -193,15 +193,27 @@ float hash3(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
+// The eight corners share their numbers: the same values as `hash3` of each
+// corner, for less than half of the work.
 float noise3(vec3 p) {
 	vec3 i = floor(p);
-	vec3 f = fract(p);
+	vec3 f = p - i;
 	f = f * f * (3.0 - 2.0 * f);
-	float a = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
-	float b = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
-	float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
-	float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
-	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+	const vec3 k = vec3(0.1031, 0.1030, 0.0973);
+	vec3 lo = fract(i * k);
+	vec3 hi = fract((i + 1.0) * k);
+	// The corners in x and y: (0, 0), (1, 0), (0, 1), (1, 1).
+	vec4 x = vec4(lo.x, hi.x, lo.x, hi.x);
+	vec4 y = vec4(lo.y, lo.y, hi.y, hi.y);
+	vec4 flat_sum = x + y;
+	vec4 mixed = 2.0 * x * y + 33.33 * flat_sum;
+	vec2 z = vec2(lo.z, hi.z);
+	vec2 up = z * (z + 33.33);
+	vec4 d0 = mixed + up.x;
+	vec4 d1 = mixed + up.y;
+	vec4 n = mix(fract((flat_sum + 2.0 * d0) * (z.x + d0)), fract((flat_sum + 2.0 * d1) * (z.y + d1)), f.z);
+	vec2 m = mix(n.xz, n.yw, f.x);
+	return mix(m.x, m.y, f.y);
 }
 
 // The colour of the family for a noise value (0 to 1): a, then b, then c.
@@ -343,9 +355,12 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			float own = hash3(vec3(floor(across), cell.x, cell.y));
 			float rim = smoothstep(0.36, 0.5, cell.z);
 			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
-			stone *= 1.0 + (0.16 * (blade - 0.5) - 0.12 * rim) * crust;
+			// Some blades stand out and the most lie flat. All of them alike, the
+			// wall had the stripes of a zebra.
+			float stands = (0.2 + 0.8 * own * own) * (1.0 - smoothstep(0.012, 0.05, px / size));
+			stone *= 1.0 + (0.1 * (blade - 0.5) * stands - 0.1 * rim) * crust;
 			// The slope of the wall comes from this: a jump in it is a dark line.
-			relief += (0.09 * blade * (1.0 - rim) - 0.1 * rim) * crust;
+			relief += (0.055 * blade * stands * (1.0 - rim) - 0.07 * rim) * crust;
 		}
 	} else if (form == 7) {
 		// Mud: plates with open cracks between them, curled up at the edge. On a
@@ -387,7 +402,8 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		// it only drips, it cuts grooves with ribs between them.
 		float where_to = noise3(p * vec3(0.17, 0.3, 0.17) + 11.0);
 		float steep = 1.0 - smoothstep(0.55, 0.8, abs(n.y));
-		float spoon = smoothstep(0.47, 0.58, where_to) * seen;
+		// Mud fills the hollows of a floor: only their rims still show.
+		float spoon = smoothstep(0.47, 0.58, where_to) * seen * (1.0 - 0.65 * smoothstep(0.55, 0.85, n.y));
 		float groove = smoothstep(0.44, 0.34, where_to) * steep * (1.0 - smoothstep(0.03, 0.11, px));
 		if (spoon > 0.0) {
 			float grow = where_to > 0.66 ? 0.55 : 1.15;
@@ -669,7 +685,8 @@ void fragment() {
 		}
 		// The small rock turns the light. The slope comes from the pixels
 		// beside this one.
-		float seen = 1.0 - smoothstep(18.0, 50.0, dist);
+		// The dust at a mouth lies on the rock: its forms start under the lip.
+		float seen = (1.0 - smoothstep(18.0, 50.0, dist)) * smoothstep(0.1, 1.4, ground.a);
 		if (seen > 0.0) {
 			vec3 px_x = dFdx(world_pos);
 			vec3 px_y = dFdy(world_pos);

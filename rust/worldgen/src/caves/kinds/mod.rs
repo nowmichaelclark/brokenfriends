@@ -336,6 +336,15 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
         Salt | Blocks | Vent => 0.7,
         _ => 0.9,
     };
+    d.floors = match kind {
+        // The gas of an acid cave eats flat floors, one over the other, and no
+        // stream cuts them. Melt water saws deep into ice, and brine into salt.
+        Acid => [2.0, 0.0],
+        Ice => [0.0, 2.2],
+        Salt => [0.6, 1.6],
+        LavaTube => [1.5, 0.6],
+        _ => [1.0; 2],
+    };
     let mut rng = Rng::new(key, 3);
     let (d1, r) = (&mut d, &mut rng);
     match kind {
@@ -372,12 +381,17 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
     done(d, kind, key, index)
 }
 
+/// A block this far over a floor can be a bridge, in metres. A lower one comes
+/// down on the floor.
+const BRIDGE_M: f32 = 1.8;
+
 /// Turns the digging into a system. `None` if a room has no way in.
 fn done(mut d: Dig, kind: CaveKind, key: u32, index: usize) -> Option<CaveSystem> {
     if d.mouths.is_empty() {
         return None;
     }
     d.free_the_sponges();
+    d.settle_the_blocks(&[], BRIDGE_M);
     d.free_the_ways();
     d.drop_the_loose_blocks();
     let mut nodes = d.nodes;
@@ -630,6 +644,16 @@ pub(super) fn build(
     bays::open(&g, made, zone.seed);
     small::melt(&g, made, &mut rng);
     dig::free_the_others(made);
+    // Where one cave cuts into another, a block can lose what held it.
+    let mut air: Vec<dig::Boxed> = Vec::new();
+    for s in made.iter() {
+        air.extend(s.air.iter().map(|f| dig::boxed(f.duct)));
+        let halls = s.chambers().filter(|c| !s.nodes[*c].own);
+        air.extend(halls.map(|c| dig::boxed(bays::hall_air(&s.nodes[c]))));
+    }
+    for s in made.iter_mut() {
+        dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2]));
+    }
 }
 
 /// A cave that starts beside another one is at most this far from it.

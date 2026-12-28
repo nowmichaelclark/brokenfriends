@@ -271,8 +271,8 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Gypsum => (Pattern::Blades, 1.7),
         Rock::Mudstone => (Pattern::Plates, 0.75),
         Rock::Ironstone => (Pattern::Boxes, 0.8),
-        Rock::Limestone => (Pattern::Hollows, 0.8),
-        Rock::Marble => (Pattern::Hollows, 1.5),
+        Rock::Limestone => (Pattern::Hollows, 0.45),
+        Rock::Marble => (Pattern::Hollows, 0.8),
         Rock::Basalt => (Pattern::None, 1.0),
     };
     RockTones {
@@ -1286,6 +1286,11 @@ impl BfCaves {
     #[func]
     pub fn is_caves_enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// The camera is in a cave or near a mouth: all walls near it show.
+    pub fn shows_inside(&self) -> bool {
+        self.inside_shown
     }
 
     /// Gives the events since the last call (the recorder reads them).
@@ -2449,6 +2454,15 @@ impl BfCaves {
         self.cam_in_cave += (inside - self.cam_in_cave) * k_in;
         if (inside - self.cam_in_cave).abs() < 1e-3 {
             self.cam_in_cave = inside;
+        }
+        // From outside the ground covers the most of a cave: it is drawn first,
+        // so the rock behind it costs nothing. In a cave the rock covers the
+        // ground, and it is drawn first there.
+        let order = if inside > 0.5 { -1 } else { 1 };
+        for mut m in [self.material(), self.far_material()] {
+            if m.get_render_priority() != order {
+                m.set_render_priority(order);
+            }
         }
         if self.cam_in_cave != was {
             let v = self.cam_in_cave.to_variant();

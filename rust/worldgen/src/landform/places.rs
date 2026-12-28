@@ -750,7 +750,7 @@ fn in_field(kind: PlaceKind, f: &([f32; 2], f32, f32), r: f32, geo: &Geology, se
                     top: if wall {
                         15.0 + 9.0 * v(6)
                     } else {
-                        6.0 + 34.0 * v(6) * v(6)
+                        7.0 + 45.0 * v(6) * v(6)
                     },
                 });
             }
@@ -1129,17 +1129,42 @@ impl Place {
             let round = 0.7 * s.half[1];
             let (p, q) = (a - s.half[0] + round, b - s.half[1] + round);
             let m = p.max(0.0).hypot(q.max(0.0)) + p.max(q).min(0.0) - round - 1.6 * w[1] + bites;
-            let top = water + s.top * (1.0 + 0.25 * w[1]) + 0.12 * a;
-            // A shelf over the water, and one half way up.
+            // Each has its own walls and its own top: a thin pillar, a slab that
+            // lies askew, a table, or two halves with a crack between them.
+            let v = |k: i32| {
+                hash01(
+                    (s.at[0] * 4.0) as i32,
+                    (s.at[1] * 4.0) as i32 + k * 977,
+                    0x57AC,
+                )
+            };
+            let steep = mix(4.0, 8.5, v(1));
+            let askew = if v(2) < 0.4 { 0.55 * (v(3) - 0.5) } else { 0.0 };
+            let mut top = water + s.top * (1.0 + 0.25 * w[1]) + 0.12 * a + askew * a0;
+            if v(4) < 0.45 && s.half[0] > 9.0 {
+                let crack = (a0 - (v(5) - 0.5) * s.half[0] + 0.25 * b0 + 1.5 * w[1]).abs();
+                let low = water + s.top * mix(0.15, 0.6, v(6));
+                top = top.min(low + steep.max(3.5) * (crack - 1.6).max(0.0));
+            }
+            // A shelf over the water, and one part of the way up on one side.
             let up = -m;
-            let shelf = 2.6;
+            let shelf = mix(0.8, 3.4, v(7));
+            let step = s.top * mix(0.3, 0.7, v(8));
+            let side = a0 * (v(9) - 0.5) + b0 * (v(10) - 0.5);
+            let back = mix(1.5, 4.5, v(11)) * smoothstep(-0.5, 0.5, side);
             let y = if up < 0.0 {
                 water + 1.0 + 3.0 * up
             } else if up < shelf {
                 water + 1.0 + 0.2 * up
             } else {
-                water + 1.5 + WALL * (up - shelf)
+                let rise = steep * (up - shelf);
+                water
+                    + 1.5
+                    + rise
+                        .min(step + 0.15 * (up - shelf))
+                        .max(rise - steep * back)
             };
+            top = top.max(water + 1.6);
             out = out.max(y.min(top));
         }
         out

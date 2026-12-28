@@ -345,3 +345,63 @@ fn a_way_that_the_land_asks_for_is_open_at_both_ends() {
         assert!(caves.air_value(&zone.heights, q) > 0.0, "closed at {q:?}");
     }
 }
+
+/// Looks if the rock at a place goes on: more than `most` cells of a metre, or
+/// up to rock that does (`solid`). If not, gives its cells.
+fn loose_rock(
+    caves: &Caves,
+    from: [i32; 3],
+    most: usize,
+    solid: &mut HashSet<[i32; 3]>,
+) -> Option<usize> {
+    let mut seen = HashSet::from([from]);
+    let mut open = VecDeque::from([from]);
+    while let Some(c) = open.pop_front() {
+        if solid.contains(&c) || seen.len() > most {
+            solid.extend(seen);
+            return None;
+        }
+        for axis in 0..3 {
+            for step in [-1, 1] {
+                let mut n = c;
+                n[axis] += step;
+                if caves.wall_value(n.map(|v| v as f32)) > 0.0 && seen.insert(n) {
+                    open.push_back(n);
+                }
+            }
+        }
+    }
+    Some(seen.len())
+}
+
+/// A block that fell lies on something: none hangs in the air of a hall.
+#[test]
+fn no_block_hangs_in_the_air() {
+    /// More rock than a pile of blocks has.
+    const PILE: usize = 9000;
+    let (mut blocks, mut loose) = (0, 0);
+    for ((_, caves), seed) in worlds().iter().zip(SEEDS) {
+        let mut solid = HashSet::new();
+        for s in &caves.systems {
+            for stone in &s.stones {
+                let StoneShape::Block { c, .. } = stone.shape else {
+                    continue;
+                };
+                let at = c.map(|v| v.round() as i32);
+                if caves.wall_value(at.map(|v| v as f32)) <= 0.0 {
+                    continue;
+                }
+                blocks += 1;
+                if let Some(rock) = loose_rock(caves, at, PILE, &mut solid) {
+                    println!(
+                        "seed {seed}: {} has a loose block of {rock} m³ at {c:?}",
+                        s.kind.name()
+                    );
+                    loose += 1;
+                }
+            }
+        }
+    }
+    assert!(blocks > 50, "only {blocks} blocks");
+    assert_eq!(loose, 0, "of {blocks} blocks");
+}

@@ -1044,6 +1044,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::ease_slabs(&water, &mut heights);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
+            crate::landform::cliffs::flights(&mut heights, &water, g);
+            crate::landform::cliffs::talus(&mut heights, &water, g);
             crate::landform::pavement::show(&mut heights, &water, g);
         }
         crate::rims::clear_lost_falls(&mut water);

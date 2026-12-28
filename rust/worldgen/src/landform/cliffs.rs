@@ -304,6 +304,218 @@ pub(super) fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
     d
 }
 
+/// The lowest value within `r` samples along the rows and the columns.
+fn lowest(v: &[f32], n: usize, r: usize) -> Vec<f32> {
+    let along = |v: &[f32]| -> Vec<f32> {
+        let mut out = vec![0.0f32; n * n];
+        out.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+            let line = &v[z * n..(z + 1) * n];
+            // The numbers of the samples that can still be the lowest.
+            let mut best = std::collections::VecDeque::with_capacity(2 * r + 2);
+            for x in 0..n + r {
+                if x < n {
+                    while best.back().is_some_and(|b: &usize| line[*b] >= line[x]) {
+                        best.pop_back();
+                    }
+                    best.push_back(x);
+                }
+                if x >= r {
+                    let at = x - r;
+                    while best.front().is_some_and(|b| *b + r < at) {
+                        best.pop_front();
+                    }
+                    row[at] = line[best[0]];
+                }
+            }
+        });
+        out
+    };
+    let turned = |v: &[f32]| -> Vec<f32> {
+        (0..n * n)
+            .into_par_iter()
+            .map(|i| v[(i % n) * n + i / n])
+            .collect()
+    };
+    turned(&along(&turned(&along(v))))
+}
+
+/// Where two blocks of new rock meet at a corner, there was a point: no new
+/// sample is much higher than both neighbours across from each other. `old` is
+/// the ground with no new rock.
+fn no_points(map: &mut HeightMap, old: &[f32]) {
+    let (n, m) = (map.size, map.spacing);
+    let changed: Vec<usize> = (n + 1..n * n - n - 1)
+        .into_par_iter()
+        .filter(|i| map.data[*i] > old[*i])
+        .collect();
+    for _ in 0..4 {
+        let y = &map.data;
+        let lower: Vec<(usize, f32)> = changed
+            .par_iter()
+            .filter_map(|&i| {
+                let over = |k: usize| y[i - k].max(y[i + k]);
+                let most = over(1).min(over(n)).min(over(n + 1)).min(over(n - 1)) + 0.5 * m;
+                (y[i] > most).then(|| (i, most.max(old[i])))
+            })
+            .collect();
+        for (i, to) in lower {
+            map.data[i] = to;
+        }
+    }
+}
+
+/// Rock falls from a wall and lies at its foot. Under the clefts of the wall it
+/// makes cones that go up a part of the wall, with bare wall between them: ways
+/// up to the first ledge. This only adds rock and stays off the water.
+pub fn talus(map: &mut HeightMap, water: &Water, geo: &Geology) {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 / 2.0;
+    let seed = geo.seed ^ 0x7A15;
+    let u = |i: i32| hash01(i, 0x7A15, seed);
+    /// The foot of a wall is this near, and a cone is this high at most, in
+    /// metres.
+    const NEAR_M: f32 = 14.0;
+    const TALL_M: f32 = 19.0;
+    /// Where the ground is this far under the foot of the wall, the cone ends.
+    const EDGE_M: f32 = 4.0;
+    let old = map.data.clone();
+    let foot = lowest(&old, n, (NEAR_M / m).round().max(1.0) as usize);
+    let wet = to_water(water, n, m, DRY_M.1 + 2.0);
+    // A cone lies at the angle where loose blocks stop.
+    let rest = 0.62 + 0.16 * u(1);
+    // How far apart the clefts are, and how much rock came down.
+    let (long, much) = (26.0 + 34.0 * u(2), -0.1 + 0.2 * u(3));
+    let mut top: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            if x < 2 || z < 2 || x + 2 >= n || z + 2 >= n {
+                return f32::MIN;
+            }
+            let run = 2.0 * m;
+            let slope = ((old[i + 1] - old[i - 1]) / run).hypot((old[i + n] - old[i - n]) / run);
+            let up = old[i] - foot[i];
+            if slope < 1.6 || up < 5.0 {
+                return f32::MIN;
+            }
+            let (wx, wz) = ((x as f32 - half) * m, (z as f32 - half) * m);
+            let cleft = fbm(wx / long, wz / long, seed, 2, 2.0, 0.5).value + much;
+            // Only the wall that the cone can reach holds it.
+            let tall = TALL_M * smoothstep(-0.02, 0.4, cleft);
+            if tall < 1.0 || up < tall {
+                return f32::MIN;
+            }
+            foot[i] + tall
+        })
+        .collect();
+    // A cone goes out from its wall until it meets the ground. It does not go on
+    // over the edge of a bench: `base` is the foot of the wall that it comes from.
+    let mut base = foot;
+    let (a, b) = (rest * m, rest * m * std::f32::consts::SQRT_2);
+    let mut take = |i: usize, from: [(usize, f32); 4]| {
+        for (j, less) in from {
+            let to = top[j] - less;
+            if to > top[i] && old[i] > base[j] - EDGE_M && to > old[i] - TALL_M {
+                top[i] = to;
+                base[i] = base[j];
+            }
+        }
+    };
+    for z in 1..n - 1 {
+        for x in 1..n - 1 {
+            let i = z * n + x;
+            take(i, [(i - 1, a), (i - n, a), (i - n - 1, b), (i - n + 1, b)]);
+        }
+    }
+    for z in (1..n - 1).rev() {
+        for x in (1..n - 1).rev() {
+            let i = z * n + x;
+            take(i, [(i + 1, a), (i + n, a), (i + n + 1, b), (i + n - 1, b)]);
+        }
+    }
+    let mut more: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let more = top[i] - old[i];
+            if more <= 0.0 {
+                return 0.0;
+            }
+            let (wx, wz) = (((i % n) as f32 - half) * m, ((i / n) as f32 - half) * m);
+            let lumps = 0.9 * fbm(wx / 6.0, wz / 6.0, seed ^ 3, 2, 2.0, 0.5).value;
+            let on = smoothstep(-EDGE_M, -0.5, old[i] - base[i]);
+            (more + lumps * more.min(1.0)).max(0.0) * on
+        })
+        .collect();
+    // The line where a cone meets a steep wall crosses the grid: with a hard
+    // edge it was a comb.
+    for _ in 0..3 {
+        for step in [1, n] {
+            let v = more.clone();
+            more.par_iter_mut()
+                .enumerate()
+                .skip(n)
+                .take(n * n - 2 * n)
+                .for_each(|(i, h)| *h = 0.25 * v[i - step] + 0.5 * v[i] + 0.25 * v[i + step]);
+        }
+    }
+    map.data.par_iter_mut().enumerate().for_each(|(i, h)| {
+        *h += more[i] * smoothstep(DRY_M.0, DRY_M.1, wet[i]);
+    });
+    no_points(map, &old);
+}
+
+/// A steep slope of soil was one smooth sheet, on the hills and on the banks of
+/// the valleys. In parts of it the rock under the soil comes out as a flight of
+/// broken steps, and each block between the joints broke off at its own height.
+/// This only adds rock and stays off the water, so no lake runs out.
+pub fn flights(map: &mut HeightMap, water: &Water, geo: &Geology) {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 / 2.0;
+    let seed = geo.seed ^ 0x57E9;
+    let u = |i: i32| hash01(i, 0x57E9, seed);
+    let wet = to_water(water, n, m, DRY_M.1 + 2.0);
+    let old = map.data.clone();
+    let r = (4.0 / m).round().max(1.0) as usize;
+    // Hard rock breaks in tall steps, and thin beds in low ones.
+    let tall = 1.6 + 2.8 * u(0);
+    let (long, wide) = (7.0 + 9.0 * u(1), 5.0 + 5.0 * u(2));
+    // The low side of this is the share of the slopes with no rock.
+    let bare_from = -0.1 + 0.16 * u(3);
+    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+        if z < r || z + r >= n {
+            return;
+        }
+        let wz = (z as f32 - half) * m;
+        for (x, h) in row.iter_mut().enumerate().take(n - r).skip(r) {
+            let i = z * n + x;
+            let dry = smoothstep(DRY_M.0, DRY_M.1, wet[i]);
+            if dry <= 0.0 {
+                continue;
+            }
+            let run = 2.0 * r as f32 * m;
+            let slope =
+                ((old[i + r] - old[i - r]) / run).hypot((old[i + r * n] - old[i - r * n]) / run);
+            let on = dry * smoothstep(0.38, 0.62, slope) * (1.0 - smoothstep(1.4, 2.1, slope));
+            if on <= 0.0 {
+                continue;
+            }
+            let wx = (x as f32 - half) * m;
+            let bare = fbm(wx / 70.0, wz / 70.0, seed ^ 9, 3, 2.0, 0.5).value;
+            let part = on * smoothstep(bare_from, bare_from + 0.1, bare);
+            if part <= 0.0 {
+                continue;
+            }
+            let warp = 2.5 * fbm(wx / 17.0, wz / 17.0, seed ^ 10, 2, 2.0, 0.5).value;
+            let side = |a: [f32; 2], w: f32| ((wx * a[0] + wz * a[1] + warp) / w).floor() as i32;
+            let block = hash01(side(geo.joints[0], wide), side(geo.joints[1], long), seed);
+            let v = old[i] / tall + 0.6 * block + 0.4 * warp / tall;
+            let t = v - v.floor();
+            *h += (smoothstep(0.0, 0.4, t).max(t) - t) * tall * part;
+        }
+    });
+    no_points(map, &old);
+}
+
 /// Gives the ground that water and the places cut its own rock: blocks that
 /// stand out, ribs, and ledges at the layers. The valleys and the bowls were
 /// smooth, with the same slope all along. `before` is the ground before the

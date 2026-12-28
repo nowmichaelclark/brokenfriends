@@ -83,7 +83,11 @@ pub struct BfCaveWater {
     #[init(val = 420.0)]
     draw_distance_m: f32,
     material: Option<Gd<ShaderMaterial>>,
-    nodes: Vec<Gd<MeshInstance3D>>,
+    /// The meshes, and if the water of each sees the sky.
+    nodes: Vec<(Gd<MeshInstance3D>, bool)>,
+    /// The camera is near the caves: the water with no sky over it shows too.
+    #[init(val = true)]
+    deep_shown: bool,
     fungus: Option<Gd<ShaderMaterial>>,
     groves: Vec<Gd<MultiMeshInstance3D>>,
     caves: Option<Gd<BfCaves>>,
@@ -116,6 +120,7 @@ impl INode3D for BfCaveWater {
         }
         if shown {
             self.copy_light();
+            self.hide_the_deep();
         }
     }
 }
@@ -125,7 +130,7 @@ impl BfCaveWater {
     /// Called when the terrain shows a new zone: new meshes.
     #[func]
     fn on_zone_changed(&mut self) {
-        for mut n in self.nodes.drain(..) {
+        for (mut n, _) in self.nodes.drain(..) {
             n.queue_free();
         }
         for mut n in self.groves.drain(..) {
@@ -144,16 +149,17 @@ impl BfCaveWater {
         let start = Instant::now();
         let meshes = world.water.meshes(&world.caves, &world.ground);
         let material = self.material();
-        for m in &meshes {
+        self.deep_shown = true;
+        for (i, m) in meshes.iter().enumerate() {
             let mut node = MeshInstance3D::new_alloc();
-            node.set_name(&format!("CaveWater{}", m.system));
+            node.set_name(&format!("CaveWater{}_{i}", m.system));
             node.set_mesh(&make_mesh(m));
             node.set_material_override(&material);
             node.set_cast_shadows_setting(ShadowCastingSetting::OFF);
             node.set_visibility_range_end(self.draw_distance_m.max(10.0) + m.radius);
             self.triangles += m.indices.len() / 3;
             self.base_mut().add_child(&node);
-            self.nodes.push(node);
+            self.nodes.push((node, m.in_day));
         }
         for grove in &world.water.groves {
             self.grow(grove);
@@ -196,6 +202,19 @@ impl BfCaveWater {
     fn caves_on(&mut self) -> bool {
         self.caves_node()
             .is_some_and(|c| c.bind().is_caves_enabled())
+    }
+
+    /// Far from the caves their walls are not drawn, and so neither is the
+    /// water in the dark.
+    fn hide_the_deep(&mut self) {
+        let show = self.caves_node().is_some_and(|c| c.bind().shows_inside());
+        if show == self.deep_shown {
+            return;
+        }
+        self.deep_shown = show;
+        for (node, _) in self.nodes.iter_mut().filter(|n| !n.1) {
+            node.set_visible(show);
+        }
     }
 
     /// Copies the light and the haze of the cave rock.

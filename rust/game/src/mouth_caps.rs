@@ -17,6 +17,8 @@ const SIDES: usize = 14;
 
 struct Cap {
     node: Gd<MeshInstance3D>,
+    /// The place of its mouth.
+    mouth: [f32; 3],
     way: Vec<([f32; 3], f32)>,
     length_m: f32,
     porch_m: f32,
@@ -30,6 +32,10 @@ const STEP_M: f32 = 2.0;
 /// A cap reaches at most this far from the way in, in metres, if no rock
 /// stops it before.
 const CAP_MOST_M: f32 = 34.0;
+
+/// An eye outside sees no more than this of a way in, in metres: farther in it
+/// is black, and the rock there cost time for nothing.
+const SEEN_M: f32 = 44.0;
 
 /// The caps of one zone.
 #[derive(Default)]
@@ -88,6 +94,7 @@ impl MouthCaps {
                 parent.add_child(&node);
                 caps.push(Cap {
                     node,
+                    mouth: m.pos,
                     way,
                     length_m,
                     porch_m: porch_m(m.radius_m),
@@ -107,14 +114,23 @@ impl MouthCaps {
         }
     }
 
+    /// How far in the cap of the mouth at `mouth` closes the way for the eye now,
+    /// in metres. `None` if the eye can see the end of the way.
+    pub fn closed_at(&self, mouth: [f32; 3]) -> Option<f32> {
+        let cap = self.caps.iter().find(|c| c.mouth == mouth)?;
+        (cap.at_m >= 0.0 && cap.node.is_visible()).then_some(cap.at_m)
+    }
+
     /// Puts each cap in its place for the camera. `reach_m` is how far the
-    /// walls near the camera surely have a mesh. `make` gives the mesh of
+    /// walls near the camera surely have a mesh. An eye at a cave
+    /// (`camera_near_cave`) sees that far, and one outside less. `make` gives the mesh of
     /// a disc that is so many metres in.
     pub fn update(
         &mut self,
         camera: &Gd<Camera3D>,
         caves: &Caves,
         camera_in_cave: bool,
+        camera_near_cave: bool,
         reach_m: f32,
         make: impl Fn(Vec<Vector3>, Vec<i32>, f32) -> Gd<ArrayMesh>,
     ) {
@@ -127,6 +143,11 @@ impl MouthCaps {
             let place = if camera_in_cave && dist < reach_m + cap.porch_m {
                 None
             } else {
+                let reach_m = if camera_near_cave {
+                    reach_m
+                } else {
+                    reach_m.min(dist + SEEN_M)
+                };
                 cap_place(dist, reach_m, cap.porch_m, cap.length_m)
             };
             let shown = place.is_some();

@@ -16,6 +16,7 @@ use crate::caves::duct::{AirForm, AirOwner, Duct};
 use crate::caves::{CaveNode, EdgeKind};
 use crate::geology::Rock;
 use crate::noise::{gradient_noise, hash01};
+use rayon::prelude::*;
 
 /// A place: x, y, z.
 type V3 = [f32; 3];
@@ -29,96 +30,98 @@ const STEP_M: f32 = 1.2;
 
 /// Opens the bays of all halls.
 pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
-    for sys in made.iter_mut() {
-        // These have a form of their own that a bay would spoil.
-        if matches!(
-            sys.kind,
-            CaveKind::LavaTube | CaveKind::Vent | CaveKind::Spheres | CaveKind::Maze
-        ) {
+    made.par_iter_mut().for_each(|sys| open_one(g, sys, seed));
+}
+
+fn open_one(g: &Ground, sys: &mut CaveSystem, seed: u32) {
+    // These have a form of their own that a bay would spoil.
+    if matches!(
+        sys.kind,
+        CaveKind::LavaTube | CaveKind::Vent | CaveKind::Spheres | CaveKind::Maze
+    ) {
+        return;
+    }
+    if sys.kind == CaveKind::Halls {
+        widen(g, sys, seed);
+    }
+    let halls: Vec<usize> = sys.chambers().collect();
+    for n in halls {
+        let node = &sys.nodes[n];
+        let floor = [node.pos[0], node.floor_y, node.pos[2]];
+        let high = node.pos[1] + node.half_height_m - node.floor_y;
+        let wide = node.radius_m;
+        if wide < LEAST_M || high < 5.0 {
             continue;
         }
-        if sys.kind == CaveKind::Halls {
-            widen(g, sys, seed);
-        }
-        let halls: Vec<usize> = sys.chambers().collect();
-        for n in halls {
-            let node = &sys.nodes[n];
-            let floor = [node.pos[0], node.floor_y, node.pos[2]];
-            let high = node.pos[1] + node.half_height_m - node.floor_y;
-            let wide = node.radius_m;
-            if wide < LEAST_M || high < 5.0 {
+        let rock = g.geology.rock_at(floor[0], floor[2]);
+        let mut d = Dig::new(g, rock, seed ^ sys.key ^ n as u32);
+        let mut r = Rng::new(seed ^ sys.key.rotate_left(9) ^ n as u32, 0xBA5);
+        // They lie along one set of cracks, more to one side.
+        let crack = g.geology.joints[usize::from(r.f() < 0.5)];
+        let turn = if r.f() < 0.5 {
+            0.0
+        } else {
+            std::f32::consts::PI
+        };
+        let first = heading(crack) + turn;
+        let count = 2 + (wide / 9.0) as usize;
+        for k in 0..count.min(5) {
+            let a = first + (k as f32 - 0.5) * r.range(0.55, 1.05);
+            let (low, tall) = match rock {
+                // A bed fell out: wide and low.
+                Rock::Limestone | Rock::Sandstone | Rock::Gypsum | Rock::Salt => (0.34, 0.3),
+                // A block between two cracks fell out: tall and narrow.
+                Rock::Granite | Rock::Quartzite | Rock::Basalt => (0.2, 0.62),
+                _ => (0.26, 0.42),
+            };
+            let half = (wide * low * r.range(0.75, 1.3)).clamp(1.7, 8.0);
+            let rise = (high * r.range(0.08, 0.5)).clamp(STEP_M, 9.0);
+            let own = (high * tall * r.range(0.8, 1.25)).clamp(2.8, 13.0);
+            let sect = match rock {
+                Rock::Limestone | Rock::Sandstone | Rock::Gypsum => {
+                    Sect::slot(half, own).prof([1.0, 1.0, 0.9, 0.8]).round(0.6)
+                }
+                Rock::Granite | Rock::Quartzite | Rock::Basalt => Sect::slot(half, own)
+                    .prof([1.0, 0.95, 0.8, 0.55])
+                    .round(0.3)
+                    .lean([dir(a)[1] * 0.12, -dir(a)[0] * 0.12]),
+                _ => Sect::oval(half, own),
+            };
+            let from = up(go(floor, a, wide * 0.45), rise);
+            let long = wide * r.range(1.05, 1.6) + half * 0.5;
+            let end = up(go(floor, a, long), rise + r.range(0.0, 1.6));
+            let mid = up(go(floor, a, long * 0.7), rise);
+            let clear = sys.mouths.iter().all(|m| {
+                let l = (m.pos[0] - mid[0]).hypot(m.pos[2] - mid[2]);
+                l > long * 0.6 + MOUTH_M
+            });
+            if !clear || ![from, mid, end].iter().all(|p| d.fits(*p, &sect)) {
                 continue;
             }
-            let rock = g.geology.rock_at(floor[0], floor[2]);
-            let mut d = Dig::new(g, rock, seed ^ sys.key ^ n as u32);
-            let mut r = Rng::new(seed ^ sys.key.rotate_left(9) ^ n as u32, 0xBA5);
-            // They lie along one set of cracks, more to one side.
-            let crack = g.geology.joints[usize::from(r.f() < 0.5)];
-            let turn = if r.f() < 0.5 {
-                0.0
-            } else {
-                std::f32::consts::PI
-            };
-            let first = heading(crack) + turn;
-            let count = 2 + (wide / 9.0) as usize;
-            for k in 0..count.min(5) {
-                let a = first + (k as f32 - 0.5) * r.range(0.55, 1.05);
-                let (low, tall) = match rock {
-                    // A bed fell out: wide and low.
-                    Rock::Limestone | Rock::Sandstone | Rock::Gypsum | Rock::Salt => (0.34, 0.3),
-                    // A block between two cracks fell out: tall and narrow.
-                    Rock::Granite | Rock::Quartzite | Rock::Basalt => (0.2, 0.62),
-                    _ => (0.26, 0.42),
-                };
-                let half = (wide * low * r.range(0.75, 1.3)).clamp(1.7, 8.0);
-                let rise = (high * r.range(0.08, 0.5)).clamp(STEP_M, 9.0);
-                let own = (high * tall * r.range(0.8, 1.25)).clamp(2.8, 13.0);
-                let sect = match rock {
-                    Rock::Limestone | Rock::Sandstone | Rock::Gypsum => {
-                        Sect::slot(half, own).prof([1.0, 1.0, 0.9, 0.8]).round(0.6)
-                    }
-                    Rock::Granite | Rock::Quartzite | Rock::Basalt => Sect::slot(half, own)
-                        .prof([1.0, 0.95, 0.8, 0.55])
-                        .round(0.3)
-                        .lean([dir(a)[1] * 0.12, -dir(a)[0] * 0.12]),
-                    _ => Sect::oval(half, own),
-                };
-                let from = up(go(floor, a, wide * 0.45), rise);
-                let long = wide * r.range(1.05, 1.6) + half * 0.5;
-                let end = up(go(floor, a, long), rise + r.range(0.0, 1.6));
-                let mid = up(go(floor, a, long * 0.7), rise);
-                let clear = sys.mouths.iter().all(|m| {
-                    let l = (m.pos[0] - mid[0]).hypot(m.pos[2] - mid[2]);
-                    l > long * 0.6 + MOUTH_M
-                });
-                if !clear || ![from, mid, end].iter().all(|p| d.fits(*p, &sect)) {
-                    continue;
-                }
-                d.add(n, from, end, sect);
-            }
-            fallen(
-                &mut d,
-                &mut r,
-                floor,
-                first + std::f32::consts::PI,
-                wide,
-                high,
-            );
-            uneven(&mut d, &mut r, n, floor, first, wide, high);
-            // The ways of the whole system stay open.
-            d.nodes = sys.nodes.clone();
-            d.edges = sys.edges.clone();
-            // The floor of a hall can lie under the one of this room.
-            let mut air: Vec<Duct> = sys.air.iter().map(|f| f.duct).collect();
-            air.extend(sys.chambers().map(|c| hall_air(&sys.nodes[c])));
-            d.settle_the_blocks(&air, 80.0);
-            d.free_the_ways();
-            sys.stones.append(&mut d.stones);
-            for f in &d.air {
-                sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
-            }
-            sys.air.append(&mut d.air);
+            d.add(n, from, end, sect);
         }
+        fallen(
+            &mut d,
+            &mut r,
+            floor,
+            first + std::f32::consts::PI,
+            wide,
+            high,
+        );
+        uneven(&mut d, &mut r, n, floor, first, wide, high);
+        // The ways of the whole system stay open.
+        d.nodes = sys.nodes.clone();
+        d.edges = sys.edges.clone();
+        // The floor of a hall can lie under the one of this room.
+        let mut air: Vec<Duct> = sys.air.iter().map(|f| f.duct).collect();
+        air.extend(sys.chambers().map(|c| hall_air(&sys.nodes[c])));
+        d.settle_the_blocks(&air, 80.0);
+        d.free_the_ways();
+        sys.stones.append(&mut d.stones);
+        for f in &d.air {
+            sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
+        }
+        sys.air.append(&mut d.air);
     }
 }
 

@@ -256,8 +256,10 @@ void fragment() {
 	// drawn out, so a wall has its layers by height, and there the tile lies on
 	// the wall. It is noise, so the line between the two does not show.
 	float wall = 1.0 - smoothstep(0.52, 0.76, dot(n, VIEW_MATRIX[1].xyz));
-	vec2 wide_x = dFdx(v_vertex.xz) + step(0.5, wall) * dFdx(v_vertex.yy);
-	vec2 wide_y = dFdy(v_vertex.xz) + step(0.5, wall) * dFdy(v_vertex.yy);
+	vec3 wide_x = dFdx(v_vertex);
+	vec3 wide_y = dFdy(v_vertex);
+	wide_x.y *= step(0.5, wall);
+	wide_y.y *= step(0.5, wall);
 	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
 	float bed_wide = fwidth(bed_at);
 	// The tile is one flat tone far away: no read there. A whole level is half

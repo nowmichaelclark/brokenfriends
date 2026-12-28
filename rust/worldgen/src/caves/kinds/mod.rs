@@ -28,7 +28,8 @@ use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
 use crate::noise::hash2;
 use dig::{Dig, Ground, LowMap};
-use std::collections::{HashSet, VecDeque};
+use rayon::prelude::*;
+use std::collections::HashSet;
 
 /// What made a cave system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -669,9 +670,8 @@ pub(super) fn build(
         let halls = s.chambers().filter(|c| !s.nodes[*c].own);
         air.extend(halls.map(|c| dig::boxed(bays::hall_air(&s.nodes[c]))));
     }
-    for s in made.iter_mut() {
-        dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2]));
-    }
+    made.par_iter_mut()
+        .for_each(|s| dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2])));
 }
 
 /// A cave that starts beside another one is at most this far from it.
@@ -682,8 +682,11 @@ const HOLE_STEP_M: f32 = 1.5;
 /// Holes nearer to each other than this are one.
 const HOLE_REACH_M: f32 = 11.0;
 
+/// Rock with no air in this distance is no pile of blocks, in metres.
+const THICK_M: f32 = 3.0;
+
 /// Looks if the rock at a place goes on: more than `most` cells of a metre, or
-/// up to rock that does (`solid`). If not, gives its cells.
+/// up to rock that does (`solid`, or thick rock). If not, gives its cells.
 fn loose_rock(
     caves: &Caves,
     from: [i32; 3],
@@ -691,19 +694,27 @@ fn loose_rock(
     solid: &mut HashSet<[i32; 3]>,
 ) -> Option<HashSet<[i32; 3]>> {
     let mut seen = HashSet::from([from]);
-    let mut open = VecDeque::from([from]);
-    while let Some(c) = open.pop_front() {
+    // The last one goes first, and that is the one below: the floor is there.
+    let mut open = vec![from];
+    while let Some(c) = open.pop() {
         if solid.contains(&c) || seen.len() > most {
             solid.extend(seen);
             return None;
         }
-        for axis in 0..3 {
-            for step in [-1, 1] {
-                let mut n = c;
-                n[axis] += step;
-                if caves.wall_value(n.map(|v| v as f32)) > 0.0 && seen.insert(n) {
-                    open.push_back(n);
-                }
+        for (axis, step) in [(1, 1), (0, -1), (0, 1), (2, -1), (2, 1), (1, -1)] {
+            let mut n = c;
+            n[axis] += step;
+            if seen.contains(&n) {
+                continue;
+            }
+            let rock = caves.wall_value(n.map(|v| v as f32));
+            if rock > THICK_M {
+                solid.extend(seen);
+                return None;
+            }
+            if rock > 0.0 {
+                seen.insert(n);
+                open.push(n);
             }
         }
     }
@@ -717,25 +728,28 @@ fn loose_rock(
 pub(super) fn drop_what_floats(caves: &mut Caves) -> bool {
     /// A larger pile than this lies on the rock, in cubic metres.
     const PILE: usize = 500;
-    let mut solid = HashSet::new();
-    let mut floats: HashSet<[i32; 3]> = HashSet::new();
     let cell = |s: &Stone| match s.shape {
         StoneShape::Block { c, .. } => Some(c.map(|v| v.round() as i32)),
         StoneShape::Duct(_) => None,
     };
-    for at in caves
+    let caves_now = &*caves;
+    let floats: HashSet<[i32; 3]> = caves_now
         .systems
-        .iter()
-        .flat_map(|s| &s.stones)
-        .filter_map(cell)
-    {
-        if floats.contains(&at) || caves.wall_value(at.map(|v| v as f32)) <= 0.0 {
-            continue;
-        }
-        if let Some(pile) = loose_rock(caves, at, PILE, &mut solid) {
-            floats.extend(pile);
-        }
-    }
+        .par_iter()
+        .flat_map_iter(|s| {
+            let mut solid = HashSet::new();
+            let mut floats: HashSet<[i32; 3]> = HashSet::new();
+            for at in s.stones.iter().filter_map(cell) {
+                if floats.contains(&at) || caves_now.wall_value(at.map(|v| v as f32)) <= 0.0 {
+                    continue;
+                }
+                if let Some(pile) = loose_rock(caves_now, at, PILE, &mut solid) {
+                    floats.extend(pile);
+                }
+            }
+            floats
+        })
+        .collect();
     let mut any = false;
     for s in &mut caves.systems {
         let before = s.stones.len();

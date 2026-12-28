@@ -38,7 +38,12 @@ const OPEN_WATER_M: f32 = 0.9;
 const BLOCK_CELLS: i32 = 2;
 /// The same on a planet, whose lakes are large: the side of a large square,
 /// in water cells, and the distance from the rock where it starts.
-const BLOCKS_ROUGH: [(f32, f32); 4] = [(4.0, 2.0), (2.0, OPEN_WATER_M), (1.0, 0.45), (0.5, 0.2)];
+const BLOCKS_ROUGH: [(f32, f32); 4] = [
+    (4.0, 2.0),
+    (2.0, OPEN_WATER_M),
+    (1.0, OPEN_WATER_M),
+    (0.5, OPEN_WATER_M),
+];
 /// The shore distance at a point in open air with no water under it.
 const OPEN_EDGE_M: f32 = -0.3;
 /// Where the water ends in open air, it fades: this part of the air around

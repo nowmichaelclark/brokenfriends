@@ -108,6 +108,7 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
             d.nodes = sys.nodes.clone();
             d.edges = sys.edges.clone();
             d.free_the_ways();
+            d.settle_the_blocks(&sys.air);
             sys.stones.append(&mut d.stones);
             for f in &d.air {
                 sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);

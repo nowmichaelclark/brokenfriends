@@ -1391,6 +1391,67 @@ impl<'a> Dig<'a> {
         }));
     }
 
+    /// Puts the blocks on what lies under them: the floor of a hollow, or a
+    /// block below. A block that hangs a little over a floor makes a wedge that
+    /// the bear gets stuck in. `more_air`: rooms that are not in this dig.
+    pub fn settle_the_blocks(&mut self, more_air: &[AirForm]) {
+        /// A gap from the first to the second number closes: over it a block
+        /// can be a bridge.
+        const GAP_M: (f32, f32) = (0.15, 1.8);
+        const STEP_M: f32 = 0.15;
+        let air: Vec<(V3, V3, Duct)> = self
+            .air
+            .iter()
+            .chain(more_air)
+            .map(|f| {
+                let (lo, hi) = f.duct.bounds();
+                (lo, hi, f.duct)
+            })
+            .collect();
+        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
+        let mut order: Vec<usize> = (0..self.stones.len())
+            .filter(|i| matches!(self.stones[*i].shape, StoneShape::Block { .. }))
+            .collect();
+        order.sort_by(|a, b| balls[*a].0[1].total_cmp(&balls[*b].0[1]).then(a.cmp(b)));
+        for i in order {
+            let StoneShape::Block { c, axes, half } = self.stones[i].shape else {
+                continue;
+            };
+            // How far the block goes down under its middle.
+            let deep = (0..3)
+                .map(|a| half[a] / axes[a][1].abs().max(1e-3))
+                .fold(f32::INFINITY, f32::min);
+            let foot = up(c, -deep);
+            let near: Vec<&Duct> = air
+                .iter()
+                .filter(|(lo, hi, _)| lo[0] < c[0] && hi[0] > c[0] && lo[2] < c[2] && hi[2] > c[2])
+                .map(|f| &f.2)
+                .collect();
+            let under: Vec<usize> = (0..balls.len())
+                .filter(|k| {
+                    let ((b, r), d) = (balls[*k], balls[i].1 + GAP_M.1);
+                    *k != i && flat(b, c) < r && b[1] < c[1] && c[1] - b[1] < r + d
+                })
+                .collect();
+            let free = |down: f32| {
+                let p = up(foot, -down);
+                near.iter().any(|d| {
+                    let (wall, floor) = d.parts(p);
+                    wall.max(floor) < 0.0
+                }) && under.iter().all(|k| self.stones[*k].shape.dist(p) > 0.0)
+            };
+            let steps = (GAP_M.1 / STEP_M) as usize + 1;
+            let Some(gap) = (0..=steps).map(|k| k as f32 * STEP_M).find(|d| !free(*d)) else {
+                continue;
+            };
+            if gap > GAP_M.0 {
+                if let StoneShape::Block { c, .. } = &mut self.stones[i].shape {
+                    c[1] -= gap;
+                }
+            }
+        }
+    }
+
     /// Takes away the blocks that hang in the air: a block stays if it goes
     /// into the rock, or lies on one that stays.
     pub fn drop_the_loose_blocks(&mut self) {

@@ -388,6 +388,7 @@ fn done(mut d: Dig, kind: CaveKind, key: u32, index: usize) -> Option<CaveSystem
     }
     d.free_the_sponges();
     d.free_the_ways();
+    d.settle_the_blocks(&[]);
     d.drop_the_loose_blocks();
     let mut nodes = d.nodes;
     let (mut lowest, mut highest) = measure(d.on.params, &mut nodes, &d.edges, &d.mouths, &[]);

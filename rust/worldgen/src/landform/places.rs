@@ -1138,7 +1138,7 @@ impl Place {
                     0x57AC,
                 )
             };
-            let steep = mix(2.6, 7.5, v(1));
+            let steep = mix(4.0, 8.5, v(1));
             let askew = if v(2) < 0.4 { 0.55 * (v(3) - 0.5) } else { 0.0 };
             let mut top = water + s.top * (1.0 + 0.25 * w[1]) + 0.12 * a + askew * a0;
             if v(4) < 0.45 && s.half[0] > 9.0 {

@@ -200,13 +200,60 @@ impl GrainWorld {
             .map(|j| (p[0] * j[0] + p[2] * j[1]) / self.block_m)
     }
 
+    /// The part of the bed `k` that is still there at a place (0 to 1). A bed
+    /// breaks off block by block along the cracks: a ledge has gaps, and the
+    /// steps of a round roof are no rings.
+    fn kept(&self, p: [f32; 3], k: i32) -> f32 {
+        // A block is this many cracks long, and its side is this soft.
+        let q = self.cracks(p);
+        let (q, w) = ([q[0] * 0.62, q[1] * 0.38], 0.55 / self.block_m);
+        let c = q.map(|v| (v - 0.5).floor());
+        let t = [0, 1].map(|i| smoothstep(0.5 - w, 0.5 + w, q[i] - 0.5 - c[i]));
+        let own = |x: i32, z: i32| {
+            let v = hash01(
+                c[0] as i32 + x,
+                k,
+                c[1] as i32 + z,
+                self.geology.seed ^ 0xB10C,
+            );
+            if v < 0.38 {
+                0.7 * v
+            } else {
+                1.0
+            }
+        };
+        let row = |z: i32| {
+            if t[0] <= 0.0 {
+                own(0, z)
+            } else if t[0] >= 1.0 {
+                own(1, z)
+            } else {
+                own(0, z) * (1.0 - t[0]) + own(1, z) * t[0]
+            }
+        };
+        if t[1] <= 0.0 {
+            row(0)
+        } else if t[1] >= 1.0 {
+            row(1)
+        } else {
+            row(0) * (1.0 - t[1]) + row(1) * t[1]
+        }
+    }
+
     /// How far the wall stands out here, -0.5 (back) to 0.5 (rock). `n` is
     /// the slow noise of the walls at `p`, `bed` is [`GrainWorld::bed_base`].
     pub fn wall(&self, grain: Grain, p: [f32; 3], n: f32, bed: f32) -> f32 {
         let seed = self.geology.seed;
         match grain {
             Grain::Soft => 0.0,
-            Grain::Beds => self.shelf(p[1] + bed),
+            Grain::Beds => {
+                let h = p[1] + bed;
+                let out = self.shelf(h) + 0.5;
+                if out <= 0.0 {
+                    return -0.5;
+                }
+                out * self.kept(p, self.bed_at(h).0) - 0.5
+            }
             Grain::Slabs => {
                 let h = p[1] + bed;
                 let (k, _) = self.bed_at(h);

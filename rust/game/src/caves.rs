@@ -1435,7 +1435,8 @@ impl BfCaves {
         self.haze_now().1
     }
 
-    /// Gives the big shadows of the hills to the materials.
+    /// Gives the big shadows of the hills and the layers of the ground to the
+    /// materials.
     fn set_sun_map(&mut self) {
         let sun = self
             .terrain
@@ -1446,6 +1447,21 @@ impl BfCaves {
                 m.set_shader_parameter("sun_map", &map.to_variant());
                 m.set_shader_parameter("sun_map_m", &side_m.to_variant());
             }
+        }
+        let beds = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().bed_texture().cloned());
+        for mut m in [self.material(), self.far_material()] {
+            // `bed_map_m` is 0 in a world with no layers.
+            let Some((map, [low, high, x, z])) = &beds else {
+                m.set_shader_parameter("bed_map_m", &0.0f32.to_variant());
+                continue;
+            };
+            m.set_shader_parameter("bed_map", &map.to_variant());
+            m.set_shader_parameter("bed_low", &low.to_variant());
+            m.set_shader_parameter("bed_lean", &Vector2::new(*x, *z).to_variant());
+            m.set_shader_parameter("bed_map_m", &high.to_variant());
         }
     }
 

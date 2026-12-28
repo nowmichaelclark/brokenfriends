@@ -26,6 +26,11 @@ uniform float ground_tile_m = 9.0;
 uniform float ground_gain = 1.2;
 uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sun_map_m = 2048.0;
+// The layers in a steep ground (`strata_map` of the terrain).
+uniform sampler2D bed_map : source_color, filter_linear_mipmap, repeat_disable;
+uniform float bed_map_m = 0.0;
+uniform float bed_low = 0.0;
+uniform vec2 bed_lean = vec2(0.0);
 uniform float brightness : hint_range(0.0, 2.0) = 1.0;
 // The share of the sun and the sky of the zone that a wall with no sky
 // gets (the AO floor). Low, so the light of the cave is its own.
@@ -537,8 +542,25 @@ void fragment() {
 		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
 		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r * ground_gain - 1.0;
 		patchy = clamp(patchy * 9.0, -1.0, 1.0) * 0.2;
-		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0) * 1.5;
-		base = mix(ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05)), base, own_rock);
+		// On a wall the tile lies on the wall and the layers show by height, as
+		// the terrain has them (`terrain_light.gdshader`).
+		float cliff = planet * (1.0 - smoothstep(0.52, 0.76, nw.y));
+		if (cliff > 0.5) {
+			tile = (abs(nw.x) > abs(nw.z) ? world_pos.zy : world_pos.xy) / ground_tile_m;
+			tile_dx = dFdx(world_pos.xz + world_pos.yy) / ground_tile_m;
+			tile_dy = dFdy(world_pos.xz + world_pos.yy) / ground_tile_m;
+		}
+		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0)
+			* mix(1.5, 1.0, cliff);
+		vec3 land = ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05));
+		if (cliff > 0.0 && bed_map_m > 0.0) {
+			float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
+				+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
+			float bed_px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
+			vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(bed_px, 1.0))).rgb;
+			land = mix(land, bed, 0.8 * cliff);
+		}
+		base = mix(land, base, own_rock);
 		g = mix(near_tone, g, own_rock);
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);

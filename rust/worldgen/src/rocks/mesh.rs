@@ -380,8 +380,8 @@ pub fn near_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -
     }
 }
 
-/// Makes the far mesh of a form. `near`: its near mesh. Where that dropped a
-/// loose lump, the coarse voxels can join the lump to the rock, and it would
+/// Makes the far mesh of a form. `near`: its near mesh. The coarse voxels can
+/// show a lump that the near mesh has not (a loose bit, a thin tip), and it would
 /// come and go in the view: then the far mesh gets smaller voxels.
 pub fn far_mesh(
     form: &Form,
@@ -407,7 +407,7 @@ pub fn far_mesh(
                         })
                 };
                 let fine = v <= form.voxel_m * 1.05;
-                if fine || near.loose_parts == 0 || !far.positions.iter().any(lump) {
+                if fine || !far.positions.iter().any(lump) {
                     return far;
                 }
                 v = (0.75 * v).max(form.voxel_m);

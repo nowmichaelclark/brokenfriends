@@ -528,7 +528,11 @@ fn bend_sink(g: &HeightMap, pos: [f32; 3], edge: f32) -> f32 {
     let e = g.spacing;
     let dx = (g.sample_world(x + e, z) + g.sample_world(x - e, z) - h).abs();
     let dz = (g.sample_world(x, z + e) + g.sample_world(x, z - e) - h).abs();
-    (0.5 * dx.max(dz)).min(0.35) * smoothstep(0.1, 1.0, edge)
+    // Past the first metre the terrain is there for sure. On a cliff the two cut
+    // each other by more, and scraps of the rim lay on it.
+    let far = smoothstep(1.0, 2.2, edge);
+    let cap = 0.35 + 0.9 * far;
+    ((0.5 + 0.4 * far) * dx.max(dz)).min(cap) * smoothstep(0.1, 1.0, edge)
 }
 
 fn smoothstep(a: f32, b: f32, v: f32) -> f32 {
@@ -1334,7 +1338,9 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         // Beside a mouth no corner stands over the terrain, which draws the
         // ground there: it showed as a step.
         if planet && !deep && d >= 1 && d <= ring {
-            pos[1] = pos[1].min(g.sample_world(pos[0], pos[2]));
+            // Right on the ground it showed as a dark scrap.
+            let under = 0.3 * smoothstep(1.0, 2.2, input.edge.at(pos[0], pos[2]));
+            pos[1] = pos[1].min(g.sample_world(pos[0], pos[2]) - under);
         }
         let sky = if on_ground {
             1.0

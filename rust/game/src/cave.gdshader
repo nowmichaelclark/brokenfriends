@@ -355,9 +355,12 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			float own = hash3(vec3(floor(across), cell.x, cell.y));
 			float rim = smoothstep(0.36, 0.5, cell.z);
 			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
-			stone *= 1.0 + (0.16 * (blade - 0.5) - 0.12 * rim) * crust;
+			// Some blades stand out and the most lie flat. All of them alike, the
+			// wall had the stripes of a zebra.
+			float stands = (0.2 + 0.8 * own * own) * (1.0 - smoothstep(0.012, 0.05, px / size));
+			stone *= 1.0 + (0.1 * (blade - 0.5) * stands - 0.1 * rim) * crust;
 			// The slope of the wall comes from this: a jump in it is a dark line.
-			relief += (0.09 * blade * (1.0 - rim) - 0.1 * rim) * crust;
+			relief += (0.055 * blade * stands * (1.0 - rim) - 0.07 * rim) * crust;
 		}
 	} else if (form == 7) {
 		// Mud: plates with open cracks between them, curled up at the edge. On a

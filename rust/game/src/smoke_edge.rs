@@ -142,7 +142,10 @@ void fragment() {
     float near = smoothstep(2.0, fade_distance, dist);
     float haze = 1.0 - exp(-dist * haze_density);
     vec3 look = (INV_VIEW_MATRIX * vec4(normalize(VERTEX), 0.0)).xyz;
-    vec3 glow = sun_scatter * pow(max(dot(look, sun_dir), 0.0), 8.0);
+    float to_sun = max(dot(look, sun_dir), 0.0);
+    to_sun *= to_sun;
+    to_sun *= to_sun;
+    vec3 glow = sun_scatter * to_sun * to_sun;
     ALBEDO = mix(smoke_color.rgb * (0.7 + 0.5 * n), haze_color.rgb + glow, haze);
     ALPHA = clamp(body * top * near * smoothstep(0.0, 0.2, bend) * opacity, 0.0, 1.0)
         * smoothstep(0.05, 0.3, bf_cave_sky);
@@ -173,7 +176,8 @@ uniform float scroll = 0.02;
 uniform float card_size = 160.0;
 uniform float fade_distance = 25.0;
 
-varying float v_dist;
+// How far the card is: the same for all of it (soft, near and haze).
+varying flat vec3 v_far;
 varying float v_density;
 varying float v_seed;
 varying vec3 v_look;
@@ -195,7 +199,9 @@ void vertex() {
     float size = card_size * INSTANCE_CUSTOM.a;
     vec3 world = centre + (right * VERTEX.x + up * VERTEX.y) * size;
     POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world, 1.0);
-    v_dist = length((VIEW_MATRIX * vec4(centre, 1.0)).xyz);
+    float dist = length((VIEW_MATRIX * vec4(centre, 1.0)).xyz);
+    v_far = vec3(smoothstep(120.0, 500.0, dist), smoothstep(10.0, fade_distance * 4.0, dist),
+        1.0 - exp(-dist * haze_density));
     v_look = world - INV_VIEW_MATRIX[3].xyz;
     v_dry = world.y - mix(e.y, e.z, INSTANCE_CUSTOM.g);
     v_seed = INSTANCE_CUSTOM.r * 17.0 + INSTANCE_CUSTOM.g * 5.0;
@@ -206,13 +212,14 @@ void fragment() {
     float round_mask = 1.0 - smoothstep(0.3, 1.0, length(centred));
     vec2 p = UV * 0.5 + vec2(v_seed, v_seed * 0.37) + vec2(TIME * scroll, TIME * scroll * 0.6);
     float n = texture(puffs, p).r;
-    float soft = smoothstep(120.0, 500.0, v_dist);
+    float soft = v_far.x;
     float shape = smoothstep(mix(0.3, -0.2, soft), mix(0.65, 1.15, soft), n + (v_density - 0.7) * 0.3) * round_mask;
-    float near = smoothstep(10.0, fade_distance * 4.0, v_dist);
-    float haze = 1.0 - exp(-v_dist * haze_density);
-    vec3 glow = sun_scatter * pow(max(dot(normalize(v_look), sun_dir), 0.0), 8.0);
-    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb + glow, haze);
-    ALPHA = clamp(shape * near * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky)
+    float to_sun = max(dot(normalize(v_look), sun_dir), 0.0);
+    to_sun *= to_sun;
+    to_sun *= to_sun;
+    vec3 glow = sun_scatter * to_sun * to_sun;
+    ALBEDO = mix(smoke_color.rgb * (0.75 + 0.45 * n), haze_color.rgb + glow, v_far.z);
+    ALPHA = clamp(shape * v_far.y * opacity, 0.0, 1.0) * smoothstep(0.05, 0.3, bf_cave_sky)
         * step(0.0, v_dry);
 }
 ";

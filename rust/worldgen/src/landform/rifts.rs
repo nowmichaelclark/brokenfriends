@@ -205,22 +205,6 @@ pub fn open(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<Carve> {
     }
     for s in &strands {
         s.cut(map);
-        if std::env::var("ZZR").is_ok() {
-            let yaw = (-s.way[0]).atan2(-s.way[1]).to_degrees();
-            let l = s.half_m;
-            println!(
-                "# long {:.0} deep {:.0} wide {:.1} closed {} bridges {:?}",
-                2.0 * l,
-                s.deep_m,
-                s.wide_m,
-                s.closed,
-                s.bridges
-            );
-            for (q, p) in [(-l - 8.0, -8.0), (-0.3 * l, 3.0), (0.35 * l, 6.0)] {
-                let c = s.place(q);
-                println!("V,{:.1},{:.1},{:.0},{p},1.0", c[0], c[1], yaw);
-            }
-        }
     }
     strands.iter().flat_map(|s| s.ways()).collect()
 }

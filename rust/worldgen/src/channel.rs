@@ -64,6 +64,10 @@ pub struct ChannelParams {
     pub bank_curve: f32,
     /// The banks are shaped this far from the water.
     pub bank_reach_m: f32,
+    /// How uneven the two banks of a bend are (0: both the same). The water
+    /// eats the outer bank to a low cliff, and leaves a flat bar of gravel at the
+    /// inner one.
+    pub cut_bank: f32,
     /// A river starts at a point (a spring) and is full after this length.
     pub spring_length_m: f32,
     /// A river that ends on dry ground gets thin over this length and
@@ -100,6 +104,7 @@ impl Default for ChannelParams {
             levee_slope: 0.55,
             bank_curve: 0.25,
             bank_reach_m: 16.0,
+            cut_bank: 0.0,
             spring_length_m: 14.0,
             fade_length_m: 18.0,
             mouth_slope: 0.35,
@@ -225,6 +230,8 @@ pub struct ChannelHere {
     pub fall: bool,
     /// In a pool, at its line along a curtain (`ChannelParams::meet_m`).
     pub meet: bool,
+    /// Beside a bend: 1 at the outer bank of a sharp one, -1 at the inner.
+    pub bend: f32,
 }
 
 /// The nearest point of one link.
@@ -430,6 +437,7 @@ impl Finder<'_> {
             node: q.node,
             fall: false,
             meet: s < self.params.meet_m + 0.5,
+            bend: 0.0,
         });
         let mut h = match (line, still) {
             (Some(a), None) => a,
@@ -451,6 +459,7 @@ impl Finder<'_> {
                 let mix = |p: f32, q: f32| p + (q - p) * t;
                 ChannelHere {
                     r: 0.0,
+                    bend: 0.0,
                     beside_m: shore,
                     level: mix(a.level, b.level),
                     half_m: mix(a.half_m, b.half_m),
@@ -521,6 +530,7 @@ impl Finder<'_> {
         let more = half * (wave(half) - 1.0) * wobble / w;
         ChannelHere {
             meet: false,
+            bend: 0.0,
             r: 0.0,
             // From the distance to the shore, not from the half width of the
             // nearest link: that one jumps from node to node (a saw tooth of
@@ -567,6 +577,20 @@ impl Finder<'_> {
         let back = (e - 2.0).max(0.0);
         let lo = up.min(p.bank_rise_m) - (p.levee_slope + 0.1 * back) * back;
         let hi = up + p.bank_curve * e * e;
+        // The first metre is the same all along, so the shore stays smooth.
+        let past = (e - 1.3).max(0.0);
+        let (lo, hi) = if h.bend > 0.0 {
+            (lo, hi + h.bend * 2.4 * past)
+        } else if h.bend < 0.0 {
+            // A bar as wide as a part of the river, then the slope again.
+            let bar = (1.1 * h.half_m).clamp(2.0, 9.0) * -h.bend;
+            let on = (e - 0.7).clamp(0.0, bar);
+            let e = e - on;
+            let flat = p.bank_slope * e + p.bank_curve * e * e + 0.07 * on;
+            (lo.min(flat), flat)
+        } else {
+            (lo, hi)
+        };
         // Where the river starts or ends in dry ground, the ground over it
         // stays. The old bed there still gets its low bank: without it, the
         // water ran on into the bed.
@@ -651,6 +675,55 @@ const LAKE_STEP_M: f32 = 4.0;
 const FALL_DEPTH_M: f32 = 0.35;
 
 impl Channels {
+    /// How much the river turns at each node: the sine of the angle over the
+    /// next few nodes, plus to the left. The bank wears down a little past the
+    /// middle of a bend.
+    fn turns(&self) -> Vec<f32> {
+        const AHEAD: usize = 12;
+        let mut turns = vec![0.0f32; self.nodes.len()];
+        for (i, a) in self.nodes.iter().enumerate() {
+            let (mut at, mut mid) = (i, i);
+            for k in 0..AHEAD {
+                let next = self.nodes[at].next as usize;
+                if next >= self.nodes.len() || self.nodes[at].fall {
+                    break;
+                }
+                at = next;
+                if k == AHEAD / 2 {
+                    mid = at;
+                }
+            }
+            let (f, g) = (a.flow, self.nodes[at].flow);
+            let long = (f[0].hypot(f[1]) * g[0].hypot(g[1])).max(1e-4);
+            turns[mid] = (f[0] * g[1] - f[1] * g[0]) / long;
+        }
+        turns
+    }
+
+    /// Where a place lies at a bend, from the outer bank (1) to the inner (-1).
+    fn bend_at(&self, turns: &[f32], h: &ChannelHere, x: f32, z: f32) -> f32 {
+        let i = h.node as usize;
+        let Some(a) = self.nodes.get(i) else {
+            return 0.0;
+        };
+        // The mean of the nodes about here: it changes slowly along the bank.
+        let (mut at, mut sum, mut n) = (i, 0.0, 0.0);
+        for _ in 0..9 {
+            sum += turns[at];
+            n += 1.0;
+            let next = self.nodes[at].next as usize;
+            if next >= turns.len() {
+                break;
+            }
+            at = next;
+        }
+        let side = a.flow[0] * (z - a.at[1]) - a.flow[1] * (x - a.at[0]);
+        let bend = -(sum / n) * side.signum() * 1.8;
+        // An almost straight river has two even banks.
+        let much = smooth01((bend.abs() - 0.12) / 0.5);
+        bend.signum() * much * smooth01((h.beside_m - 0.5) / 1.5)
+    }
+
     /// Shapes the ground to the rivers and gives their samples, from low to
     /// high. `owner` has the still water (0: none); its samples keep their
     /// ground. `lake_level` gives the level of an owner.
@@ -697,6 +770,7 @@ impl Channels {
             }
         }
         let lake = &lake;
+        let turns = self.turns();
         let rows: Vec<Vec<ChannelSample>> = heights
             .data
             .par_chunks_mut(size)
@@ -721,6 +795,7 @@ impl Channels {
                     let mut level = h.level;
                     let inside = h.r < 1.0;
                     if !h.fall && h.beside_m < params.bank_reach_m {
+                        h.bend = self.bend_at(&turns, &h, x as f32, z as f32) * params.cut_bank;
                         let (lo, hi) = find.ground_range(&h);
                         *ground = ground.min(hi).max(lo);
                         // The bank between a river and a lake beside it is

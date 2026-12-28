@@ -15,6 +15,7 @@ pub mod flats;
 mod forms;
 pub mod great;
 mod levels;
+pub mod outcrops;
 pub mod pavement;
 pub mod places;
 pub mod sea;
@@ -298,6 +299,8 @@ impl Kind {
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
         // The pass that takes away thin spikes keeps the edges.
         p.max_bend_m = 2.4;
+        // A river eats the outer bank of a bend and builds a bar at the inner.
+        p.water.channel.cut_bank = 1.0;
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);

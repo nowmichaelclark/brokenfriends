@@ -1052,6 +1052,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
         crate::rims::round_crests(&water, &mut heights);
+        if let Some(g) = &params.geology {
+            crate::landform::outcrops::stand(&mut heights, &water, g);
+        }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);

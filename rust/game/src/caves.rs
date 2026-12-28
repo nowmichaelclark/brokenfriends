@@ -1288,6 +1288,11 @@ impl BfCaves {
         self.enabled
     }
 
+    /// The camera is in a cave or near a mouth: all walls near it show.
+    pub fn shows_inside(&self) -> bool {
+        self.inside_shown
+    }
+
     /// Gives the events since the last call (the recorder reads them).
     #[func]
     pub fn take_events(&mut self) -> PackedStringArray {

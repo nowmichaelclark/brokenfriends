@@ -2463,6 +2463,8 @@ const LIP_M: f32 = 0.9;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaveWaterMesh {
     pub system: usize,
+    /// Some of this water sees the sky: it can show from outside.
+    pub in_day: bool,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     /// The colour (linear) and the opacity at the depth of the vertex
@@ -2792,27 +2794,28 @@ impl CaveWater {
             .collect()
     }
 
-    /// Makes one mesh for each cave system that has water.
+    /// Makes one mesh for each body, and one for the falls of each cave system.
+    /// Small meshes let the game leave out all water that is not in view.
     pub fn meshes(&self, caves: &Caves, ground: &HeightMap) -> Vec<CaveWaterMesh> {
-        let systems = self
-            .bodies
-            .iter()
-            .map(|b| b.system)
-            .chain(self.falls.iter().map(|f| f.system))
-            .max()
-            .map_or(0, |m| m + 1);
-        let mut out: Vec<CaveWaterMesh> = (0..systems)
-            .map(|system| CaveWaterMesh {
-                system,
-                ..Default::default()
-            })
-            .collect();
+        let new = |system: usize| CaveWaterMesh {
+            system,
+            ..Default::default()
+        };
+        let mut out: Vec<CaveWaterMesh> = Vec::new();
         for (b, s) in self.bodies.iter().zip(self.surfaces(caves, ground)) {
-            out[b.system].add_body(b, &s);
+            let mut m = new(b.system);
+            m.in_day = b.cells.iter().any(|(_, c)| c.sky > 0.01);
+            m.add_body(b, &s);
+            out.push(m);
         }
-        for f in &self.falls {
-            let floor = |p: [f32; 3]| splash_floor(caves, ground, p);
-            out[f.system].add_fall(&f.on_the_floor(floor), |p| caves.cave_value(p), floor);
+        let floor = |p: [f32; 3]| splash_floor(caves, ground, p);
+        for falls in self.falls.chunk_by(|a, b| a.system == b.system) {
+            let mut m = new(falls[0].system);
+            m.in_day = falls.iter().any(|f| f.sky.iter().any(|s| *s > 0.01));
+            for f in falls {
+                m.add_fall(&f.on_the_floor(floor), |p| caves.cave_value(p), floor);
+            }
+            out.push(m);
         }
         out.retain(|m| !m.positions.is_empty());
         for m in &mut out {

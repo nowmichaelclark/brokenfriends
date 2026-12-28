@@ -193,15 +193,27 @@ float hash3(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
+// The eight corners share their numbers: the same values as `hash3` of each
+// corner, for less than half of the work.
 float noise3(vec3 p) {
 	vec3 i = floor(p);
-	vec3 f = fract(p);
+	vec3 f = p - i;
 	f = f * f * (3.0 - 2.0 * f);
-	float a = mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x);
-	float b = mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x);
-	float c = mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x);
-	float d = mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x);
-	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+	const vec3 k = vec3(0.1031, 0.1030, 0.0973);
+	vec3 lo = fract(i * k);
+	vec3 hi = fract((i + 1.0) * k);
+	// The corners in x and y: (0, 0), (1, 0), (0, 1), (1, 1).
+	vec4 x = vec4(lo.x, hi.x, lo.x, hi.x);
+	vec4 y = vec4(lo.y, lo.y, hi.y, hi.y);
+	vec4 flat_sum = x + y;
+	vec4 mixed = 2.0 * x * y + 33.33 * flat_sum;
+	vec2 z = vec2(lo.z, hi.z);
+	vec2 up = z * (z + 33.33);
+	vec4 d0 = mixed + up.x;
+	vec4 d1 = mixed + up.y;
+	vec4 n = mix(fract((flat_sum + 2.0 * d0) * (z.x + d0)), fract((flat_sum + 2.0 * d1) * (z.y + d1)), f.z);
+	vec2 m = mix(n.xz, n.yw, f.x);
+	return mix(m.x, m.y, f.y);
 }
 
 // The colour of the family for a noise value (0 to 1): a, then b, then c.

@@ -3,7 +3,7 @@
 use super::*;
 use crate::caves::{EdgeKind, NodeKind};
 use crate::recipe::{Base, ZoneRecipe};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 fn make(seed: u32, only: Option<CaveKind>) -> (Zone, Caves) {
@@ -346,34 +346,6 @@ fn a_way_that_the_land_asks_for_is_open_at_both_ends() {
     }
 }
 
-/// Looks if the rock at a place goes on: more than `most` cells of a metre, or
-/// up to rock that does (`solid`). If not, gives its cells.
-fn loose_rock(
-    caves: &Caves,
-    from: [i32; 3],
-    most: usize,
-    solid: &mut HashSet<[i32; 3]>,
-) -> Option<usize> {
-    let mut seen = HashSet::from([from]);
-    let mut open = VecDeque::from([from]);
-    while let Some(c) = open.pop_front() {
-        if solid.contains(&c) || seen.len() > most {
-            solid.extend(seen);
-            return None;
-        }
-        for axis in 0..3 {
-            for step in [-1, 1] {
-                let mut n = c;
-                n[axis] += step;
-                if caves.wall_value(n.map(|v| v as f32)) > 0.0 && seen.insert(n) {
-                    open.push_back(n);
-                }
-            }
-        }
-    }
-    Some(seen.len())
-}
-
 /// A block that fell lies on something: none hangs in the air of a hall.
 #[test]
 fn no_block_hangs_in_the_air() {
@@ -392,7 +364,7 @@ fn no_block_hangs_in_the_air() {
                     continue;
                 }
                 blocks += 1;
-                if let Some(rock) = loose_rock(caves, at, PILE, &mut solid) {
+                if let Some(rock) = loose_rock(caves, at, PILE, &mut solid).map(|r| r.len()) {
                     println!(
                         "seed {seed}: {} has a loose block of {rock} m³ at {c:?}",
                         s.kind.name()

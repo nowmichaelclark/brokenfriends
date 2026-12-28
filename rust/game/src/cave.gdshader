@@ -348,7 +348,9 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		}
 		float low = 0.45 + 0.55 * wall;
 		stone *= 1.0 + (0.16 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
-		relief += 0.035 * wave * thin * seen;
+		// The light needs a few pixels for each bed: with less, it drew them as
+		// hard stripes.
+		relief += 0.025 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
 	} else if (form == 5) {
 		// Ice: white sheets of old cracks, and rows of bubbles between them.
 		vec3 b = p + 0.35 * sin(p.yzx * 0.8);
@@ -482,12 +484,12 @@ void vertex() {
 	// through the hole in the terrain it looks the same.
 	vec4 seen = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
 	POSITION = PROJECTION_MATRIX * seen;
-	float back = planet * smoothstep(0.8, 1.0, COLOR.a) * (1.0 - smoothstep(0.6, 1.8, ground.a));
+	float back = planet * (1.0 - smoothstep(0.6, 1.8, ground.a));
 	if (back > 0.0) {
 		bool flat_view = PROJECTION_MATRIX[3][3] > 0.5;
 		float far_m = flat_view ? 0.0 : length(seen.xyz);
 		vec3 along = flat_view ? vec3(0.0, 0.0, -1.0) : seen.xyz / max(far_m, 0.01);
-		vec4 behind = PROJECTION_MATRIX * vec4(seen.xyz + along * back * (0.5 + 0.02 * far_m), 1.0);
+		vec4 behind = PROJECTION_MATRIX * vec4(seen.xyz + along * back * (0.6 + 0.02 * far_m), 1.0);
 		POSITION.z = behind.z / behind.w * POSITION.w;
 	}
 }
@@ -529,8 +531,12 @@ void fragment() {
 		vec3 gp = world_pos * grain_scale;
 		vec2 guv = flat_to.y >= max(flat_to.x, flat_to.z) ? gp.xz : (flat_to.x >= flat_to.z ? gp.zy : gp.xy);
 		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
-		float rough_g = textureGrad(grain, guv * 1.7, dFdx(gp.xz + gp.yy) * 1.7, dFdy(gp.xz + gp.yy) * 1.7).r;
-		float fine_g = textureGrad(grain, guv.yx * 11.0, dFdx(gp.xz + gp.yy) * 11.0, dFdy(gp.xz + gp.yy) * 11.0).r;
+		// (The size of a pixel by its length: a sum of the axes is 0 on some
+		// slopes, and the fine grain was drawn there as stripes.)
+		vec2 pixel_x = vec2(length(dFdx(gp)), 0.0);
+		vec2 pixel_y = vec2(0.0, length(dFdy(gp)));
+		float rough_g = textureGrad(grain, guv * 1.7, pixel_x * 1.7, pixel_y * 1.7).r;
+		float fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
 		// Far away only the large blots of the grain are left: they looked like a
 		// picture out of focus.
 		float blot = 0.55 * (1.0 - 0.7 * smoothstep(5.0, 18.0, dist));
@@ -561,8 +567,8 @@ void fragment() {
 		float cliff = planet * (1.0 - smoothstep(0.52, 0.76, nw.y));
 		if (cliff > 0.5) {
 			tile = (abs(nw.x) > abs(nw.z) ? world_pos.zy : world_pos.xy) / ground_tile_m;
-			tile_dx = dFdx(world_pos.xz + world_pos.yy) / ground_tile_m;
-			tile_dy = dFdy(world_pos.xz + world_pos.yy) / ground_tile_m;
+			tile_dx = vec2(length(dFdx(world_pos)), 0.0) / ground_tile_m;
+			tile_dy = vec2(0.0, length(dFdy(world_pos))) / ground_tile_m;
 		}
 		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0)
 			* mix(1.5, 1.0, cliff);

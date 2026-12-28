@@ -1393,22 +1393,24 @@ impl<'a> Dig<'a> {
 
     /// Puts the blocks on what lies under them: the floor of a hollow, or a
     /// block below. A block that hangs a little over a floor makes a wedge that
-    /// the bear gets stuck in. `more_air`: rooms that are not in this dig.
-    pub fn settle_the_blocks(&mut self, more_air: &[AirForm]) {
-        /// A gap from the first to the second number closes: over it a block
-        /// can be a bridge.
-        const GAP_M: (f32, f32) = (0.15, 1.8);
+    /// the bear gets stuck in. `more_air`: rooms that are not in this dig. A gap
+    /// up to `far_m` closes: over it a block can be a bridge.
+    pub fn settle_the_blocks(&mut self, more_air: &[Duct], far_m: f32) {
+        const GAP_M: f32 = 0.15;
+        /// It lies this deep in what holds it: a floor is not even.
+        const SINK_M: f32 = 0.35;
         const STEP_M: f32 = 0.15;
         let air: Vec<(V3, V3, Duct)> = self
             .air
             .iter()
-            .chain(more_air)
-            .map(|f| {
-                let (lo, hi) = f.duct.bounds();
-                (lo, hi, f.duct)
+            .map(|f| f.duct)
+            .chain(more_air.iter().copied())
+            .map(|d| {
+                let (lo, hi) = d.bounds();
+                (lo, hi, d)
             })
             .collect();
-        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
+        let mut balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
         let mut order: Vec<usize> = (0..self.stones.len())
             .filter(|i| matches!(self.stones[*i].shape, StoneShape::Block { .. }))
             .collect();
@@ -1429,7 +1431,7 @@ impl<'a> Dig<'a> {
                 .collect();
             let under: Vec<usize> = (0..balls.len())
                 .filter(|k| {
-                    let ((b, r), d) = (balls[*k], balls[i].1 + GAP_M.1);
+                    let ((b, r), d) = (balls[*k], balls[i].1 + far_m);
                     *k != i && flat(b, c) < r && b[1] < c[1] && c[1] - b[1] < r + d
                 })
                 .collect();
@@ -1440,92 +1442,25 @@ impl<'a> Dig<'a> {
                     wall.max(floor) < 0.0
                 }) && under.iter().all(|k| self.stones[*k].shape.dist(p) > 0.0)
             };
-            let steps = (GAP_M.1 / STEP_M) as usize + 1;
+            let steps = (far_m / STEP_M) as usize + 1;
             let Some(gap) = (0..=steps).map(|k| k as f32 * STEP_M).find(|d| !free(*d)) else {
                 continue;
             };
-            if gap > GAP_M.0 {
+            if gap > GAP_M {
                 if let StoneShape::Block { c, .. } = &mut self.stones[i].shape {
-                    c[1] -= gap;
+                    c[1] -= gap + SINK_M;
+                    balls[i].0[1] -= gap + SINK_M;
                 }
             }
         }
     }
 
-    /// Takes away the blocks that hang in the air: a block stays if it goes
-    /// into the rock, or lies on one that stays.
+    /// Takes away the blocks that hang in the air (see [`drop_the_loose`]).
     pub fn drop_the_loose_blocks(&mut self) {
-        let air: Vec<(V3, V3, Duct)> = self
-            .air
-            .iter()
-            .map(|f| {
-                let (lo, hi) = f.duct.bounds();
-                (lo, hi, f.duct)
-            })
-            .collect();
-        let points = |s: &StoneShape| -> Vec<V3> {
-            let StoneShape::Block { c, axes, half } = s else {
-                return Vec::new();
-            };
-            let at = |k: [f32; 3]| {
-                [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
-            };
-            let mut out = Vec::with_capacity(14);
-            for a in [-0.9, 0.9] {
-                out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
-                for b in [-0.75, 0.75] {
-                    out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
-                }
-            }
-            out
-        };
-        let mut held: Vec<bool> = Vec::with_capacity(self.stones.len());
-        for s in &self.stones {
-            let (c, r) = s.shape.ball();
-            let near: Vec<&Duct> = air
-                .iter()
-                .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
-                .map(|f| &f.2)
-                .collect();
-            let in_rock = |p: &V3| {
-                p[1] < self.ground(*p) - 0.2
-                    && near.iter().all(|d| {
-                        let (wall, floor) = d.parts(*p);
-                        wall.max(floor) > 0.15
-                    })
-            };
-            let block = matches!(s.shape, StoneShape::Block { .. });
-            held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
-        }
-        // From the ones that the rock holds to the ones that lie on them.
-        let balls: Vec<(V3, f32)> = self.stones.iter().map(|s| s.shape.ball()).collect();
-        let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
-        while let Some(i) = open.pop() {
-            for k in 0..held.len() {
-                if held[k] {
-                    continue;
-                }
-                let ((a, ra), (b, rb)) = (balls[i], balls[k]);
-                let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-                let far = ra + rb;
-                if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
-                    continue;
-                }
-                let on = &self.stones[i].shape;
-                if points(&self.stones[k].shape)
-                    .iter()
-                    .any(|p| on.dist(*p) < 0.1)
-                {
-                    held[k] = true;
-                    open.push(k);
-                }
-            }
-        }
-        let mut k = 0;
-        self.stones.retain(|_| {
-            k += 1;
-            held[k - 1]
-        });
+        let air: Vec<Boxed> = self.air.iter().map(|f| boxed(f.duct)).collect();
+        let mut stones = std::mem::take(&mut self.stones);
+        drop_the_loose(&mut stones, &air, |p| self.ground(p));
+        self.stones = stones;
     }
 
     /// Keeps all the ways through a sponge open, also the ones that came after
@@ -1654,4 +1589,80 @@ pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
             !(0..ways.len()).any(|j| (j != i || pile) && near(&boxes[j]) && closes(stone, &ways[j]))
         });
     }
+}
+
+/// A duct with the corners of its box.
+pub(super) type Boxed = (V3, V3, Duct);
+
+pub(super) fn boxed(d: Duct) -> Boxed {
+    let (lo, hi) = d.bounds();
+    (lo, hi, d)
+}
+
+/// Takes away the blocks that hang in the air: a block stays if it goes
+/// into the rock, or lies on one that stays.
+pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: impl Fn(V3) -> f32) {
+    /// Two points of a block are this deep in the rock that holds it. The
+    /// bumps of a wall take less away.
+    const HOLD_M: f32 = 0.4;
+    let points = |s: &StoneShape| -> Vec<V3> {
+        let StoneShape::Block { c, axes, half } = s else {
+            return Vec::new();
+        };
+        let at = |k: [f32; 3]| {
+            [0, 1, 2].map(|i| c[i] + (0..3).map(|a| axes[a][i] * half[a] * k[a]).sum::<f32>())
+        };
+        let mut out = Vec::with_capacity(14);
+        for a in [-0.9, 0.9] {
+            out.extend([at([a, 0.0, 0.0]), at([0.0, a, 0.0]), at([0.0, 0.0, a])]);
+            for b in [-0.75, 0.75] {
+                out.extend([at([a * 0.8, b, -0.75]), at([a * 0.8, b, 0.75])]);
+            }
+        }
+        out
+    };
+    let mut held: Vec<bool> = Vec::with_capacity(stones.len());
+    for s in stones.iter() {
+        let (c, r) = s.shape.ball();
+        let near: Vec<&Duct> = air
+            .iter()
+            .filter(|(lo, hi, _)| (0..3).all(|i| lo[i] < c[i] + r && hi[i] > c[i] - r))
+            .map(|f| &f.2)
+            .collect();
+        let in_rock = |p: &V3| {
+            p[1] < ground(*p) - 0.2
+                && near.iter().all(|d| {
+                    let (wall, floor) = d.parts(*p);
+                    wall.max(floor) > HOLD_M
+                })
+        };
+        let block = matches!(s.shape, StoneShape::Block { .. });
+        held.push(!block || points(&s.shape).iter().filter(|p| in_rock(p)).count() >= 2);
+    }
+    // From the ones that the rock holds to the ones that lie on them.
+    let balls: Vec<(V3, f32)> = stones.iter().map(|s| s.shape.ball()).collect();
+    let mut open: Vec<usize> = (0..held.len()).filter(|i| held[*i]).collect();
+    while let Some(i) = open.pop() {
+        for k in 0..held.len() {
+            if held[k] {
+                continue;
+            }
+            let ((a, ra), (b, rb)) = (balls[i], balls[k]);
+            let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let far = ra + rb;
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > far * far {
+                continue;
+            }
+            let on = &stones[i].shape;
+            if points(&stones[k].shape).iter().any(|p| on.dist(*p) < -0.05) {
+                held[k] = true;
+                open.push(k);
+            }
+        }
+    }
+    let mut k = 0;
+    stones.retain(|_| {
+        k += 1;
+        held[k - 1]
+    });
 }

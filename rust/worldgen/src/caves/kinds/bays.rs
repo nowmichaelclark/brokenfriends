@@ -13,7 +13,7 @@ use super::dig::{dir, flat, go, heading, up, Dig, Ground, Sect};
 use super::{CaveKind, CaveSystem};
 use crate::caves::build::Rng;
 use crate::caves::duct::{AirForm, AirOwner, Duct};
-use crate::caves::EdgeKind;
+use crate::caves::{CaveNode, EdgeKind};
 use crate::geology::Rock;
 use crate::noise::{gradient_noise, hash01};
 
@@ -107,14 +107,31 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
             // The ways of the whole system stay open.
             d.nodes = sys.nodes.clone();
             d.edges = sys.edges.clone();
+            // The floor of a hall can lie under the one of this room.
+            let mut air: Vec<Duct> = sys.air.iter().map(|f| f.duct).collect();
+            air.extend(sys.chambers().map(|c| hall_air(&sys.nodes[c])));
+            d.settle_the_blocks(&air, 80.0);
             d.free_the_ways();
-            d.settle_the_blocks(&sys.air);
             sys.stones.append(&mut d.stones);
             for f in &d.air {
                 sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
             }
             sys.air.append(&mut d.air);
         }
+    }
+}
+
+/// The air of a round hall.
+pub(super) fn hall_air(n: &CaveNode) -> Duct {
+    let at = [n.pos[0], n.floor_y, n.pos[2]];
+    Duct {
+        a: at,
+        b: at,
+        half: [n.radius_m; 2],
+        high: [n.pos[1] + n.half_height_m - n.floor_y; 2],
+        prof: [1.0, 1.0, 0.9, 0.6],
+        lean: [0.0; 2],
+        round: 1.0,
     }
 }
 

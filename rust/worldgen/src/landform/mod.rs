@@ -18,6 +18,7 @@ mod levels;
 pub mod outcrops;
 pub mod pavement;
 pub mod places;
+pub mod rifts;
 pub mod sea;
 pub(crate) mod tools;
 

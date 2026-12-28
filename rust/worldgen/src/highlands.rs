@@ -1016,6 +1016,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         mineral.fill(&mut water, seed);
     }
 
+    // The ways under the bridges of the rifts.
+    let mut under_bridges = Vec::new();
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
     crate::fall_site::build_sites(
         &mut heights,
@@ -1053,6 +1055,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::sink_bumps(&water, &mut heights);
         crate::rims::round_crests(&water, &mut heights);
         if let Some(g) = &params.geology {
+            under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g);
         }
     }
@@ -1060,7 +1063,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
     let (carves, swims) = match (&params.land, &params.geology) {
         (Some(l), Some(g)) => {
-            let made = places.dug(&heights, &water);
+            let mut made = places.dug(&heights, &water);
+            made.append(&mut under_bridges);
             let all = crate::landform::ways(l, g, &heights, made);
             let swims = places.swims(&all, &heights, &water);
             (all, swims)

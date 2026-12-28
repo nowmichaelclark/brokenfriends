@@ -773,6 +773,115 @@ pub(super) fn ore_dome(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Optio
     Some(())
 }
 
+/// A great hall whose roof fell in. The day comes down through the hole on a
+/// hill of broken rock, and the hall goes on into the dark all round it. High in
+/// the walls, old ways that the hall cut off look down on it.
+pub(super) fn sunken(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
+    let half = size.of([11.0, 20.0, 32.0]) * r.range(0.85, 1.2);
+    let high = half * r.range(0.75, 1.15);
+    // The roof was thin there: that is why it fell.
+    let floor = [p.x, p.y - high - r.range(3.5, 9.0), p.z];
+    let dome = Sect::slot(half, high)
+        .prof([1.0, 0.97, 0.84, 0.45])
+        .round(2.5);
+    if !d.fits_with(floor, &dome, 2.8) {
+        return None;
+    }
+    let room = d.room(floor, half, high);
+    d.add(room, floor, floor, dome);
+    // The hole is not over the middle.
+    let turn = r.range(0.0, TAU);
+    let hole = half * r.range(0.3, 0.46);
+    let under = go(floor, turn, r.range(0.05, 0.3) * half);
+    let s = Sect::slot(hole.min(13.0), 0.5 * high).prof([1.05, 1.0, 1.0, 1.0]);
+    if !d.pit(room, up(under, 0.55 * high), s) {
+        return None;
+    }
+    // The roof lies under the hole: a hill, steep on one side.
+    let hill_high = high * r.range(0.3, 0.5);
+    let hill_wide = (1.5 * hole).min(0.72 * half);
+    let lean = dir(turn + r.range(-0.8, 0.8));
+    let hill = Sect::slot(hill_wide, hill_high + 1.0)
+        .prof([1.0, 0.74, 0.46, 0.16])
+        .round(1.2)
+        .lean([lean[0] * 0.25, lean[1] * 0.25]);
+    d.pillar(up(under, -1.0), up(under, -1.0), hill);
+    let on = |t: f32| hill_high * (1.0 - t).max(0.0);
+    let n = (6.0 + 0.8 * half) as usize;
+    for _ in 0..n.min(30) {
+        let t = r.f().max(r.f() * 0.8) * 1.25;
+        let q = go(under, r.range(0.0, TAU), t * hill_wide);
+        let big = r.range(1.1, 2.4) + 0.1 * half * r.f() * r.f();
+        let sizes = [big, big * r.range(0.6, 0.95), big * r.range(0.35, 0.7)];
+        d.block(
+            up(q, on(t) + 0.25 * big),
+            sizes,
+            r.range(0.0, TAU),
+            r.range(-0.5, 0.5),
+        );
+    }
+    // Old ways in the wall: the bear looks down on the hill from there. Each one
+    // ends at a bay lower down, or goes on.
+    let mut way = turn + r.range(1.2, 2.0);
+    for k in 0..size.of([1, 3, 4]) {
+        let y = high * r.range(0.22, 0.5);
+        let g = Sect::slot(r.range(1.7, 3.0), r.range(3.0, 4.6)).prof([1.0, 1.0, 0.9, 0.55]);
+        let from = up(go(floor, way, 0.8 * half), y);
+        let wide = half * r.range(0.35, 0.6);
+        let to = up(go(floor, way + 0.25, half + wide), y * r.range(0.5, 0.9));
+        way += r.range(1.1, 1.7);
+        let bay = Sect::slot(wide * 0.62, wide.clamp(3.2, 9.0))
+            .prof([1.0, 1.0, 0.85, 0.5])
+            .round(1.0);
+        if !d.fits(from, &g) || !d.fits(to, &bay) {
+            continue;
+        }
+        let j = d.joint(from, &g);
+        d.inside(j, room);
+        let side = d.room(to, bay.half, bay.high);
+        d.add(side, to, to, bay);
+        d.way(j, side, &[(from, g), (to, g)]);
+        // One of them comes down to the floor of the hall again.
+        if k == 0 {
+            let foot = go(floor, way - 0.5, 0.86 * half);
+            if d.fits(foot, &g) {
+                let low = d.joint(foot, &g);
+                d.inside(low, room);
+                d.way(side, low, &[(to, g), (foot, g)]);
+            }
+        }
+    }
+    // A way out over the ground, for those who do not climb.
+    let out = heading([-p.up[0], -p.up[1]]);
+    let e = Sect::slot(1.8, 3.6).prof([1.0, 1.0, 0.9, 0.6]);
+    let at = go(floor, out, 0.85 * half);
+    let j = d.joint(at, &e);
+    let ways = [0.0, 0.6, -0.6, 1.2, -1.2, 2.0, -2.0].map(|a| out + a);
+    if d.exit(j, at, &ways, e, 110.0) {
+        d.inside(j, room);
+        return Some(());
+    }
+    d.nodes.pop();
+    // Or a straight shaft beside it, as at the bell pits.
+    for k in 0..8 {
+        let w = out + k as f32 * PI * 0.25;
+        let q = go(floor, w, half + 9.0);
+        if !d.fits(q, &e) {
+            continue;
+        }
+        let n = d.joint(q, &e);
+        if d.pit(n, q, Sect::slot(1.8, high).prof([1.0; 4])) {
+            let foot = go(floor, w, 0.85 * half);
+            let j = d.joint(foot, &e);
+            d.inside(j, room);
+            d.way(j, n, &[(foot, e), (q, e)]);
+            return Some(());
+        }
+        d.nodes.pop();
+    }
+    None
+}
+
 /// The gaps between blocks that fell from a cliff and filled a hollow: up,
 /// down and through, with light from many sides.
 pub(super) fn blocks(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {

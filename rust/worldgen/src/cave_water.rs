@@ -1046,7 +1046,9 @@ impl Gen<'_> {
             if wet.contains_key(&c) || wet.len() > 9000 {
                 continue;
             }
-            let found = self.floor(c, level + 0.6);
+            let found = self.floor(c, level + 0.6).filter(|f| *f < level - 0.02);
+            // Under a low roof or a ledge the water goes on to the rock.
+            let found = found.or_else(|| self.floor(c, level + 0.05));
             let found = found.or_else(|| self.floor_at_shore(c, level));
             let Some(f) = found.filter(|f| *f < level - 0.02) else {
                 continue;

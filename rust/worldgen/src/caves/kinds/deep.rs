@@ -339,7 +339,7 @@ fn canal(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     let level = at[1] - 0.6;
     let mid = steps[last / 2].0;
     for (i, (p, s)) in steps.iter().enumerate().take(last - 1).skip(2) {
-        if (i + n) % 3 != 0 {
+        if !(i + n).is_multiple_of(3) {
             continue;
         }
         let (dx, dz) = (steps[i + 1].0[0] - p[0], steps[i + 1].0[2] - p[2]);

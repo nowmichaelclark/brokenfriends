@@ -12,7 +12,9 @@ use super::duct::{AirOwner, Duct, StoneShape};
 use super::forms::{self, Gours, Mat, Sponge, CARVE_SMOOTH_M};
 use super::grain::{Grain, GrainWorld};
 use super::noise3::{fbm3, noise3};
-use super::{CaveKind, CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, NodeKind, RockKind};
+use super::{
+    CaveKind, CaveParams, CaveSystem, Caves, ChamberRef, EdgeKind, MouthKind, NodeKind, RockKind,
+};
 use crate::detmath::exp;
 use crate::detmath::smoothstep;
 use crate::heightmap::HeightMap;
@@ -199,7 +201,8 @@ pub(crate) struct Shape {
     /// The mouths near it (the middle and the radius) and the heights of the
     /// pools in it. The grain dies away there: the edge of the terrain and the
     /// shore need an even wall.
-    pub calm: Vec<([f32; 3], f32)>,
+    /// The last number makes the ball flat: up and down counts this much more.
+    pub calm: Vec<([f32; 3], f32, f32)>,
     pub shores: Vec<f32>,
 }
 
@@ -410,8 +413,9 @@ impl Shape {
 
     /// 0 at a mouth, 1 where the walls have all their bumps.
     fn far_from_mouths(&self, p: [f32; 3]) -> f32 {
-        self.calm.iter().fold(1.0, |part, (c, r)| {
-            let d = sub(p, *c);
+        self.calm.iter().fold(1.0, |part, (c, r, flat)| {
+            let mut d = sub(p, *c);
+            d[1] *= flat;
             part.min(smoothstep(*r, r + CALM_M, dot(d, d).sqrt()))
         })
     }
@@ -860,6 +864,8 @@ pub(crate) fn make_shapes(
 
 /// The grain comes back over this distance from a mouth, in metres.
 const CALM_M: f32 = 4.0;
+/// The rim of a wide pit is even this far over and under the ground, in metres.
+const EDGE_DEEP_M: f32 = 6.0;
 /// The wall is even this far over and under a shore, and has its whole grain
 /// at the second distance, in metres.
 const SHORE_M: (f32, f32) = (0.7, 1.9);
@@ -873,8 +879,18 @@ fn calm(s: &mut Shape, sys: &CaveSystem) {
     s.calm = sys
         .mouths
         .iter()
-        .map(|m| (m.pos, 1.3 * m.radius_m + 2.0))
-        .filter(|(p, r)| gap(*p) < r + CALM_M)
+        .flat_map(|m| {
+            let r = 1.3 * m.radius_m + 2.0;
+            // A pit that broke open goes on beside its shaft: only its edge.
+            let wide = (m.exempt_radius_m - 5.0) / 1.4 + 1.5;
+            let edge = m.kind == MouthKind::Sinkhole && wide > r + 1.0;
+            [
+                Some((m.pos, r, 1.0)),
+                edge.then_some((m.pos, wide, wide / EDGE_DEEP_M)),
+            ]
+        })
+        .flatten()
+        .filter(|(p, r, _)| gap(*p) < r + CALM_M)
         .collect();
     s.shores = sys
         .extra

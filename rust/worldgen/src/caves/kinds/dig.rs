@@ -236,6 +236,9 @@ pub(super) struct Dig<'a> {
     pub one_rock: bool,
     /// How much the size of a passage changes along its way (0 to 1).
     pub vary: f32,
+    /// How often a way has a gallery along its wall, and how deep the trench in
+    /// its floor is: 1 is normal.
+    pub floors: [f32; 2],
 }
 
 impl<'a> Dig<'a> {
@@ -253,6 +256,7 @@ impl<'a> Dig<'a> {
             seed,
             one_rock: false,
             vary: 0.0,
+            floors: [1.0; 2],
         }
     }
 
@@ -554,7 +558,11 @@ impl<'a> Dig<'a> {
             };
             let shelf = |k: usize, p: V3, s: &Sect| {
                 let on = if mid(k) {
-                    smoothstep(0.02, 0.2, at(p, 31.0, 0x6A2))
+                    smoothstep(
+                        0.02,
+                        0.2,
+                        at(p, 31.0, 0x6A2) + 0.12 * (self.floors[0] - 1.0),
+                    )
                 } else {
                     0.0
                 };
@@ -590,7 +598,7 @@ impl<'a> Dig<'a> {
                 } else {
                     0.0
                 };
-                let deep = on * (0.35 * s.half + 0.7).min(2.6);
+                let deep = on * (0.35 * s.half + 0.7).min(2.6) * self.floors[1];
                 let half = (0.3 * s.half).clamp(0.7, 1.8);
                 let out = at(p, 9.0, 0x6A4) * (s.half * s.prof[0] - half).max(0.0);
                 let foot = [p[0] + side[0] * out, p[1] - deep, p[2] + side[1] * out];
@@ -607,7 +615,7 @@ impl<'a> Dig<'a> {
                 )
             };
             let (p, q) = (slot(i, a, &s), slot(i + 1, b, &t));
-            if s.half.min(t.half) > 2.0 && p.2.max(q.2) > 0.0 {
+            if self.floors[1] > 0.0 && s.half.min(t.half) > 2.0 && p.2.max(q.2) > 0.0 {
                 add.push(self.piece(e, (p.0, p.1), (q.0, q.1), i as f32 / along, along));
             }
         }
@@ -733,6 +741,19 @@ impl<'a> Dig<'a> {
             && dist2(self.on.start, [x, z]) > r + 34.0
     }
 
+    /// True if an opening here comes up to the opening of another mouth than the
+    /// last one: two holes that touch have a blade of ground between them.
+    fn by_another(&self, p: V3, half: f32) -> bool {
+        const GAP_M: f32 = 9.0;
+        let near = |x: f32, z: f32, r: f32| dist2([x, z], [p[0], p[2]]) < r + half + GAP_M;
+        let own = self.mouths.len().saturating_sub(1);
+        self.on.mouths.iter().any(|m| near(m[0], m[1], m[2]))
+            || self.mouths[..own].iter().any(|m| {
+                let r = m.radius_m.max((m.exempt_radius_m - 5.0) / 1.4);
+                near(m.pos[0], m.pos[2], r)
+            })
+    }
+
     /// A hole in the ground over a shaft: a pit. `floor` is the floor under
     /// it, `half` its half width at the ground. Gives false if it does not
     /// fit (water, a mouth beside it, a steep slope).
@@ -799,10 +820,13 @@ impl<'a> Dig<'a> {
             let (back, on) = (long * rng.range(0.6, 1.0), long * rng.range(0.6, 1.0));
             let floor = at[1] - deep * rng.range(0.45, 0.85);
             let end = |t: f32| [at[0] + way[0] * t, floor, at[2] + way[1] * t];
-            let (a, b) = (end(-back), end(on));
-            let half = (r * rng.range(0.35, 0.65)).clamp(1.3, 5.0);
-            if self.open_cut(a, b, [half * 0.7, half], slope, e, 0.6) {
-                wide = wide.max(back.max(on) + half);
+            // As wide as the pit in the middle and narrow at both ends, so its
+            // sides run on from the wall of the pit with no sharp corner.
+            for t in [-back, on] {
+                let tip = (r * rng.range(0.4, 0.7)).clamp(2.4, 4.5).min(r);
+                if self.open_cut(end(t), end(0.0), [tip, 0.93 * r], slope, e, 0.6) {
+                    wide = wide.max(t.abs() + tip);
+                }
             }
         }
         let n = ((deep / DROP_M) as usize).clamp(1, 6);
@@ -813,8 +837,8 @@ impl<'a> Dig<'a> {
             // The open ones are wide steps on the side that fell in.
             let (far, half) = if k < open {
                 (
-                    r * rng.range(0.9, 1.35),
-                    (r * rng.range(0.65, 1.1)).clamp(1.6, 7.0),
+                    r * rng.range(0.5, 0.85),
+                    (r * rng.range(0.8, 1.0)).clamp(1.6, 9.0),
                 )
             } else {
                 (
@@ -829,6 +853,7 @@ impl<'a> Dig<'a> {
             let floor = at[1] - deep * (k as f32 + rng.range(0.45, 0.8)) / (n as f32 + 0.3);
             if !self.on.safe_at(c[0], c[1], half + 8.0)
                 || self.wet([c[0], floor, c[1]], half + 3.0)
+                || (k < open && self.by_another([c[0], floor, c[1]], half))
                 || ground - floor < 1.0
             {
                 continue;
@@ -876,14 +901,15 @@ impl<'a> Dig<'a> {
         for k in 0..5 {
             let d = dir(first + k as f32 * 2.4);
             let out = [at[0] + d[0] * (r + long), at[1], at[2] + d[1] * (r + long)];
-            let top = self.ground(out) - 0.3;
+            // It starts with a step: an edge as thin as soil has no clear line.
+            let top = self.ground(out) - 1.4;
             // Not up a hill: the trench would be as deep as the pit.
             if (top - at[1]).abs() > 0.25 * long {
                 continue;
             }
             let half = [
-                (r * rng.range(0.4, 0.8)).clamp(1.4, 5.0),
-                (r * rng.range(0.7, 0.95)).clamp(1.4, 8.0),
+                (r * rng.range(0.75, 1.15)).clamp(2.8, 6.0),
+                r * rng.range(0.85, 0.95),
             ];
             let foot = [at[0], top - steep * (r + long), at[2]];
             if foot[1] < at[1] - deep + 0.5 {
@@ -903,7 +929,10 @@ impl<'a> Dig<'a> {
         for i in 0..=6 {
             let f = i as f32 / 6.0;
             let p = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * f);
-            if !self.on.safe_at(p[0], p[2], wide + 8.0) || self.wet(p, wide + 3.0) {
+            if !self.on.safe_at(p[0], p[2], wide + 8.0)
+                || self.wet(p, wide + 3.0)
+                || self.by_another(p, wide)
+            {
                 return false;
             }
             // The roof is a straight line over the ends, and the ground is not.

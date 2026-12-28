@@ -336,6 +336,15 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
         Salt | Blocks | Vent => 0.7,
         _ => 0.9,
     };
+    d.floors = match kind {
+        // The gas of an acid cave eats flat floors, one over the other, and no
+        // stream cuts them. Melt water saws deep into ice, and brine into salt.
+        Acid => [2.0, 0.0],
+        Ice => [0.0, 2.2],
+        Salt => [0.6, 1.6],
+        LavaTube => [1.5, 0.6],
+        _ => [1.0; 2],
+    };
     let mut rng = Rng::new(key, 3);
     let (d1, r) = (&mut d, &mut rng);
     match kind {

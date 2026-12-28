@@ -111,4 +111,3 @@ session sorts them.
 - Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
 - Swimming (for S-170): on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9) for more than 23 s, 32 swims. The bed is 0.7 m deep with an edge of about 0.5 m, in a wide open room.
 - Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.
-- Radar 2026-12-28: Godot 4.9 dev 1 is out (2026-12-23). New projects get the separate rendering thread by default, and old projects can opt in (GH-126034; known problems in GH-126031) (https://godotengine.org/article/dev-snapshot-godot-4-9-dev-1/). Why it matters: it could cut CPU frame time on the weak laptops, so a Speed session can test the setting on the pinned Godot. [unverified]

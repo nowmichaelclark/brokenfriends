@@ -476,6 +476,20 @@ void vertex() {
 	if (ground.a < 0.05) {
 		grain_uv = p.xz;
 	}
+	// The ground of a mouth lies a few centimetres under the terrain, and the
+	// triangles of the two cut each other: scraps of it lay on the slope. So its
+	// depth is that of a point behind it. Its place on the screen stays, and
+	// through the hole in the terrain it looks the same.
+	vec4 seen = MODELVIEW_MATRIX * vec4(VERTEX, 1.0);
+	POSITION = PROJECTION_MATRIX * seen;
+	float back = planet * smoothstep(0.8, 1.0, COLOR.a) * (1.0 - smoothstep(0.6, 1.8, ground.a));
+	if (back > 0.0) {
+		bool flat_view = PROJECTION_MATRIX[3][3] > 0.5;
+		float far_m = flat_view ? 0.0 : length(seen.xyz);
+		vec3 along = flat_view ? vec3(0.0, 0.0, -1.0) : seen.xyz / max(far_m, 0.01);
+		vec4 behind = PROJECTION_MATRIX * vec4(seen.xyz + along * back * (0.5 + 0.02 * far_m), 1.0);
+		POSITION.z = behind.z / behind.w * POSITION.w;
+	}
 }
 
 void fragment() {
@@ -506,7 +520,7 @@ void fragment() {
 		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
 		face *= dot(face, nw) < 0.0 ? -1.0 : 1.0;
-		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.02, 0.5, ground.a)));
+		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.25, 1.8, ground.a)));
 		NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		// The grain lies on the plane that each triangle faces most. By the
 		// corners, it was drawn out over the edges of the blocks. Close to the
@@ -800,6 +814,8 @@ void fragment() {
 	// there looks for its shadow a little higher, over the edge.
 	float over_edge = shadow_lift_m * (1.0 - smoothstep(0.05, 0.5, ground.a));
 	LIGHT_VERTEX = VERTEX + (VIEW_MATRIX * vec4(0.0, over_edge, 0.0, 0.0)).xyz;
+	// The rock in the open sun drew its own shadow on itself, in thin stripes.
+	LIGHT_VERTEX += NORMAL * planet * (0.06 + 0.004 * min(dist, 60.0)) * (1.0 - inside);
 
 	// The glow is a small sharp core in a faint halo, in two colours.
 	// The glow of a mineral spans metres of rock (`mineral_radius_m`), so

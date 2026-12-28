@@ -271,8 +271,8 @@ fn rock_tones(rock: Rock) -> RockTones {
         Rock::Gypsum => (Pattern::Blades, 1.7),
         Rock::Mudstone => (Pattern::Plates, 0.75),
         Rock::Ironstone => (Pattern::Boxes, 0.8),
-        Rock::Limestone => (Pattern::Hollows, 0.8),
-        Rock::Marble => (Pattern::Hollows, 1.5),
+        Rock::Limestone => (Pattern::Hollows, 0.45),
+        Rock::Marble => (Pattern::Hollows, 0.8),
         Rock::Basalt => (Pattern::None, 1.0),
     };
     RockTones {

@@ -328,7 +328,15 @@ fn bend(ends: &[SurfaceVertex; 2], caves: &Caves, step: f32) -> Option<SurfaceVe
         // No rock in the square and the point is in the air: the water has an
         // open end beside the rock here, and not a shore.
         v.in_air = first < 0.0;
-        return v.in_air.then_some(v);
+        if v.in_air {
+            return Some(v);
+        }
+        // The air is past the side of the square: the line goes as far that way
+        // as it can.
+        let off = most.map(|t| caves.cave_value(at(t)));
+        let k = usize::from(off[1] < off[0]);
+        v.pos = at(most[k]);
+        return (off[k] < first).then_some(v);
     };
     let (mut near, mut far) = (0.0, end);
     for _ in 0..6 {

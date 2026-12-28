@@ -387,7 +387,8 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		// it only drips, it cuts grooves with ribs between them.
 		float where_to = noise3(p * vec3(0.17, 0.3, 0.17) + 11.0);
 		float steep = 1.0 - smoothstep(0.55, 0.8, abs(n.y));
-		float spoon = smoothstep(0.47, 0.58, where_to) * seen;
+		// Mud fills the hollows of a floor: only their rims still show.
+		float spoon = smoothstep(0.47, 0.58, where_to) * seen * (1.0 - 0.65 * smoothstep(0.55, 0.85, n.y));
 		float groove = smoothstep(0.44, 0.34, where_to) * steep * (1.0 - smoothstep(0.03, 0.11, px));
 		if (spoon > 0.0) {
 			float grow = where_to > 0.66 ? 0.55 : 1.15;

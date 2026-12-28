@@ -15,6 +15,7 @@ use crate::cave_water::CaveWater;
 use crate::caves::forms::Crystal;
 use crate::caves::{Beam, Caves};
 use crate::heightmap::HeightMap;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 /// The baked light is stored divided by this.
@@ -137,7 +138,7 @@ impl Lamps {
         if caves.params.beam_bounce > 0.0 {
             out.skylights = caves
                 .beams
-                .iter()
+                .par_iter()
                 .filter_map(|b| Skylight::new(caves, ground, b))
                 .collect();
             out.bounce = caves.params.beam_bounce;

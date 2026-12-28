@@ -1,7 +1,9 @@
 //! Prints the water of the caves of some seeds: the mood, the pools,
 //! the streams and the falls, and the time to make them.
 //!
-//! `--list` prints each body. `--seeded` uses the seeded zones.
+//! `--list` prints each body. `--seeded` uses the seeded zones. `--eyes` prints
+//! a view over each large body, for `--bf-look-at`: from its water, toward the
+//! longest free line.
 //!
 //! `cargo run --release -p bf-worldgen --example cave_water -- 1 3 7 12 42 99`
 
@@ -35,6 +37,37 @@ fn main() {
             w.summary()
         );
         println!("  {:?}", w.stats);
+        if std::env::args().any(|a| a == "--eyes") {
+            for b in w.bodies.iter().filter(|b| b.area_m2 > 200.0) {
+                let best = b
+                    .cells
+                    .iter()
+                    .filter(|(_, cell)| cell.wet)
+                    .step_by(7)
+                    .flat_map(|((i, j), cell)| {
+                        let eye = [*i as f32 * w.cell_m, cell.level + 1.0, *j as f32 * w.cell_m];
+                        (0..16).map(move |k| (eye, k as f32 * std::f32::consts::FRAC_PI_8))
+                    })
+                    .filter(|(eye, _)| g.caves.cave_value(*eye) < -0.8)
+                    .map(|(eye, a)| {
+                        let d = [a.cos(), 0.0, a.sin()];
+                        let free = g.caves.ray_hit(&g.zone.heights, eye, d, 90.0);
+                        (free.unwrap_or(5.0), eye, d)
+                    })
+                    .max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((free, eye, d)) = best {
+                    println!(
+                        "  {} {:.0} m2, {free:.0} m free: {seed},{:.1},{:.1},{:.0},4,{:.1},1",
+                        b.kind.name(),
+                        b.area_m2,
+                        eye[0],
+                        eye[2],
+                        (-d[0]).atan2(-d[2]).to_degrees(),
+                        eye[1]
+                    );
+                }
+            }
+        }
         if let Some(n) = &near {
             for b in &w.bodies {
                 for (c, cell) in &b.cells {

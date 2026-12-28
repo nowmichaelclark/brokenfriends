@@ -356,6 +356,13 @@ pub struct PoolPlan {
     pub note: &'static str,
 }
 
+impl PoolPlan {
+    /// The level at try `k`: each try is a little lower.
+    pub fn level_at(&self, k: usize) -> f32 {
+        self.level - 0.35 * k as f32
+    }
+}
+
 /// A line cut in the floor of a tunnel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trench {

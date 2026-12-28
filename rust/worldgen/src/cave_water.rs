@@ -724,6 +724,11 @@ struct Gen<'a> {
     /// A cache of the floor reads: (cell, probe height in cm) -> floor.
     floors: HashMap<(i32, i32, i32), Option<f32>>,
     stats: BTreeMap<&'static str, u32>,
+    /// The first level that holds, for each planned lake (by its number).
+    first: HashMap<(usize, usize), Option<usize>>,
+    /// The air over a floor that a lake found: the floor and how high the air
+    /// is known to go.
+    spans: HashMap<(i32, i32), Vec<(f32, f32)>>,
 }
 
 impl Gen<'_> {
@@ -831,6 +836,18 @@ impl Gen<'_> {
         };
         self.floors.insert(key, f);
         f
+    }
+
+    /// As `floor`, for a lake: the same basin is tried at many levels, and the
+    /// floor under a point in air is also the floor under all air between.
+    fn lake_floor(&mut self, c: (i32, i32), from_y: f32) -> Option<f32> {
+        let spans = self.spans.get(&c).into_iter().flatten();
+        if let Some((f, _)) = spans.clone().find(|s| s.0 < from_y && from_y <= s.1) {
+            return Some(*f);
+        }
+        let f = self.floor(c, from_y)?;
+        self.spans.entry(c).or_default().push((f, from_y));
+        Some(f)
     }
 
     /// The cave floor of a cell where the ground is only a little over the
@@ -967,9 +984,13 @@ impl Gen<'_> {
                 if wet.contains_key(&n) {
                     continue;
                 }
-                let mut floor = self.floor(n, probe);
+                let mut floor = if under {
+                    self.lake_floor(n, probe)
+                } else {
+                    self.floor(n, probe)
+                };
                 if under && floor.is_none_or(|f| f >= level - 0.01) {
-                    floor = self.floor(n, level + 0.05).or(floor);
+                    floor = self.lake_floor(n, level + 0.05).or(floor);
                 }
                 if floor.is_none() && self.no_bottom(n, probe) {
                     return None;
@@ -1043,8 +1064,42 @@ impl Gen<'_> {
         Some((wet, level))
     }
 
+    /// The wet cells of a lake with this level, if the basin holds it.
+    fn lake(&mut self, start: (i32, i32), level: f32) -> Option<Wet> {
+        let f = self.floor(start, level + 0.8)?;
+        let deep = (f - level + LAKE_DEPTH_M).max(3.0);
+        self.fill(start, level, deep, 9000, true)
+    }
+
+    /// The first of the levels `at(0)`, `at(1)`…, each lower than the last, where
+    /// a lake holds. A fill that leaks is slow, and a lower lake leaks less: so
+    /// it halves the levels, and does not try them one by one.
+    fn first_that_holds(&mut self, plan: &PoolPlan) -> Option<usize> {
+        let start = self.cell_of(plan.at[0], plan.at[2]);
+        let at = |k: usize| plan.level_at(k);
+        if self.lake(start, at(0)).is_some() {
+            return Some(0);
+        }
+        let mut good = (0..LAKE_TRIES).rev().find(|&k| {
+            self.floor(start, at(k) + 0.8)
+                .is_some_and(|f| f < at(k) - 0.5)
+        })?;
+        self.lake(start, at(good))?;
+        let mut leaks = 0;
+        while good - leaks > 1 {
+            let mid = (good + leaks) / 2;
+            if self.lake(start, at(mid)).is_some() {
+                good = mid;
+            } else {
+                leaks = mid;
+            }
+        }
+        Some(good)
+    }
+
     /// The water that a special room asks for: the wet cells and the level.
-    fn planned(&mut self, plan: &PoolPlan) -> Option<(Wet, f32)> {
+    /// `id`: the numbers of the cave system and of the plan in it.
+    fn planned(&mut self, id: (usize, usize), plan: &PoolPlan) -> Option<(Wet, f32)> {
         if let Some((g, i)) = &plan.gour {
             let r = (g.far_m() / self.cell).ceil() as i32;
             let c = self.cell_of(g.at[0], g.at[2]);
@@ -1070,19 +1125,13 @@ impl Gen<'_> {
             return self.under_rock(start, plan.level);
         }
         // A basin whose rim is lower than planned gets less water.
-        for k in 0..LAKE_TRIES {
-            let level = plan.level - 0.35 * k as f32;
-            let Some(f) = self.floor(start, level + 0.8) else {
-                self.note("lake: no floor at the start");
-                return None;
-            };
-            let Some(mut wet) = self.fill(
-                start,
-                level,
-                (f - level + LAKE_DEPTH_M).max(3.0),
-                9000,
-                true,
-            ) else {
+        let Some(first) = self.first.get(&id).copied().flatten() else {
+            self.note("lake: leaks");
+            return None;
+        };
+        for k in first..LAKE_TRIES {
+            let level = plan.level_at(k);
+            let Some(mut wet) = self.lake(start, level) else {
                 self.note("lake: leaks");
                 continue;
             };
@@ -1283,16 +1332,42 @@ impl CaveWater {
                 mouth: m.kind != MouthKind::Sinkhole,
             });
         }
-        let mut gen = Gen {
+        let new_gen = || Gen {
             caves,
             ground,
             p: params,
             cell,
-            keep,
+            keep: keep.clone(),
             taken: HashMap::new(),
             floors: HashMap::new(),
+            first: HashMap::new(),
+            spans: HashMap::new(),
             stats: BTreeMap::new(),
         };
+        let mut gen = new_gen();
+        // The search for the levels of the lakes is the slow part, and no lake
+        // needs to know of another one there.
+        let plans: Vec<((usize, usize), &PoolPlan)> = (caves.systems.iter().enumerate())
+            .flat_map(|(si, sys)| {
+                let pools = sys.extra.pools.iter().enumerate();
+                pools.map(move |(pi, plan)| ((si, pi), plan))
+            })
+            .filter(|(_, p)| p.gour.is_none() && under_rock_look(p.note).is_none())
+            .collect();
+        let found: Vec<_> = plans
+            .par_iter()
+            .map(|(id, plan)| {
+                let mut g = new_gen();
+                (*id, g.first_that_holds(plan), g.floors, g.spans)
+            })
+            .collect();
+        for (id, first, floors, spans) in found {
+            gen.first.insert(id, first);
+            gen.floors.extend(floors);
+            for (c, all) in spans {
+                gen.spans.entry(c).or_default().extend(all);
+            }
+        }
         let mut out = CaveWater {
             cell_m: cell,
             mood: Some(zone_mood),
@@ -1515,7 +1590,7 @@ impl CaveWater {
             let mut pools: Vec<(Start, Wet, f32, CaveLook)> = Vec::new();
             let mut planned: Vec<usize> = Vec::new();
             for (pi, plan) in sys.extra.pools.iter().enumerate() {
-                let Some((wet, lvl)) = gen.planned(plan) else {
+                let Some((wet, lvl)) = gen.planned((si, pi), plan) else {
                     gen.note("planned pool: does not hold");
                     continue;
                 };

@@ -453,6 +453,37 @@ impl<'a> Dig<'a> {
         self.edges.len() - 1
     }
 
+    /// The same passage in short steps: a long straight one is a pipe, with no
+    /// place for a change.
+    fn finer(&self, steps: &[Step]) -> Vec<Step> {
+        const LONG_M: f32 = 7.0;
+        let mut out = vec![steps[0]];
+        for w in steps.windows(2) {
+            let ((a, s), (b, t)) = (w[0], w[1]);
+            let far = flat(a, b);
+            let n = if self.vary > 0.0 && s.prof == t.prof && far > (a[1] - b[1]).abs() {
+                (far / LONG_M).ceil().max(1.0) as i32
+            } else {
+                1
+            };
+            for i in 1..n {
+                let k = i as f32 / n as f32;
+                let mix = |x: f32, y: f32| x + (y - x) * k;
+                out.push((
+                    [0, 1, 2].map(|j| mix(a[j], b[j])),
+                    Sect {
+                        half: mix(s.half, t.half),
+                        high: mix(s.high, t.high),
+                        round: mix(s.round, t.round),
+                        ..s
+                    },
+                ));
+            }
+            out.push(w[1]);
+        }
+        out
+    }
+
     /// A passage with squeezes, wide low rooms and tall slots along its way,
     /// with no two places the same for long. Its two ends stay as they are, and
     /// so does each part where the rock over it is thin.
@@ -501,8 +532,8 @@ impl<'a> Dig<'a> {
             };
             // It winds from side to side, and its floor goes up and down.
             let far = flat(a, b).max(0.1);
-            let side = v(14.0, 0x5A3) * (0.9 * s.half).min(2.4) / far;
-            let rise = v(16.0, 0x5A4) * (0.25 * s.high).min(0.9);
+            let side = v(18.0, 0x5A3) * (1.5 * s.half).min(5.0) / far;
+            let rise = v(16.0, 0x5A4) * (0.3 * s.high).min(1.4);
             let q = [
                 p[0] - (b[2] - a[2]) * side,
                 p[1] + rise,
@@ -519,13 +550,149 @@ impl<'a> Dig<'a> {
 
     /// Digs a passage from node `a` to node `b` along the steps.
     pub fn way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
-        let steps = &self.varied(steps);
+        let steps = &self.varied(&self.finer(steps));
         let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
         let radii = steps.iter().map(|(_, s)| s.r()).collect();
         let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
         self.along(e, steps);
         self.levels(e, steps);
+        self.events(e, steps, (0.0, 1.0));
         e
+    }
+
+    /// Things that break up a passage, one every few steps: a side loop round an
+    /// island of rock, a blind alcove, a place where the roof fell in, a chimney.
+    /// Water makes loops, and a hard rock falls in blocks.
+    /// `over`: the part of the edge `e` that the steps are.
+    pub fn events(&mut self, e: usize, steps: &[Step], over: (f32, f32)) {
+        /// Two events are at least this far apart, and more in a wide passage.
+        const APART_M: f32 = 7.0;
+        let n = steps.len();
+        if self.vary <= 0.0 || n < 3 {
+            return;
+        }
+        let along = (n - 1) as f32;
+        let parts = along / (over.1 - over.0).max(1e-3);
+        let mut rng = Rng::new(hash2(e as i32, 0x6E1, self.seed), 9);
+        let mut since = rng.range(0.0, 2.0 * APART_M);
+        for i in 1..n - 1 {
+            let ((o, _), (p, s), (q, _)) = (steps[i - 1], steps[i], steps[i + 1]);
+            let far = flat(o, q);
+            since += flat(o, p);
+            let steep = (o[1] - q[1]).abs() > 0.6 * far;
+            if steep || far < 1.0 || s.half < 1.2 || since < APART_M + 2.0 * s.half {
+                continue;
+            }
+            // A lava tube and a grid of cracks have fewer of them.
+            if rng.f() > 0.85 * self.vary {
+                since = 0.5 * APART_M;
+                continue;
+            }
+            let rock = if self.one_rock {
+                self.rock
+            } else {
+                self.on.geology.rock_at(p[0], p[2])
+            };
+            let [looped, alcove, fall, chimney] = match rock {
+                Rock::Limestone | Rock::Marble | Rock::Gypsum => [3.0, 1.5, 1.0, 1.5],
+                Rock::Salt | Rock::Ice => [1.5, 1.0, 0.7, 2.5],
+                Rock::Sandstone | Rock::Mudstone | Rock::Ironstone => [1.5, 2.5, 2.0, 0.5],
+                Rock::Granite | Rock::Quartzite | Rock::Basalt => [1.0, 1.5, 3.0, 1.0],
+            };
+            let turn = heading([q[0] - o[0], q[2] - o[2]]);
+            let side = turn
+                + if rng.f() < 0.5 {
+                    0.25 * TAU
+                } else {
+                    -0.25 * TAU
+                };
+            let part = over.0 + (over.1 - over.0) * i as f32 / along;
+            let pick = rng.f() * (looped + alcove + fall + chimney);
+            let before = self.air.len();
+            if pick < looped {
+                // The loop leaves the passage, goes round an island and comes back.
+                let half = s.half * rng.range(0.45, 0.8);
+                let out = s.half + half + rng.range(1.2, 2.2 + 0.5 * s.half);
+                let rise = rng.range(-0.1, 0.4) * s.high;
+                let c = Sect {
+                    half: half.max(1.0),
+                    high: (s.high * rng.range(0.5, 0.9)).max(1.9),
+                    ..s
+                };
+                let m = up(go(p, side, out), rise);
+                let len = (1.3 * out).max(0.4 * far);
+                let (a, b) = (go(m, turn, -0.35 * len), go(m, turn, 0.35 * len));
+                let (u, v) = (go(p, turn, -len), go(p, turn, len));
+                if [a, m, b]
+                    .iter()
+                    .all(|k| self.fits_with(*k, &c, ROOF_M + 1.0))
+                {
+                    // Its ends are in the passage only where that goes straight on.
+                    let near = |k: V3, w: V3| if flat(k, p) > flat(w, p) { w } else { k };
+                    let (u, v) = (near(u, o), near(v, q));
+                    for (k, w) in [(u, a), (a, b), (b, v)] {
+                        self.air.push(self.piece(e, (k, c), (w, c), part, parts));
+                    }
+                }
+            } else if pick < looped + alcove {
+                let half = (s.half * rng.range(0.5, 1.1)).max(1.0);
+                let c = Sect {
+                    half,
+                    high: (s.high * rng.range(0.35, 0.8)).max(1.8),
+                    ..s
+                };
+                let end = Sect {
+                    half: 0.7 * half,
+                    high: 0.7 * c.high,
+                    ..c
+                };
+                // Now and then it is a balcony over the floor.
+                let foot = up(p, rng.f().powi(2) * 0.5 * s.high);
+                let k = go(
+                    up(foot, rng.range(0.0, 0.15) * s.high),
+                    side + rng.range(-0.5, 0.5),
+                    s.half + rng.range(1.0, 2.4) * half,
+                );
+                if self.fits_with(k, &c, ROOF_M + 1.0) {
+                    self.air
+                        .push(self.piece(e, (foot, c), (k, end), part, parts));
+                }
+            } else if pick < looped + alcove + fall {
+                // The roof came down: a dome over a pile that leaves a way round.
+                let c = Sect {
+                    half: s.half * rng.range(1.15, 1.6),
+                    high: s.high * rng.range(1.3, 1.9) + 1.0,
+                    prof: [1.0, 1.0, 0.85, 0.45],
+                    ..s
+                };
+                if self.fits_with(p, &c, ROOF_M + 2.0) {
+                    let half = 0.6 * c.half;
+                    let (a, b) = (go(p, turn, -half), go(p, turn, half));
+                    self.air.push(self.piece(e, (a, c), (b, c), part, parts));
+                    let m = go(p, side, 0.45 * c.half);
+                    let size = (0.16 * c.half + 0.25, 0.42 * c.half + 0.35);
+                    let n = 5 + (1.6 * c.half) as usize;
+                    self.rubble(&mut rng, m, 0.95 * c.half, n.min(16), size, 0.25 * s.high);
+                }
+            } else {
+                // Water came down here once: a bell in the roof that goes up.
+                let half = (s.half * rng.range(0.45, 0.8)).clamp(1.0, 5.0);
+                let c = Sect {
+                    half,
+                    high: s.high * rng.range(1.6, 2.8) + 2.0,
+                    prof: [1.2, 1.1, 0.9, 0.5],
+                    ..s
+                };
+                let k = go(p, side, rng.range(0.0, 0.7) * s.half);
+                if self.fits_with(k, &c, ROOF_M + 1.0) {
+                    let b = go(k, turn, 0.4 * half);
+                    self.air.push(self.piece(e, (k, c), (b, c), part, parts));
+                }
+            }
+            if self.air.len() > before {
+                since = 0.0;
+            }
+        }
     }
 
     /// Old water left more than one floor: a gallery along the wall, some way up,

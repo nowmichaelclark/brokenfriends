@@ -183,13 +183,15 @@ fn fallen(d: &mut Dig, r: &mut Rng, floor: V3, a: f32, wide: f32, high: f32) {
 /// a channel in the floor.
 fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
     let mut new: Vec<AirForm> = Vec::new();
+    let mut fell = Vec::new();
     for (k, e) in sys.edges.iter().enumerate() {
         if e.kind != EdgeKind::Tunnel || e.own || e.path.len() < 3 {
             continue;
         }
         let key = seed ^ e.noise_seed;
         let rock = g.geology.rock_at(e.path[0][0], e.path[0][2]);
-        let d = Dig::new(g, rock, key);
+        let mut d = Dig::new(g, rock, key);
+        d.vary = 0.9;
         let phase = hash01(k as i32, 3, key) * 40.0;
         // The section at each point of the way, where there is room for it.
         let mut run = 0.0;
@@ -215,10 +217,29 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
             let clear = sys
                 .mouths
                 .iter()
-                .all(|m| (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + MOUTH_M);
+                .all(|m| (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + 4.0);
             let fits = clear && d.fits(floor, &Sect::slot(half, high));
             at.push(fits.then_some((floor, half, high)));
         }
+        // Loops, alcoves and falls of rock along each part that has room.
+        let along = (at.len() - 1) as f32;
+        let mut first = 0;
+        for part in at.split(|p| p.is_none()) {
+            let steps: Vec<_> = part
+                .iter()
+                .flatten()
+                .map(|(p, half, high)| {
+                    let s = Sect::slot(*half, *high).prof([1.0, 1.0, 0.92, 0.7]);
+                    (*p, s)
+                })
+                .collect();
+            let last = first + part.len();
+            let over = (first as f32 / along, last as f32 / along);
+            d.events(k, &steps, over);
+            first = last + 1;
+        }
+        new.append(&mut d.air);
+        fell.append(&mut d.stones);
         let mut run = 0.0;
         for i in 1..e.path.len() {
             let long = flat(e.path[i - 1], e.path[i]);
@@ -255,4 +276,14 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
         sys.highest_y = sys.highest_y.max(hi[1]);
     }
     sys.air.append(&mut new);
+    // They lie on the floor, and the ways stay open.
+    let mut d = Dig::new(g, Rock::Granite, seed);
+    d.stones = fell;
+    d.nodes = sys.nodes.clone();
+    d.edges = sys.edges.clone();
+    let mut air: Vec<Duct> = sys.air.iter().map(|f| f.duct).collect();
+    air.extend(sys.chambers().map(|c| hall_air(&sys.nodes[c])));
+    d.settle_the_blocks(&air, 80.0);
+    d.free_the_ways();
+    sys.stones.append(&mut d.stones);
 }

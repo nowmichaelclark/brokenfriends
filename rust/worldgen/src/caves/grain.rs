@@ -186,9 +186,11 @@ impl GrainWorld {
     fn shelf(&self, h: f32) -> f32 {
         let (k, f) = self.bed_at(h);
         let b = &self.beds[k.rem_euclid(BEDS as i32) as usize];
-        let (up, down) = (EDGE_M / self.bed_m, EDGE_M / self.bed_m);
+        let side = EDGE_M / self.bed_m;
+        // The hard part ends in its own bed, or the wall jumps at the next one.
+        let top = b[0].min(1.0 - 0.7 * side);
         let hard =
-            smoothstep(0.0, up, f) * (1.0 - smoothstep(b[0] - 0.3 * down, b[0] + 0.7 * down, f));
+            smoothstep(0.0, side, f) * (1.0 - smoothstep(top - 0.3 * side, top + 0.7 * side, f));
         b[1] * hard - 0.5
     }
 
@@ -256,13 +258,16 @@ impl GrainWorld {
             }
             Grain::Slabs => {
                 let h = p[1] + bed;
-                let (k, _) = self.bed_at(h);
+                let (k, f) = self.bed_at(h);
                 let [a, b] = self.cracks(p);
                 // The blocks of one bed lie across the cracks of the next.
                 let shift = 0.5 * (k & 1) as f32;
                 let q = [a * 0.8 + shift, k as f32 + 0.5, b * 0.8 + shift];
                 let w = 0.8 * EDGE_M / self.block_m;
-                0.62 * self.shelf(h) + 0.38 * blocks(q, [w, 1.0, w], seed)
+                // The blocks of two beds do not meet: a groove lies between them.
+                let groove = smoothstep(0.0, 0.5 * EDGE_M / self.bed_m, f.min(1.0 - f));
+                let out = (blocks(q, [w, 1.0, w], seed) + 0.5) * groove - 0.5;
+                0.62 * self.shelf(h) + 0.38 * out
             }
             Grain::Blocks => {
                 let [a, b] = self.cracks(p);

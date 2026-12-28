@@ -26,7 +26,7 @@ const BORDER_M: f32 = 150.0;
 const DEEP_M: (f32, f32) = (9.0, 34.0);
 /// The width of a wall, from the floor to the first ledge and from there to the
 /// top, in metres.
-const WALL_M: f32 = 1.1;
+const WALL_M: f32 = 2.0;
 /// The least rock over a way under a bridge, in metres.
 const ROOF_M: f32 = 3.6;
 
@@ -88,7 +88,11 @@ impl Strand {
             (k.floor() + smoothstep(0.55, 0.95, k - k.floor())) * 1.6
         };
         let deep = self.deep_m
-            * (0.8 + 0.5 * gradient_noise(s / 47.0, 9.5, self.seed ^ 3).value.clamp(-0.5, 0.5));
+            * (0.8
+                + 0.5
+                    * gradient_noise(s / 47.0, 9.5, self.seed ^ 3)
+                        .value
+                        .clamp(-0.5, 0.5));
         top - ramp.min(stair).min(deep).max(0.0)
     }
 
@@ -96,7 +100,11 @@ impl Strand {
     fn rubble(&self, s: f32, x: f32, z: f32) -> f32 {
         let pile = gradient_noise(s / 15.0, 6.5, self.seed ^ 4).value;
         let pile = smoothstep(0.16, 0.42, pile) * (0.08 * self.deep_m).clamp(1.2, 3.2);
-        let cell = hash01((x / 2.3).floor() as i32, (z / 1.9).floor() as i32, self.seed ^ 5);
+        let cell = hash01(
+            (x / 2.3).floor() as i32,
+            (z / 1.9).floor() as i32,
+            self.seed ^ 5,
+        );
         pile * (0.45 + 0.75 * cell) + 0.25 * cell * smoothstep(-0.1, 0.2, pile)
     }
 }
@@ -113,9 +121,9 @@ pub fn open(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<Carve> {
     };
     let (part, most) = match geo.crust {
         Crust::Pulled => (1.0, 5),
-        Crust::Volcanic => (0.8, 3),
-        Crust::Rising => (0.6, 2),
-        Crust::Quiet | Crust::Pressed => (0.45, 2),
+        Crust::Volcanic => (0.85, 4),
+        Crust::Rising => (0.75, 3),
+        Crust::Quiet | Crust::Pressed => (0.65, 3),
     };
     if u(0, 1) > part * holds {
         return Vec::new();
@@ -143,10 +151,12 @@ pub fn open(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<Carve> {
         }
         let joint = geo.joints[usize::from(u(t, 3) < 0.3)];
         let (s, c) = crate::detmath::sin_cos(0.35 * (u(t, 4) - 0.5));
-        let way = [
-            joint[0] * c - joint[1] * s,
-            joint[0] * s + joint[1] * c,
-        ];
+        let mut way = [joint[0] * c - joint[1] * s, joint[0] * s + joint[1] * c];
+        // The terrain cuts each of its cells the same way. A steep wall across
+        // that cut gets the teeth of a saw, so a crack runs along it.
+        if way[0] * way[1] < -0.12 {
+            way[1] = -way[1];
+        }
         // A few are giants, and the most are not.
         let big = u(t, 5) * u(t, 5);
         let long = 34.0 + 150.0 * big;
@@ -195,6 +205,22 @@ pub fn open(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<Carve> {
     }
     for s in &strands {
         s.cut(map);
+        if std::env::var("ZZR").is_ok() {
+            let yaw = (-s.way[0]).atan2(-s.way[1]).to_degrees();
+            let l = s.half_m;
+            println!(
+                "# long {:.0} deep {:.0} wide {:.1} closed {} bridges {:?}",
+                2.0 * l,
+                s.deep_m,
+                s.wide_m,
+                s.closed,
+                s.bridges
+            );
+            for (q, p) in [(-l - 8.0, -8.0), (-0.3 * l, 3.0), (0.35 * l, 6.0)] {
+                let c = s.place(q);
+                println!("V,{:.1},{:.1},{:.0},{p},1.0", c[0], c[1], yaw);
+            }
+        }
     }
     strands.iter().flat_map(|s| s.ways()).collect()
 }
@@ -252,12 +278,12 @@ impl Strand {
         let mut out = Vec::new();
         for &(s, half) in &self.bridges {
             let Some(r) = self.way_under(s) else { continue };
-            let long = half + 5.0;
+            let long = half + 6.0;
             let path: Vec<[f32; 3]> = (0..=6)
                 .map(|i| {
                     let q = s + long * (i as f32 / 3.0 - 1.0);
                     let p = self.place(q);
-                    [p[0], self.floor(q) + r - 0.15, p[1]]
+                    [p[0], self.floor(q) + r + 0.05, p[1]]
                 })
                 .collect();
             out.push(Carve {
@@ -292,7 +318,7 @@ impl Strand {
                         continue;
                     }
                     let t = dz * self.way[0] - dx * self.way[1] - self.bend(s);
-                    if t.abs() > 0.7 * self.wide_m + 9.0 {
+                    if t.abs() > 0.8 * self.wide_m + 11.0 {
                         continue;
                     }
                     *h = h.min(self.height(s, t, wx, wz, *h));
@@ -304,25 +330,32 @@ impl Strand {
     /// ground at `ground`.
     fn height(&self, s: f32, t: f32, wx: f32, wz: f32, ground: f32) -> f32 {
         // The rock breaks in blocks: the wall steps in and out.
-        let key = (s / 4.7).floor() as i32;
+        // (Over 1.5 m: a jump from one sample to the next is a saw.)
+        let key = (s / 6.3).floor() as i32;
         let side = i32::from(t > 0.0);
-        let rough = 0.9 * (hash01(key, side, self.seed ^ 6) - 0.5);
+        let step = |k: i32| 1.4 * (hash01(k, side, self.seed ^ 6) - 0.5);
+        let into = s / 6.3 - key as f32;
+        let rough = step(key) + (step(key + 1) - step(key)) * smoothstep(0.76, 1.0, into);
         let e = t.abs() - self.half_wide(s) - rough;
         let floor = self.floor(s);
         let deep = ground - floor;
         if deep <= 0.0 {
             return ground;
         }
-        let bridge = self
-            .bridges
-            .iter()
-            .map(|(at, half)| 1.0 - smoothstep(*half, half + 1.2, (s - at).abs()))
-            .fold(0.0, f32::max);
+        let by_bridge = |far: f32, soft: f32| {
+            let near = |(at, half): &(f32, f32)| {
+                1.0 - smoothstep(half + far, half + far + soft, (s - at).abs())
+            };
+            self.bridges.iter().map(near).fold(0.0, f32::max)
+        };
+        let bridge = by_bridge(0.0, 2.0);
         // A ledge at half height, on one side and then on the other one.
         let ledge = gradient_noise(s / 31.0, 1.5 + 5.0 * side as f32, self.seed ^ 7).value;
         let ledge_wide = 3.2 * smoothstep(-0.05, 0.3, ledge) * smoothstep(5.0, 9.0, deep);
-        let part = 0.35 + 0.3 * hash01(key / 4, side, self.seed ^ 8);
-        let low = floor + self.rubble(s, wx, wz).min(0.4 * deep);
+        let part =
+            0.5 + 0.3 * gradient_noise(s / 26.0, 7.5 + 4.0 * side as f32, self.seed ^ 8).value;
+        // The floor is clean where the way goes under a bridge.
+        let low = floor + self.rubble(s, wx, wz).min(0.4 * deep) * (1.0 - by_bridge(5.0, 3.0));
         let wall = part * deep * smoothstep(0.0, WALL_M, e)
             + (1.0 - part) * deep * smoothstep(WALL_M + ledge_wide, 2.0 * WALL_M + ledge_wide, e);
         let y = low.max(floor + wall);

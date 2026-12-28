@@ -669,7 +669,8 @@ void fragment() {
 		}
 		// The small rock turns the light. The slope comes from the pixels
 		// beside this one.
-		float seen = 1.0 - smoothstep(18.0, 50.0, dist);
+		// The dust at a mouth lies on the rock: its forms start under the lip.
+		float seen = (1.0 - smoothstep(18.0, 50.0, dist)) * smoothstep(0.1, 1.4, ground.a);
 		if (seen > 0.0) {
 			vec3 px_x = dFdx(world_pos);
 			vec3 px_y = dFdy(world_pos);

@@ -304,6 +304,77 @@ pub(super) fn to_water(water: &Water, n: usize, m: f32, most: f32) -> Vec<f32> {
     d
 }
 
+/// A steep slope of soil was one smooth sheet, on the hills and on the banks of
+/// the valleys. In parts of it the rock under the soil comes out as a flight of
+/// broken steps, and each block between the joints broke off at its own height.
+/// This only adds rock and stays off the water, so no lake runs out.
+pub fn flights(map: &mut HeightMap, water: &Water, geo: &Geology) {
+    let (n, m) = (map.size, map.spacing);
+    let half = n as f32 / 2.0;
+    let seed = geo.seed ^ 0x57E9;
+    let u = |i: i32| hash01(i, 0x57E9, seed);
+    let wet = to_water(water, n, m, DRY_M.1 + 2.0);
+    let old = map.data.clone();
+    let r = (4.0 / m).round().max(1.0) as usize;
+    // Hard rock breaks in tall steps, and thin beds in low ones.
+    let tall = 1.6 + 2.8 * u(0);
+    let (long, wide) = (7.0 + 9.0 * u(1), 5.0 + 5.0 * u(2));
+    // The low side of this is the share of the slopes with no rock.
+    let bare_from = -0.1 + 0.16 * u(3);
+    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+        if z < r || z + r >= n {
+            return;
+        }
+        let wz = (z as f32 - half) * m;
+        for (x, h) in row.iter_mut().enumerate().take(n - r).skip(r) {
+            let i = z * n + x;
+            let dry = smoothstep(DRY_M.0, DRY_M.1, wet[i]);
+            if dry <= 0.0 {
+                continue;
+            }
+            let run = 2.0 * r as f32 * m;
+            let slope =
+                ((old[i + r] - old[i - r]) / run).hypot((old[i + r * n] - old[i - r * n]) / run);
+            let on = dry * smoothstep(0.38, 0.62, slope) * (1.0 - smoothstep(1.4, 2.1, slope));
+            if on <= 0.0 {
+                continue;
+            }
+            let wx = (x as f32 - half) * m;
+            let bare = fbm(wx / 70.0, wz / 70.0, seed ^ 9, 3, 2.0, 0.5).value;
+            let part = on * smoothstep(bare_from, bare_from + 0.1, bare);
+            if part <= 0.0 {
+                continue;
+            }
+            let warp = 2.5 * fbm(wx / 17.0, wz / 17.0, seed ^ 10, 2, 2.0, 0.5).value;
+            let side = |a: [f32; 2], w: f32| ((wx * a[0] + wz * a[1] + warp) / w).floor() as i32;
+            let block = hash01(side(geo.joints[0], wide), side(geo.joints[1], long), seed);
+            let v = old[i] / tall + 0.6 * block + 0.4 * warp / tall;
+            let t = v - v.floor();
+            *h += (smoothstep(0.0, 0.4, t).max(t) - t) * tall * part;
+        }
+    });
+    // Where two blocks meet at a corner, the new rock was a point: no sample is
+    // much higher than both neighbours across from each other.
+    let changed: Vec<usize> = (0..n * n)
+        .into_par_iter()
+        .filter(|i| map.data[*i] > old[*i])
+        .collect();
+    for _ in 0..4 {
+        let y = &map.data;
+        let lower: Vec<(usize, f32)> = changed
+            .par_iter()
+            .filter_map(|&i| {
+                let over = |k: usize| y[i - k].max(y[i + k]);
+                let most = over(1).min(over(n)).min(over(n + 1)).min(over(n - 1)) + 0.5 * m;
+                (y[i] > most).then(|| (i, most.max(old[i])))
+            })
+            .collect();
+        for (i, to) in lower {
+            map.data[i] = to;
+        }
+    }
+}
+
 /// Gives the ground that water and the places cut its own rock: blocks that
 /// stand out, ribs, and ledges at the layers. The valleys and the bowls were
 /// smooth, with the same slope all along. `before` is the ground before the

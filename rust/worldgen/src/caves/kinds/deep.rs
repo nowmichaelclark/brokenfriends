@@ -303,6 +303,66 @@ fn lake(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
     leave(d, r, room, far, way, half)
 }
 
+/// A drowned gallery: the way goes on, but its floor is under still water from
+/// wall to wall. The bear swims, with rocks to rest on and the roof near in some
+/// parts, and walks out on a beach at the other end.
+fn canal(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
+    let (node, at, way) = from;
+    let deep = r.range(2.6, 5.5);
+    let half = r.range(3.2, 6.0) * big.max(0.7);
+    let high = r.range(3.4, 7.5);
+    let n = 8 + r.below(8) as usize;
+    let (phase, long) = (r.range(0.0, TAU), r.range(34.0, 60.0));
+    let hall = 3 + r.below(3) as usize;
+    let (mut steps, w) = d.grow(at, way, n, 6.0, |i| {
+        // In one place it opens to a small round lake.
+        let wide = if i % 7 == hall {
+            1.9
+        } else {
+            1.0 + 0.2 * sin_cos(i as f32 * 1.3 + phase).0
+        };
+        let s = Sect::slot(half * wide, high * (0.6 + 0.4 * wide))
+            .prof([0.75, 1.0, 0.85, 0.45])
+            .round(1.0);
+        (s, meander(i, 6.0, 0.9, long, phase), 0.0)
+    });
+    if steps.len() < 7 {
+        return None;
+    }
+    // The floor goes down into the water and up out of it. The roof stays.
+    let last = steps.len() - 1;
+    for (i, (p, s)) in steps.iter_mut().enumerate() {
+        let down = deep * (0.5 * i.min(last - i) as f32).min(1.0);
+        p[1] -= down;
+        s.high += down;
+    }
+    let level = at[1] - 0.6;
+    let mid = steps[last / 2].0;
+    for (i, (p, s)) in steps.iter().enumerate().take(last - 1).skip(2) {
+        if (i + n) % 3 != 0 {
+            continue;
+        }
+        let (dx, dz) = (steps[i + 1].0[0] - p[0], steps[i + 1].0[2] - p[2]);
+        let side = r.range(-0.75, 0.75) * s.half;
+        let l = dx.hypot(dz).max(0.1);
+        let q = [p[0] - dz / l * side, p[1] - 0.8, p[2] + dx / l * side];
+        let tall = if r.f() < 0.3 {
+            s.high + 2.0
+        } else {
+            level - p[1] + r.range(0.9, 1.7)
+        };
+        d.pillar(
+            q,
+            q,
+            Sect::slot(r.range(0.8, 1.6), tall).prof([1.6, 1.1, 0.9, 0.9]),
+        );
+    }
+    let stops = d.chain(node, &steps, 5);
+    let (end, q) = stops[stops.len() - 1];
+    d.pool(up(mid, 0.5), level);
+    Some((end, q, w))
+}
+
 /// Rooms one on the other, each open to the next through a hole in its floor:
 /// the bear goes down as in a house that fell in.
 fn floors(d: &mut Dig, r: &mut Rng, from: End, big: f32) -> Option<End> {
@@ -425,7 +485,7 @@ pub(super) fn go_deep(d: &mut Dig, r: &mut Rng, size: Size) {
     let mut last = 9;
     let mut faults = 0;
     while top - at.1[1] < goal && faults < 7 {
-        let form = r.pick(&[1.2, 1.2, 1.0, 0.8]);
+        let form = r.pick(&[1.2, 1.2, 1.0, 0.8, 1.0]);
         if form == last {
             continue;
         }
@@ -433,7 +493,8 @@ pub(super) fn go_deep(d: &mut Dig, r: &mut Rng, size: Size) {
             0 => well(d, r, at, big),
             1 => gorge(d, r, at, big),
             2 => dome(d, r, at, big),
-            _ => floors(d, r, at, big),
+            3 => floors(d, r, at, big),
+            _ => canal(d, r, at, big),
         };
         let Some(next) = made else {
             faults += 1;
@@ -453,11 +514,12 @@ pub(super) fn go_deep(d: &mut Dig, r: &mut Rng, size: Size) {
                 continue;
             };
             let small = (big * r.range(0.45, 0.8)).max(0.45);
-            let _ = match r.below(5) {
+            let _ = match r.below(6) {
                 0 => lake(d, r, e, small),
                 1 => well(d, r, e, small),
                 2 => gorge(d, r, e, small),
                 3 => dome(d, r, e, small),
+                4 => canal(d, r, e, small),
                 _ => None,
             };
         }

@@ -674,15 +674,38 @@ const PLATE_HALF_M: f32 = 2.7;
 
 /// Puts plates of rock under the ground where the crust over a cave is thin.
 /// Gives true if it made some: the shapes are then old.
+///
+/// A way in can run just under a steep side of its hill for a long time. There
+/// the crust gets thicker too, but not at the hole itself.
 pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
-    let thin: Vec<(i32, i32, u16)> = caves
-        .open_columns(ground, HOLE_STEP_M, CRUST_M)
+    /// A plate stays this far from a hole, in cells of the search.
+    const RIM_CELLS: i32 = 3;
+    let holes: std::collections::BTreeSet<(i32, i32)> = caves
+        .open_columns(ground, HOLE_STEP_M, 0.1)
+        .into_iter()
+        .map(|(i, j, _)| (i, j))
+        .collect();
+    let by_a_hole = |i: i32, j: i32| {
+        (-RIM_CELLS..=RIM_CELLS)
+            .any(|a| (-RIM_CELLS..=RIM_CELLS).any(|b| holes.contains(&(i + a, j + b))))
+    };
+    // Straight down it is more than the thickness on a steep slope.
+    let steep = |i: i32, j: i32| {
+        let (x, z, e) = (i as f32 * HOLE_STEP_M, j as f32 * HOLE_STEP_M, 1.5);
+        let a = ground.sample_world(x + e, z) - ground.sample_world(x - e, z);
+        let b = ground.sample_world(x, z + e) - ground.sample_world(x, z - e);
+        a.hypot(b) / (2.0 * e) > 1.0
+    };
+    let mut near = caves.open_columns(ground, HOLE_STEP_M, CRUST_M);
+    let beside = caves.open_columns(ground, HOLE_STEP_M, 1.7 * CRUST_M);
+    near.extend(beside.into_iter().filter(|(i, j, _)| steep(*i, *j)));
+    let thin: Vec<(i32, i32, u16)> = near
         .into_iter()
         .filter(|(i, j, _)| {
             let p = [*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M];
-            caves
-                .mouths()
-                .all(|m| dist2([m.pos[0], m.pos[2]], p) > m.exempt_radius_m - 2.5)
+            let apart = |m: &Mouth| dist2([m.pos[0], m.pos[2]], p);
+            caves.mouths().all(|m| apart(m) > m.exempt_radius_m - 2.5)
+                || !by_a_hole(*i, *j) && caves.mouths().all(|m| apart(m) > m.radius_m + 6.0)
         })
         .collect();
     let cell = |v: i32| (v as f32 * HOLE_STEP_M / PLATE_STEP_M).round() as i32;
@@ -711,9 +734,20 @@ pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
         ];
         let thick = 0.5 * CRUST_M + 0.4;
         let y = ground.sample_world(x, z);
+        // No corner of it looks out of a round slope.
+        let out = |a: f32, b: f32| {
+            let q = [0, 1, 2]
+                .map(|k| [x, y, z][k] + (along[k] * a + side[k] * b) * PLATE_HALF_M + 0.2 * up[k]);
+            q[1] - ground.sample_world(q[0], q[2])
+        };
+        let over = [-1.0, -0.5, 0.0, 0.5, 1.0]
+            .iter()
+            .flat_map(|a| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|b| out(*a, b)))
+            .fold(0.0f32, f32::max);
+        let down = thick - 0.2 + (over + 0.1) * up[1];
         caves.systems[*system as usize].stones.push(Stone {
             shape: StoneShape::Block {
-                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * (thick - 0.2)),
+                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * down),
                 axes: [along, side, up],
                 half: [PLATE_HALF_M, PLATE_HALF_M, thick],
             },

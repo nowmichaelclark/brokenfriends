@@ -330,6 +330,20 @@ impl<'a> Dig<'a> {
         self.fits_with(p, s, ROOF_M)
     }
 
+    /// True if a new part of a passage fits from `a` to `b`, with rock beside
+    /// it too: a steep hill can end just past its wall.
+    pub fn has_room(&self, a: V3, b: V3, s: &Sect, roof: f32) -> bool {
+        const BESIDE_M: f32 = 2.5;
+        let wide = Sect {
+            half: s.half + BESIDE_M,
+            ..*s
+        };
+        [0.0, 0.5, 1.0].iter().all(|t| {
+            let q = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+            self.fits_with(q, &wide, roof)
+        })
+    }
+
     /// Water near a point (the sheets of a fall too).
     pub fn wet(&self, p: V3, r: f32) -> bool {
         self.on.land.wet(p[0], p[2], r)
@@ -623,10 +637,7 @@ impl<'a> Dig<'a> {
                 let len = (1.3 * out).max(0.4 * far);
                 let (a, b) = (go(m, turn, -0.35 * len), go(m, turn, 0.35 * len));
                 let (u, v) = (go(p, turn, -len), go(p, turn, len));
-                if [a, m, b]
-                    .iter()
-                    .all(|k| self.fits_with(*k, &c, ROOF_M + 1.0))
-                {
+                if self.has_room(a, b, &c, ROOF_M + 1.0) {
                     // Its ends are in the passage only where that goes straight on.
                     let near = |k: V3, w: V3| if flat(k, p) > flat(w, p) { w } else { k };
                     let (u, v) = (near(u, o), near(v, q));
@@ -653,7 +664,7 @@ impl<'a> Dig<'a> {
                     side + rng.range(-0.5, 0.5),
                     s.half + rng.range(1.0, 2.4) * half,
                 );
-                if self.fits_with(k, &c, ROOF_M + 1.0) {
+                if self.has_room(foot, k, &c, ROOF_M + 1.0) {
                     self.air
                         .push(self.piece(e, (foot, c), (k, end), part, parts));
                 }
@@ -665,9 +676,9 @@ impl<'a> Dig<'a> {
                     prof: [1.0, 1.0, 0.85, 0.45],
                     ..s
                 };
-                if self.fits_with(p, &c, ROOF_M + 2.0) {
-                    let half = 0.6 * c.half;
-                    let (a, b) = (go(p, turn, -half), go(p, turn, half));
+                let half = 0.6 * c.half;
+                let (a, b) = (go(p, turn, -half), go(p, turn, half));
+                if self.has_room(a, b, &c, ROOF_M + 2.0) {
                     self.air.push(self.piece(e, (a, c), (b, c), part, parts));
                     let m = go(p, side, 0.45 * c.half);
                     let size = (0.16 * c.half + 0.25, 0.42 * c.half + 0.35);
@@ -684,8 +695,8 @@ impl<'a> Dig<'a> {
                     ..s
                 };
                 let k = go(p, side, rng.range(0.0, 0.7) * s.half);
-                if self.fits_with(k, &c, ROOF_M + 1.0) {
-                    let b = go(k, turn, 0.4 * half);
+                let b = go(k, turn, 0.4 * half);
+                if self.has_room(k, b, &c, ROOF_M + 1.0) {
                     self.air.push(self.piece(e, (k, c), (b, c), part, parts));
                 }
             }
@@ -1294,7 +1305,7 @@ impl<'a> Dig<'a> {
         let mut back: Vec<Step> = steps.to_vec();
         back.reverse();
         // The mouth is the edge from the outside in.
-        self.way(end, node, &back);
+        let e = self.way(end, node, &back);
         // On the ground where the slope meets the floor.
         let foot = back
             .iter()
@@ -1306,6 +1317,7 @@ impl<'a> Dig<'a> {
             .find(|(p, s)| self.cover(*p, s) >= ROOF_M)
             .map_or(back[back.len() - 1].0, |q| q.0);
         let reach = flat(foot, covered).max(flat(foot, last));
+        let wide = self.flare(e, foot, way + PI, &s);
         let d = dir(way);
         self.mouths.push(Mouth {
             pos: [foot[0], self.ground(foot), foot[2]],
@@ -1313,9 +1325,60 @@ impl<'a> Dig<'a> {
             radius_m: s.r().min(9.0),
             node: end,
             facing: [-d[0], -d[1]],
-            exempt_radius_m: reach + s.half + 6.0,
+            exempt_radius_m: reach + wide + 6.0,
             front: MouthFront::Ground,
         });
+    }
+
+    /// Opens the last metres of a way to an arch that is wider than the way:
+    /// frost and rain broke the rock away there, and it lies on one side. Gives
+    /// half the width of the mouth. `foot`: where the floor comes to the day.
+    fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
+        let mut rng = Rng::new(hash2(e as i32, 0xF1A, self.seed), 5);
+        let half = (s.half * rng.range(1.4, 2.5) + rng.range(0.3, 1.8)).min(8.0);
+        // Some mouths stay a plain slit or a round hole.
+        if rng.f() > 0.75 || half < s.half + 0.8 {
+            return s.half;
+        }
+        let long = half * rng.range(0.8, 1.4);
+        let high = (half * rng.range(0.8, 1.3)).clamp(2.2, 1.25 * s.high.max(3.0));
+        let side = into
+            + if rng.f() < 0.5 {
+                0.25 * TAU
+            } else {
+                -0.25 * TAU
+            };
+        // More to one side: no arch is even.
+        let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half));
+        let (out, end) = (go(c, into, -1.5), go(foot, into, long));
+        let open = Sect {
+            half,
+            high,
+            prof: [1.0, 0.98, 0.8, 0.42],
+            lean: [0.0; 2],
+            round: 0.8,
+        };
+        let deep = Sect {
+            half: s.half,
+            high: s.high.min(high),
+            ..open
+        };
+        if self.wet(foot, half + 4.0) || !self.on.safe_at(foot[0], foot[2], half + 8.0) {
+            return s.half;
+        }
+        self.air
+            .push(self.piece(e, (out, open), (end, deep), 0.0, 4.0));
+        let pile = go(go(foot, side, 0.62 * half), into, 0.25 * long);
+        let size = (0.12 * half + 0.25, 0.32 * half + 0.35);
+        self.rubble(
+            &mut rng,
+            pile,
+            0.5 * half,
+            4 + half as usize,
+            size,
+            0.12 * half,
+        );
+        half
     }
 
     /// A mouth at the open end `node` of a way that is there already.

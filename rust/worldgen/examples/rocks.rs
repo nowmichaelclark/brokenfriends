@@ -75,7 +75,7 @@ fn main() {
             .map(|f| {
                 let (look, palette) = (&rocks.style.look, &rocks.style.palette);
                 let near = near_mesh(f, look, palette, &ground);
-                let far = far_mesh(f, look, palette, &ground);
+                let far = far_mesh(f, look, palette, &ground, &near);
                 (near, far)
             })
             .collect();

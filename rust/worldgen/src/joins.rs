@@ -858,6 +858,9 @@ fn clear_of(hook: &WaterHook) -> [f32; 3] {
 /// and banks into the ground. Call it once, after [`Caves::generate`]
 /// and before the ground goes to the game.
 pub fn join_cave_water(zone: &mut Zone, caves: &Caves, p: &CaveParams) -> JoinReport {
+    if zone.geology.is_some() {
+        crate::brows::raise(zone, caves);
+    }
     let world = WorldWater::of(zone.seed, p);
     let mut report = JoinReport {
         wetness: world.wetness,

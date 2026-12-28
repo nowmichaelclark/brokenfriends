@@ -22,7 +22,7 @@
 //! the ground. A part that does not (a loose bit of noise in the air) is
 //! removed, so no rock floats.
 
-use super::sdf::{add, cross, dot, normalize, scale, smoothstep, Look, V3};
+use super::sdf::{add, cross, dot, normalize, scale, smoothstep, sub, Look, V3};
 use super::strata::TABLE_N;
 use super::{Form, Kind, Own, Palette, Under, SKIRT_M};
 use crate::caves::noise3::noise3;
@@ -380,12 +380,39 @@ pub fn near_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -
     }
 }
 
-/// Makes the far mesh of a form.
-pub fn far_mesh(form: &Form, look: &Look, palette: &Palette, ground: &Ground) -> RockMesh {
+/// Makes the far mesh of a form. `near`: its near mesh. Where that dropped a
+/// loose lump, the coarse voxels can join the lump to the rock, and it would
+/// come and go in the view: then the far mesh gets smaller voxels.
+pub fn far_mesh(
+    form: &Form,
+    look: &Look,
+    palette: &Palette,
+    ground: &Ground,
+    near: &RockMesh,
+) -> RockMesh {
+    /// A far vertex this far from the near mesh is on such a lump, in metres.
+    const LUMP_M: f32 = 1.8;
     match &form.own {
         Some(Own::Columns(c)) => c.mesh(form, look, palette, ground, true),
         Some(Own::Logs(l)) => l.mesh(form, palette, ground, true),
-        None => mesh_form(form, look, palette, ground, form.far_voxel_m()),
+        None => {
+            let mut v = form.far_voxel_m();
+            loop {
+                let far = mesh_form(form, look, palette, ground, v);
+                let lump = |p: &V3| {
+                    p[1] > ground.height(p[0], p[2]) + LUMP_M
+                        && near.positions.iter().all(|q| {
+                            let d = sub(*p, *q);
+                            d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > LUMP_M * LUMP_M
+                        })
+                };
+                let fine = v <= form.voxel_m * 1.05;
+                if fine || near.loose_parts == 0 || !far.positions.iter().any(lump) {
+                    return far;
+                }
+                v = (0.75 * v).max(form.voxel_m);
+            }
+        }
     }
 }
 

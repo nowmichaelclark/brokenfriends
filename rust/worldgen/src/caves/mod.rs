@@ -1005,6 +1005,16 @@ pub fn safe_radius(half_size_m: f32, smoke: &SmokeParams, margin_m: f32) -> f32 
     (nearest_front - margin_m).max(0.0)
 }
 
+/// Water (a lake, a river, a fall) near a point of a zone.
+pub(crate) fn wet_near(zone: &Zone, x: f32, z: f32, r: f32) -> bool {
+    let land = build::Land {
+        h: &zone.heights,
+        water: &zone.water,
+        half: zone.heights.world_size() * 0.5,
+    };
+    land.wet(x, z, r)
+}
+
 impl Caves {
     /// Makes the caves of a zone. Make them right after
     /// `highlands::generate` and before `place_obstacles`: the caves read

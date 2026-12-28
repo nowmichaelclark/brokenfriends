@@ -278,8 +278,13 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
 		gap *= wide / max(wide, vec3(px));
 		float crack = max(gap.x, max(gap.y, gap.z));
-		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.45), d)) * open_to;
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.32), d)) * open_to;
 		float worn = max(round_off.x, max(round_off.y, round_off.z));
+		// Dust fills the cracks of a floor: with their full depth they looked
+		// like hoses that lie there.
+		float dusty = 1.0 - 0.75 * smoothstep(0.55, 0.85, n.y);
+		crack *= dusty;
+		worn *= dusty;
 		float own = hash3(block + 2.0);
 		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
 		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
@@ -329,8 +334,16 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		float wave = 0.5 + 0.5 * sin(c * 6.283);
 		float band = hash3(vec3(floor(c * 0.25), k, 5.0)) - 0.5;
 		float cut = 1.0 - smoothstep(0.0, 0.05, fract(u));
-		stone *= 1.0 + (0.24 * (wave - 0.5) * thin + 0.34 * band - 0.4 * cut) * seen;
-		relief += 0.03 * wave * thin * seen;
+		// The thin beds stand out in patches that the wind wore, never on a floor:
+		// all over the rock they were the stripes of a zebra.
+		float wall = 1.0 - smoothstep(0.5, 0.75, n.y);
+		thin *= wall;
+		if (thin > 0.0) {
+			thin *= smoothstep(0.4, 0.66, noise3(p * 0.16 + k * 3.7));
+		}
+		float low = 0.45 + 0.55 * wall;
+		stone *= 1.0 + (0.16 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
+		relief += 0.035 * wave * thin * seen;
 	} else if (form == 5) {
 		// Ice: white sheets of old cracks, and rows of bubbles between them.
 		vec3 b = p + 0.35 * sin(p.yzx * 0.8);

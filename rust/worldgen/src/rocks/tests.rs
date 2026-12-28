@@ -83,7 +83,7 @@ fn check_meshes(zone: &Zone, rocks: &Rocks, seen: &mut HashSet<Kind>) {
             colours: &[],
         };
         let m = near_mesh(f, &rocks.style.look, &rocks.style.palette, &ground);
-        let far = far_mesh(f, &rocks.style.look, &rocks.style.palette, &ground);
+        let far = far_mesh(f, &rocks.style.look, &rocks.style.palette, &ground, &m);
         assert_eq!(far.open_edges(), 0, "the far {} has holes", f.kind.name());
         assert!(
             m.triangles() > 0,

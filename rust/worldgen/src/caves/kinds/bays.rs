@@ -9,7 +9,7 @@
 //! The ways of the great halls were round pipes. They get the section that the
 //! rock breaks into (`widen`).
 
-use super::dig::{dir, flat, go, heading, up, Dig, Ground, Sect};
+use super::dig::{dir, flat, go, heading, up, Dig, Ground, Sect, ROOF_M};
 use super::{CaveKind, CaveSystem};
 use crate::caves::build::Rng;
 use crate::caves::duct::{AirForm, AirOwner, Duct};
@@ -104,6 +104,7 @@ pub(super) fn open(g: &Ground, made: &mut [CaveSystem], seed: u32) {
                 wide,
                 high,
             );
+            uneven(&mut d, &mut r, n, floor, first, wide, high);
             // The ways of the whole system stay open.
             d.nodes = sys.nodes.clone();
             d.edges = sys.edges.clone();
@@ -132,6 +133,57 @@ pub(super) fn hall_air(n: &CaveNode) -> Duct {
         prof: [1.0, 1.0, 0.9, 0.6],
         lean: [0.0; 2],
         round: 1.0,
+    }
+}
+
+/// Breaks up the floor of a hall: beds that stay as terraces against the wall,
+/// one over the other, and a channel that the last stream cut across. A wide
+/// hall has more of them, so no part of it is a plain.
+fn uneven(d: &mut Dig, r: &mut Rng, n: usize, floor: V3, first: f32, wide: f32, high: f32) {
+    let tau = std::f32::consts::TAU;
+    let count = 1 + (wide / 11.0) as usize;
+    for k in 0..count.min(4) {
+        let a = first + 1.4 + tau * k as f32 / count.min(4) as f32 + r.range(-0.4, 0.4);
+        let mut half = wide * r.range(0.24, 0.42);
+        let mut at = go(floor, a, wide - 0.55 * half);
+        let mut y = -0.8;
+        for _ in 0..1 + r.below(3) {
+            let tall = r.range(0.7, 1.3 + 0.05 * wide).min(3.0);
+            if half < 1.2 || y + tall > 0.4 * high {
+                break;
+            }
+            // Long along the wall, with a steep edge.
+            let side = go([0.0; 3], a + 0.25 * tau, half * r.range(0.3, 0.9));
+            let (p, q) = (
+                [at[0] - side[0], floor[1] + y, at[2] - side[2]],
+                [at[0] + side[0], floor[1] + y, at[2] + side[2]],
+            );
+            let s = Sect::slot(half, tall + 0.8).prof([1.0, 0.98, 0.96, 0.9]);
+            d.pillar(p, q, s.round(0.25));
+            y += tall;
+            half *= r.range(0.5, 0.75);
+            at = go(at, a + r.range(-0.7, 0.7), 0.4 * half);
+        }
+    }
+    // The channel goes in on one side, winds, and leaves on another.
+    if wide < 7.0 || r.f() > 0.7 {
+        return;
+    }
+    let turn = first + r.range(-0.6, 0.6);
+    let deep = r.range(0.9, 1.6 + 0.05 * wide).min(3.2);
+    let half = r.range(0.8, 1.2 + 0.05 * wide);
+    let mut last = go(floor, turn, 0.95 * wide);
+    let bend = r.range(0.15, 0.4) * wide;
+    for (k, along) in [0.45f32, 0.0, -0.45, -0.95].into_iter().enumerate() {
+        let side = if k % 2 == 0 { bend } else { -bend };
+        let side = if k == 3 { 0.0 } else { side };
+        let q = go(go(floor, turn, along * wide), turn + 0.25 * tau, side);
+        let s = Sect::slot(half, deep + 1.2).prof([0.7, 0.9, 1.0, 1.1]);
+        let low = |p: V3| up(p, -deep);
+        if d.fits(low(q), &s) && d.fits(low(last), &s) {
+            d.add(n, low(last), low(q), s.round(0.3));
+        }
+        last = q;
     }
 }
 
@@ -218,7 +270,7 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
                 .mouths
                 .iter()
                 .all(|m| (m.pos[0] - p[0]).hypot(m.pos[2] - p[2]) > half + 4.0);
-            let fits = clear && d.fits(floor, &Sect::slot(half, high));
+            let fits = clear && d.has_room(floor, floor, &Sect::slot(half, high), ROOF_M);
             at.push(fits.then_some((floor, half, high)));
         }
         // Loops, alcoves and falls of rock along each part that has room.
@@ -254,6 +306,10 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
                 continue;
             }
             let half = a.1.min(b.1);
+            let most = Sect::slot(a.1.max(b.1), a.2.max(b.2));
+            if !d.has_room(a.0, b.0, &most, ROOF_M) {
+                continue;
+            }
             new.push(AirForm {
                 duct: Duct {
                     a: a.0,

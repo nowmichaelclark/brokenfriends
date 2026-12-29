@@ -107,19 +107,24 @@ impl<'a> Land<'a> {
                         let peak = (38.0 + 58.0 * u(3)) * tall;
                         let (dx, dz) = (x - at[0], z - at[1]);
                         let r = dx.hypot(dz);
-                        if r > peak / 0.3 {
+                        if r > peak / 0.24 {
                             continue;
                         }
                         let arms = if u(4) < 0.6 { 3 } else { 4 };
                         for m in 0..arms {
-                            let turn = TAU * (m as f32 + 0.45 * (u(10 + m) - 0.5)) / arms as f32
+                            // The crests wind, each its own way.
+                            let wind = 1.5 * gradient_noise(r / 62.0, u(20 + m) * 90.0, seed).value
+                                * (r / 60.0).min(1.0);
+                            let turn = TAU * (m as f32 + 0.6 * (u(10 + m) - 0.5)) / arms as f32
                                 + TAU * u(5)
-                                + 0.9 * (u(6) - 0.5) * r / apart;
+                                + 1.6 * (u(6) - 0.5) * r / apart
+                                + 0.45 * wind;
                             let (s, c) = sin_cos(turn);
                             let on = dx * c + dz * s;
                             let off = (dx * s - dz * c).abs();
                             // Behind the peak an arm goes down like a face.
-                            let along = if on > 0.0 { 0.32 * on } else { -SLIP * on };
+                            let fall = 0.24 + 0.2 * u(30 + m);
+                            let along = if on > 0.0 { fall * on } else { -SLIP * on };
                             let sag = 0.09 * on.max(0.0) * (1.0 - on.max(0.0) * 0.3 / peak);
                             best = best.max(peak - along - sag - SLIP * off);
                         }
@@ -152,9 +157,9 @@ impl<'a> Land<'a> {
         let k = Kind::IceFront;
         let w = self.down;
         let seed = self.seed ^ 0x1E0;
-        let front = (0.1 + 0.25 * self.u(k, 1)) * self.half;
+        let front = (-0.08 + 0.16 * self.u(k, 1)) * self.half;
         let wall = (40.0 + 34.0 * self.u(k, 2)) * self.tall;
-        const DEEP_M: f32 = 17.0;
+        // About the level of the water (`sea.rs` finds the true one).
         let lake = 26.0;
         // How far a place is behind the front.
         let behind = Grid::new(self.half, |x, z| {
@@ -163,12 +168,13 @@ impl<'a> Land<'a> {
                 + 34.0 * gradient_noise(b / 110.0, 7.7, seed ^ 2).value;
             front + n - a
         });
-        // Hills of rubble shut the lake in at the far side and at both ends.
+        // The ground of the bay rises to hills of rubble at its far side.
         let far_side = Grid::new(self.half, |x, z| {
             let (a, b) = (w[0] * x + w[1] * z, w[0] * z - w[1] * x);
             let n = fbm(x / 150.0, z / 150.0, seed ^ 3, 4, 2.0, 0.5).value;
-            let out = (a - 0.86 * self.half).max(b.abs() - 0.8 * self.half);
-            lake + 46.0 * smoothstep(-170.0, 40.0, out + 70.0 * n) * (0.75 + 0.8 * n) - DEEP_M
+            let far = (a - front) / (0.95 * self.half - front);
+            let side = (b.abs() / self.half - 0.72).max(0.0);
+            lake - 27.0 + 62.0 * smoothstep(0.1, 1.05, far + side + 0.35 * n) + 14.0 * n
         });
         Box::new(move |p| {
             let d = behind.at(p.x, p.z) + 0.6 * (p.wx - p.x);
@@ -185,7 +191,8 @@ impl<'a> Land<'a> {
                 if u(1) > 0.1 + 0.34 * near {
                     return [floor, 0.0];
                 }
-                let top = DEEP_M + (3.0 + 24.0 * u(2) * u(2)) * (0.5 + 0.7 * near)
+                let top = (lake - floor)
+                    + (3.0 + 24.0 * u(2) * u(2)) * (0.5 + 0.7 * near)
                     + 0.35 * 40.0 * (c.from[0] * (u(3) - 0.5) + c.from[1] * (u(4) - 0.5));
                 let in_m = c.edge * 40.0 - 2.5 - 9.0 * u(5);
                 return [floor + (WALL * in_m).clamp(0.0, top.max(0.0)), 0.0];

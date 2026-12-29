@@ -214,6 +214,9 @@ pub struct Zone {
     /// How deep the sand of the dunes is, for each sample: 255 is half a metre
     /// and more. Empty in a zone with no dunes (`dunes.rs`).
     pub dunes: Vec<u8>,
+    /// How much bare rock shows in the gentle ground, for each sample (255: no
+    /// soil at all). Empty in a zone where all of it is soil.
+    pub bare: Vec<u8>,
     /// The lava flows (`lava.rs`).
     pub lava: crate::lava::Lava,
     /// The round holes with a lake (`holes.rs`).
@@ -392,7 +395,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // Steps 1 and 2: the base terrain.
     let land = params
         .land
-        .map(|l| crate::landform::base(&l, params, size, spacing));
+        .map(|l| crate::landform::base(&l, params, size, spacing, crate::dunes::wind(seed)));
     let mut base = match &land {
         Some(land) => land.heights.clone(),
         None => HeightMap::from_fn(size, spacing, |x, z| {
@@ -461,7 +464,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
         _ => None,
     };
-    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+    // Sand and broken ice have no beds and no cliffs of rock.
+    let rock = params.land.is_some_and(|l| !l.kind.loose());
+    if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.
@@ -478,12 +483,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     };
     // The land before the cuts of the places and the water.
     let mut before = match params.land {
-        Some(l) if l.kind != crate::landform::Kind::GreatFall => eroded.data.clone(),
+        Some(l) if rock && l.kind != crate::landform::Kind::GreatFall => eroded.data.clone(),
         _ => Vec::new(),
     };
     // The places where water and rock made each other.
     let places = match (&params.land, &params.geology) {
-        (Some(_), Some(g)) => {
+        (Some(_), Some(g)) if rock => {
             let w = &params.water;
             let part = 0.5 * (w.lake_part_min + w.lake_part_max);
             let fill = part + (1.0 - part) * w.full_lake_chance;
@@ -1016,6 +1021,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         mineral.fill(&mut water, seed);
     }
 
+    let mut bare = Vec::new();
     // The ways under the bridges of the rifts.
     let mut under_bridges = Vec::new();
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
@@ -1048,15 +1054,21 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
             crate::landform::cliffs::flights(&mut heights, &water, g);
             crate::landform::cliffs::talus(&mut heights, &water, g);
-            crate::landform::pavement::show(&mut heights, &water, g);
+            bare = crate::landform::pavement::show(&mut heights, &water, g);
         }
         crate::rims::clear_lost_falls(&mut water);
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
-        crate::rims::round_crests(&water, &mut heights);
-        if let Some(g) = &params.geology {
+        // The crest of a dune beside a lagoon is round already. Lower, it lay under
+        // the level of the water with no water on it.
+        if params.land.map(|l| l.kind) != Some(crate::landform::Kind::Dunes) {
+            crate::rims::round_crests(&water, &mut heights);
+        } else {
+            crate::water::crisp_shores(&water, &mut heights);
+        }
+        if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
-            crate::landform::outcrops::stand(&mut heights, &water, g);
+            crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
@@ -1085,7 +1097,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         cones,
         craters,
         sand_plain,
-        dunes: Vec::new(),
+        dunes: land.as_ref().map_or(Vec::new(), |l| l.sand.clone()),
+        bare,
         lava: Default::default(),
         holes,
         slots: Vec::new(),
@@ -1296,6 +1309,18 @@ impl Zone {
         f32::from(self.dunes[index(wz) * size + index(wx)]) / 255.0
     }
 
+    /// How much bare rock shows in the gentle ground at a world position, 0 to 1.
+    pub fn bare_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.bare.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.bare[index(wz) * size + index(wx)]) / 255.0
+    }
+
     /// How much of a world position is under lava, 0 to 1.
     pub fn lava_at(&self, wx: f32, wz: f32) -> f32 {
         if self.lava.cover.is_empty() {
@@ -1397,6 +1422,22 @@ impl Zone {
                         c = mix(c, layers.at(h, at(x), at(z), palette), part);
                     }
                     None => c = mix(c, mix(rust, ash, g.ash), g.rock),
+                }
+                if let Some(shows) = self.bare.get(z * size + x) {
+                    let part = f32::from(*shows) / 255.0 * (1.0 - g.rock) * (1.0 - g.sand);
+                    if part > 0.0 {
+                        let at = |i: usize| (i as f32 - half) * spacing;
+                        let own = match &self.strata {
+                            Some(layers) => {
+                                let h = self.heights.data[z * size + x] + lies[x] * 3.0;
+                                layers.at(h, at(x), at(z), palette)
+                            }
+                            None => mix(rust, ash, g.ash),
+                        };
+                        // Dust lies on it, more in some places.
+                        let clean = (0.62 + 0.5 * patches).clamp(0.3, 0.85);
+                        c = mix(c, own, part * clean);
+                    }
                 }
                 if let (Some(m), true) = (&minerals, bare > 0.0) {
                     let h = |x: usize, z: usize| {

@@ -42,6 +42,8 @@ pub fn share(kind: Kind, geo: &Geology) -> f32 {
         | Kind::Badlands
         | Kind::Ridges
         | Kind::Inverted => (0.3, 0.5),
+        // The bay that the ice ends in. It is always there.
+        Kind::IceFront => return 0.3 + 0.06 * hash01(2, 0x5EA, geo.seed),
         // These have their own water, or a great river that needs its fall.
         _ => return 0.0,
     };

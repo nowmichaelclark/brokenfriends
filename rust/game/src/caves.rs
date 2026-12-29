@@ -1460,6 +1460,20 @@ impl BfCaves {
                 m.set_shader_parameter("sun_map_m", &side_m.to_variant());
             }
         }
+        let ripples = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().ripple_texture().cloned());
+        for mut m in [self.material(), self.far_material()] {
+            let Some((map, [x, z])) = &ripples else {
+                m.set_shader_parameter("ripple_wind", &Vector2::ZERO.to_variant());
+                continue;
+            };
+            let wide = bf_worldgen::dunes::RIPPLE_TILE_M;
+            m.set_shader_parameter("ripple_map", &map.to_variant());
+            m.set_shader_parameter("ripple_map_m", &wide.to_variant());
+            m.set_shader_parameter("ripple_wind", &Vector2::new(*x, *z).to_variant());
+        }
         let beds = self
             .terrain
             .as_ref()
@@ -1481,6 +1495,12 @@ impl BfCaves {
     /// beds and their cracks (`caves/grain.rs`).
     fn set_rocks(&mut self, caves: &Caves, ground: Option<GroundPalette>) {
         self.rock_air = [0.0; 3];
+        let rock = caves.grain.as_ref().map(|w| w.geology.rock);
+        if let Some(tile) = crate::terrain::ground_texture(rock) {
+            for mut m in [self.material(), self.far_material()] {
+                m.set_shader_parameter("ground_tile", &tile.to_variant());
+            }
+        }
         let Some(w) = &caves.grain else {
             for mut m in [self.material(), self.far_material()] {
                 m.set_shader_parameter("planet", &0.0f32.to_variant());
@@ -2171,9 +2191,6 @@ impl BfCaves {
         );
         if let Some(grain) = crate::terrain::grain_texture() {
             material.set_shader_parameter("grain", &grain.to_variant());
-        }
-        if let Some(tile) = crate::terrain::ground_texture() {
-            material.set_shader_parameter("ground_tile", &tile.to_variant());
         }
         material
     }

@@ -425,6 +425,9 @@ pub struct CaveExtra {
     pub sponges: Vec<Arc<Sponge>>,
     pub gours: Vec<Arc<Gours>>,
     pub pools: Vec<PoolPlan>,
+    /// Where the rock closes over a mouth, away from its foot, and how wide it is:
+    /// the wall has few bumps there, so the outline is even.
+    pub faces: Vec<([f32; 3], f32)>,
 }
 
 impl CaveExtra {
@@ -454,6 +457,10 @@ impl CaveExtra {
                 all(q);
                 all(&[*r]);
             }
+        }
+        for (p, r) in &self.faces {
+            all(p);
+            all(&[*r]);
         }
         for c in &self.crystals {
             all(&c.foot);

@@ -524,10 +524,20 @@ pub fn chunk_instances(
             };
             let factor = match class {
                 Class::Rock => {
-                    (0.35 + 0.9 * ground.rock)
-                        * (0.25 + 1.5 * clump)
-                        * (1.0 - 0.9 * ground.lake)
-                        * (1.0 - 0.5 * ground.sand)
+                    // Where bare rock shows, frost broke some of it: a field of
+                    // boulders to go round, over and between.
+                    let bare = zone.bare_at(x, z);
+                    let field = if bare > 0.0 {
+                        let v = gradient_noise(x / 46.0, z / 46.0, clump_seed ^ 0xF1E1).value;
+                        1.6 * bare * smoothstep(0.16, 0.4, v)
+                    } else {
+                        0.0
+                    };
+                    field
+                        + (0.35 + 0.9 * ground.rock)
+                            * (0.25 + 1.5 * clump)
+                            * (1.0 - 0.9 * ground.lake)
+                            * (1.0 - 0.5 * ground.sand)
                 }
                 Class::Pebble => {
                     // Nobody sees a pebble on the floor of a deep river.

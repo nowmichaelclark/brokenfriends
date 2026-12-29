@@ -64,6 +64,9 @@ pub struct Land<'a> {
     pub inlet: OnceLock<[f32; 2]>,
     /// The heights where the layers of a stack end.
     pub breaks: OnceLock<Vec<f32>>,
+    /// The way that the wind blows, and the ground under the sand.
+    pub wind: [f32; 2],
+    pub floor: OnceLock<Grid>,
     /// The great fall of the land.
     pub cataract: OnceLock<crate::cataract::Plan>,
 }
@@ -136,7 +139,13 @@ pub fn drowned(kind: Kind, geo: &Geology) -> bool {
 }
 
 impl<'a> Land<'a> {
-    pub fn new(kind: Kind, geo: &'a Geology, params: &'a HighlandsParams, half: f32) -> Self {
+    pub fn new(
+        kind: Kind,
+        geo: &'a Geology,
+        params: &'a HighlandsParams,
+        half: f32,
+        wind: [f32; 2],
+    ) -> Self {
         let seed = geo.seed ^ 0x1A2D_F023;
         let u = |k: i32| hash01(k, 0x0DD, seed);
         let (s, c) = sin_cos(u(1) * TAU);
@@ -148,6 +157,7 @@ impl<'a> Land<'a> {
         };
         let tilt = match kind {
             Kind::Towers | Kind::Yardangs | Kind::Rims | Kind::Ridges => 0.004,
+            Kind::Dunes => 0.003,
             Kind::Inverted => 0.008,
             _ => 0.013,
         };
@@ -206,6 +216,8 @@ impl<'a> Land<'a> {
             beds: Beds::new(geo.bed_m.clamp(8.0, 26.0), cliff, lean, seed),
             inlet: OnceLock::new(),
             breaks: OnceLock::new(),
+            wind,
+            floor: OnceLock::new(),
             cataract: OnceLock::new(),
         }
     }
@@ -328,6 +340,8 @@ impl<'a> Land<'a> {
             Kind::Chaos => self.chaos(),
             Kind::Inverted => self.inverted(),
             Kind::Yardangs => self.yardangs(),
+            Kind::Dunes => self.dunes(),
+            Kind::IceFront => self.ice_front(),
             Kind::Ridges => self.ridges(),
             Kind::Canyon => self.canyon(),
             Kind::Horns => self.horns(),

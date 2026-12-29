@@ -119,13 +119,13 @@ fn kinds_of(rock: Rock) -> &'static [(Kind, f32)] {
     match rock {
         Rock::Gypsum => &[(Beams, 4.0), (Rose, 1.5)],
         Rock::Limestone => &[(Boxwork, 1.6), (Beams, 1.2), (Tufa, 1.4), (Quartz, 0.8)],
-        Rock::Marble => &[(Quartz, 2.0), (Veins, 1.0), (Boxwork, 0.8)],
+        Rock::Marble => &[(Quartz, 2.0), (Veins, 0.4), (Boxwork, 0.8)],
         Rock::Salt => &[(Cubes, 4.0), (Tufa, 1.0)],
-        Rock::Sandstone => &[(Boxwork, 1.5), (Rose, 1.2), (Veins, 1.2)],
-        Rock::Quartzite => &[(Quartz, 3.0), (Veins, 1.5)],
-        Rock::Mudstone => &[(Veins, 1.5), (Rose, 1.5), (Cubes, 0.6)],
+        Rock::Sandstone => &[(Boxwork, 1.5), (Rose, 1.2), (Veins, 0.4)],
+        Rock::Quartzite => &[(Quartz, 3.0), (Veins, 0.5)],
+        Rock::Mudstone => &[(Veins, 0.7), (Rose, 1.5), (Cubes, 0.6)],
         Rock::Basalt => &[(Columns, 4.0), (Quartz, 0.7)],
-        Rock::Granite => &[(Quartz, 2.5), (Veins, 2.0)],
+        Rock::Granite => &[(Quartz, 2.5), (Veins, 0.7)],
         Rock::Ironstone => &[(Rose, 2.0), (Cubes, 2.0), (Veins, 1.0)],
         Rock::Ice => &[(Slabs, 4.0)],
     }

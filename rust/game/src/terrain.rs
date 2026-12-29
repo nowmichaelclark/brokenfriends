@@ -5,11 +5,13 @@
 //! (`Object::call`, `Object::set`). All of these calls are in this file.
 
 use crate::cave_mesh::CaveWorld;
+use crate::ground_tile::{self, GROUND_M, GROUND_PX};
 use crate::smoke_edge::BfSmokeEdge;
 use crate::view_distance::terrain_lods;
 use crate::zone_colours::zone_colours;
 use bf_worldgen::cave_mesh::mesh_floor;
 use bf_worldgen::caves::{Caves, MouthFront};
+use bf_worldgen::geology::Rock;
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::looks::GroundPalette;
@@ -68,72 +70,6 @@ fn grain_bytes() -> PackedByteArray {
     albedo
 }
 
-/// The side of the ground tile in pixels, and how much of the ground it covers
-/// in metres.
-const GROUND_PX: i32 = 256;
-const GROUND_M: f32 = 9.0;
-
-/// The tones of the ground tile: dust in soft clumps, with small stones
-/// that lie on it, lit from one side. It repeats with no seam, and the shader
-/// makes up for its mean (`grain_gain`), so the ground far away keeps its
-/// colour.
-fn ground_tones() -> Vec<u8> {
-    use bf_worldgen::noise::hash01;
-    let n = GROUND_PX;
-    // Noise of `cells` cells on a side, that repeats.
-    let soft = |x: f32, y: f32, cells: i32, seed: u32| {
-        let (u, v) = (x * cells as f32 / n as f32, y * cells as f32 / n as f32);
-        let (i, j) = (u.floor() as i32, v.floor() as i32);
-        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-        let (s, t) = (ease(u.fract()), ease(v.fract()));
-        let at =
-            |a: i32, b: i32| hash01((i + a).rem_euclid(cells), (j + b).rem_euclid(cells), seed);
-        let top = at(0, 0) + (at(1, 0) - at(0, 0)) * s;
-        let low = at(0, 1) + (at(1, 1) - at(0, 1)) * s;
-        top + (low - top) * t - 0.5
-    };
-    let mut tone = vec![0.0f32; (n * n) as usize];
-    for (i, t) in tone.iter_mut().enumerate() {
-        let (x, y) = ((i as i32 % n) as f32, (i as i32 / n) as f32);
-        let clump = soft(x, y, 7, 3) + 0.7 * soft(x, y, 17, 5) + 0.5 * soft(x, y, 41, 7);
-        let fine = hash01(x as i32, y as i32, 17) - 0.5;
-        *t = 0.10 * clump + 0.05 * fine + 0.04 * soft(x, y, 97, 11);
-    }
-    for k in 0..230 {
-        let h = |s: u32| hash01(k, 77, s);
-        // Many small stones and few big ones: 3 to 20 cm.
-        let r = 0.9 + 2.4 * h(1) * h(1) * h(1);
-        let (cx, cy) = (h(2) * n as f32, h(3) * n as f32);
-        let (own, flat) = (0.12 * (h(4) - 0.55), 0.6 + 0.4 * h(5));
-        let reach = r as i32 + 2;
-        for dy in -reach..=reach {
-            for dx in -reach..=reach {
-                let (px, py) = (cx.floor() as i32 + dx, cy.floor() as i32 + dy);
-                let (u, v) = ((px as f32 - cx) / r, (py as f32 - cy) / (r * flat));
-                let i = (py.rem_euclid(n) * n + px.rem_euclid(n)) as usize;
-                if u * u + v * v < 1.0 {
-                    tone[i] = own - 0.08 * (u + v);
-                } else if (u - 0.5).powi(2) + (v - 0.5).powi(2) < 1.0 {
-                    // Its shade.
-                    tone[i] = tone[i].min(-0.12);
-                }
-            }
-        }
-    }
-    let mean = tone.iter().sum::<f32>() / tone.len() as f32;
-    tone.iter()
-        .map(|t| (221.0 * (1.0 + t - mean)).clamp(0.0, 255.0) as u8)
-        .collect()
-}
-
-/// The RGBA bytes of the ground tile.
-fn ground_bytes() -> PackedByteArray {
-    ground_tones()
-        .iter()
-        .flat_map(|v| [*v, *v, *v, 128])
-        .collect()
-}
-
 /// Gives the grain texture of the ground, with mipmaps. The cave walls
 /// use it too (S-164), so the rim at a mouth looks like the ground.
 pub fn grain_texture() -> Option<Gd<ImageTexture>> {
@@ -143,10 +79,14 @@ pub fn grain_texture() -> Option<Gd<ImageTexture>> {
     ImageTexture::create_from_image(&image)
 }
 
-/// Gives the ground tile, with mipmaps: the ground of a cave mouth has it too.
-pub fn ground_texture() -> Option<Gd<ImageTexture>> {
-    let mut image =
-        Image::create_from_data(GROUND_PX, GROUND_PX, false, Format::RGBA8, &ground_bytes())?;
+/// Gives the ground tile of a rock, with mipmaps: the ground of a cave mouth has
+/// it too.
+pub fn ground_texture(rock: Option<Rock>) -> Option<Gd<ImageTexture>> {
+    let bytes: PackedByteArray = ground_tile::tile(rock)
+        .iter()
+        .flat_map(|v| [*v, *v, *v, 128])
+        .collect();
+    let mut image = Image::create_from_data(GROUND_PX, GROUND_PX, false, Format::RGBA8, &bytes)?;
     image.generate_mipmaps();
     ImageTexture::create_from_image(&image)
 }
@@ -469,6 +409,8 @@ pub struct BfTerrain {
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// See `bed_texture`.
     bed_texture: Option<(Gd<ImageTexture>, [f32; 4])>,
+    /// See `ripple_texture`.
+    ripple_texture: Option<(Gd<ImageTexture>, [f32; 2])>,
     /// The colours of the ground map (`BfRocks` colours the feet of the
     /// forms with them).
     ground_colours: Arc<Vec<[u8; 3]>>,
@@ -614,7 +556,8 @@ impl BfTerrain {
                 let sand = zone.dunes.get(i).map_or(0, |d| u16::from(*d) * 90 / 255);
                 edge.map_or(255, |e| e[i]).min(255 - sand as u8)
             };
-            let tile = (&ground_tones()[..], GROUND_PX as usize, GROUND_M);
+            let rock = zone.geology.as_ref().map(|g| g.rock);
+            let tile = (ground_tile::tile(rock), GROUND_PX as usize, GROUND_M);
             let (n, step) = (zone.heights.size, zone.heights.spacing);
             let colour_map = zone_colours(&colours, n, step, tile, alpha);
             let seconds = start.elapsed().as_secs_f32();
@@ -1026,6 +969,12 @@ impl BfTerrain {
         self.bed_texture.as_ref()
     }
 
+    /// The ripples of the sand and the way of the wind, in a land that is all
+    /// dunes: the ground at a mouth has them too.
+    pub fn ripple_texture(&self) -> Option<&(Gd<ImageTexture>, [f32; 2])> {
+        self.ripple_texture.as_ref()
+    }
+
     /// The node of the sky, the smog and the sun.
     fn atmosphere(&self) -> Option<Gd<crate::atmosphere::BfAtmosphere>> {
         if !self.base().is_inside_tree() {
@@ -1111,7 +1060,8 @@ impl BfTerrain {
 
     /// Gives the ripples of the sand to the light terrain shader, if the world
     /// has dunes. `wind` is the way of the wind.
-    fn set_ripples(terrain: &Gd<Node3D>, wind: Option<[f32; 2]>) {
+    fn set_ripples(&mut self, terrain: &Gd<Node3D>, wind: Option<[f32; 2]>, all_dunes: bool) {
+        self.ripple_texture = None;
         use bf_worldgen::dunes::{ripples, RIPPLE_TILE_M, RIPPLE_TILE_PX};
         let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
             return;
@@ -1132,6 +1082,7 @@ impl BfTerrain {
             give("ripple_map", map.to_variant());
             give("ripple_map_m", RIPPLE_TILE_M.to_variant());
             give("ripple_wind", Vector2::new(x, z).to_variant());
+            self.ripple_texture = map.filter(|_| all_dunes).map(|m| (m, [x, z]));
         }
     }
 
@@ -1441,7 +1392,7 @@ impl BfTerrain {
         if let Ok(mut material) = node.get("material").try_to::<Gd<Object>>() {
             material.set("world_background", &0.to_variant());
         }
-        Self::add_ground_texture(&node);
+        Self::add_ground_texture(&node, None);
         self.terrain = Some(node.clone());
         self.apply_look();
         self.apply_draw_distance(node.clone());
@@ -1496,9 +1447,9 @@ impl BfTerrain {
         }
     }
 
-    /// Gives Terrain3D one plain ground texture. Without a texture,
+    /// Gives Terrain3D the ground tile of a rock. Without a texture,
     /// Terrain3D draws a checker pattern. The colour map gives the colour.
-    fn add_ground_texture(terrain: &Gd<Node3D>) {
+    fn add_ground_texture(terrain: &Gd<Node3D>, rock: Option<Rock>) {
         const SIZE: i32 = GROUND_PX;
         let mut normal = PackedByteArray::new();
         normal.resize((SIZE * SIZE * 4) as usize);
@@ -1511,7 +1462,7 @@ impl BfTerrain {
             image.generate_mipmaps();
             ImageTexture::create_from_image(&image)
         };
-        let (Some(albedo), Some(normal)) = (ground_texture(), texture(&normal)) else {
+        let (Some(albedo), Some(normal)) = (ground_texture(rock), texture(&normal)) else {
             godot_error!("BfTerrain: could not make the ground texture.");
             return;
         };
@@ -1570,6 +1521,7 @@ impl BfTerrain {
             godot_error!("BfTerrain: a zone of {size} samples is too large for Terrain3D.");
             return;
         }
+        Self::add_ground_texture(&terrain, zone.geology.as_ref().map(|g| g.rock));
         terrain.set("vertex_spacing", &map.spacing.to_variant());
         terrain.set("region_size", &region_size.to_variant());
 
@@ -1636,7 +1588,9 @@ impl BfTerrain {
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
         Self::set_colour_map(&terrain, colour_map);
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
-        Self::set_ripples(&terrain, wind_of_dunes);
+        let land = recipe.highlands.land.map(|l| l.kind);
+        let all_dunes = land == Some(bf_worldgen::landform::Kind::Dunes);
+        self.set_ripples(&terrain, wind_of_dunes, all_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
         Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
         self.set_strata(&terrain, &zone, &recipe.looks.ground);

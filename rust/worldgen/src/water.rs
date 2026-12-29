@@ -886,6 +886,26 @@ pub(crate) fn deepen_shelves(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Gives the still water of a sand land a clear shore. The wind made the ground
+/// so flat that the depth grew by one centimetre in a metre: the water began to
+/// show one sample too late. Now the ground goes down faster at the shore, which
+/// stays where it is.
+pub(crate) fn crisp_shores(water: &Water, heights: &mut HeightMap) {
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    for (h, id) in heights.data.iter_mut().zip(&water.owner) {
+        let Some(b) = (*id as usize).checked_sub(1).map(|i| &water.bodies[i]) else {
+            continue;
+        };
+        let deep = b.level - *h;
+        if b.kind != WaterKind::River && deep > 0.0 {
+            *h -= 0.4 * deep / (deep + 0.05);
+        }
+    }
+}
+
 /// Selects the look of a body from weights. The weights change with
 /// the kind and the size of the body (`demo-2.md`, "Look kinds").
 fn pick_look(f: &Found, spacing: f32, key: u32, seed: u32) -> Look {

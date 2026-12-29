@@ -306,14 +306,18 @@ impl Patch {
             }
             close_slivers(&mut value, nx, nz);
         }
-        Self {
+        let mut patch = Self {
             x0,
             z0,
             nx,
             nz,
             spacing,
             value,
+        };
+        if own {
+            patch.smooth_the_line(&sharp);
         }
+        patch
     }
 
     /// The pieces of the zero line, in samples of the patch (marching
@@ -344,9 +348,8 @@ impl Patch {
         out
     }
 
-    /// Writes the edge values of the patch into the map of the zone, but for the
-    /// outer `rim` samples.
-    fn write(&self, bytes: &mut [u8], size: usize, rim: usize) {
+    /// The distance of each sample to the line, in samples and with no sign.
+    fn far_from_line(&self) -> Vec<f32> {
         let far = EDGE_RANGE_M / self.spacing;
         let mut dist = vec![far; self.value.len()];
         for [a, b] in self.line() {
@@ -359,6 +362,29 @@ impl Patch {
                 }
             }
         }
+        dist
+    }
+
+    /// Takes the kinks out of the line: a corner that stands out by less than a
+    /// metre reads as a tooth. The distance to the line has a blur where the value
+    /// had one, because the value of a wall jumps. A sample in the air stays cut.
+    fn smooth_the_line(&mut self, sharp: &[f32]) {
+        let mut near = self.far_from_line();
+        for (d, v) in near.iter_mut().zip(&self.value) {
+            *d = (*d * self.spacing).max(0.02) * v.signum();
+        }
+        for _ in 0..2 {
+            blur(&mut near, self.nx);
+        }
+        for ((v, d), raw) in self.value.iter_mut().zip(near).zip(sharp) {
+            *v = if *raw < -CUT_M { v.min(-0.02) } else { d };
+        }
+    }
+
+    /// Writes the edge values of the patch into the map of the zone, but for the
+    /// outer `rim` samples.
+    fn write(&self, bytes: &mut [u8], size: usize, rim: usize) {
+        let dist = self.far_from_line();
         for z in rim..self.nz.saturating_sub(rim) {
             for x in rim..self.nx.saturating_sub(rim) {
                 let i = z * self.nx + x;
@@ -393,6 +419,32 @@ mod tests {
         close_slivers(&mut value, 9, 3);
         assert!(value[9 + 2] < 0.0 && value[9 + 3] < 0.0);
         assert_eq!(&value[9 + 6..18], &row[6..]);
+    }
+
+    #[test]
+    fn a_tooth_in_the_line_goes_and_the_air_stays_cut() {
+        // The left half is cut, with a tooth of one sample to the right.
+        let n = 21;
+        let mut value: Vec<f32> = (0..n * n).map(|i| (i % n) as f32 - 9.5).collect();
+        value[10 * n + 10] = -0.5;
+        value[10 * n + 11] = -0.5;
+        let mut patch = Patch {
+            x0: 0,
+            z0: 0,
+            nx: n,
+            nz: n,
+            spacing: 1.0,
+            value: value.clone(),
+        };
+        patch.smooth_the_line(&vec![1.0; n * n]);
+        assert!(patch.value[10 * n + 11] > 0.0, "the tooth is still there");
+        assert!(patch.value[4 * n + 9] < 0.0 && patch.value[4 * n + 10] > 0.0);
+        // The same tooth is open air: it stays.
+        let mut sharp = vec![1.0; n * n];
+        sharp[10 * n + 11] = -CUT_M - 1.0;
+        patch.value = value;
+        patch.smooth_the_line(&sharp);
+        assert!(patch.value[10 * n + 11] < 0.0);
     }
 
     #[test]

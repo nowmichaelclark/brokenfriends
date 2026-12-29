@@ -93,6 +93,8 @@ uniform float grain_gain = 1.2;
 // The mean of the tile (linear), how strong the tile is, and its pixels for
 // each metre.
 uniform float grain_flat = 0.72;
+// How strong the small grit is that shows near the eye.
+uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
 uniform float grain_px = 28.4;
 group_uniforms;
@@ -275,9 +277,26 @@ void fragment() {
 		}
 		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
 		grain = mix(grain, own, near);
+		// The eye of the bear is 0.5 m over the ground, where one pixel of the
+		// tile is as large as a thumb. The same tile, small and turned, gives
+		// the grit between them.
+		if (level < 0.6) {
+			float grit = textureLod(_texture_array_albedo, vec3(on.yx * _texture_uv_scale_array[0] * 5.3, 0.0), max(round(level + 2.4), 0.0)).r;
+			grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-0.6, 0.6, level)));
+			if (level < -1.6) {
+				grit = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0] * 23.0, 0.0), max(round(level + 4.5), 0.0)).r;
+				grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-2.8, -1.6, level)));
+			}
+		}
 	}
 	// A wall has less of it.
 	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);
+	// Loose sand has no stones and no pits. (Only in a world with dunes: at a mouth
+	// the alpha is the edge, which reads as sand too, and all mouths got a smooth
+	// ring.)
+	if (ripple_wind != vec2(0.0)) {
+		grain = mix(grain, 1.0, 0.75 * sand);
+	}
 	if (wall > 0.0 && strata_m > 0.0) {
 		float px = bed_wide / strata_m * 2048.0;
 		vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;

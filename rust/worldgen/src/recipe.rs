@@ -641,6 +641,10 @@ impl ZoneRecipe {
                 .geology
                 .as_ref()
                 .map_or(1.0, |g| crate::landform::air(g, highlands.land));
+        if highlands.land.map(|l| l.kind) == Some(crate::landform::Kind::IceFront) {
+            looks.ground.of_ice(draw.unit("looks.ice"));
+        }
+        looks.ground.not_black();
         // Loose rock has the colours of the cliff that it fell from.
         let ground = &looks.ground;
         let mix = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| 0.65 * a[k] + 0.35 * b[k]);

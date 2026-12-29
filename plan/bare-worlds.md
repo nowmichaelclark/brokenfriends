@@ -81,6 +81,8 @@ falls in it. A river that is larger than the zone comes in at its edge.
 | Broken plateau | Jumps and climbs between tilted blocks | Water where a block is gone |
 | River walls | Walks a road 30 to 50 m over the plain | Shallow lakes |
 | Wind hulls | Rows of long hills with a blunt end | Pools between them |
+| Sea of dunes | Runs up a crest and slides down the slip face | Clear lagoons between the ridges |
+| Ice front | Over and round cracks to a wall of ice | A bay with icebergs to climb on |
 | Double ridges | Trenches between twin ridges, plates | Lakes that ridges shut in |
 
 ## The caves (`caves/kinds.rs`)
@@ -180,13 +182,10 @@ lake. Waves wear the ground near its level smooth, and its floor has banks.
 A plain has long low swells and old stream beds (`landform/flats.rs`), so the
 new rivers bend. Before, they ran in straight lines along the grid.
 
-## Review of the 4:36 PM build (2026-12-27)
+## What the reviews changed (2026-12-27)
 
-A fresh reviewer scored 25 pictures: land 5 of 10, caves 3.5. The best were the
-fjord of seeded 57, the slot canyon of seeded 122 and the rust hall of seeded 11.
-The faults, the worst first: bands that are only paint on a smooth cliff; bare
-slopes and floors; round tunnels of one size; hard stains and lines on cave
-walls; opaque water. What came of it:
+A fresh reviewer scored land 5 of 10, caves 3.5: paint on smooth cliffs, bare slopes,
+round tunnels, opaque water. What came of it:
 
 - `landform/cliffs.rs`, `ledges`: the wall over some layers steps back, so the
   ledge lies at the height of its band. It ends and starts again along the wall.
@@ -212,20 +211,7 @@ walls; opaque water. What came of it:
 - The bare lands have no lattices, no knots, no stone rings and no ribs like
   bones, among the rocks or at the cave mouths (`rocks/mod.rs`, `portal.rs`).
 
-A new fresh reviewer scored 28 pictures with these changes: land 5.5 of 10,
-caves 4.5. The best were the layered hall of seeded 1 and the canyon of seeded
-122. What comes next, the worst first:
-
-1. The ground at the feet of the bear and the cave floors are still smooth
-   sheets.
-2. A waterfall is a row of white strips with dry gaps between them. It must be
-   one line of water, in a channel, with a pool at each foot.
-3. The bands are still only paint in some caves and cliffs. The ledges of the
-   layered hall are the measure.
-4. Some caves are still a round pipe or a straight trench.
-5. Hard patches and drawn lines on cave walls.
-
-What came of it:
+The next review: land 5.5, caves 4.5. What came of it:
 
 - `landform/pavement.rs`: bare rock looks out of the ground in patches, by its
   kind: beds as low steps, limestone with open cracks, humps of basalt, round
@@ -243,17 +229,7 @@ What came of it:
 - `rims.rs`, `share_looks`: a small pond has the look of the river that meets it.
 - Caves: the floor of a cave behind a fall stays over its pool.
 
-A third fresh reviewer scored 34 other pictures: land 5.5 of 10, caves 4. (The
-columns and the mouths above came after it.) The best were the canyon of seeded
-122 (7.5), the mountains of 39 (7) and the crystal hall of 42 (6.5). What comes
-next, the worst first:
-
-1. Each rock needs caves of its own structure. Limestone has it. Basalt needs
-   benches, drips and fallen roofs, and granite needs stacked and wedged blocks.
-2. Halls and tunnels are too even: the same on both sides, with a round end.
-3. A pit has a neat edge. It needs a broken lip and a ramp of fallen rock.
-4. The first 5 to 50 m round the bear are often empty ground.
-5. Caves need light from above, and floors that differ from the walls.
+The third review: land 5.5, caves 4.
 
 ## Caves with levels, and mouths that belong to the hill (2026-12-28)
 
@@ -290,3 +266,27 @@ So the open ground now has shapes of 2 to 30 m.
   of soluble rock and the skylights of lava tubes start.
 - `camera_probe.rs` tests the camera against the walls as drawn. Before, it used the
   rock field, which holds shelves too thin for the mesh.
+
+## Sand, ice and broken mouths (2026-12-29)
+
+A fifth fresh reviewer scored the batch before this one: land 5.2, caves 4.9. The
+worst were mouths like drilled holes, smooth ground near the bear, and cave walls
+with hard patches. So:
+
+- `cave.gdshader`: the grain and the light follow the smooth slope of a wall. Before,
+  each triangle had its own, like a heap of paper.
+- `caves/kinds/fronts.rs`: a mouth has the outline that its rock breaks into. Beds
+  leave a wide slot or a stair, blocks leave square gaps, columns leave a roof of
+  small steps, and a crack leaves a split that leans. The face stands where the
+  rock closes over the way, not at its foot. The cut line at a mouth has no kinks.
+- `landform/sand_ice.rs`, `Kind::Dunes`: one wind makes ridges with lagoons or
+  crescents, and three winds make stars to 95 m high. The slip face has the slope of
+  loose sand (31 degrees).
+- `Kind::IceFront`: a glacier with cracks that end somewhere, a wall 40 to 74 m high
+  in a bay, and blocks that turned over in the water. Its ice is water, nitrogen or
+  sulphur dioxide (`GroundPalette::of_ice`).
+- `terrain_light.gdshader`: a finer grit near the eye. Loose sand has no pits.
+- `ground_tile.rs`: each rock has its own ground at the feet of the bear (mud plates,
+  salt ridges, broken quartzite). `Zone::bare` marks bare rock: it has the colour of
+  the cliffs, sharp low steps, and fields of boulders.
+- `GroundPalette::not_black`: dark ground keeps enough light to show its shape.

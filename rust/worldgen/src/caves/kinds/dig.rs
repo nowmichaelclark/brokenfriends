@@ -14,7 +14,7 @@ use super::super::grain::GrainWorld;
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
-use super::Place;
+use super::{fronts, Place};
 use crate::caves::noise3::noise3;
 use crate::detmath::{sin_cos, smoothstep};
 use crate::geology::{Geology, Rock};
@@ -1317,7 +1317,8 @@ impl<'a> Dig<'a> {
             .find(|(p, s)| self.cover(*p, s) >= ROOF_M)
             .map_or(back[back.len() - 1].0, |q| q.0);
         let reach = flat(foot, covered).max(flat(foot, last));
-        let wide = self.flare(e, foot, way + PI, &s);
+        let line: Vec<V3> = back.iter().map(|q| q.0).collect();
+        let wide = self.flare(e, foot, &line, &s);
         let d = dir(way);
         self.mouths.push(Mouth {
             pos: [foot[0], self.ground(foot), foot[2]],
@@ -1332,16 +1333,86 @@ impl<'a> Dig<'a> {
 
     /// Opens the last metres of a way to an arch that is wider than the way:
     /// frost and rain broke the rock away there, and it lies on one side. Gives
-    /// half the width of the mouth. `foot`: where the floor comes to the day.
-    fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
+    /// how far the mouth reaches from its foot. `foot`: where the floor comes to the
+    /// day. `line`: the floor of the way, from the outside in.
+    fn flare(&mut self, e: usize, foot: V3, line: &[V3], s: &Sect) -> f32 {
         let mut rng = Rng::new(hash2(e as i32, 0xF1A, self.seed), 5);
         let half = (s.half * rng.range(1.4, 2.5) + rng.range(0.3, 1.8)).min(8.0);
-        // Some mouths stay a plain slit or a round hole.
-        if rng.f() > 0.75 || half < s.half + 0.8 {
+        // A few mouths stay as the water left them. A round hole in a wall looks
+        // drilled, so it is always broken.
+        let round = s.half > 1.5 && s.prof[0] < 0.8 && s.prof[3] < 0.7;
+        if !round && (rng.f() > 0.75 || half < s.half + 0.8) {
             return s.half;
         }
-        let long = half * rng.range(0.8, 1.4);
+        let half = half.max((1.25 * s.half).min(9.0));
+        if self.wet(foot, half + 4.0) {
+            return s.half;
+        }
         let high = (half * rng.range(0.8, 1.3)).clamp(2.2, 1.25 * s.high.max(3.0));
+        let long = half * rng.range(0.8, 1.4);
+        let [half, far] = self.break_open(e, foot, line, s, [half, high, long], &mut rng);
+        half + far
+    }
+
+    /// Opens a mouth of `size` (half its width, its height, how far it goes in) in
+    /// the outline of its rock, where the rock closes over the way: `line` is the floor of
+    /// the way from the outside in, and `foot` a place on it. Gives half the width of
+    /// the mouth, and how far from its foot the rock closes.
+    pub fn break_open(
+        &mut self,
+        e: usize,
+        foot: V3,
+        line: &[V3],
+        s: &Sect,
+        [half, high, long]: [f32; 3],
+        rng: &mut Rng,
+    ) -> [f32; 2] {
+        /// The rock may come over the way this far from its foot.
+        const CUT_MAX_M: f32 = 34.0;
+        let mut floor = Vec::new();
+        for w in line.windows(2) {
+            let n = (flat(w[0], w[1]) / 0.5).ceil().max(1.0) as usize;
+            floor.extend((0..n).map(|i| {
+                let t = i as f32 / n as f32;
+                [0, 1, 2].map(|k| w[0][k] + t * (w[1][k] - w[0][k]))
+            }));
+        }
+        let Some(start) =
+            (0..floor.len()).min_by(|a, b| flat(floor[*a], foot).total_cmp(&flat(floor[*b], foot)))
+        else {
+            return [s.half, 0.0];
+        };
+        let far = |i: usize| flat(floor[i], foot);
+        // The face of the hill: where the rock closes over the way. Its inner end
+        // has a roof: if not, the mouth is a trench. In a low bank it is smaller.
+        let place = [1.0f32, 0.75, 0.55].into_iter().find_map(|k| {
+            let (half, high) = ((k * half).max(1.1 * s.half), k * high);
+            let face = (start..floor.len())
+                .take_while(|i| far(*i) < CUT_MAX_M)
+                .find(|i| self.ground(floor[*i]) - floor[*i][1] >= high + 0.5)?;
+            let inner = Sect {
+                half: s.half.min(half),
+                high: s.high.min(high),
+                ..*s
+            };
+            let end = (face..floor.len())
+                .take_while(|i| flat(floor[*i], floor[face]) < 1.8 * k * long)
+                .find(|i| {
+                    flat(floor[*i], floor[face]) >= 0.5 * k * long
+                        && self.cover(floor[*i], &inner) >= 1.5
+                })?;
+            Some((half, high, face, floor[end]))
+        });
+        let Some((half, high, face, end)) = place else {
+            return [s.half, 0.0];
+        };
+        // The ground in front of the face broke away with it.
+        let first = (start..=face)
+            .find(|i| flat(floor[*i], floor[face]) <= half)
+            .unwrap_or(face);
+        let (out, face) = (floor[first], floor[face]);
+        let way = flat(out, end).max(0.1);
+        let into = heading([(end[0] - out[0]) / way, (end[2] - out[2]) / way]);
         let side = into
             + if rng.f() < 0.5 {
                 0.25 * TAU
@@ -1349,36 +1420,30 @@ impl<'a> Dig<'a> {
                 -0.25 * TAU
             };
         // More to one side: no arch is even.
-        let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half));
-        let (out, end) = (go(c, into, -1.5), go(foot, into, long));
-        let open = Sect {
-            half,
-            high,
-            prof: [1.0, 0.98, 0.8, 0.42],
-            lean: [0.0; 2],
-            round: 0.8,
-        };
-        let deep = Sect {
-            half: s.half,
-            high: s.high.min(high),
-            ..open
-        };
-        if self.wet(foot, half + 4.0) || !self.on.safe_at(foot[0], foot[2], half + 8.0) {
-            return s.half;
+        let off = rng.range(0.0, 0.5) * (half - s.half).max(0.0);
+        let out = go(go(out, side, off), into, -1.5);
+        if !self.on.safe_at(face[0], face[2], half + 8.0) {
+            return [s.half, 0.0];
         }
-        self.air
-            .push(self.piece(e, (out, open), (end, deep), 0.0, 4.0));
-        let pile = go(go(foot, side, 0.62 * half), into, 0.25 * long);
+        let own = self.on.geology.rock_at(foot[0], foot[2]);
+        let own = if self.one_rock { self.rock } else { own };
+        for p in fronts::parts(own, rng, half, high, side) {
+            // Inside, the pieces come together to the way.
+            let deep = Sect {
+                half: p.sect.half.min(s.half),
+                high: p.sect.high.min(s.high),
+                ..p.sect
+            };
+            let to = go(end, side, (0.4 * p.side).clamp(-0.6 * s.half, 0.6 * s.half));
+            let from = (go(out, side, p.side), p.sect);
+            self.air.push(self.piece(e, from, (to, deep), 0.0, 4.0));
+        }
+        let pile = go(go(face, side, 0.62 * half), into, 0.25 * long);
         let size = (0.12 * half + 0.25, 0.32 * half + 0.35);
-        self.rubble(
-            &mut rng,
-            pile,
-            0.5 * half,
-            4 + half as usize,
-            size,
-            0.12 * half,
-        );
-        half
+        self.rubble(rng, pile, 0.5 * half, 4 + half as usize, size, 0.12 * half);
+        let middle = up(face, 0.5 * high);
+        self.extra.faces.push((middle, half.max(0.6 * high) + 2.0));
+        [half, flat(foot, face)]
     }
 
     /// A mouth at the open end `node` of a way that is there already.

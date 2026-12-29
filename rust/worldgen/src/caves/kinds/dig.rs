@@ -1344,21 +1344,21 @@ impl<'a> Dig<'a> {
             return s.half;
         }
         let high = (half * rng.range(0.8, 1.3)).clamp(2.2, 1.25 * s.high.max(3.0));
-        self.break_open(e, foot, into, s, (half, high), &mut rng)
+        let long = half * rng.range(0.8, 1.4);
+        self.break_open(e, foot, into, s, [half, high, long], &mut rng)
     }
 
-    /// Opens a mouth of `size` (half its width, its height) in the outline of
-    /// its rock. Gives half its width, or that of the way if there is no room.
+    /// Opens a mouth of `size` (half its width, its height, how far it goes in) in
+    /// the outline of its rock. Gives half its width, or that of the way if there is no room.
     pub fn break_open(
         &mut self,
         e: usize,
         foot: V3,
         into: f32,
         s: &Sect,
-        (half, high): (f32, f32),
+        [half, high, long]: [f32; 3],
         rng: &mut Rng,
     ) -> f32 {
-        let long = half * rng.range(0.8, 1.4);
         let side = into
             + if rng.f() < 0.5 {
                 0.25 * TAU

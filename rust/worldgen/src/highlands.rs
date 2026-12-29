@@ -1303,6 +1303,18 @@ impl Zone {
         f32::from(self.dunes[index(wz) * size + index(wx)]) / 255.0
     }
 
+    /// How much bare rock shows in the gentle ground at a world position, 0 to 1.
+    pub fn bare_at(&self, wx: f32, wz: f32) -> f32 {
+        if self.bare.is_empty() {
+            return 0.0;
+        }
+        let size = self.heights.size;
+        let half = size as f32 * 0.5;
+        let index =
+            |w: f32| ((w / self.heights.spacing + half).round().max(0.0) as usize).min(size - 1);
+        f32::from(self.bare[index(wz) * size + index(wx)]) / 255.0
+    }
+
     /// How much of a world position is under lava, 0 to 1.
     pub fn lava_at(&self, wx: f32, wz: f32) -> f32 {
         if self.lava.cover.is_empty() {

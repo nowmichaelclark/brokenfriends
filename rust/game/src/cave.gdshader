@@ -277,10 +277,10 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		vec3 d = abs(off) * size;
 		// A face does not show the set of cracks that it lies along.
 		vec3 lies = abs(vec3(dot(n.xz, crack_ways.xy), n.y, dot(n.xz, crack_ways.zw)));
-		d += step(vec3(0.75), lies) * 9.0;
 		vec3 open_to = vec3(noise3(vec3(k.x * 5.3, q.yz * 0.7)), noise3(vec3(k.y * 5.3, q.zx * 0.7)),
 				noise3(vec3(k.z * 5.3, q.xy * 0.7)));
-		open_to = smoothstep(vec3(0.42), vec3(0.75), open_to);
+		// (It fades out as the face turns: a sudden end was a line of dots.)
+		open_to = smoothstep(vec3(0.42), vec3(0.75), open_to) * (1.0 - smoothstep(vec3(0.55), vec3(0.8), lies));
 		vec3 wide = 0.008 + 0.07 * open_to * open_to;
 		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
 		gap *= wide / max(wide, vec3(px));
@@ -518,6 +518,8 @@ void fragment() {
 	vec3 nw = normalize(world_nrm);
 	// How far the small rock stands out here, in metres (planets only).
 	float relief = 0.0;
+	// 0.5 where the wall turns from one plane of the grain to the next one.
+	float next_to = 0.0;
 	// The rock of the other side of the contact has 0.4 here.
 	int side = 0;
 	if (planet > 0.5) {
@@ -538,7 +540,6 @@ void fragment() {
 		vec3 gp = world_pos * grain_scale;
 		vec2 guv;
 		vec2 guv_2;
-		float next_to;
 		if (flat_to.y >= max(flat_to.x, flat_to.z)) {
 			guv = gp.xz;
 			guv_2 = flat_to.x >= flat_to.z ? gp.zy : gp.xy;
@@ -707,7 +708,8 @@ void fragment() {
 			// A glazed or a coated wall has less of it.
 			float bare_part = mix(0.35, 1.0, clamp(max(worn.x, worn.y), 0.0, 1.0));
 			stone = mix(plain, stone, bare_part);
-			relief = mix(level, relief, bare_part);
+			// The two maps of a form do not meet: there it lies flat.
+			relief = mix(level, relief, bare_part * (1.0 - smoothstep(0.1, 0.45, next_to)));
 		}
 		if (how.z > 0.0) {
 			float shift = how.y > 0.5 ? 0.5 * mod(k, 2.0) : 0.0;
@@ -888,7 +890,7 @@ void fragment() {
 		// each ledge and corner shows.
 		float facing = max(dot(nw, normalize(CAMERA_POSITION_WORLD - world_pos)), 0.0);
 		near = 1.25 + near_light_gain * (0.2 + 3.2 * facing * facing) / (1.0 + q * q);
-		shape = mix(0.2, 1.0, up * up) * (0.5 + 0.95 * max(dot(nw, normalize(cave_key_dir)), 0.0));
+		shape = mix(0.32, 1.0, up * up) * (0.5 + 0.95 * max(dot(nw, normalize(cave_key_dir)), 0.0));
 		// The near light is warm, and the light from far off is cool.
 		albedo *= mix(vec3(0.9, 0.98, 1.12), vec3(1.08, 1.0, 0.88), facing / (1.0 + q * q));
 		float edge = 1.0 - facing;

@@ -88,3 +88,28 @@ pub(super) fn parts(rock: Rock, r: &mut Rng, half: f32, high: f32, right: f32) -
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_mouth_is_as_wide_as_asked_and_no_circle() {
+        for rock in Rock::ALL {
+            for seed in 0..20 {
+                let (half, high) = (4.0, 6.0);
+                let list = parts(rock, &mut Rng::new(seed, 3), half, high, 0.7);
+                assert!(!list.is_empty());
+                for p in &list {
+                    assert!(p.sect.half >= 0.9 && p.sect.high >= 1.9, "{rock:?}");
+                    let reach = p.side.abs() + p.sect.half;
+                    assert!(reach <= 1.6 * half, "{rock:?}: {reach} m to the side");
+                    assert!(p.sect.high <= 1.3 * high, "{rock:?}: {} m", p.sect.high);
+                }
+                // All of them together let the bear in.
+                let wide: f32 = list.iter().map(|p| p.sect.half * p.sect.prof[1]).sum();
+                assert!(wide > 2.0, "{rock:?}: {wide}");
+            }
+        }
+    }
+}

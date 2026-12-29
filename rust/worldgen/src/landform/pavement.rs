@@ -44,7 +44,7 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
     match rock {
         Rock::Sandstone | Rock::Quartzite | Rock::Ironstone | Rock::Gypsum | Rock::Limestone => {
             let lime = rock == Rock::Limestone;
-            let step = 0.65 + 0.75 * u(1);
+            let step = 0.85 + 0.9 * u(1);
             // The beds lean a little against the ground, and they wave.
             let lift = bend * 3.4 + geo.dip.min(0.12) * (wx * geo.dip_dir[0] + wz * geo.dip_dir[1]);
             // The edge of a bed breaks along the cracks: it runs in corners.
@@ -54,7 +54,7 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let f = (h + lift) / step + wild;
             let k = f.floor();
             let t = f - k;
-            let top = (k + smoothstep(0.32, 0.62, t)) * step - wild * step;
+            let top = (k + smoothstep(0.42, 0.55, t)) * step - wild * step;
             let mut out = top - (h + lift) + bend * 1.9;
             // The open cracks.
             let wide = if lime { 0.75 } else { 0.4 };

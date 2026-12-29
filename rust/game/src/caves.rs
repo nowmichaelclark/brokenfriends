@@ -1460,6 +1460,20 @@ impl BfCaves {
                 m.set_shader_parameter("sun_map_m", &side_m.to_variant());
             }
         }
+        let ripples = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().ripple_texture().cloned());
+        for mut m in [self.material(), self.far_material()] {
+            let Some((map, [x, z])) = &ripples else {
+                m.set_shader_parameter("ripple_wind", &Vector2::ZERO.to_variant());
+                continue;
+            };
+            let wide = bf_worldgen::dunes::RIPPLE_TILE_M;
+            m.set_shader_parameter("ripple_map", &map.to_variant());
+            m.set_shader_parameter("ripple_map_m", &wide.to_variant());
+            m.set_shader_parameter("ripple_wind", &Vector2::new(*x, *z).to_variant());
+        }
         let beds = self
             .terrain
             .as_ref()

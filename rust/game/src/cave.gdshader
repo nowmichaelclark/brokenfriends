@@ -24,6 +24,10 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float ground_tile_m = 9.0;
 uniform float ground_gain = 1.2;
+// The ripples of the sand, in a land of dunes only: the way of the wind.
+uniform vec2 ripple_wind = vec2(0.0);
+uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float ripple_map_m = 8.0;
 uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sun_map_m = 2048.0;
 // The layers in a steep ground (`strata_map` of the terrain).
@@ -607,6 +611,17 @@ void fragment() {
 			float bed_px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
 			vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(bed_px, 1.0))).rgb;
 			land = mix(land, bed, 0.8 * cliff);
+		}
+		if (ripple_wind != vec2(0.0) && own_rock < 1.0) {
+			// Sand to the edge of the rock, as the terrain has it.
+			vec2 across = vec2(-ripple_wind.y, ripple_wind.x);
+			vec2 at = vec2(dot(world_pos.xz, ripple_wind), dot(world_pos.xz, across));
+			vec3 r = texture(ripple_map, at / ripple_map_m).rgb * 2.0 - 1.0;
+			land *= 1.0 + r.r;
+			near_tone = mix(near_tone, 1.0, 0.75);
+			vec2 lean = (ripple_wind * r.g + across * r.b) * (1.0 - own_rock);
+			nw = normalize(nw - vec3(lean.x, 0.0, lean.y));
+			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		}
 		base = mix(land, base, own_rock);
 		g = mix(near_tone, g, own_rock);

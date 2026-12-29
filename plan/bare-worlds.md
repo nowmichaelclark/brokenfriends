@@ -285,3 +285,7 @@ with hard patches. So:
   in a bay, and blocks that turned over in the water. Its ice is water, nitrogen or
   sulphur dioxide (`GroundPalette::of_ice`).
 - `terrain_light.gdshader`: a finer grit near the eye. Loose sand has no pits.
+- `ground_tile.rs`: each rock has its own ground at the feet of the bear (mud plates,
+  salt ridges, broken quartzite). `Zone::bare` marks bare rock: it has the colour of
+  the cliffs, sharp low steps, and fields of boulders.
+- `GroundPalette::not_black`: dark ground keeps enough light to show its shape.

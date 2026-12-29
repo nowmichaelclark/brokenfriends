@@ -30,6 +30,10 @@ const DRY_M: (f32, f32) = (6.0, 14.0);
 const STEEP: (f32, f32) = (0.32, 0.6);
 /// The height of a group, in metres.
 const HIGH_M: (f32, f32) = (2.4, 8.5);
+/// A sample stands at most this much over both of its neighbours, in metres.
+const BLADE_M: f32 = 1.6;
+/// The same for all other dry ground, in metres.
+const FIN_M: f32 = 2.8;
 /// The value of the slow noise where a group starts, and where it is full.
 const GROUP: (f32, f32) = (0.07, 0.15);
 
@@ -153,6 +157,27 @@ pub fn stand(map: &mut HeightMap, water: &Water, geo: &Geology) {
             *out = old[i] + (on * form(geo.rock_at(wx, wz), geo, wx, wz, high)).max(0.0);
         }
     });
+    // A wall as thin as one sample is a blade that no bear can stand on.
+    for _ in 0..3 {
+        let now = map.data.clone();
+        map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+            if z < r || z + r >= n {
+                return;
+            }
+            for (x, out) in row.iter_mut().enumerate().take(n - r).skip(r) {
+                let i = z * n + x;
+                let new = now[i] - old[i] > BLADE_M;
+                if new || wet[i] > DRY_M.0 {
+                    let over = if new { BLADE_M } else { FIN_M };
+                    let most = [1, n, n + 1, n - 1]
+                        .map(|d| now[i - d].max(now[i + d]) + over)
+                        .into_iter()
+                        .fold(f32::MAX, f32::min);
+                    *out = now[i].min(most.max(if new { old[i] } else { f32::MIN }));
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]

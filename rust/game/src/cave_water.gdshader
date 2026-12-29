@@ -157,6 +157,8 @@ void fragment() {
 		colour = base * lit * (0.7 + 0.3 * body_n.y) * (0.75 + 0.5 * pattern);
 		// The sheen: the water mirrors the dim cave, more at a flat view.
 		emission += lit * sheen * (0.04 + 0.5 * fresnel) * (0.5 + pattern) * (1.0 - froth);
+		// Near a mouth it mirrors the sky, as the water outside does.
+		emission += smog_fog_colour * (0.01 + 0.12 * fresnel) * smoothstep(0.4, 0.95, sky) * (1.0 - froth);
 		// The glint of the lamp at the eye: the ripples that face it shine.
 		float spec = pow(clamp(dot(reflect(-to_eye, n), to_eye), 0.0, 1.0), 60.0);
 		emission += vec3(1.0, 0.95, 0.85) * glint * spec * (1.0 - smoothstep(glint_m * 0.3, glint_m, cam_dist)) * cave_light;

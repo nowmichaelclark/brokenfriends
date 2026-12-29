@@ -380,6 +380,9 @@ impl Lakes {
     }
 }
 
+/// The deep colour (sRGB) and the clarity in metres of a lake.
+pub type LakeLook = ([f32; 3], f32);
+
 /// The water just past one end of a way: the end is point `k`, and `next` is the
 /// point after it.
 fn water_at(
@@ -388,14 +391,14 @@ fn water_at(
     next: usize,
     h: &HeightMap,
     water: &Water,
-) -> Option<(f32, [f32; 3])> {
+) -> Option<(f32, LakeLook)> {
     let (a, b) = (c.path[k], c.path[next]);
     let l = (a[0] - b[0]).hypot(a[2] - b[2]).max(0.1);
     let w = [(a[0] - b[0]) / l, (a[2] - b[2]) / l];
     (0..6).find_map(|m| {
         let s = 2.0 * m as f32;
         let here = water.at(h, a[0] + w[0] * s, a[2] + w[1] * s)?;
-        Some((here.level, here.body.deep_colour))
+        Some((here.level, (here.body.deep_colour, here.body.clarity_m)))
     })
 }
 
@@ -828,7 +831,7 @@ impl Place {
                         .map(|i| r * (0.85 + 0.45 * hash01(i, 0x97, self.seed)))
                         .collect();
                     let kind = CarveKind::Tube;
-                    out.ways.push((Carve { kind, path, radii }, h.water));
+                    out.ways.push((Carve { kind, path, radii, tall_m: None }, h.water));
                 }
             }
             Shape::Fan { tread, count, .. } => {
@@ -856,7 +859,7 @@ impl Place {
                         .collect();
                     let kind = CarveKind::Bridge;
                     let radii = vec![r; 7];
-                    out.ways.push((Carve { kind, path, radii }, g.water));
+                    out.ways.push((Carve { kind, path, radii, tall_m: None }, g.water));
                 }
             }
             Shape::Bay { water, rocks } => {
@@ -874,7 +877,7 @@ impl Place {
                         .collect();
                     let kind = CarveKind::Bridge;
                     let radii = vec![r; 5];
-                    out.ways.push((Carve { kind, path, radii }, *water));
+                    out.ways.push((Carve { kind, path, radii, tall_m: None }, *water));
                 }
             }
         }
@@ -1444,7 +1447,7 @@ impl Places {
         all: &[Carve],
         h: &HeightMap,
         water: &Water,
-    ) -> Vec<(usize, f32, [f32; 3])> {
+    ) -> Vec<(usize, f32, LakeLook)> {
         all.iter()
             .enumerate()
             .filter_map(|(i, c)| {

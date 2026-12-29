@@ -325,6 +325,9 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
         .map(|(q, r)| {
             let r = r.max(1.6);
             let s = match c.kind {
+                _ if c.tall_m.is_some_and(|t| t > 2.0 * r) => {
+                    Sect::slot(r, c.tall_m.unwrap_or(0.0)).prof([1.0, 1.0, 0.95, 0.7])
+                }
                 CarveKind::Window => Sect::slot(r, 2.0 * r).prof([0.85, 1.0, 0.95, 0.5]),
                 CarveKind::Bridge => Sect::slot(r, 2.0 * r).prof([1.0, 1.0, 0.85, 0.45]),
                 CarveKind::Tube | CarveKind::Sink => Sect::oval(r, 2.0 * r),

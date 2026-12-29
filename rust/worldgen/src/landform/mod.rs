@@ -770,7 +770,7 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -
             continue;
         }
         let radii = vec![r; path.len()];
-        out.push(Carve { kind, path, radii });
+        out.push(Carve { kind, path, radii, tall_m: None });
     }
     out
 }

@@ -240,40 +240,55 @@ impl Strand {
 
     /// Finds the places of the bridges, where the crack is deep and narrow.
     fn bridge(&mut self, a: f32, b: f32) {
-        let count = usize::from(a < 0.75) + usize::from(b < 0.45 && self.half_m > 60.0);
-        for k in 0..count {
-            let s = self.half_m * (-0.15 + 0.6 * k as f32 + 0.25 * (b - 0.5));
-            let half = 2.6 + 3.0 * b;
-            if self.half_wide(s) < 4.6 && self.way_under(s).is_some() {
-                self.bridges.push((s, half));
+        if a > 0.85 {
+            return;
+        }
+        let most = 1 + (self.half_m * (0.4 + b) / 45.0) as usize;
+        let half = 2.6 + 3.0 * b;
+        let mut from = (-0.55 + 0.4 * a) * self.half_m;
+        while from < 0.72 * self.half_m && self.bridges.len() < most {
+            if self.half_wide(from) < 6.0 && self.way_under(from).is_some() {
+                self.bridges.push((from, half));
+                from += 24.0 + 40.0 * b;
+            } else {
+                from += STEP_M;
             }
         }
     }
 
-    /// The radius of the way under a bridge at `s`, if it has a roof.
-    fn way_under(&self, s: f32) -> Option<f32> {
+    /// Half the width and the height of the gap under a bridge at `s`: as wide as
+    /// the crack, and up to the rock of the bridge.
+    fn way_under(&self, s: f32) -> Option<(f32, f32)> {
         let k = ((s + self.half_m) / STEP_M) as usize;
         let deep = self.top.get(k)? - self.floor(s);
-        let r = self.half_wide(s).clamp(1.7, 3.2);
-        (deep > 2.0 * r + ROOF_M).then_some(r)
+        let r = self.half_wide(s).clamp(1.7, 7.0);
+        let tall = deep - ROOF_M - 0.05;
+        (tall > 4.4 && tall > 1.2 * r).then_some((r, tall))
     }
 
     fn ways(&self) -> Vec<Carve> {
         let mut out = Vec::new();
         for &(s, half) in &self.bridges {
-            let Some(r) = self.way_under(s) else { continue };
+            let Some((_, tall)) = self.way_under(s) else {
+                continue;
+            };
             let long = half + 6.0;
+            let at = |i: i32| s + long * (i as f32 / 3.0 - 1.0);
+            let radii: Vec<f32> = (0..=6)
+                .map(|i| self.half_wide(at(i)).clamp(1.7, 7.0))
+                .collect();
             let path: Vec<[f32; 3]> = (0..=6)
                 .map(|i| {
-                    let q = s + long * (i as f32 / 3.0 - 1.0);
+                    let q = at(i);
                     let p = self.place(q);
-                    [p[0], self.floor(q) + r + 0.05, p[1]]
+                    [p[0], self.floor(q) + radii[i as usize] + 0.05, p[1]]
                 })
                 .collect();
             out.push(Carve {
                 kind: CarveKind::Bridge,
-                radii: vec![r; path.len()],
+                radii,
                 path,
+                tall_m: Some(tall),
             });
         }
         out
@@ -369,7 +384,7 @@ mod tests {
             rifts += usize::from(low < 45.0);
             for w in &ways {
                 let mid = w.path[w.path.len() / 2];
-                let over = map.sample_world(mid[0], mid[2]) - mid[1] - w.radii[0];
+                let over = map.sample_world(mid[0], mid[2]) - (mid[1] - w.radii[3] + w.tall_m.unwrap_or(0.0));
                 assert!(over > 2.0, "{over} m of rock over a way");
                 bridges += 1;
             }

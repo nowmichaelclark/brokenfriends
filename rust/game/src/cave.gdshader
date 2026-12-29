@@ -46,6 +46,8 @@ uniform float mouth_dark : hint_range(0.0, 1.0) = 0.06;
 uniform float sky_falloff_m = 24.0;
 // How much higher the ground of a mouth looks for its shadow, in metres.
 uniform float shadow_lift_m : hint_range(0.0, 1.0) = 0.15;
+// The light that the ground before a mouth throws on its walls and its roof.
+uniform float thrown_light : hint_range(0.0, 2.0) = 0.4;
 uniform float mouth_dark_power : hint_range(0.0, 12.0) = 4.0;
 // How much darker the lower faces of a shape are than its tops (0: the
 // same, 1: black under an overhang). The tops of the ledges then show.
@@ -371,7 +373,9 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			float turn = 6.283 * hash3(vec3(cell.xy, 5.0));
 			vec2 q = at / size + 0.12 * sin(at.yx / size * 2.0);
 			float across = dot(q, vec2(cos(turn), sin(turn))) * 6.0;
-			float blade = abs(fract(across) - 0.5) * 2.0;
+			// It is 0 where one blade ends and the next starts: they do not stand
+			// out alike, and a jump there was a dashed line.
+			float blade = 1.0 - abs(fract(across) - 0.5) * 2.0;
 			float own = hash3(vec3(floor(across), cell.x, cell.y));
 			float rim = smoothstep(0.36, 0.5, cell.z);
 			stone = mix(stone, pale * (0.92 + 0.22 * own), 0.4 * crust);
@@ -811,7 +815,9 @@ void fragment() {
 	// An eye in the daylight sees a cave darker with depth. The sky light
 	// falls slowly with the way in (0.7 at 9 m, 0.4 at 24 m), so its power
 	// gives the dark. In a cave the eye is used to the dark: no change.
-	float eye = mix(pow(sky, mouth_dark_power), 1.0, camera_in_cave);
+	// The first 4 m have the full daylight: with a dark lip, each mouth
+	// looked drilled, with soot round it.
+	float eye = mix(pow(min(sky * 1.18, 1.0), mouth_dark_power * 1.25), 1.0, camera_in_cave);
 	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky)) * eye;
 	AO_LIGHT_AFFECT = 1.0;
 
@@ -869,6 +875,11 @@ void fragment() {
 	// without it, the lip was a dark band with teeth.
 	float bounce = 0.8 * (1.0 - smoothstep(-0.35, 0.25, nw.y));
 	emission += albedo * cave_ambient * cave_light * shape * near * max(inside, bounce * smoothstep(0.4, 0.8, sky)) * max(eye, mouth_dark);
+	// The daylight that the ground in front throws up into a mouth: without it
+	// the rock at the lip was darker than the rock behind it.
+	float thrown = planet * smoothstep(0.3, 0.7, sky) * (1.0 - smoothstep(0.2, 0.75, nw.y))
+		* smoothstep(0.2, 1.4, ground.a);
+	emission += albedo * smog_fog_colour * thrown_light * thrown * max(eye, mouth_dark);
 	emission += rock_hard[side] * gleam_ice * 0.22;
 	// The cavern with the stars: small points on the roof in long drifts,
 	// and their cool light from above on all below.

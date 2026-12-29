@@ -189,8 +189,8 @@ pub struct Zone {
     /// The ways through the rock that the land asks the caves for.
     pub carves: Vec<crate::geology::Carve>,
     /// The water in some of these ways: the number of the way, the height, and
-    /// the colour of the lake that it belongs to.
-    pub swims: Vec<(usize, f32, [f32; 3])>,
+    /// the look of the lake that it belongs to.
+    pub swims: Vec<(usize, f32, crate::landform::places::LakeLook)>,
     /// The places that the land made for the water (`landform/places.rs`).
     pub places: crate::landform::places::Places,
     /// The start point search also looks on a finer grid when the 20 m

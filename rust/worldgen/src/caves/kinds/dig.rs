@@ -1602,6 +1602,7 @@ impl<'a> Dig<'a> {
             level,
             gour: None,
             note: "a pool of a kind",
+            lake: None,
         });
     }
 

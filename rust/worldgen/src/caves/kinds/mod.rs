@@ -291,7 +291,6 @@ fn weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
     }
     if g.wear == Wear::Collapse {
         w.push((BellPit, 1.2));
-        w.push((Sunken, 2.0));
     }
     // A roof falls in where it is wide: in rock that water eats, and over beds
     // that washed out.
@@ -299,9 +298,11 @@ fn weights(g: &Geology, rock: Rock) -> Vec<(CaveKind, f32)> {
         Rock::Limestone | Rock::Marble | Rock::Gypsum => 1.6,
         Rock::Sandstone | Rock::Quartzite => 0.9,
         Rock::Basalt | Rock::Ironstone | Rock::Salt => 0.6,
-        _ => 0.25,
+        Rock::Ice => 0.4,
+        Rock::Granite | Rock::Mudstone => 0.0,
     };
-    w.push((Sunken, falls_in));
+    let often = if g.wear == Wear::Collapse { 2.0 } else { 1.0 };
+    w.push((Sunken, falls_in * often));
     w
 }
 
@@ -512,12 +513,13 @@ pub(super) fn build(
         let mut d = Dig::new(&g, geology.rock_at(c.path[0][0], c.path[0][2]), key);
         if small::carve(&mut d, c).is_some() {
             if let Some(mut s) = done(d, CaveKind::Arch, key, made.len()) {
-                if let Some((_, level, colour)) = zone.swims.iter().find(|w| w.0 == i) {
+                if let Some((_, level, look)) = zone.swims.iter().find(|w| w.0 == i) {
                     s.extra.pools.push(super::forms::PoolPlan {
                         at: c.path[c.path.len() / 2],
                         level: *level,
                         gour: None,
-                        note: crate::cave_water::under_rock_note(*colour),
+                        note: crate::cave_water::under_rock_note(look.0),
+                        lake: Some(*look),
                     });
                 }
                 add(&mut g, s, made);

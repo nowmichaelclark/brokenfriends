@@ -354,6 +354,8 @@ pub struct PoolPlan {
     /// A pool of a rimstone room: the terraces and the number of the step.
     pub gour: Option<(Arc<Gours>, i32)>,
     pub note: &'static str,
+    /// The look of the lake outside that this water is a part of.
+    pub lake: Option<([f32; 3], f32)>,
 }
 
 impl PoolPlan {
@@ -996,6 +998,7 @@ fn lake(sys: &mut CaveSystem, ci: usize, rng: &mut Rng, p: &CaveParams) -> bool 
         level,
         gour: None,
         note: "a lake with an island",
+        lake: None,
     });
     e.rooms.push(CaveRoom {
         kind: RoomKind::Lake,
@@ -1109,6 +1112,7 @@ fn gour_pools(g: &Arc<Gours>) -> Vec<PoolPlan> {
             level: g.level(i),
             gour: Some((g.clone(), i)),
             note: "a rimstone terrace",
+            lake: None,
         })
         .collect()
 }

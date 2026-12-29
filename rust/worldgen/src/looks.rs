@@ -44,6 +44,47 @@ pub struct GroundPalette {
     pub low: (Rgb, f32),
 }
 
+impl GroundPalette {
+    /// The colours of a land of ice, for a number of the world from 0 to 1.
+    /// Snow lies on the flat ground, and a broken face is clear old ice. Water
+    /// ice takes the red out of the light. Methane tints frozen nitrogen pink,
+    /// as on Pluto, and sulphur makes the frost of Io yellow.
+    pub fn of_ice(&mut self, u: f32) {
+        let (flat, flat2, rock, band) = if u < 0.62 {
+            // Water ice.
+            (
+                [0.84, 0.89, 0.92],
+                [0.70, 0.80, 0.87],
+                [0.34, 0.60, 0.76],
+                [0.62, 0.81, 0.89],
+            )
+        } else if u < 0.84 {
+            // Nitrogen with a little methane.
+            (
+                [0.90, 0.84, 0.78],
+                [0.82, 0.70, 0.64],
+                [0.62, 0.46, 0.46],
+                [0.86, 0.74, 0.68],
+            )
+        } else {
+            // Sulphur dioxide.
+            (
+                [0.92, 0.91, 0.78],
+                [0.84, 0.82, 0.58],
+                [0.58, 0.66, 0.46],
+                [0.86, 0.86, 0.66],
+            )
+        };
+        (self.flat, self.flat2, self.rock, self.band) = (flat, flat2, rock, band);
+        // Rubble that the ice ground off its bed, and thin bands of it.
+        (self.sand, self.lake) = ([0.42, 0.42, 0.42], [0.36, 0.38, 0.40]);
+        self.seams = [[0.40, 0.42, 0.44], [0.24, 0.48, 0.68], [0.86, 0.92, 0.94]];
+        self.seam_part = 0.3;
+        self.high.1 = 0.0;
+        self.low.1 = 0.0;
+    }
+}
+
 /// The minerals in the layers of the bare ground.
 pub struct Minerals {
     /// The sums from the first bed up to each bed: how many beds have a

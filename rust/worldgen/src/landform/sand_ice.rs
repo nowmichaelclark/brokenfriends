@@ -177,32 +177,51 @@ impl<'a> Land<'a> {
             lake - 27.0 + 62.0 * smoothstep(0.1, 1.05, far + side + 0.35 * n) + 14.0 * n
         });
         Box::new(move |p| {
-            let d = behind.at(p.x, p.z) + 0.6 * (p.wx - p.x);
             let floor = far_side.at(p.x, p.z);
             let (a, b) = (
                 w[0] * p.wx + w[1] * p.wz,
                 w[0] * p.wz - w[1] * p.wx,
             );
+            let d = behind.at(p.x, p.z) + 0.6 * (p.wx - p.x);
+            let along = crack(b + 0.2 * d.max(0.0), 26.0, seed ^ 8, |u| {
+                0.6 + 6.0 * u * (1.0 - smoothstep(0.0, 430.0, d))
+            });
+            // The wall breaks tower by tower: no two stand in one line.
+            let d = d - 17.0 * hash01(along.block, 3, seed ^ 9);
             if d <= 0.0 {
-                // The blocks that fell off lie on the ground of the lake.
-                let c = poly(a / 40.0, b / 40.0, 0.8, seed ^ 4);
+                // The blocks that fell off lie on the ground of the lake: many
+                // small ones near the wall, and some wide flat ones.
                 let near = smoothstep(-420.0, -30.0, d);
-                let u = |s: i32| hash01(c.id.0 * 5701 + c.id.1, s, seed ^ 5);
-                if u(1) > 0.1 + 0.34 * near {
-                    return [floor, 0.0];
-                }
-                let top = (lake - floor)
-                    + (3.0 + 24.0 * u(2) * u(2)) * (0.5 + 0.7 * near)
-                    + 0.35 * 40.0 * (c.from[0] * (u(3) - 0.5) + c.from[1] * (u(4) - 0.5));
-                let in_m = c.edge * 40.0 - 2.5 - 9.0 * u(5);
-                return [floor + (WALL * in_m).clamp(0.0, top.max(0.0)), 0.0];
+                let block = |cell: f32, share: f32, high: f32, tilt: f32, salt: u32| {
+                    let c = poly(a / cell, b / cell, 0.8, seed ^ salt);
+                    let u = |s: i32| hash01(c.id.0 * 5701 + c.id.1, s, seed ^ salt ^ 5);
+                    if u(1) > share {
+                        return 0.0;
+                    }
+                    // It turned over as it fell: its top is a slope that goes
+                    // down into the water on one side.
+                    let (s, k) = sin_cos(TAU * u(3));
+                    let lean = tilt * (0.25 + 0.75 * u(4)) * cell;
+                    let top = lake - floor
+                        + high * (0.2 + 0.8 * u(2) * u(2)) * (0.6 + 0.5 * near)
+                        + lean * (c.from[0] * k + c.from[1] * s);
+                    let in_m = c.edge * cell - cell * (0.05 + 0.2 * u(5));
+                    (WALL * in_m).min(top).max(0.0)
+                };
+                let small = block(34.0, 0.08 + 0.36 * near, 22.0, 0.95, 4);
+                let wide = block(118.0, 0.3, 17.0, 0.22, 0x40);
+                return [floor + small.max(wide), 0.0];
             }
             // The ice bends round the front: its cracks do too.
             let close = 1.0 - smoothstep(0.0, 430.0, d);
-            let across = crack(d + 9.0 * gradient_noise(b / 90.0, d / 200.0, seed ^ 6).value, 27.0, seed ^ 7, |u| {
-                1.4 + (2.0 + 6.0 * close) * u * u
-            });
-            let along = crack(b + 0.2 * d, 33.0, seed ^ 8, |u| 0.6 + 6.5 * close * u);
+            let bent = d
+                + 13.0 * gradient_noise(b / 90.0, d / 200.0, seed ^ 6).value
+                + 5.0 * gradient_noise(b / 31.0, d / 70.0, seed ^ 12).value;
+            let mut across = crack(bent, 27.0, seed ^ 7, |u| 1.4 + (2.0 + 6.0 * close) * u * u);
+            // A crack ends somewhere, and there is a way round it.
+            let line = across.line as f32 * 7.13;
+            let there = gradient_noise(b / 130.0, line, seed ^ 11).value;
+            across.wall += 9.0 * smoothstep(-0.02, 0.22, there);
             let cut = |wall_m: f32, most: f32| (-WALL * wall_m + 0.6).clamp(0.0, most);
             let deep = cut(across.wall, 5.0 + 25.0 * close)
                 .max(cut(along.wall, 30.0 * smoothstep(0.35, 0.95, close)));

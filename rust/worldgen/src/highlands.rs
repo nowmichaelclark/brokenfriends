@@ -1061,7 +1061,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::sink_bumps(&water, &mut heights);
         // The crest of a dune beside a lagoon is round already. Lower, it lay under
         // the level of the water with no water on it.
-        if rock {
+        if params.land.map(|l| l.kind) != Some(crate::landform::Kind::Dunes) {
             crate::rims::round_crests(&water, &mut heights);
         } else {
             crate::water::crisp_shores(&water, &mut heights);

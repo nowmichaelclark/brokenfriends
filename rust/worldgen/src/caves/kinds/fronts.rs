@@ -34,7 +34,7 @@ pub(super) fn parts(rock: Rock, r: &mut Rng, half: f32, high: f32, right: f32) -
         side: side * half * sign,
         sect: Sect::slot((wide * half).max(0.9), (tall * high).max(1.9))
             .prof(prof)
-            .round((0.3 * wide * half).clamp(0.3, 0.8)),
+            .round((0.42 * wide * half).clamp(0.35, 1.3)),
     };
     let square = [1.0, 1.0, 1.0, 0.96];
     let hard = !matches!(rock, Rock::Mudstone | Rock::Ironstone | Rock::Salt);
@@ -48,7 +48,7 @@ pub(super) fn parts(rock: Rock, r: &mut Rng, half: f32, high: f32, right: f32) -
             if r.f() < 0.5 {
                 vec![
                     part(0.0, r.range(1.15, 1.5), r.range(0.36, 0.5), square),
-                    part(r.range(0.1, 0.7), 0.36, 0.95, [1.0, 1.0, 0.9, 0.7]),
+                    part(r.range(0.1, 0.5), 0.5, 0.95, [1.0, 1.0, 0.9, 0.7]),
                 ]
             } else {
                 let off = r.range(-0.3, 0.3);

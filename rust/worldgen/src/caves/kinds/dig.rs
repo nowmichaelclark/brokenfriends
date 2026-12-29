@@ -1336,10 +1336,13 @@ impl<'a> Dig<'a> {
     fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
         let mut rng = Rng::new(hash2(e as i32, 0xF1A, self.seed), 5);
         let half = (s.half * rng.range(1.4, 2.5) + rng.range(0.3, 1.8)).min(8.0);
-        // Some mouths stay a plain slit or a round hole.
-        if rng.f() > 0.75 || half < s.half + 0.8 {
+        // A few mouths stay as the water left them. A round hole in a wall looks
+        // drilled, so it is always broken.
+        let round = s.half > 1.5 && s.prof[0] < 0.8 && s.prof[3] < 0.7;
+        if !round && (rng.f() > 0.75 || half < s.half + 0.8) {
             return s.half;
         }
+        let half = half.max((1.25 * s.half).min(9.0));
         if self.wet(foot, half + 4.0) {
             return s.half;
         }

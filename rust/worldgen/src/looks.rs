@@ -45,6 +45,28 @@ pub struct GroundPalette {
 }
 
 impl GroundPalette {
+    /// Lava is dark, but in its own shade a dark ground was a black sheet with no
+    /// shape. Even fresh basalt gives back a tenth of the light in the open.
+    pub fn not_black(&mut self) {
+        const LEAST: f32 = 0.3;
+        let all = [
+            &mut self.flat,
+            &mut self.flat2,
+            &mut self.rock,
+            &mut self.band,
+            &mut self.sand,
+            &mut self.lake,
+        ];
+        for c in all {
+            let tone = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+            if tone < LEAST {
+                // A part of the way, so the dark ones stay the dark ones.
+                let more = 0.7 * (LEAST - tone);
+                *c = c.map(|v| (v * (1.0 + 0.6 * more / tone.max(0.05)) + 0.4 * more).min(1.0));
+            }
+        }
+    }
+
     /// The colours of a land of ice, for a number of the world from 0 to 1.
     /// Snow lies on the flat ground, and a broken face is clear old ice. Water
     /// ice takes the red out of the light. Methane tints frozen nitrogen pink,

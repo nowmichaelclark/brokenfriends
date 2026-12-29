@@ -196,6 +196,7 @@ impl<'a> Land<'a> {
             if d <= 0.0 {
                 // The blocks that fell off lie on the ground of the lake: many
                 // small ones near the wall, and some wide flat ones.
+                // (A block of 34 m had no top left between its walls: it was a cone.)
                 let near = smoothstep(-420.0, -30.0, d);
                 let block = |cell: f32, share: f32, high: f32, tilt: f32, salt: u32| {
                     let c = poly(a / cell, b / cell, 0.8, seed ^ salt);
@@ -213,7 +214,7 @@ impl<'a> Land<'a> {
                     let in_m = c.edge * cell - cell * (0.05 + 0.2 * u(5));
                     (WALL * in_m).min(top).max(0.0)
                 };
-                let small = block(34.0, 0.08 + 0.36 * near, 22.0, 0.95, 4);
+                let small = block(54.0, 0.1 + 0.42 * near, 24.0, 0.5, 4);
                 let wide = block(118.0, 0.3, 17.0, 0.22, 0x40);
                 return [floor + small.max(wide), 0.0];
             }

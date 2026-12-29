@@ -761,7 +761,7 @@ void fragment() {
 		}
 		vec4 coat = skin_coat[skin];
 		float drip = 0.55;
-		if (look.w + worn.z > 0.01) {
+		if (look.w + worn.z + coat.a > 0.01) {
 			drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
 			stone *= 1.0 + (drip - 0.55) * (look.w + 0.25 * worn.z) * steep;
 		}
@@ -770,7 +770,13 @@ void fragment() {
 			// folds, and elsewhere it has knobs.
 			bool run = worn.z > 0.9;
 			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
-			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
+			// Water brings the mineral. In a wall it comes out under a bed and runs
+			// down, and on a roof and a floor it comes out of a net of cracks. An
+			// even noise had made it round spots, like those of a cow.
+			float cloud = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
+			float net = 0.86 - 1.5 * abs(noise3(world_pos * 0.46 + 71.0) - 0.5);
+			float runs = drip * 0.62 + cloud * 0.38 + 0.26 * (f - 0.5);
+			float where = mix(mix(cloud, net * 0.72, 0.65), runs, steep);
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			// (Not the grain: a coat with an edge that fine was a cloud of dots.)
 			where += (knob - 0.5) * 0.3;

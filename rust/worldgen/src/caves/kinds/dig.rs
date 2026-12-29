@@ -982,16 +982,20 @@ impl<'a> Dig<'a> {
             (at[2] * 8.0) as i32,
         );
         // Lava leaves round pits, and some pits are young.
-        if self.one_rock || deep < 5.0 || rng.f() < 0.2 {
+        if self.one_rock || deep < 5.0 || rng.f() < 0.08 {
             return r;
         }
         let e = self.edges.len() - 1;
         let mut wide = r;
         let form = rng.f();
-        if form < 0.4 {
+        let mut slid = false;
+        if form < 0.55 {
             // One side slid in: a slope of rubble that the bear can walk down.
-            wide = wide.max(self.slump(&mut rng, at, deep, r, slope, e));
-        } else if form < 0.7 {
+            let far = self.slump(&mut rng, at, deep, r, slope, e);
+            slid = far > r;
+            wide = wide.max(far);
+        }
+        if !slid && form < 0.8 {
             // The roof broke along a joint: the hole is a long gash.
             let way = self.on.geology.joints[usize::from(rng.f() < 0.4)];
             let long = r * rng.range(1.2, 2.4) + 1.0;
@@ -1010,7 +1014,7 @@ impl<'a> Dig<'a> {
         let n = ((deep / DROP_M) as usize).clamp(1, 6);
         let turn = rng.range(0.9, 1.5) * if rng.f() < 0.5 { 1.0 } else { -1.0 };
         let mut way = rng.range(0.0, TAU);
-        let open = usize::from(form > 0.7) + usize::from(rng.f() < 0.6);
+        let open = usize::from(!slid) + usize::from(rng.f() < 0.6);
         for k in 0..n {
             // The open ones are wide steps on the side that fell in.
             let (far, half) = if k < open {
@@ -1074,9 +1078,11 @@ impl<'a> Dig<'a> {
     /// goes from the middle of the pit.
     fn slump(&mut self, rng: &mut Rng, at: V3, deep: f32, r: f32, slope: f32, e: usize) -> f32 {
         let steep = rng.range(0.5, 0.8);
-        let long = (deep * rng.range(0.55, 0.9) / steep).min(15.0);
+        let long = (deep * rng.range(0.55, 0.9) / steep).min(19.0);
         let first = rng.range(0.0, TAU);
-        for k in 0..5 {
+        for k in 0..10 {
+            // The last tries are shorter: a small bite out of the rim.
+            let long = if k < 5 { long } else { 0.55 * long };
             let d = dir(first + k as f32 * 2.4);
             let out = [at[0] + d[0] * (r + long), at[1], at[2] + d[1] * (r + long)];
             // It starts with a step: an edge as thin as soil has no clear line.
@@ -1094,6 +1100,13 @@ impl<'a> Dig<'a> {
                 continue;
             }
             if self.open_cut([out[0], top, out[2]], foot, half, slope, e, 0.3) {
+                // The rock of the slope lies on it, the most of it low down.
+                for t in [0.2f32, 0.42, 0.68] {
+                    let q = [0, 1, 2].map(|k| foot[k] + ([out[0], top, out[2]][k] - foot[k]) * t);
+                    let n = ((1.1 - t) * (4.0 + 0.5 * long)) as usize;
+                    let big = (0.6, 2.4 - 1.4 * t);
+                    self.rubble(rng, q, 0.75 * half[1], n, big, 0.25);
+                }
                 return r + long + half[0];
             }
         }

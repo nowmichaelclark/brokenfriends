@@ -233,7 +233,7 @@ pub struct ChunkMesh {
     /// own colour of the form (1) and not of the rock family (0).
     pub baked: Vec<[f32; 4]>,
     /// The indices up to here are the walls (Surface Nets). The rest are
-    /// the exact faces of crystals and rimstone.
+    /// the exact faces of broken rock, crystals and rimstone.
     pub wall_indices: usize,
     /// Three indices for each triangle, clockwise seen from the air
     /// (the front face in Godot).
@@ -585,6 +585,7 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     let raw = surface(&field, origin);
     let mut out = apply_ground_rules(input, key, &raw);
     out.wall_indices = out.indices.len();
+    crate::cave_stones::add(input, &mut out);
     shade_behind_crystals(input, key, &mut out);
     add_crystals(input, key, &mut out);
     add_gours(input, key, &mut out);

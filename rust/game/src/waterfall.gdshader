@@ -108,7 +108,8 @@ void fragment() {
 	float open = broken * 0.75;
 	float full = smoothstep(open - 0.16, open + 0.10, soft * 0.75 + a.a * 0.25 + 0.04 + threads * 0.12);
 	full = mix(1.0, full, smoothstep(0.0, 0.12, broken));
-	float fray = smoothstep(3.0, 13.0, speed) * (1.0 - lying) * (1.0 - thick);
+	// Water that slides down a wall is slow, but it is a veil too.
+	float fray = max(smoothstep(3.0, 13.0, speed), 0.75 * smoothstep(0.35, 0.9, state.x)) * (1.0 - lying) * (1.0 - thick);
 	// Falling water is a veil: the rock shows between its strands, and more so
 	// near the sides.
 	// The strands are long and about half a metre wide, so a fall of 3 m has some

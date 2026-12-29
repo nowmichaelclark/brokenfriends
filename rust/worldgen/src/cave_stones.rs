@@ -58,12 +58,13 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
         ];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         let area = 0.5 * l;
-        // A floor in the rock, not the ground of a mouth.
+        // The ground at a mouth has a few pieces that broke off its edge.
         let deep = ids
             .iter()
             .map(|&i| out.grounds[i][3])
             .fold(f32::MAX, f32::min);
-        if area < 0.02 || n[1] < 0.8 * l || deep < 0.9 {
+        let edge = deep < 0.9;
+        if area < 0.02 || n[1] < 0.8 * l {
             continue;
         }
         let at = |k: u32| {
@@ -84,11 +85,13 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
         // The rock beside: at the foot of a wall lies more.
         let free = up(1.0);
         let foot = 1.0 - smoothstep(0.9, 2.6, free);
-        if at(1) > MOST * area * most.max(0.55 * foot) {
+        let share = if edge { 0.3 } else { most.max(0.55 * foot) };
+        if at(1) > MOST * area * share {
             continue;
         }
         let u = at(2);
-        let size = SIZE_M.0 + (SIZE_M.1 - SIZE_M.0) * u * u * u;
+        let largest = if edge { 0.6 } else { SIZE_M.1 };
+        let size = SIZE_M.0 + (largest - SIZE_M.0) * u * u * u;
         // It does not block a way, and does not stand in a wall.
         if up(size.max(0.3)) < 0.8 * size || (size > 0.45 && free < size + 0.75) {
             continue;
@@ -158,7 +161,7 @@ fn stone(
         // A corner at 45 degrees stands farther out: four of them make a block.
         let far = size * if corners == 4 { 1.25 } else { 1.05 };
         let far = far * (0.8 + 0.3 * r(q + 1)) * if top { 0.86 } else { 1.0 };
-        let y = if top { 0.7 + 0.5 * r(q + 2) } else { -1.0 };
+        let y = if top { 0.82 + 0.28 * r(q + 2) } else { -1.0 };
         place(c * far, y, s * far)
     };
     let low: Vec<V> = (0..corners).map(|k| ring(k, false)).collect();
@@ -184,7 +187,8 @@ fn stone(
         for p in t {
             // Dark where it meets the floor, as in a corner.
             let up = ((p[1] - at[1]) / (0.7 * high).max(0.05)).clamp(0.0, 1.0);
-            let k = tone * (0.6 + 0.4 * up);
+            // The top has the most light of the hall.
+            let k = tone * (0.6 + 0.4 * up) * (0.84 + 0.26 * n[1].max(0.0));
             out.indices.push(out.positions.len() as u32);
             out.positions.push(p);
             out.normals.push(n);

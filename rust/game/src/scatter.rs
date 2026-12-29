@@ -27,12 +27,13 @@ use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use crate::view_distance::{
     ranged_end, VIEW_DISTANCE_GROUP, VIEW_MARGIN_META, VIEW_MAX_META, VIEW_RANGED_GROUP,
 };
+use bf_worldgen::geology::Rock;
 use bf_worldgen::props::{pebble_mesh, rock_mesh, shrub_mesh, MeshData};
 use bf_worldgen::scatter::{
     chunk_instances, exclusions, Class, Exclusion, Instance, ScatterParams,
 };
 use glam::{EulerRot, Mat3, Vec3};
-use godot::classes::base_material_3d::Flags;
+use godot::classes::base_material_3d::{Flags, TextureParam};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::multi_mesh::TransformFormat;
@@ -432,11 +433,13 @@ impl BfScatter {
             return;
         };
         let params = self.params();
+        let rock;
         {
             let t = terrain.bind();
             let Some(zone) = t.zone() else {
                 return;
             };
+            rock = zone.geology.as_ref().map(|g| g.rock);
             self.exclusions = exclusions(zone, t.obstacles(), &params);
             // No props in the holes of the cave mouths (S-164).
             if let Some(world) = t.cave_world() {
@@ -452,6 +455,7 @@ impl BfScatter {
         }
         self.grow_plants(&params);
         self.cut_stones(&params);
+        self.give_grain(rock);
         self.built_params = Some(params);
         self.zone_ready = true;
     }
@@ -638,6 +642,33 @@ impl BfScatter {
             Some(make_mesh(&data, &material.clone().upcast()))
         });
         self.meshes[Class::Reed.index()] = shapes.collect();
+    }
+
+    /// Gives the loose rocks the ground tile of the rock of this world. Without it
+    /// a boulder beside the bear was a box of plain cardboard.
+    fn give_grain(&mut self, rock: Option<Rock>) {
+        /// One tile on a stone, in metres: smaller than on the ground, so a stone
+        /// of 1 m has some of its pattern.
+        const TILE_M: f32 = 3.2;
+        /// Lifts the middle of the tile back to 1 (sRGB: 1 / `TILE_MEAN`).
+        const LIFT: f32 = 1.39;
+        let Some(material) = &mut self.material else {
+            return;
+        };
+        let tile = rock.and_then(|r| crate::terrain::ground_texture(Some(r)));
+        let on = tile.is_some();
+        match tile {
+            Some(t) => material.set_texture(TextureParam::ALBEDO, &t),
+            None => material.set_texture(TextureParam::ALBEDO, Gd::null_arg()),
+        }
+        material.set_flag(Flags::UV1_USE_TRIPLANAR, on);
+        material.set_flag(Flags::UV1_USE_WORLD_TRIPLANAR, on);
+        material.set_uv1_scale(Vector3::ONE / TILE_M);
+        // The tones are those of the ground map (sRGB). Read as linear light they
+        // made each boulder nearly white.
+        material.set_flag(Flags::SRGB_VERTEX_COLOR, on);
+        let c = if on { LIFT } else { 1.0 };
+        material.set_albedo(Color::from_rgb(c, c, c));
     }
 
     /// Makes the rock shapes of this world, if they changed.

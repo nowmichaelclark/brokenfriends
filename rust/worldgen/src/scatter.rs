@@ -437,7 +437,14 @@ pub fn chunk_instances(
     // Living plants stand closer together than dead shrubs.
     let alive = class == Class::Shrub && params.plants[1].is_some();
     let closer = if alive { 1.5 } else { 1.0 };
-    let chance = cp.chance * params.density.max(0.0) * closer;
+    // A land with cliffs always has broken rock, also where little else lies.
+    let of_cliffs = class == Class::Rock && zone.land.is_some();
+    let least = if of_cliffs && cp.chance > 0.0 {
+        0.34
+    } else {
+        0.0
+    };
+    let chance = cp.chance.max(least) * params.density.max(0.0) * closer;
     let mut out = Vec::new();
     if chance <= 0.0 {
         return out;
@@ -476,7 +483,13 @@ pub fn chunk_instances(
 
             // The size, from many small to few large (cubic).
             let u = rand(gx, gz, seed, 2);
-            let size = cp.size_min_m + (cp.size_max_m - cp.size_min_m) * u * u * u;
+            // In a land with cliffs more of the rocks are large enough to climb.
+            let span = cp.size_max_m - cp.size_min_m;
+            let size = if of_cliffs {
+                cp.size_min_m + span * u * u
+            } else {
+                cp.size_min_m + span * u * u * u
+            };
             let (sx, sz, sy) = match class {
                 Class::Rock => (
                     0.85 + 0.35 * rand(gx, gz, seed, 7),
@@ -533,9 +546,26 @@ pub fn chunk_instances(
                     } else {
                         0.0
                     };
-                    field
-                        + (0.35 + 0.9 * ground.rock)
-                            * (0.25 + 1.5 * clump)
+                    // Under a cliff lies what fell off it.
+                    let talus = if zone.land.is_some() && slope < 0.8 {
+                        const AWAY_M: f32 = 13.0;
+                        let up = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+                            .iter()
+                            .map(|(a, b)| ground_h(x + a * AWAY_M, z + b * AWAY_M))
+                            .fold(f32::MIN, f32::max);
+                        1.7 * smoothstep(8.0, 15.0, up - ground_h(x, z))
+                    } else {
+                        0.0
+                    };
+                    // There the rocks lie in groups, with open ground between.
+                    let group = if of_cliffs {
+                        0.15 + 3.0 * clump * clump
+                    } else {
+                        0.25 + 1.5 * clump
+                    };
+                    field.max(talus)
+                        + (if of_cliffs { 0.6 } else { 0.35 } + 0.9 * ground.rock)
+                            * group
                             * (1.0 - 0.9 * ground.lake)
                             * (1.0 - 0.5 * ground.sand)
                 }

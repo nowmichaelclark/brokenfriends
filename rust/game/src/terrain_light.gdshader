@@ -93,6 +93,9 @@ uniform float grain_gain = 1.2;
 // The mean of the tile (linear), how strong the tile is, and its pixels for
 // each metre.
 uniform float grain_flat = 0.72;
+// How much the light goes by the faces at a sharp edge of the rock (0 in the
+// plain worlds).
+uniform float edge_part = 0.0;
 // How strong the small grit is that shows near the eye.
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
@@ -244,6 +247,13 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	LIGHT_VERTEX = VERTEX + face * lift_m;
+	// Where the ground bends a lot in one metre, it is the edge of a bed or a
+	// block. The smooth normal made a pillow of it, so there the face counts.
+	if (edge_part > 0.0) {
+		float bent = smoothstep(0.08, 0.3, length(cross(face, n))) * (1.0 - smoothstep(70.0, 120.0, -VERTEX.z));
+		n = normalize(mix(n, face, edge_part * bent));
+		NORMAL = n;
+	}
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
 	if (ripple_wind != vec2(0.0)) {

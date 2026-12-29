@@ -70,6 +70,10 @@ fn grain_bytes() -> PackedByteArray {
     albedo
 }
 
+/// How crisp the edge of a bed or a block of the ground is, in a world with
+/// geology (`edge_part` in terrain_light.gdshader).
+const EDGE_PART: f32 = 0.8;
+
 /// Gives the grain texture of the ground, with mipmaps. The cave walls
 /// use it too (S-164), so the rim at a mouth looks like the ground.
 pub fn grain_texture() -> Option<Gd<ImageTexture>> {
@@ -1588,6 +1592,17 @@ impl BfTerrain {
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
         Self::set_colour_map(&terrain, colour_map);
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
+        if let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() {
+            let part = if recipe.highlands.geology.is_some() {
+                EDGE_PART
+            } else {
+                0.0
+            };
+            material.call(
+                "set_shader_param",
+                &["edge_part".to_variant(), part.to_variant()],
+            );
+        }
         let land = recipe.highlands.land.map(|l| l.kind);
         let all_dunes = land == Some(bf_worldgen::landform::Kind::Dunes);
         self.set_ripples(&terrain, wind_of_dunes, all_dunes);

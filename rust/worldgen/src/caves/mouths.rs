@@ -422,6 +422,32 @@ mod tests {
     }
 
     #[test]
+    fn a_tooth_in_the_line_goes_and_the_air_stays_cut() {
+        // The left half is cut, with a tooth of one sample to the right.
+        let n = 21;
+        let mut value: Vec<f32> = (0..n * n).map(|i| (i % n) as f32 - 9.5).collect();
+        value[10 * n + 10] = -0.5;
+        value[10 * n + 11] = -0.5;
+        let mut patch = Patch {
+            x0: 0,
+            z0: 0,
+            nx: n,
+            nz: n,
+            spacing: 1.0,
+            value: value.clone(),
+        };
+        patch.smooth_the_line(&vec![1.0; n * n]);
+        assert!(patch.value[10 * n + 11] > 0.0, "the tooth is still there");
+        assert!(patch.value[4 * n + 9] < 0.0 && patch.value[4 * n + 10] > 0.0);
+        // The same tooth is open air: it stays.
+        let mut sharp = vec![1.0; n * n];
+        sharp[10 * n + 11] = -CUT_M - 1.0;
+        patch.value = value;
+        patch.smooth_the_line(&sharp);
+        assert!(patch.value[10 * n + 11] < 0.0);
+    }
+
+    #[test]
     fn a_byte_keeps_the_sign_and_the_value() {
         for i in -400..=400 {
             let v = i as f32 * 0.01;

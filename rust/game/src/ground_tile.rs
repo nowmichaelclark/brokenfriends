@@ -144,15 +144,15 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let bright = hash01(x as i32, y as i32, 43);
             0.5 * base + 0.05 * (own - 0.5) + 0.17 * ridge + 0.1 * smooth(0.93, 1.0, bright)
         }
-        // Wind draws long ripples in gypsum sand, each with a sharp side.
+        // A gypsum crust swells when it takes up water: low blisters, each with a
+        // split, and sugary grain between them.
         Some(Rock::Gypsum) => {
-            let w = 26.0 * y / GROUND_PX as f32
-                + 1.6 * soft(x, y, [5, 4], 51)
-                + 0.5 * soft(x, y, [13, 9], 52);
-            let t = w - w.floor();
-            let ripple = smooth(0.0, 0.72, t) - smooth(0.78, 1.0, t);
-            let part = smooth(-0.02, 0.2, soft(x, y, [4; 2], 53));
-            base + 0.08 * (ripple - 0.5) * part
+            let (e, own) = net(x, y, 9, 51);
+            let dome = smooth(0.0, 0.3, e + 0.05 * soft(x, y, [13; 2], 52));
+            let (split, _) = net(x, y, 5, 53);
+            let crack = 1.0 - smooth(0.0, 0.03, split);
+            let part = smooth(-0.1, 0.2, soft(x, y, [4; 2], 54));
+            base + (0.11 * dome - 0.07 + 0.05 * (own - 0.5) - 0.1 * crack) * part
         }
         // Wind cuts snow into streaks, and the ice under it has white cracks.
         Some(Rock::Ice) => {

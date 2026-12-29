@@ -12,9 +12,10 @@ use rayon::prelude::*;
 const LARGER: f32 = 1.0 / 0.11;
 /// The patches: how fast they go from dark to light, and how strong they are.
 const SHARP: f32 = 9.0;
-const GAIN: f32 = 0.2;
-/// One over the mean of the tile, as `grain_gain` in the shader.
-const TILE_GAIN: f32 = 1.2;
+const GAIN: f32 = 0.17;
+/// The mean of the tile in linear light. The patches go to both sides of it: with a
+/// higher middle, nearly all of the ground had the same dark side of a patch.
+const TILE_MEAN: f32 = 0.7228;
 
 fn to_linear(v: f32) -> f32 {
     if v <= 0.04045 {
@@ -86,7 +87,7 @@ pub fn zone_colours(
                 let (u, v) = (0.83 * x - 0.56 * z, 0.56 * x + 0.83 * z);
                 let (u, v) = (u / (tile_m * LARGER), v / (tile_m * LARGER));
                 let tone = to_linear((read(&fine, u, v) + read(&coarse, u, v)) * 0.5);
-                let patch = ((tone * TILE_GAIN - 1.0) * SHARP).clamp(-1.0, 1.0) * GAIN;
+                let patch = (((tone / TILE_MEAN - 1.0) * SHARP).clamp(-1.0, 1.0) - 1.0) * GAIN;
                 let k = j * size + i;
                 for (c, warm) in [0.55, 0.8, 1.05].into_iter().enumerate() {
                     let lit = linear[usize::from(colours[k][c])] * (1.0 + patch * warm);
@@ -109,7 +110,7 @@ mod tests {
             k as u8
         });
         assert!(out.chunks_exact(4).all(|p| p[..3] == out[..3]));
-        // The mean of the tile is under one, so the ground gets darker, and
+        // The patches only take light away, so the ground gets darker, and
         // more so in blue: the dust is warm.
         let part = |c: usize, from: u8| f32::from(out[c]) / f32::from(from);
         assert!(part(0, 120) > part(2, 80) && part(0, 120) < 1.0);

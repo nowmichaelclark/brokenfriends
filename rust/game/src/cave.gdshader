@@ -590,8 +590,8 @@ void fragment() {
 		float own_rock = bare * (1.0 - 0.6 * dust);
 		// The terrain has its own tile, near as it is and far as patches.
 		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
-		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r * ground_gain - 1.0;
-		patchy = clamp(patchy * 9.0, -1.0, 1.0) * 0.2;
+		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r / ground_flat - 1.0;
+		patchy = (clamp(patchy * 9.0, -1.0, 1.0) - 1.0) * 0.17;
 		// On a wall the tile lies on the wall and the layers show by height, as
 		// the terrain has them (`terrain_light.gdshader`).
 		float cliff = planet * (1.0 - smoothstep(0.52, 0.76, nw.y));

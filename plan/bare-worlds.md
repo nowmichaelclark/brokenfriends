@@ -277,7 +277,8 @@ with hard patches. So:
   each triangle had its own, like a heap of paper.
 - `caves/kinds/fronts.rs`: a mouth has the outline that its rock breaks into. Beds
   leave a wide slot or a stair, blocks leave square gaps, columns leave a roof of
-  small steps, and a crack leaves a split that leans.
+  small steps, and a crack leaves a split that leans. The face stands where the
+  rock closes over the way, not at its foot. The cut line at a mouth has no kinks.
 - `landform/sand_ice.rs`, `Kind::Dunes`: one wind makes ridges with lagoons or
   crescents, and three winds make stars to 95 m high. The slip face has the slope of
   loose sand (31 degrees).

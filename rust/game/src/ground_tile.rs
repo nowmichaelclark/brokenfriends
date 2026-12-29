@@ -167,7 +167,9 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let t = h - h.floor();
             let step = smooth(0.0, 0.1, t) - smooth(0.25, 1.0, t);
             let bare = smooth(-0.12, 0.16, soft(x, y, [5; 2], 73));
-            base * (1.0 - 0.4 * bare) + (0.2 * step - 0.1) * bare
+            // Weak: the shader lays the tile over itself, and strong lines were like
+            // the grain of a plank.
+            base * (1.0 - 0.2 * bare) + (0.09 * step - 0.045) * bare
         }
         // Quartzite breaks into sharp pieces that fit to each other.
         Some(Rock::Quartzite) => {

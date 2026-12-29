@@ -198,16 +198,8 @@ round tunnels, opaque water. What came of it:
   rock, and it stays 5 m off the water, so no lake runs out.
 - `Dig::varied` (`caves/kinds/dig.rs`): a passage has squeezes, wide low rooms
   and tall slots along its way. Its ends and the parts under a thin roof stay.
-- `GrainWorld::bank` (`caves/grain.rs`): low flat banks on cave floors, with lanes
-  between them.
-- The coat of a cave wall is thin at its edge, with no outline.
-- The rock of the caves has small relief in the light (`relief` in
-  `cave.gdshader`), the dark rocks are lighter, and the glow of a mineral is a
-  nest of small gems.
 - `rims.rs`: `round_crests` takes the teeth off the crests beside water, and
   `sink_bumps` gives a steep river a deeper bed.
-- `Dig::way_out`: no door in a cliff so sheer that the ground has no hole for it,
-  and no long trench where a gully lies beside the way.
 - The bare lands have no lattices, no knots, no stone rings and no ribs like
   bones, among the rocks or at the cave mouths (`rocks/mod.rs`, `portal.rs`).
 
@@ -219,15 +211,10 @@ The next review: land 5.5, caves 4.5. What came of it:
 - `fall_site.rs`, `slant`: the water of a steep fall slides down the rock between
   its steps. `waterfall_mesh.rs`: water that lands on a ledge starts slowly again.
 - `drainage.rs`: a flat floor fills with an uneven slope, so its river bends.
-- `water.rs`, `clear_up`: more lakes and rivers are clear. The rock says how many.
 - `GrainWorld::bank`: the floor of a cave by its rock: fallen slabs, ridges of
   lava, the bed of a stream, basins of lime.
-- `Dig::varied`: a passage winds, goes up and down, and changes its profile.
-- Quartz has rust, and salt has steps on its cubes.
 - `cave.gdshader`: basalt is made of six-sided columns, with no beds. The ground of
   a mouth has the tile and the shade of the terrain, so it is no ring.
-- `rims.rs`, `share_looks`: a small pond has the look of the river that meets it.
-- Caves: the floor of a cave behind a fall stays over its pool.
 
 The third review: land 5.5, caves 4.
 
@@ -290,3 +277,19 @@ with hard patches. So:
   salt ridges, broken quartzite). `Zone::bare` marks bare rock: it has the colour of
   the cliffs, sharp low steps, and fields of boulders.
 - `GroundPalette::not_black`: dark ground keeps enough light to show its shape.
+
+## Broken rock (2026-12-29)
+
+A sixth fresh reviewer: land 5.3, caves 4.8. The worst were pits like drilled
+shafts, smooth cave floors and minerals like spots of paint. So:
+
+- `cave_stones.rs`: stones of 0.3 to 2.5 m lie in fields on cave floors, by the
+  rock: slabs, blocks, short columns. They are exact faces, so the bear can climb
+  them.
+- `Dig::slump`: most pits have one side that slid in, a slope with rubble.
+- `cave.gdshader`: a mineral comes out under a bed and out of cracks, and stains
+  the rock round its crust. Flowstone and gypsum cover nearly the whole wall.
+- `scatter.rs`: a land with cliffs has groups of boulders, more under a cliff, with
+  the tile and the tone of their rock.
+- `terrain_light.gdshader`, `edge_part`: the light is sharp at the edge of a bed.
+- `waterfall.gdshader`: falling water is a veil of strands with the rock behind it.

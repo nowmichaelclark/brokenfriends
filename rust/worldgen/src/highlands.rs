@@ -465,7 +465,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         _ => None,
     };
     // Sand and broken ice have no beds and no cliffs of rock.
-    let rock = params.land.is_some_and(|l| !l.kind.loose());
+    // (Nor do the soft steps of lime.)
+    let rock = params
+        .land
+        .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
@@ -476,9 +479,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
     }
     let sea = match (&params.land, &params.geology) {
-        (Some(l), Some(g)) if l.sea > 0.0 => {
-            Some(crate::landform::sea::flood(&mut eroded, l.sea, g))
-        }
+        (Some(l), Some(g)) if l.sea > 0.0 => Some(crate::landform::sea::flood(
+            &mut eroded,
+            l.sea,
+            land.as_ref().and_then(|b| b.sea),
+            g,
+        )),
         _ => None,
     };
     // The land before the cuts of the places and the water.

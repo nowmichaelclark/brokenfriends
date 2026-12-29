@@ -1768,6 +1768,34 @@ fn closes(s: &Stone, ways: &[(V3, f32)]) -> bool {
     })
 }
 
+/// The network of a sponge room has open lanes for the ways of all caves.
+pub(super) fn open_the_lanes(made: &mut [super::super::CaveSystem]) {
+    let lines: Vec<Vec<(V3, V3, f32)>> = made
+        .iter()
+        .map(|s| {
+            let ways = s.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel);
+            ways.flat_map(|e| e.path.windows(2).zip(e.radii.windows(2)))
+                .map(|(w, r)| (w[0], w[1], r[0].max(r[1]) + 1.2))
+                .collect()
+        })
+        .collect();
+    for s in made.iter_mut() {
+        for sponge in &mut s.extra.sponges {
+            let (at, r) = (sponge.at, sponge.rx + 14.0);
+            let new: Vec<_> = lines
+                .iter()
+                .flatten()
+                .filter(|l| flat(l.0, at).min(flat(l.1, at)) < r)
+                .filter(|l| !sponge.lanes.iter().any(|k| k.0 == l.0 && k.1 == l.1))
+                .copied()
+                .collect();
+            if !new.is_empty() {
+                Arc::make_mut(sponge).lanes.extend(new);
+            }
+        }
+    }
+}
+
 /// Two caves can run into each other: takes away the stones of one that close
 /// a way of the other.
 pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
@@ -1784,33 +1812,8 @@ pub(super) fn free_the_others(made: &mut [super::super::CaveSystem]) {
                 })
         })
         .collect();
-    let lines: Vec<Vec<(V3, V3, f32)>> = made
-        .iter()
-        .map(|s| {
-            let ways = s.edges.iter().filter(|e| e.kind == EdgeKind::Tunnel);
-            ways.flat_map(|e| e.path.windows(2).zip(e.radii.windows(2)))
-                .map(|(w, r)| (w[0], w[1], r[0].max(r[1]) + 1.2))
-                .collect()
-        })
-        .collect();
+    open_the_lanes(made);
     for (i, s) in made.iter_mut().enumerate() {
-        // The network of a sponge room has open lanes for them.
-        for sponge in &mut s.extra.sponges {
-            let (at, r) = (sponge.at, sponge.rx + 14.0);
-            // Its own cave can have got new ways since it was made.
-            let new: Vec<_> = lines
-                .iter()
-                .enumerate()
-                .flat_map(|(j, l)| l.iter().map(move |l| (j == i, l)))
-                .filter(|(own, l)| !own || !sponge.lanes.iter().any(|k| k.0 == l.0 && k.1 == l.1))
-                .map(|(_, l)| l)
-                .filter(|l| flat(l.0, at).min(flat(l.1, at)) < r)
-                .copied()
-                .collect();
-            if !new.is_empty() {
-                Arc::make_mut(sponge).lanes.extend(new);
-            }
-        }
         s.stones.retain(|stone| {
             let (c, r) = stone.shape.ball();
             let near =

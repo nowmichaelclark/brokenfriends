@@ -676,6 +676,12 @@ pub(super) fn build(
         .for_each(|s| dig::drop_the_loose(&mut s.stones, &air, |p| g.land.at(p[0], p[2])));
 }
 
+/// The great halls get their sponge rooms after all caves are there
+/// (`forms::add_forms`), and a way of another cave can go through one.
+pub(super) fn open_the_lanes(made: &mut [CaveSystem]) {
+    dig::open_the_lanes(made);
+}
+
 /// A cave that starts beside another one is at most this far from it.
 const BESIDE_M: f32 = 260.0;
 

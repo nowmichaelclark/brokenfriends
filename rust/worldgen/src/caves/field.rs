@@ -890,6 +890,7 @@ fn calm(s: &mut Shape, sys: &CaveSystem) {
             ]
         })
         .flatten()
+        .chain(sys.extra.faces.iter().map(|(p, r)| (*p, *r, 1.0)))
         .filter(|(p, r, _)| gap(*p) < r + CALM_M)
         .collect();
     s.shores = sys

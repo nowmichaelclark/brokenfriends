@@ -276,7 +276,7 @@ impl Kind {
                 on(is(&[Sandstone, Quartzite, Gypsum]), 0.3).max(on(is(&[Basalt, Ironstone]), 0.05))
                     * wear(Wear::Wind, 7.0)
             }
-            Kind::IceFront => on(is(&[Ice]), 1.6) * wear(Wear::Glaciers, 2.0),
+            Kind::IceFront => on(is(&[Ice]), 10.0) * wear(Wear::Glaciers, 2.0),
             Kind::GreatFall => {
                 on(
                     is(&[Limestone, Basalt, Sandstone, Quartzite, Mudstone]),

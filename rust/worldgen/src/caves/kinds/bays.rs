@@ -158,7 +158,11 @@ fn break_the_mouths(g: &Ground, sys: &mut CaveSystem, seed: u32) {
             foot[1] = sys.edges[e].path[0][1] - 0.3 * m.radius_m;
             size[1] *= 0.7;
         }
-        let half = d.break_open(e, foot, heading(m.facing), &s, size, &mut r);
+        let floors = sys.edges[e].path.iter().zip(&sys.edges[e].radii);
+        let line: Vec<V3> = floors
+            .map(|(p, r)| [p[0], (p[1] - 0.9 * r).max(foot[1]), p[2]])
+            .collect();
+        let [half, far] = d.break_open(e, foot, &line, &s, size, &mut r);
         if d.air.is_empty() {
             continue;
         }
@@ -166,16 +170,17 @@ fn break_the_mouths(g: &Ground, sys: &mut CaveSystem, seed: u32) {
         // ring does not show.
         let way = &mut sys.edges[e];
         for i in 0..way.radii.len() {
-            let m = flat(way.path[0], way.path[i]) / size[2];
+            let m = (flat(way.path[0], way.path[i]) - far) / size[2];
             way.radii[i] *= 0.62 + 0.38 * smoothstep(0.5, 1.2, m);
         }
         let m = &mut sys.mouths[k];
-        m.exempt_radius_m = m.exempt_radius_m.max(2.4 * half + 6.0);
+        m.exempt_radius_m = m.exempt_radius_m.max(2.4 * half + far + 6.0);
         for f in &d.air {
             sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
         }
         sys.air.append(&mut d.air);
         sys.stones.append(&mut d.stones);
+        sys.extra.faces.append(&mut d.extra.faces);
     }
 }
 

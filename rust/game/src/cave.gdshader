@@ -526,14 +526,33 @@ void fragment() {
 		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		face = (INV_VIEW_MATRIX * vec4(face, 0.0)).xyz;
 		face *= dot(face, nw) < 0.0 ? -1.0 : 1.0;
-		nw = normalize(mix(nw, face, rock_break[side].x * smoothstep(0.25, 1.8, ground.a)));
+		// Only a true edge of a block gets them. On a wall that bends slowly each
+		// triangle of the mesh had a light of its own, like a heap of paper.
+		float edge_here = smoothstep(0.05, 0.24, 1.0 - dot(face, nw));
+		nw = normalize(mix(nw, face, rock_break[side].x * edge_here * smoothstep(0.25, 1.8, ground.a)));
 		NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
-		// The grain lies on the plane that each triangle faces most. By the
-		// corners, it was drawn out over the edges of the blocks. Close to the
-		// eye it gets a finer layer.
-		vec3 flat_to = abs(face);
+		// The grain lies on the plane that the wall faces most, and between two
+		// planes it goes over from one to the other. (One plane for each triangle
+		// made patches with hard edges.) Close to the eye it gets a finer layer.
+		vec3 flat_to = abs(nw);
 		vec3 gp = world_pos * grain_scale;
-		vec2 guv = flat_to.y >= max(flat_to.x, flat_to.z) ? gp.xz : (flat_to.x >= flat_to.z ? gp.zy : gp.xy);
+		vec2 guv;
+		vec2 guv_2;
+		float next_to;
+		if (flat_to.y >= max(flat_to.x, flat_to.z)) {
+			guv = gp.xz;
+			guv_2 = flat_to.x >= flat_to.z ? gp.zy : gp.xy;
+			next_to = flat_to.y - max(flat_to.x, flat_to.z);
+		} else if (flat_to.x >= flat_to.z) {
+			guv = gp.zy;
+			guv_2 = flat_to.y >= flat_to.z ? gp.xz : gp.xy;
+			next_to = flat_to.x - max(flat_to.y, flat_to.z);
+		} else {
+			guv = gp.xy;
+			guv_2 = flat_to.y >= flat_to.x ? gp.xz : gp.zy;
+			next_to = flat_to.z - max(flat_to.y, flat_to.x);
+		}
+		next_to = 0.5 - 0.5 * smoothstep(0.0, 0.2, next_to);
 		float fine = 1.0 - smoothstep(3.0, 14.0, dist);
 		// (The size of a pixel by its length: a sum of the axes is 0 on some
 		// slopes, and the fine grain was drawn there as stripes.)
@@ -541,6 +560,10 @@ void fragment() {
 		vec2 pixel_y = vec2(0.0, length(dFdy(gp)));
 		float rough_g = textureGrad(grain, guv * 1.7, pixel_x * 1.7, pixel_y * 1.7).r;
 		float fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
+		if (next_to > 0.01 && dist < 45.0) {
+			rough_g = mix(rough_g, textureGrad(grain, guv_2 * 1.7, pixel_x * 1.7, pixel_y * 1.7).r, next_to);
+			fine_g = mix(fine_g, textureGrad(grain, guv_2.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r, next_to);
+		}
 		// Far away only the large blots of the grain are left: they looked like a
 		// picture out of focus.
 		float blot = 0.55 * (1.0 - 0.7 * smoothstep(5.0, 18.0, dist));
@@ -734,7 +757,8 @@ void fragment() {
 			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
 			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
-			where += (knob - 0.5) * 0.22 + (g - 0.7) * 0.12;
+			// (Not the grain: a coat with an edge that fine was a cloud of dots.)
+			where += (knob - 0.5) * 0.3;
 			float e = where + coat.a - 0.88;
 			float on = smoothstep(-0.05, 0.09, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
 			// From afar the knobs were soft blots.

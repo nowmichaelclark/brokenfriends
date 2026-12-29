@@ -161,11 +161,23 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
         Some(Rock::Ice) => {
             let (e, own) = net(x, y, 40, 61);
             let grain = 0.07 * (own - 0.5) - 0.05 * smooth(0.14, 0.0, e);
-            let dirt = smooth(-0.02, 0.3, soft(x, y, [3; 2], 62) + 0.4 * soft(x, y, [9; 2], 64));
+            let dirt = smooth(
+                -0.02,
+                0.3,
+                soft(x, y, [3; 2], 62) + 0.4 * soft(x, y, [9; 2], 64),
+            );
             let (h, hole) = net(x, y, 17, 65);
-            let pit = if hole > 0.45 { smooth(0.3, 0.5, h) } else { 0.0 };
+            let pit = if hole > 0.45 {
+                smooth(0.3, 0.5, h)
+            } else {
+                0.0
+            };
             let (c, side) = net(x, y, 4, 63);
-            let crack = if side > 0.35 { 1.0 - smooth(0.0, 0.03, c) } else { 0.0 };
+            let crack = if side > 0.35 {
+                1.0 - smooth(0.0, 0.03, c)
+            } else {
+                0.0
+            };
             0.35 * base + grain - 0.16 * dirt * (0.5 + 0.5 * pit) - 0.2 * pit * dirt - 0.09 * crack
         }
         // The thin beds of the sandstone come out as lines, like a map.

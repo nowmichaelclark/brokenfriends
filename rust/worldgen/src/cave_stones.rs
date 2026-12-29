@@ -101,6 +101,26 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
         let normal = n.map(|v| v / l);
         stone(out, ids[0], mid, normal, size, form, &at);
         count += 1;
+        // A large piece broke as it hit the floor: its chips lie round it.
+        let chips = if size > 0.4 {
+            2 + (at(90) * 4.0) as u32
+        } else {
+            0
+        };
+        for k in 0..chips {
+            let r = |q: u32| at(q + 100 + 200 * k);
+            let (s, c) = sin_cos(r(90) * std::f32::consts::TAU);
+            let far = size * (1.3 + 1.1 * r(91));
+            let (x, z) = (c * far, s * far);
+            // On the plane of this floor: a chip is near, so it is true enough.
+            let y = -(x * normal[0] + z * normal[2]) / normal[1];
+            let p = [mid[0] + x, mid[1] + y, mid[2] + z];
+            let here = -input.caves.wall_value(p);
+            let small = size * (0.16 + 0.24 * r(92));
+            if here.abs() < 0.5 * small + 0.05 {
+                stone(out, ids[0], p, normal, small, form, &r);
+            }
+        }
         if count >= CHUNK_MOST {
             break;
         }
@@ -149,7 +169,8 @@ fn stone(
         out.uvs[like],
         out.baked[like],
     );
-    let tone = 0.86 + 0.3 * r(7);
+    // Fresh breaks and old faces: each stone has its own tone.
+    let tone = 0.68 + 0.42 * r(7);
     let mut face = |t: [V; 3]| {
         let a = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
         let b = [0, 1, 2].map(|k| t[2][k] - t[0][k]);

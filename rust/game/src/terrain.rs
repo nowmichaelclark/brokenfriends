@@ -409,6 +409,8 @@ pub struct BfTerrain {
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// See `bed_texture`.
     bed_texture: Option<(Gd<ImageTexture>, [f32; 4])>,
+    /// See `ripple_texture`.
+    ripple_texture: Option<(Gd<ImageTexture>, [f32; 2])>,
     /// The colours of the ground map (`BfRocks` colours the feet of the
     /// forms with them).
     ground_colours: Arc<Vec<[u8; 3]>>,
@@ -967,6 +969,12 @@ impl BfTerrain {
         self.bed_texture.as_ref()
     }
 
+    /// The ripples of the sand and the way of the wind, in a land that is all
+    /// dunes: the ground at a mouth has them too.
+    pub fn ripple_texture(&self) -> Option<&(Gd<ImageTexture>, [f32; 2])> {
+        self.ripple_texture.as_ref()
+    }
+
     /// The node of the sky, the smog and the sun.
     fn atmosphere(&self) -> Option<Gd<crate::atmosphere::BfAtmosphere>> {
         if !self.base().is_inside_tree() {
@@ -1052,7 +1060,8 @@ impl BfTerrain {
 
     /// Gives the ripples of the sand to the light terrain shader, if the world
     /// has dunes. `wind` is the way of the wind.
-    fn set_ripples(terrain: &Gd<Node3D>, wind: Option<[f32; 2]>) {
+    fn set_ripples(&mut self, terrain: &Gd<Node3D>, wind: Option<[f32; 2]>, all_dunes: bool) {
+        self.ripple_texture = None;
         use bf_worldgen::dunes::{ripples, RIPPLE_TILE_M, RIPPLE_TILE_PX};
         let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
             return;
@@ -1073,6 +1082,7 @@ impl BfTerrain {
             give("ripple_map", map.to_variant());
             give("ripple_map_m", RIPPLE_TILE_M.to_variant());
             give("ripple_wind", Vector2::new(x, z).to_variant());
+            self.ripple_texture = map.filter(|_| all_dunes).map(|m| (m, [x, z]));
         }
     }
 
@@ -1578,7 +1588,9 @@ impl BfTerrain {
         self.set_sun_map(&terrain, &sun.0, sun.1, map.world_size());
         Self::set_colour_map(&terrain, colour_map);
         Self::set_salt_cells(&terrain, recipe.looks.palette_name());
-        Self::set_ripples(&terrain, wind_of_dunes);
+        let land = recipe.highlands.land.map(|l| l.kind);
+        let all_dunes = land == Some(bf_worldgen::landform::Kind::Dunes);
+        self.set_ripples(&terrain, wind_of_dunes, all_dunes);
         Self::set_lava(&terrain, &zone.lava, map.size, map.world_size());
         Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
         self.set_strata(&terrain, &zone, &recipe.looks.ground);

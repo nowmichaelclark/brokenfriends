@@ -483,11 +483,12 @@ pub fn place(
         let mut r = Rng::new(hash2(n as i32, 0x91A, seed), 2);
         let turn = usize::from(r.f() < 0.35);
         let (way, cross) = (geology.joints[turn], geology.joints[1 - turn]);
+        let part = std::cell::Cell::new(1.0);
         let make = |at: [f32; 2], number: i32, bridge: Option<[[f32; 3]; 2]>, wet: bool| {
             let mut fr = Rng::new(hash2(number, n as i32, seed ^ 0xF17), 3);
             let cx = Ctx {
                 zone,
-                size: size * fr.range(0.85, 1.15),
+                size: size * part.get() * fr.range(0.85, 1.15),
                 at,
                 way,
                 cross,
@@ -567,11 +568,22 @@ pub fn place(
             spots.push((score, [x, z], wet));
         }
         spots.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let Some((g, at, wet)) = spots
-            .iter()
-            .take(FITS)
-            .find_map(|(_, at, wet)| Some((make(*at, 0, None, *wet)?, *at, *wet)))
-        else {
+        let find = |most: usize| {
+            spots
+                .iter()
+                .take(most)
+                .find_map(|(_, at, wet)| Some((make(*at, 0, None, *wet)?, *at, *wet)))
+        };
+        let mut found = find(FITS);
+        // The first field must stand near the start. On rough ground it takes a
+        // place that is less good, or it is smaller.
+        for smaller in [1.0, 0.7, 0.5] {
+            if n == 0 && found.is_none() {
+                part.set(smaller);
+                found = find(usize::MAX);
+            }
+        }
+        let Some((g, at, wet)) = found else {
             continue;
         };
         let reach = g.reach_m;

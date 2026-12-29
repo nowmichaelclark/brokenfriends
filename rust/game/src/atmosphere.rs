@@ -33,6 +33,16 @@ fn flat_ambient(top: Color, horizon: Color) -> Color {
     )
 }
 
+/// The light in the shade of a world of its own. A red sky over red ground gave
+/// nearly black: the ground throws light back and the eye gets used to it. So the
+/// light is less red than the sky, and it has a floor.
+fn shade_light(c: Color) -> Color {
+    let grey = 0.3 * c.r + 0.55 * c.g + 0.15 * c.b;
+    let gain = (0.66 / grey.max(0.05)).clamp(1.0, 1.5);
+    let even = |v: f32| ((v + (grey - v) * 0.4) * gain).min(1.0);
+    Color::from_rgb(even(c.r), even(c.g), even(c.b))
+}
+
 /// How the fog of the environment glows toward the sun: the direction to the
 /// sun, and the linear colour at its middle. The glow falls with the 8th
 /// power of the cosine, as in the renderer. A shader that draws its own fog
@@ -524,6 +534,7 @@ impl BfAtmosphere {
         let sky_top = self.sky_top_now();
         let sky_horizon = self.sky_horizon_now();
         let low = self.smog_height_density * self.looks().map_or(1.0, |l| l.clear);
+        let own_sky = self.looks().is_some();
         let Some(env) = &mut self.environment else {
             return;
         };
@@ -539,7 +550,8 @@ impl BfAtmosphere {
             env.set_reflection_source(ReflectionSource::BG);
         } else {
             env.set_ambient_source(AmbientSource::COLOR);
-            env.set_ambient_light_color(flat_ambient(sky_top, sky_horizon));
+            let light = flat_ambient(sky_top, sky_horizon);
+            env.set_ambient_light_color(if own_sky { shade_light(light) } else { light });
             env.set_reflection_source(ReflectionSource::DISABLED);
         }
         env.set_ambient_light_energy(self.ambient_energy);
@@ -691,8 +703,19 @@ impl BfAtmosphere {
 
 #[cfg(test)]
 mod tests {
-    use super::{flat_ambient, shadow_map_size};
+    use super::{flat_ambient, shade_light, shadow_map_size};
     use godot::builtin::Color;
+
+    #[test]
+    fn the_shade_of_a_red_world_is_no_black() {
+        let red = Color::from_rgb(0.6, 0.3, 0.2);
+        let c = shade_light(red);
+        assert!(c.g > 1.3 * red.g && c.b > 1.3 * red.b, "{c:?}");
+        assert!(c.r > c.g && c.g > c.b, "it is still a red world");
+        // A pale sky gives enough light.
+        let pale = Color::from_rgb(0.8, 0.78, 0.76);
+        assert!((shade_light(pale).g - pale.g).abs() < 0.02);
+    }
 
     #[test]
     fn the_flat_ambient_is_the_mean_of_the_sky() {

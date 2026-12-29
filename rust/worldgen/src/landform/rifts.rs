@@ -388,7 +388,8 @@ mod tests {
             rifts += usize::from(low < 45.0);
             for w in &ways {
                 let mid = w.path[w.path.len() / 2];
-                let over = map.sample_world(mid[0], mid[2]) - (mid[1] - w.radii[3] + w.tall_m.unwrap_or(0.0));
+                let over = map.sample_world(mid[0], mid[2])
+                    - (mid[1] - w.radii[3] + w.tall_m.unwrap_or(0.0));
                 assert!(over > 2.0, "{over} m of rock over a way");
                 bridges += 1;
             }

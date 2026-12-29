@@ -831,7 +831,15 @@ impl Place {
                         .map(|i| r * (0.85 + 0.45 * hash01(i, 0x97, self.seed)))
                         .collect();
                     let kind = CarveKind::Tube;
-                    out.ways.push((Carve { kind, path, radii, tall_m: None }, h.water));
+                    out.ways.push((
+                        Carve {
+                            kind,
+                            path,
+                            radii,
+                            tall_m: None,
+                        },
+                        h.water,
+                    ));
                 }
             }
             Shape::Fan { tread, count, .. } => {
@@ -859,7 +867,15 @@ impl Place {
                         .collect();
                     let kind = CarveKind::Bridge;
                     let radii = vec![r; 7];
-                    out.ways.push((Carve { kind, path, radii, tall_m: None }, g.water));
+                    out.ways.push((
+                        Carve {
+                            kind,
+                            path,
+                            radii,
+                            tall_m: None,
+                        },
+                        g.water,
+                    ));
                 }
             }
             Shape::Bay { water, rocks } => {
@@ -877,7 +893,15 @@ impl Place {
                         .collect();
                     let kind = CarveKind::Bridge;
                     let radii = vec![r; 5];
-                    out.ways.push((Carve { kind, path, radii, tall_m: None }, *water));
+                    out.ways.push((
+                        Carve {
+                            kind,
+                            path,
+                            radii,
+                            tall_m: None,
+                        },
+                        *water,
+                    ));
                 }
             }
         }

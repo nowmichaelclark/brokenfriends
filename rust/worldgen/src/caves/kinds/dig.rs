@@ -1333,15 +1333,32 @@ impl<'a> Dig<'a> {
     /// Opens the last metres of a way to an arch that is wider than the way:
     /// frost and rain broke the rock away there, and it lies on one side. Gives
     /// half the width of the mouth. `foot`: where the floor comes to the day.
-    pub fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
+    fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
         let mut rng = Rng::new(hash2(e as i32, 0xF1A, self.seed), 5);
         let half = (s.half * rng.range(1.4, 2.5) + rng.range(0.3, 1.8)).min(8.0);
         // Some mouths stay a plain slit or a round hole.
         if rng.f() > 0.75 || half < s.half + 0.8 {
             return s.half;
         }
-        let long = half * rng.range(0.8, 1.4);
+        if self.wet(foot, half + 4.0) {
+            return s.half;
+        }
         let high = (half * rng.range(0.8, 1.3)).clamp(2.2, 1.25 * s.high.max(3.0));
+        self.break_open(e, foot, into, s, (half, high), &mut rng)
+    }
+
+    /// Opens a mouth of `size` (half its width, its height) in the outline of
+    /// its rock. Gives half its width, or that of the way if there is no room.
+    pub fn break_open(
+        &mut self,
+        e: usize,
+        foot: V3,
+        into: f32,
+        s: &Sect,
+        (half, high): (f32, f32),
+        rng: &mut Rng,
+    ) -> f32 {
+        let long = half * rng.range(0.8, 1.4);
         let side = into
             + if rng.f() < 0.5 {
                 0.25 * TAU
@@ -1349,14 +1366,14 @@ impl<'a> Dig<'a> {
                 -0.25 * TAU
             };
         // More to one side: no arch is even.
-        let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half));
+        let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half).max(0.0));
         let (out, end) = (go(c, into, -1.5), go(foot, into, long));
-        if self.wet(foot, half + 4.0) || !self.on.safe_at(foot[0], foot[2], half + 8.0) {
+        if !self.on.safe_at(foot[0], foot[2], half + 8.0) {
             return s.half;
         }
         let own = self.on.geology.rock_at(foot[0], foot[2]);
         let own = if self.one_rock { self.rock } else { own };
-        for p in fronts::parts(own, &mut rng, half, high, side) {
+        for p in fronts::parts(own, rng, half, high, side) {
             // Inside, the pieces come together to the way.
             let deep = Sect {
                 half: p.sect.half.min(s.half),
@@ -1369,14 +1386,7 @@ impl<'a> Dig<'a> {
         }
         let pile = go(go(foot, side, 0.62 * half), into, 0.25 * long);
         let size = (0.12 * half + 0.25, 0.32 * half + 0.35);
-        self.rubble(
-            &mut rng,
-            pile,
-            0.5 * half,
-            4 + half as usize,
-            size,
-            0.12 * half,
-        );
+        self.rubble(rng, pile, 0.5 * half, 4 + half as usize, size, 0.12 * half);
         half
     }
 

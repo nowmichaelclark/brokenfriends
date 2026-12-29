@@ -14,6 +14,7 @@ use super::{CaveKind, CaveSystem};
 use crate::caves::build::Rng;
 use crate::caves::duct::{AirForm, AirOwner, Duct};
 use crate::caves::{CaveNode, EdgeKind, MouthKind};
+use crate::detmath::smoothstep;
 use crate::geology::Rock;
 use crate::noise::{gradient_noise, hash01};
 use rayon::prelude::*;
@@ -145,7 +146,28 @@ fn break_the_mouths(g: &Ground, sys: &mut CaveSystem, seed: u32) {
         let mut d = Dig::new(g, rock, seed ^ sys.key ^ 0x3F07);
         let s = Sect::oval(m.radius_m, 1.9 * m.radius_m);
         let foot = up(m.pos, -0.3);
-        let half = d.flare(e, foot, heading(m.facing), &s);
+        let mut r = Rng::new(seed ^ sys.key ^ k as u32, 0xF207);
+        let mut size = (
+            m.radius_m * r.range(1.15, 1.55),
+            m.radius_m * r.range(1.5, 2.1),
+        );
+        let mut foot = foot;
+        if d.wet(foot, size.0 + 4.0) {
+            // Over a pool only its sides and its roof break, so no water runs in.
+            foot[1] = sys.edges[e].path[0][1] - 0.3 * m.radius_m;
+            size.1 *= 0.7;
+        }
+        let half = d.break_open(e, foot, heading(m.facing), &s, size, &mut r);
+        if d.air.is_empty() {
+            continue;
+        }
+        // The round way comes out of the broken mouth smaller than it is, so its
+        // ring does not show.
+        let way = &mut sys.edges[e];
+        for i in 0..way.radii.len() {
+            let m = flat(way.path[0], way.path[i]) / (1.2 * half);
+            way.radii[i] *= 0.62 + 0.38 * smoothstep(0.5, 1.2, m);
+        }
         let m = &mut sys.mouths[k];
         m.exempt_radius_m = m.exempt_radius_m.max(2.4 * half + 6.0);
         for f in &d.air {

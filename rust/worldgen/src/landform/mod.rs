@@ -15,8 +15,10 @@ pub mod flats;
 mod forms;
 pub mod great;
 mod levels;
+pub mod outcrops;
 pub mod pavement;
 pub mod places;
+pub mod rifts;
 pub mod sea;
 pub(crate) mod tools;
 
@@ -298,6 +300,8 @@ impl Kind {
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
         // The pass that takes away thin spikes keeps the edges.
         p.max_bend_m = 2.4;
+        // A river eats the outer bank of a bend and builds a bar at the inner.
+        p.water.channel.cut_bank = 1.0;
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);
@@ -766,7 +770,12 @@ pub fn ways(land: &LandParams, geo: &Geology, h: &HeightMap, made: Vec<Carve>) -
             continue;
         }
         let radii = vec![r; path.len()];
-        out.push(Carve { kind, path, radii });
+        out.push(Carve {
+            kind,
+            path,
+            radii,
+            tall_m: None,
+        });
     }
     out
 }

@@ -189,8 +189,8 @@ pub struct Zone {
     /// The ways through the rock that the land asks the caves for.
     pub carves: Vec<crate::geology::Carve>,
     /// The water in some of these ways: the number of the way, the height, and
-    /// the colour of the lake that it belongs to.
-    pub swims: Vec<(usize, f32, [f32; 3])>,
+    /// the look of the lake that it belongs to.
+    pub swims: Vec<(usize, f32, crate::landform::places::LakeLook)>,
     /// The places that the land made for the water (`landform/places.rs`).
     pub places: crate::landform::places::Places,
     /// The start point search also looks on a finer grid when the 20 m
@@ -1016,6 +1016,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         mineral.fill(&mut water, seed);
     }
 
+    // The ways under the bridges of the rifts.
+    let mut under_bridges = Vec::new();
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
     crate::fall_site::build_sites(
         &mut heights,
@@ -1052,12 +1054,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
         crate::rims::round_crests(&water, &mut heights);
+        if let Some(g) = &params.geology {
+            under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
+            crate::landform::outcrops::stand(&mut heights, &water, g);
+        }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
     crate::hot_lakes::heat(&mut water, &heights, params.water.hot_lakes, seed);
     let (carves, swims) = match (&params.land, &params.geology) {
         (Some(l), Some(g)) => {
-            let made = places.dug(&heights, &water);
+            let mut made = places.dug(&heights, &water);
+            made.append(&mut under_bridges);
             let all = crate::landform::ways(l, g, &heights, made);
             let swims = places.swims(&all, &heights, &water);
             (all, swims)

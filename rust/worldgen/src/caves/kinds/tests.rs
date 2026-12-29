@@ -326,6 +326,7 @@ fn a_way_that_the_land_asks_for_is_open_at_both_ends() {
         kind: crate::geology::CarveKind::Bridge,
         path: vec![[x - 34.0, y, z], [x, y, z], [x + 34.0, y, z]],
         radii: vec![3.0; 3],
+        tall_m: None,
     });
     let r = ZoneRecipe::seeded(3, 0, 0, &Base::default());
     let p = CaveParams {

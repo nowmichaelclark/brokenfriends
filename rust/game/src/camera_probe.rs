@@ -124,7 +124,9 @@ impl CameraProbe {
         // 1. The camera or its near plane is below the ground.
         let found = {
             let terrain = terrain.bind();
-            ground_clip(&view, tolerance_m, |x, y, z| terrain.floor_at(x, y, z))
+            ground_clip(&view, tolerance_m, |x, y, z| {
+                terrain.drawn_floor_at(x, y, z)
+            })
         };
         if let Some(g) = found {
             frame.clips.push(ClipSample {

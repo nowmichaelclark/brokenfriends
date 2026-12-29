@@ -832,6 +832,21 @@ impl BfTerrain {
         }
     }
 
+    /// The floor for the camera: as `floor_at`, but the wall of a cave is its
+    /// mesh. A shelf in the rock field that is thinner than a cell of the mesh is
+    /// not drawn and stops nobody, and a camera there was counted as in the rock.
+    pub fn drawn_floor_at(&self, x: f32, y: f32, z: f32) -> f32 {
+        let floor = self.floor_at(x, y, z);
+        match (&self.cave_world, &self.zone) {
+            (Some(w), Some(zone))
+                if floor > y && (floor - zone.heights.sample_world(x, z)).abs() > 0.01 =>
+            {
+                floor.min(mesh_floor(&w.caves, &w.ground, [x, y, z]))
+            }
+            _ => floor,
+        }
+    }
+
     /// Gives how far the collision can be below `floor_at` at a point, in
     /// metres. The collision of the terrain cuts each cell into two
     /// triangles, and on a cell that twists, the triangles are below the

@@ -1666,6 +1666,9 @@ impl CaveWater {
                 let number = out.bodies.len() as u32;
                 let mut rng = rng.at([s.at[0], s.at[1], s.at[2] + 2000.0]);
                 let mut b = make_pool(&mut gen, number, si, &s, &wet, level, pool_look, &mut rng);
+                if let Some(l) = planned.get(k).and_then(|&i| sys.extra.pools[i].lake) {
+                    (b.colour, b.clarity_m) = l;
+                }
                 b.gour = planned
                     .get(k)
                     .and_then(|&i| sys.extra.pools[i].gour.clone());

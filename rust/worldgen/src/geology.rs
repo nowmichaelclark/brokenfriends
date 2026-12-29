@@ -238,6 +238,8 @@ pub struct Carve {
     /// The middle line of the way, and the radius at each point.
     pub path: Vec<[f32; 3]>,
     pub radii: Vec<f32>,
+    /// The height of the way in metres, for a gap taller than it is wide.
+    pub tall_m: Option<f32>,
 }
 
 /// A unit vector on the ground from a number 0 to 1.

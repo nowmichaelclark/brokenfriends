@@ -34,7 +34,7 @@ pub(super) fn parts(rock: Rock, r: &mut Rng, half: f32, high: f32, right: f32) -
         side: side * half * sign,
         sect: Sect::slot((wide * half).max(0.9), (tall * high).max(1.9))
             .prof(prof)
-            .round(0.25),
+            .round((0.3 * wide * half).clamp(0.3, 0.8)),
     };
     let square = [1.0, 1.0, 1.0, 0.96];
     let hard = !matches!(rock, Rock::Mudstone | Rock::Ironstone | Rock::Salt);

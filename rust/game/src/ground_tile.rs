@@ -151,8 +151,8 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
                 + 0.5 * soft(x, y, [13, 9], 52);
             let t = w - w.floor();
             let ripple = smooth(0.0, 0.72, t) - smooth(0.78, 1.0, t);
-            let part = smooth(-0.25, 0.2, soft(x, y, [4; 2], 53));
-            0.8 * base + 0.15 * (ripple - 0.5) * part
+            let part = smooth(-0.02, 0.2, soft(x, y, [4; 2], 53));
+            base + 0.08 * (ripple - 0.5) * part
         }
         // Wind cuts snow into streaks, and the ice under it has white cracks.
         Some(Rock::Ice) => {

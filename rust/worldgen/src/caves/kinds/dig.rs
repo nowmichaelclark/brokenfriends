@@ -1367,7 +1367,20 @@ impl<'a> Dig<'a> {
             };
         // More to one side: no arch is even.
         let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half).max(0.0));
-        let (out, end) = (go(c, into, -1.5), go(foot, into, long));
+        // Its inner end has a roof: if not, the mouth is a trench.
+        let inner = Sect {
+            half: s.half.min(half),
+            high: s.high.min(high),
+            ..*s
+        };
+        let room = [1.0, 0.75, 0.55]
+            .map(|k| go(foot, into, k * long))
+            .into_iter()
+            .find(|p| self.cover(*p, &inner) >= 1.5);
+        let Some(end) = room else {
+            return s.half;
+        };
+        let out = go(c, into, -1.5);
         if !self.on.safe_at(foot[0], foot[2], half + 8.0) {
             return s.half;
         }

@@ -1063,6 +1063,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         // the level of the water with no water on it.
         if rock {
             crate::rims::round_crests(&water, &mut heights);
+        } else {
+            crate::water::crisp_shores(&water, &mut heights);
         }
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);

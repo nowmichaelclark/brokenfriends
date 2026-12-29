@@ -397,6 +397,9 @@ impl Kind {
                 p.max_bend_m = 1.4;
                 p.river_min_area_m2 = 1e9;
                 p.detail_height_m *= 0.25;
+                // No mud fills the hollows: a lagoon has a round floor.
+                p.shallow_basin_m = 0.25;
+                p.lake_floor_part = 0.0;
                 w.wet_min_area_m2 = 1e9;
                 w.full_lake_chance = 0.0;
                 w.lake_part_min = 0.25;

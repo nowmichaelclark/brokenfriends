@@ -119,7 +119,7 @@ fn form(rock: Rock, geo: &Geology, wx: f32, wz: f32, high: f32) -> f32 {
 }
 
 /// Puts the outcrops on the open ground.
-pub fn stand(map: &mut HeightMap, water: &Water, geo: &Geology) {
+pub fn stand(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8]) {
     let (n, m) = (map.size, map.spacing);
     let half = n as f32 / 2.0;
     let seed = geo.seed ^ 0x0C21;
@@ -178,6 +178,11 @@ pub fn stand(map: &mut HeightMap, water: &Water, geo: &Geology) {
             }
         });
     }
+    // It is rock on all sides, the top too.
+    for ((b, new), old) in bare.iter_mut().zip(&map.data).zip(&old) {
+        let part = smoothstep(0.15, 0.7, new - old);
+        *b = (*b).max((255.0 * part) as u8);
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +198,7 @@ mod tests {
         for rock in Rock::ALL {
             geo.rock = rock;
             let mut map = HeightMap::from_fn(768, 1.0, |_, _| 0.0);
-            stand(&mut map, &Water::default(), &geo);
+            stand(&mut map, &Water::default(), &geo, &mut []);
             let part = |from: f32| {
                 let n = map.data.iter().filter(|h| **h > from).count();
                 n as f32 / map.data.len() as f32

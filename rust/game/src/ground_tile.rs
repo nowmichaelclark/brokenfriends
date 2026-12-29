@@ -135,7 +135,7 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let crack = 1.0 - smooth(0.02, 0.07, e);
             let small = (1.0 - smooth(0.0, 0.1, f)) * smooth(0.45, 0.6, own);
             let curl = smooth(0.24, 0.08, e) * (1.0 - crack);
-            0.6 * base + 0.09 * (own - 0.5) + 0.07 * curl - 0.36 * crack - 0.13 * small
+            0.6 * base + 0.09 * (own - 0.5) + 0.07 * curl - 0.26 * crack - 0.09 * small
         }
         // Salt grows in the cracks and pushes up white ridges.
         Some(Rock::Salt) => {
@@ -163,7 +163,7 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
         }
         // The thin beds of the sandstone come out as lines, like a map.
         Some(Rock::Sandstone) => {
-            let h = 7.0 * (soft(x, y, [3; 2], 71) + 0.45 * soft(x, y, [8; 2], 72));
+            let h = 12.0 * (soft(x, y, [3; 2], 71) + 0.3 * soft(x, y, [8; 2], 72));
             let t = h - h.floor();
             let step = smooth(0.0, 0.1, t) - smooth(0.25, 1.0, t);
             let bare = smooth(-0.12, 0.16, soft(x, y, [5; 2], 73));
@@ -176,7 +176,7 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let big = smooth(0.35, 0.55, own);
             let gap = (1.0 - smooth(0.02, 0.09, e)).max((1.0 - big) * (1.0 - smooth(0.03, 0.2, f)));
             let tone = big * (own - 0.75) * 0.3 + (1.0 - big) * (two - 0.5) * 0.26;
-            0.5 * base + tone - 0.24 * gap
+            0.5 * base + tone - 0.17 * gap
         }
         // Granite falls apart into its crystals: pale, grey and black grit.
         Some(Rock::Granite | Rock::Marble) => {
@@ -185,14 +185,14 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let bare = smooth(-0.1, 0.15, soft(x, y, [6; 2], 92));
             let (c, _) = net(x, y, 4, 93);
             let crack = (1.0 - smooth(0.0, 0.03, c)) * bare;
-            0.8 * base + grit * (0.35 + 0.65 * bare) - 0.05 * smooth(0.2, 0.0, e) - 0.22 * crack
+            0.8 * base + grit * (0.35 + 0.65 * bare) - 0.05 * smooth(0.2, 0.0, e) - 0.15 * crack
         }
         // The crust of a lava broke into rough cinders.
         Some(Rock::Basalt) => {
             let (e, own) = net(x, y, 21, 101);
             let lump = smooth(0.0, 0.4, e);
             let hole = smooth(0.8, 0.95, hash01(x as i32 / 2, y as i32 / 2, 102));
-            0.7 * base + 0.2 * (lump - 0.6) + 0.1 * (own - 0.5) - 0.12 * hole * lump
+            0.7 * base + 0.14 * (lump - 0.6) + 0.08 * (own - 0.5) - 0.12 * hole * lump
         }
         _ => base,
     }
@@ -233,6 +233,12 @@ fn tones(rock: Option<Rock>) -> Vec<u8> {
         .map(|i| floor_of(rock, (i % n) as f32, (i / n) as f32))
         .collect();
     lay(&mut tone, &stones_of(rock));
+    // The shader lays the tile over itself two times near the eye: a dark spot
+    // on a dark spot was a burn mark.
+    for t in tone.iter_mut().filter(|_| rock.is_some()) {
+        let deep = (-*t).max(0.0);
+        *t = t.max(0.0) * 0.8 - deep / (1.0 + 4.0 * deep);
+    }
     let mean = tone.iter().sum::<f32>() / tone.len() as f32;
     tone.iter()
         .map(|t| (MEAN * (1.0 + t - mean)).clamp(0.0, 255.0) as u8)

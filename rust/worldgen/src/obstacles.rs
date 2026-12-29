@@ -1167,6 +1167,7 @@ mod tests {
             craters: Vec::new(),
             sand_plain: None,
             dunes: Vec::new(),
+            bare: Vec::new(),
             lava: Default::default(),
             holes: Vec::new(),
             towers: Vec::new(),

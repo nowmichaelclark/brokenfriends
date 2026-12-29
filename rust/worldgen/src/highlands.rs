@@ -214,6 +214,9 @@ pub struct Zone {
     /// How deep the sand of the dunes is, for each sample: 255 is half a metre
     /// and more. Empty in a zone with no dunes (`dunes.rs`).
     pub dunes: Vec<u8>,
+    /// How much bare rock shows in the gentle ground, for each sample (255: no
+    /// soil at all). Empty in a zone where all of it is soil.
+    pub bare: Vec<u8>,
     /// The lava flows (`lava.rs`).
     pub lava: crate::lava::Lava,
     /// The round holes with a lake (`holes.rs`).
@@ -1018,6 +1021,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         mineral.fill(&mut water, seed);
     }
 
+    let mut bare = Vec::new();
     // The ways under the bridges of the rifts.
     let mut under_bridges = Vec::new();
     // Each fall shapes its own ground, pools and water (`fall_site.rs`).
@@ -1050,7 +1054,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
             crate::landform::cliffs::flights(&mut heights, &water, g);
             crate::landform::cliffs::talus(&mut heights, &water, g);
-            crate::landform::pavement::show(&mut heights, &water, g);
+            bare = crate::landform::pavement::show(&mut heights, &water, g);
         }
         crate::rims::clear_lost_falls(&mut water);
         crate::rims::share_looks(&mut water);
@@ -1058,7 +1062,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::round_crests(&water, &mut heights);
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
-            crate::landform::outcrops::stand(&mut heights, &water, g);
+            crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
@@ -1088,6 +1092,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         craters,
         sand_plain,
         dunes: land.as_ref().map_or(Vec::new(), |l| l.sand.clone()),
+        bare,
         lava: Default::default(),
         holes,
         slots: Vec::new(),
@@ -1399,6 +1404,22 @@ impl Zone {
                         c = mix(c, layers.at(h, at(x), at(z), palette), part);
                     }
                     None => c = mix(c, mix(rust, ash, g.ash), g.rock),
+                }
+                if let Some(shows) = self.bare.get(z * size + x) {
+                    let part = f32::from(*shows) / 255.0 * (1.0 - g.rock) * (1.0 - g.sand);
+                    if part > 0.0 {
+                        let at = |i: usize| (i as f32 - half) * spacing;
+                        let own = match &self.strata {
+                            Some(layers) => {
+                                let h = self.heights.data[z * size + x] + lies[x] * 3.0;
+                                layers.at(h, at(x), at(z), palette)
+                            }
+                            None => mix(rust, ash, g.ash),
+                        };
+                        // Dust lies on it, more in some places.
+                        let clean = (0.62 + 0.5 * patches).clamp(0.3, 0.85);
+                        c = mix(c, own, part * clean);
+                    }
                 }
                 if let (Some(m), true) = (&minerals, bare > 0.0) {
                     let h = |x: usize, z: usize| {

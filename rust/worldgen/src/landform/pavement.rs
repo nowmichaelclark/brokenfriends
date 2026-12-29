@@ -130,8 +130,8 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
 }
 
 /// Lets the rock look out of the ground, and gives the soil its hummocks.
-/// `wet` is how far each sample is from water, up to 32 m at least.
-pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) {
+/// Gives how much of it is bare rock, for each sample.
+pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<u8> {
     let (n, m) = (map.size, map.spacing);
     let half = n as f32 / 2.0;
     let seed = geo.seed ^ 0x9A7E;
@@ -140,7 +140,9 @@ pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) {
     let r = (3.0 / m).round().max(1.0) as usize;
     // A young or dry land shows more of its rock.
     let more = 0.10 * (0.5 - geo.wet) + 0.06 * (0.5 - geo.age);
-    map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
+    let mut shows = vec![0u8; n * n];
+    let rows = map.data.par_chunks_mut(n).zip(shows.par_chunks_mut(n));
+    rows.enumerate().for_each(|(z, (row, shows))| {
         if z < r || z + r >= n {
             return;
         }
@@ -170,10 +172,12 @@ pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) {
                 add += part * bare(rock, geo, old[i], wx, wz, slope);
             }
             let add = (add * on).clamp(-1.6, 2.6);
+            shows[x] = (255.0 * part * on) as u8;
             *out =
                 old[i] + add.max(0.0) + add.min(0.0) * smoothstep(HOLLOW_M.0, HOLLOW_M.1, wet[i]);
         }
     });
+    shows
 }
 
 #[cfg(test)]

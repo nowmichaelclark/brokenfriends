@@ -15,6 +15,7 @@ mod bays;
 mod deep;
 mod dig;
 mod flow;
+mod fronts;
 mod rooms;
 mod small;
 #[cfg(test)]

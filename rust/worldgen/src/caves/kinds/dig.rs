@@ -14,7 +14,7 @@ use super::super::grain::GrainWorld;
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
-use super::Place;
+use super::{fronts, Place};
 use crate::caves::noise3::noise3;
 use crate::detmath::{sin_cos, smoothstep};
 use crate::geology::{Geology, Rock};
@@ -1333,7 +1333,7 @@ impl<'a> Dig<'a> {
     /// Opens the last metres of a way to an arch that is wider than the way:
     /// frost and rain broke the rock away there, and it lies on one side. Gives
     /// half the width of the mouth. `foot`: where the floor comes to the day.
-    fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
+    pub fn flare(&mut self, e: usize, foot: V3, into: f32, s: &Sect) -> f32 {
         let mut rng = Rng::new(hash2(e as i32, 0xF1A, self.seed), 5);
         let half = (s.half * rng.range(1.4, 2.5) + rng.range(0.3, 1.8)).min(8.0);
         // Some mouths stay a plain slit or a round hole.
@@ -1351,23 +1351,22 @@ impl<'a> Dig<'a> {
         // More to one side: no arch is even.
         let c = go(foot, side, rng.range(0.0, 0.5) * (half - s.half));
         let (out, end) = (go(c, into, -1.5), go(foot, into, long));
-        let open = Sect {
-            half,
-            high,
-            prof: [1.0, 0.98, 0.8, 0.42],
-            lean: [0.0; 2],
-            round: 0.8,
-        };
-        let deep = Sect {
-            half: s.half,
-            high: s.high.min(high),
-            ..open
-        };
         if self.wet(foot, half + 4.0) || !self.on.safe_at(foot[0], foot[2], half + 8.0) {
             return s.half;
         }
-        self.air
-            .push(self.piece(e, (out, open), (end, deep), 0.0, 4.0));
+        let own = self.on.geology.rock_at(foot[0], foot[2]);
+        let own = if self.one_rock { self.rock } else { own };
+        for p in fronts::parts(own, &mut rng, half, high, side) {
+            // Inside, the pieces come together to the way.
+            let deep = Sect {
+                half: p.sect.half.min(s.half),
+                high: p.sect.high.min(s.high),
+                ..p.sect
+            };
+            let to = go(end, side, (0.4 * p.side).clamp(-0.6 * s.half, 0.6 * s.half));
+            let from = (go(out, side, p.side), p.sect);
+            self.air.push(self.piece(e, from, (to, deep), 0.0, 4.0));
+        }
         let pile = go(go(foot, side, 0.62 * half), into, 0.25 * long);
         let size = (0.12 * half + 0.25, 0.32 * half + 0.35);
         self.rubble(

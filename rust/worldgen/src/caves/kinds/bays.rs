@@ -13,7 +13,7 @@ use super::dig::{dir, flat, go, heading, up, Dig, Ground, Sect, ROOF_M};
 use super::{CaveKind, CaveSystem};
 use crate::caves::build::Rng;
 use crate::caves::duct::{AirForm, AirOwner, Duct};
-use crate::caves::{CaveNode, EdgeKind};
+use crate::caves::{CaveNode, EdgeKind, MouthKind};
 use crate::geology::Rock;
 use crate::noise::{gradient_noise, hash01};
 use rayon::prelude::*;
@@ -43,6 +43,7 @@ fn open_one(g: &Ground, sys: &mut CaveSystem, seed: u32) {
     }
     if sys.kind == CaveKind::Halls {
         widen(g, sys, seed);
+        break_the_mouths(g, sys, seed);
     }
     let halls: Vec<usize> = sys.chambers().collect();
     for n in halls {
@@ -122,6 +123,36 @@ fn open_one(g: &Ground, sys: &mut CaveSystem, seed: u32) {
             sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
         }
         sys.air.append(&mut d.air);
+    }
+}
+
+/// The mouths of the great halls were round holes: each breaks open to the
+/// outline of its rock (`fronts.rs`).
+fn break_the_mouths(g: &Ground, sys: &mut CaveSystem, seed: u32) {
+    for k in 0..sys.mouths.len() {
+        let m = &sys.mouths[k];
+        if m.kind != MouthKind::Hillside {
+            continue;
+        }
+        let Some(e) = sys
+            .edges
+            .iter()
+            .position(|e| e.kind == EdgeKind::Tunnel && e.a == m.node)
+        else {
+            continue;
+        };
+        let rock = g.geology.rock_at(m.pos[0], m.pos[2]);
+        let mut d = Dig::new(g, rock, seed ^ sys.key ^ 0x3F07);
+        let s = Sect::oval(m.radius_m, 1.9 * m.radius_m);
+        let foot = up(m.pos, -0.3);
+        let half = d.flare(e, foot, heading(m.facing), &s);
+        let m = &mut sys.mouths[k];
+        m.exempt_radius_m = m.exempt_radius_m.max(2.4 * half + 6.0);
+        for f in &d.air {
+            sys.highest_y = sys.highest_y.max(f.duct.bounds().1[1]);
+        }
+        sys.air.append(&mut d.air);
+        sys.stones.append(&mut d.stones);
     }
 }
 

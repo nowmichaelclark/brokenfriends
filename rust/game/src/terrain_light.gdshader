@@ -291,6 +291,8 @@ void fragment() {
 	}
 	// A wall has less of it.
 	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);
+	// Loose sand has no stones and no pits.
+	grain = mix(grain, 1.0, 0.75 * sand);
 	if (wall > 0.0 && strata_m > 0.0) {
 		float px = bed_wide / strata_m * 2048.0;
 		vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;

@@ -273,8 +273,7 @@ impl Kind {
                     * crust(Crust::Pulled, 1.4)
             }
             Kind::Dunes => {
-                on(is(&[Sandstone, Quartzite, Gypsum]), 0.3)
-                    .max(on(is(&[Basalt, Ironstone]), 0.05))
+                on(is(&[Sandstone, Quartzite, Gypsum]), 0.3).max(on(is(&[Basalt, Ironstone]), 0.05))
                     * wear(Wear::Wind, 7.0)
             }
             Kind::IceFront => on(is(&[Ice]), 1.6) * wear(Wear::Glaciers, 2.0),

@@ -15,7 +15,7 @@
 use super::forms::{Form, Land};
 use super::tools::{crack, poly, Grid};
 use super::Kind;
-use crate::detmath::{sin_cos, smoothstep};
+use crate::detmath::{exp, sin_cos, smoothstep};
 use crate::geology::Geology;
 use crate::noise::{fbm, gradient_noise, hash01};
 use std::f32::consts::TAU;
@@ -60,12 +60,16 @@ fn ridges(a: f32, b: f32, apart: f32, high: impl Fn(i32) -> f32, seed: u32) -> f
     // The slip face ends on flat ground, and the next ridge starts there.
     let slip = high / (SLIP * apart);
     let crest = 0.93 - slip;
-    if t < crest {
+    // Sand slides off a knife edge: the crest is a little round.
+    let off = (t - crest) * apart / 2.2;
+    let worn = 0.09 * high.min(6.0) * exp(-off * off);
+    let up = if t < crest {
         let s = t / crest;
         high * s * (1.55 - 0.55 * s) * smoothstep(0.0, 0.16, s)
     } else {
-        (high - (t - crest) * SLIP * apart).max(0.0)
-    }
+        high - (t - crest) * SLIP * apart
+    };
+    (up - worn).max(0.0)
 }
 
 impl<'a> Land<'a> {
@@ -113,7 +117,8 @@ impl<'a> Land<'a> {
                         let arms = if u(4) < 0.6 { 3 } else { 4 };
                         for m in 0..arms {
                             // The crests wind, each its own way.
-                            let wind = 1.5 * gradient_noise(r / 62.0, u(20 + m) * 90.0, seed).value
+                            let wind = 1.5
+                                * gradient_noise(r / 62.0, u(20 + m) * 90.0, seed).value
                                 * (r / 60.0).min(1.0);
                             let turn = TAU * (m as f32 + 0.6 * (u(10 + m) - 0.5)) / arms as f32
                                 + TAU * u(5)
@@ -121,7 +126,7 @@ impl<'a> Land<'a> {
                                 + 0.45 * wind;
                             let (s, c) = sin_cos(turn);
                             let on = dx * c + dz * s;
-                            let off = (dx * s - dz * c).abs();
+                            let off = (dx * s - dz * c).hypot(1.8) - 1.0;
                             // Behind the peak an arm goes down like a face.
                             let fall = 0.24 + 0.2 * u(30 + m);
                             let along = if on > 0.0 { fall * on } else { -SLIP * on };
@@ -141,7 +146,8 @@ impl<'a> Land<'a> {
                         smoothstep(0.34, 0.72, rich)
                     };
                     let high = |i: i32| {
-                        let own = gradient_noise(b / (1.7 * apart), i as f32 * 5.37, seed ^ 4).value;
+                        let own =
+                            gradient_noise(b / (1.7 * apart), i as f32 * 5.37, seed ^ 4).value;
                         0.145 * apart * tall * part * (0.85 + 0.75 * own)
                     };
                     let big = ridges(a, b, apart, high, seed);
@@ -178,10 +184,7 @@ impl<'a> Land<'a> {
         });
         Box::new(move |p| {
             let floor = far_side.at(p.x, p.z);
-            let (a, b) = (
-                w[0] * p.wx + w[1] * p.wz,
-                w[0] * p.wz - w[1] * p.wx,
-            );
+            let (a, b) = (w[0] * p.wx + w[1] * p.wz, w[0] * p.wz - w[1] * p.wx);
             let d = behind.at(p.x, p.z) + 0.6 * (p.wx - p.x);
             let along = crack(b + 0.2 * d.max(0.0), 26.0, seed ^ 8, |u| {
                 0.6 + 6.0 * u * (1.0 - smoothstep(0.0, 430.0, d))
@@ -230,7 +233,11 @@ impl<'a> Land<'a> {
             let sunk = 15.0 * close * close * own;
             let wave = 2.2 * gradient_noise(d / 38.0, b / 260.0, seed ^ 10).value;
             let top = lake + wall + 0.085 * d.min(900.0) + sunk + wave - deep;
-            [top.min(floor.min(lake) + WALL * 1.2 * d).max(floor.min(lake - 2.0)), 0.0]
+            [
+                top.min(floor.min(lake) + WALL * 1.2 * d)
+                    .max(floor.min(lake - 2.0)),
+                0.0,
+            ]
         })
     }
 }

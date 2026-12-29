@@ -104,6 +104,7 @@ rooms and the mouth. Sizes are real, but a squeeze is 1.5 to 2 m (the mesh has
 | Block cave | Granite, any cliff foot | The gaps between fallen blocks, light from many sides | [NPS](https://home.nps.gov/subjects/caves/talus-caves.htm) |
 | Ore dome | Limestone with copper ore: the ore shrinks and the rock over it sinks | A dome 15 to 80 m wide over tilted blocks, a crack round it, green pockets under it | [Bisbee](https://www.bisbeeminingandminerals.com/_files/ugd/6ae83b_05e18b5bd57f4e41a2db5068f8242180.pdf?index=true) |
 | Bead rooms | Ironstone: soft rock under a hard crust falls out | Small low rooms on a string under one cliff lip, many mouths | [Carajás](https://pmc.ncbi.nlm.nih.gov/articles/PMC9556595) |
+| Fallen hall | Soluble rock, basalt: the roof of a great hall got too thin | A hall to 75 m wide with a hole in its roof, a hill of rock under it, windows high in the wall | our own rule |
 | Shelter, arch, tunnel | All: undercut at a soft bed, a river through a neck | One room open to the day, or a way right through | [NPS](https://www.nps.gov/nabr/learn/nature/geologicformations.htm) |
 
 No cave is made of copper or of solid quartz: we found none. Copper paints the
@@ -269,3 +270,23 @@ worst were round tunnels, flat empty floors and mouths like drilled holes. So:
   depth of a point behind it, so no scraps of it lie on the slope.
 - `mouth_caps.rs`: from outside, the rock past the dark end of a way in is not
   drawn.
+
+## Rock groups, rifts, cut banks and halls with no roof (2026-12-29)
+
+The big shapes of a land differ, but the ground round the bear was a smooth sheet.
+So the open ground now has shapes of 2 to 30 m.
+
+- `landform/outcrops.rs`: groups of rock 2 to 9 m high on dry, gentle ground. The
+  rock sets the form: blocks with corridors, domes, tors, columns, earth cones, salt
+  teeth, ice slabs. They cover 3 to 13% of the ground. A last pass takes away walls
+  that are one sample thick.
+- `landform/rifts.rs`: cracks 9 to 34 m deep, most where the crust is pulled apart.
+  A rift has a ramp in, stuck blocks, a ledge, bridges with a way under them, and a
+  stair or a wall at its end. It stays 22 m off all water.
+- `channel.rs`: a river cuts a steep bank on the outside of a bend and lays a
+  bar of gravel inside it.
+- `CaveKind::Sunken` (`rooms.rs`): a great hall whose roof fell in. The day falls on
+  a hill of rock, and old ways look down on it from the wall. This is how the pits
+  of soluble rock and the skylights of lava tubes start.
+- `camera_probe.rs` tests the camera against the walls as drawn. Before, it used the
+  rock field, which holds shelves too thin for the mesh.

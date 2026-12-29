@@ -1027,6 +1027,9 @@ impl Caves {
         let reach = (half - params.deep_border_m).max(safe);
         let (mut systems, roof_faults, drafts) = build::build(zone, safe, reach, params);
         forms::add_forms(&mut systems, zone.seed, params);
+        if zone.geology.is_some() {
+            kinds::open_the_lanes(&mut systems);
+        }
         let noise_seed = zone.seed ^ 0xCA7E_5EED;
         let grain = zone.geology.as_ref().map(grain::GrainWorld::new);
         let shapes = field::make_shapes(&systems, params, grain.as_ref());

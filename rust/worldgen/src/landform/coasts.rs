@@ -131,7 +131,9 @@ impl<'a> Land<'a> {
                 fbm(x / 170.0, z / 170.0, seed ^ 2, 3, 2.0, 0.5).value,
             )
         });
-        let apart = 17.0 + 7.0 * self.u(k, 3);
+        // Steeper than the other walls: with their slope each spire was a cone.
+        const SHEER: f32 = 6.6;
+        let apart = 19.0 + 8.0 * self.u(k, 3);
         Box::new(move |p| {
             let d = under.at(p.x, p.z);
             let b = w[0] * p.wz - w[1] * p.wx;
@@ -157,20 +159,20 @@ impl<'a> Land<'a> {
             let fin = crack(b + bend, apart, seed ^ 4, |r| 4.5 + 4.0 * r);
             let gap = crack(
                 d + 41.0 * hash01(fin.block, 1, seed),
-                13.0,
+                16.0,
                 seed ^ 5 ^ fin.block as u32,
                 |r| 2.4 + 2.2 * r,
             );
             let own = hash01(fin.block * 613 + gap.block, 2, seed);
             // They reach up to one level: that of the hard bed over them.
             let t = d / long;
-            let most = high * 0.36 * smoothstep(0.0, 0.1, t) * smoothstep(1.12, 0.35, t);
+            let most = high * 0.5 * smoothstep(0.0, 0.1, t) * smoothstep(1.12, 0.35, t);
             let most = most * rich.at(p.x, p.z);
-            let tall = most * (0.45 + 0.65 * own);
+            let tall = most * (0.4 + 0.7 * own);
             // The gap between two spires of a fin does not go to the ground.
-            let neck = most * (0.12 + 0.3 * hash01(gap.line, 3, seed));
-            let wall = fin.wall.min(neck.max(0.0) / WALL + gap.wall.max(0.0));
-            let up = (WALL * wall).clamp(0.0, tall.max(0.0));
+            let neck = most * (0.06 + 0.26 * hash01(gap.line, 3, seed));
+            let wall = fin.wall.min(neck.max(0.0) / SHEER + gap.wall.max(0.0));
+            let up = (SHEER * wall).clamp(0.0, tall.max(0.0));
             [base + up, 0.0]
         })
     }
@@ -257,7 +259,7 @@ impl<'a> Land<'a> {
                 let u = |s: i32| hash01(i, s, seed ^ 1);
                 let (s, c) = sin_cos(TAU * (i as f32 + 0.6 * u(1)) / 4.0);
                 let r = (22.0 + 40.0 * u(2)) * if i == 0 { 0.2 } else { 1.0 };
-                let high = deep * (0.24 + 0.3 * u(3)) * if i == 0 { 1.15 } else { 0.8 };
+                let high = deep * (0.3 + 0.26 * u(3)) * if i == 0 { 1.3 } else { 0.8 };
                 ([mid[0] + r * c, mid[1] + r * s], high)
             })
             .collect();

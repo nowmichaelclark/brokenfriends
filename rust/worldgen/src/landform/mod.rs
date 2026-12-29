@@ -475,8 +475,8 @@ impl Kind {
             }
             Kind::Crater => {
                 w.full_lake_chance = 0.0;
-                w.lake_part_min = 0.12;
-                w.lake_part_max = 0.4;
+                w.lake_part_min = 0.1;
+                w.lake_part_max = 0.28;
                 w.dry_chance = 0.7 * (1.0 - geo.wet);
             }
             Kind::Badlands => {

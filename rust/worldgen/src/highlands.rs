@@ -392,7 +392,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // Steps 1 and 2: the base terrain.
     let land = params
         .land
-        .map(|l| crate::landform::base(&l, params, size, spacing));
+        .map(|l| crate::landform::base(&l, params, size, spacing, crate::dunes::wind(seed)));
     let mut base = match &land {
         Some(land) => land.heights.clone(),
         None => HeightMap::from_fn(size, spacing, |x, z| {
@@ -461,7 +461,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
         _ => None,
     };
-    if let (Some(l), Some(g)) = (&params.land, &params.geology) {
+    // Sand and broken ice have no beds and no cliffs of rock.
+    let rock = params.land.is_some_and(|l| !l.kind.loose());
+    if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.
@@ -478,12 +480,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     };
     // The land before the cuts of the places and the water.
     let mut before = match params.land {
-        Some(l) if l.kind != crate::landform::Kind::GreatFall => eroded.data.clone(),
+        Some(l) if rock && l.kind != crate::landform::Kind::GreatFall => eroded.data.clone(),
         _ => Vec::new(),
     };
     // The places where water and rock made each other.
     let places = match (&params.land, &params.geology) {
-        (Some(_), Some(g)) => {
+        (Some(_), Some(g)) if rock => {
             let w = &params.water;
             let part = 0.5 * (w.lake_part_min + w.lake_part_max);
             let fill = part + (1.0 - part) * w.full_lake_chance;
@@ -1054,7 +1056,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
         crate::rims::round_crests(&water, &mut heights);
-        if let Some(g) = &params.geology {
+        if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g);
         }
@@ -1085,7 +1087,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         cones,
         craters,
         sand_plain,
-        dunes: Vec::new(),
+        dunes: land.as_ref().map_or(Vec::new(), |l| l.sand.clone()),
         lava: Default::default(),
         holes,
         slots: Vec::new(),

@@ -63,7 +63,7 @@ fn main() {
             if all {
                 return Some((0.0, seed));
             }
-            let ground = bf_worldgen::landform::base(&land, &r.highlands, 512, 4.0);
+            let ground = bf_worldgen::landform::base(&land, &r.highlands, 512, 4.0, [1.0, 0.0]);
             Some((Measures::of_land(&ground.heights).off(&dry).0, seed))
         })
         .collect();

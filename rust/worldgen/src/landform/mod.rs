@@ -401,6 +401,7 @@ impl Kind {
                 w.full_lake_chance = 0.0;
                 w.lake_part_min = 0.25;
                 w.lake_part_max = 0.55;
+                w.pond_part = 0.0;
                 w.dry_chance = if sand_ice::sand_of(geo) == sand_ice::Sand::Lagoons {
                     0.0
                 } else {

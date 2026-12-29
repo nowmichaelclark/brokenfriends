@@ -535,9 +535,9 @@ pub fn chunk_instances(
                     };
                     field
                         + (0.35 + 0.9 * ground.rock)
-                        * (0.25 + 1.5 * clump)
-                        * (1.0 - 0.9 * ground.lake)
-                        * (1.0 - 0.5 * ground.sand)
+                            * (0.25 + 1.5 * clump)
+                            * (1.0 - 0.9 * ground.lake)
+                            * (1.0 - 0.5 * ground.sand)
                 }
                 Class::Pebble => {
                     // Nobody sees a pebble on the floor of a deep river.

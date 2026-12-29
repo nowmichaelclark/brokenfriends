@@ -1059,7 +1059,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::rims::clear_lost_falls(&mut water);
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
-        crate::rims::round_crests(&water, &mut heights);
+        // The crest of a dune beside a lagoon is round already. Lower, it lay under
+        // the level of the water with no water on it.
+        if rock {
+            crate::rims::round_crests(&water, &mut heights);
+        }
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);

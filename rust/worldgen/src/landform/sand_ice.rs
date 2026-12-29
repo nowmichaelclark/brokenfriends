@@ -96,7 +96,9 @@ impl<'a> Land<'a> {
         Box::new(move |p| {
             let (x, z) = (p.x, p.z);
             let (a, b) = (w[0] * x + w[1] * z, w[0] * z - w[1] * x);
-            let base = ground.at(x, z);
+            // The flats between the ridges have hollows. On a true plane the shore
+            // of a lagoon was a line with no place of its own.
+            let base = ground.at(x, z) + 1.5 * fbm(x / 47.0, z / 47.0, seed ^ 9, 2, 2.0, 0.5).value;
             let up = match how {
                 Sand::Stars => {
                     let (iu, iv) = ((x / apart).floor() as i32, (z / apart).floor() as i32);

@@ -24,6 +24,8 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float ground_tile_m = 9.0;
 uniform float ground_gain = 1.2;
+// The mean of the tile (`grain_flat` of the terrain).
+uniform float ground_flat = 0.72;
 uniform sampler2D sun_map : hint_default_white, filter_linear, repeat_disable;
 uniform float sun_map_m = 2048.0;
 // The layers in a steep ground (`strata_map` of the terrain).
@@ -598,8 +600,19 @@ void fragment() {
 			tile_dx = vec2(length(dFdx(world_pos)), 0.0) / ground_tile_m;
 			tile_dy = vec2(0.0, length(dFdy(world_pos))) / ground_tile_m;
 		}
-		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0)
-			* mix(1.5, 1.0, cliff);
+		float near_grain = textureGrad(ground_tile, tile, tile_dx, tile_dy).r;
+		// The grit near the eye, with the numbers of the terrain: without it the
+		// ground of a mouth showed as a smooth ring.
+		float level = 0.5 * log2(max(max(dot(tile_dx, tile_dx), dot(tile_dy, tile_dy)), 1e-10) * 65536.0);
+		if (planet > 0.5 && own_rock < 0.95 && level < 0.6) {
+			float grit = textureLod(ground_tile, tile.yx * 5.3, max(round(level + 2.4), 0.0)).r;
+			near_grain *= mix(1.0, grit / ground_flat, 0.8 * (1.0 - smoothstep(-0.6, 0.6, level)));
+			if (level < -1.6) {
+				grit = textureLod(ground_tile, tile * 23.0, max(round(level + 4.5), 0.0)).r;
+				near_grain *= mix(1.0, grit / ground_flat, 0.8 * (1.0 - smoothstep(-2.8, -1.6, level)));
+			}
+		}
+		float near_tone = 1.0 + (near_grain * ground_gain - 1.0) * mix(1.5, 1.0, cliff);
 		vec3 land = ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05));
 		if (cliff > 0.0 && bed_map_m > 0.0) {
 			float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))

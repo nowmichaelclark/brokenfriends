@@ -187,7 +187,8 @@ pub fn classify(
         return WaterState::Dry;
     };
     if was_swimming {
-        if depth >= p.swim_out_m {
+        // A bear with its feet above the water stands on something.
+        if depth >= p.swim_out_m && below_m > 0.0 {
             return WaterState::Swim;
         }
     } else if depth >= p.swim_in_m && below_m >= float_line_m * 0.5 {

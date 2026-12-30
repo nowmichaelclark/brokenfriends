@@ -11,6 +11,7 @@
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
 pub mod cliffs;
+mod coasts;
 pub mod flats;
 mod forms;
 pub mod great;
@@ -91,10 +92,18 @@ pub enum Kind {
     Dunes,
     /// A glacier that ends in a broken wall at a lake.
     IceFront,
+    /// A high plain that the sea breaks into inlets and stacks.
+    Coast,
+    /// The edge of a high plain with rows of stone spires.
+    Spires,
+    /// White steps of lime with a pool on each.
+    Pools,
+    /// The bowl of a great impact, with peaks in the middle.
+    Crater,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 27] = [
+    pub const ALL: [Kind; 31] = [
         Kind::Ranges,
         Kind::Towers,
         Kind::Cockpit,
@@ -122,6 +131,10 @@ impl Kind {
         Kind::GreatFall,
         Kind::Dunes,
         Kind::IceFront,
+        Kind::Coast,
+        Kind::Spires,
+        Kind::Pools,
+        Kind::Crater,
     ];
 
     /// The words for the report and the dev menu.
@@ -154,6 +167,10 @@ impl Kind {
             Kind::GreatFall => "wide falls",
             Kind::Dunes => "sea of dunes",
             Kind::IceFront => "ice front",
+            Kind::Coast => "broken coast",
+            Kind::Spires => "stone spires",
+            Kind::Pools => "white steps",
+            Kind::Crater => "impact crater",
         }
     }
 
@@ -180,6 +197,10 @@ impl Kind {
                 | Kind::GreatFall
                 | Kind::Dunes
                 | Kind::IceFront
+                | Kind::Coast
+                | Kind::Spires
+                | Kind::Pools
+                | Kind::Crater
         )
     }
 
@@ -277,6 +298,22 @@ impl Kind {
                     * wear(Wear::Wind, 7.0)
             }
             Kind::IceFront => on(is(&[Ice]), 10.0) * wear(Wear::Glaciers, 2.0),
+            Kind::Coast => {
+                on(rock != Ice && rock != Salt, 0.42) * on(g.wet > 0.3, 1.0) * (0.3 + 1.2 * g.wet)
+            }
+            Kind::Spires => {
+                on(is(&[Limestone, Sandstone, Mudstone, Ironstone]), 0.5)
+                    * on(flat, 1.0)
+                    * crust(Crust::Rising, 1.6)
+                    * (1.3 - 0.7 * g.wet)
+            }
+            Kind::Pools => {
+                on(goes, 0.8)
+                    * (0.2 + 1.2 * g.wet)
+                    * crust(Crust::Volcanic, 1.8)
+                    * wear(Wear::Dissolving, 1.5)
+            }
+            Kind::Crater => 0.16 * crust(Crust::Quiet, 2.0),
             Kind::GreatFall => {
                 on(
                     is(&[Limestone, Basalt, Sandstone, Quartzite, Mudstone]),
@@ -292,6 +329,14 @@ impl Kind {
     /// The lands of `sand_ice.rs`, that are not made of rock.
     pub fn loose(self) -> bool {
         matches!(self, Kind::Dunes | Kind::IceFront)
+    }
+
+    /// The lands of `coasts.rs`. They came after the others.
+    pub fn later(self) -> bool {
+        matches!(
+            self,
+            Kind::Coast | Kind::Spires | Kind::Pools | Kind::Crater
+        )
     }
 
     /// The lands of `great.rs`, that have their real size.
@@ -316,6 +361,10 @@ impl Kind {
             Kind::Badlands => (0.6, 1.4),
             Kind::Dunes => (0.7, 1.9),
             Kind::IceFront => (0.8, 1.35),
+            Kind::Coast => (0.75, 1.7),
+            Kind::Spires => (0.75, 1.6),
+            Kind::Pools => (0.8, 1.5),
+            Kind::Crater => (0.7, 1.5),
         }
     }
 
@@ -415,6 +464,21 @@ impl Kind {
                 p.river_min_area_m2 = 60_000.0;
                 w.full_lake_chance = 1.0;
             }
+            Kind::Pools => {
+                // Each pool is full, however small the ground is that feeds it.
+                w.wet_min_area_m2 = 0.0;
+                w.full_lake_chance = 1.0;
+                w.dry_chance = 0.0;
+                p.shallow_basin_m = 0.8;
+                p.lake_floor_part = 0.0;
+                p.detail_height_m *= 0.25;
+            }
+            Kind::Crater => {
+                w.full_lake_chance = 0.0;
+                w.lake_part_min = 0.1;
+                w.lake_part_max = 0.28;
+                w.dry_chance = 0.7 * (1.0 - geo.wet);
+            }
             Kind::Badlands => {
                 p.max_bend_m = 1.0;
                 p.erosion.strength = 0.24;
@@ -472,6 +536,11 @@ impl LandParams {
         if let Some(geo) = p.geology.clone() {
             self.kind.knobs(p, &geo);
         }
+        if self.kind == Kind::Pools {
+            // The spring runs over each dam, so most of the pools are full.
+            p.water.pond_part = p.water.pond_part.max(0.9);
+            p.water.full_lake_chance = p.water.full_lake_chance.max(0.8);
+        }
     }
 
     /// The share of the mountains with the ledges of `crags.rs`. The walls of
@@ -508,7 +577,7 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
             .iter()
             .map(|k| {
                 let beside = not.is_some_and(|n| n == *k || k.whole());
-                if beside || k.loose() {
+                if beside || k.loose() || k.later() {
                     0.0
                 } else {
                     k.fits(rock, &geo)
@@ -522,6 +591,11 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
             let (all, new): (f32, f32) = (weights.iter().sum(), loose.iter().sum());
             if new > 0.0 && hash01(6, 0x512E, geo.seed) < new / (new + all) {
                 return Kind::ALL[draw.pick("land.loose", &loose)];
+            }
+            let later = Kind::ALL.map(|k| if k.later() { k.fits(rock, &geo) } else { 0.0 });
+            let new: f32 = later.iter().sum();
+            if new > 0.0 && hash01(7, 0x512E, geo.seed) < new / (new + all) {
+                return Kind::ALL[draw.pick("land.later", &later)];
             }
         }
         Kind::ALL[draw.pick(name, &weights)]
@@ -566,6 +640,8 @@ pub struct Base {
     pub lean: [f32; 2],
     /// A fall as wide as its river.
     pub cataract: Option<crate::cataract::Plan>,
+    /// The level of its sea, if the land says it.
+    pub sea: Option<f32>,
     /// How deep the sand of the dunes is, for each sample: 255 is half a metre
     /// and more. Empty in the other lands.
     pub sand: Vec<u8>,
@@ -675,6 +751,7 @@ pub fn base(
             .get()
             .map(|b| b.iter().map(|h| h * big).collect()),
         sand,
+        sea: all.sea.get().map(|h| h * big),
         cataract: all
             .cataract
             .get()

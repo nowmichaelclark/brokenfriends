@@ -1431,7 +1431,19 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         } else {
             sky
         };
-        let top = colour_at(pos[0], pos[2]);
+        let mut top = colour_at(pos[0], pos[2]);
+        // The map has one colour for each metre of the plan, so on a wall its
+        // patches ran down in upright stripes. A wall takes the mean round it.
+        let steep = (1.0 - smoothstep(0.35, 0.75, nrm[1])) * smoothstep(0.4, 2.0, h - pos[1]);
+        if steep > 0.0 && input.caves.grain.is_some() {
+            const STEPS: [f32; 3] = [-3.5, 0.0, 3.5];
+            let mut mean = [0.0; 3];
+            for (dx, dz) in STEPS.iter().flat_map(|x| STEPS.map(|z| (*x, z))) {
+                let c = colour_at(pos[0] + dx, pos[2] + dz);
+                mean = [0, 1, 2].map(|k| mean[k] + c[k] / 9.0);
+            }
+            top = [0, 1, 2].map(|k| top[k] + (mean[k] - top[k]) * steep);
+        }
         let c = if on_ground {
             p.rock_colour
         } else {

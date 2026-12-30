@@ -1,0 +1,528 @@
+//! `BfRope`: the look of the rope and its spike, and the tuning values of
+//! the rope (`plan/rope.md`). The rules are in `rope.rs`. The bear moves by
+//! them in `bear/rope_glue.rs` and tells this node what to show.
+
+use crate::rope::RopeParams;
+use glam::Vec3;
+use godot::classes::base_material_3d::{BillboardMode, CullMode, Flags, ShadingMode, Transparency};
+use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::{
+    ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, StandardMaterial3D,
+    TorusMesh,
+};
+use godot::prelude::*;
+
+/// The group that holds the rope node. The bear finds it there.
+pub const ROPE_GROUP: &str = "bf_rope";
+
+/// The sides of the tube of the rope.
+const SIDES: usize = 5;
+/// The longest straight piece of the drawn rope, in metres.
+const PIECE_M: f32 = 0.12;
+/// The most pieces between two bends.
+const MAX_PIECES: usize = 48;
+
+/// What the rope looks like now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RopeShow {
+    /// The rope from the spike to the last bend. Empty: the bear has the
+    /// spike.
+    pub pins: Vec<Vec3>,
+    /// The end of the rope: on the bear, or a place in the world.
+    pub end: RopeEnd,
+    /// The way that the spike points, into the surface.
+    pub spike_dir: Vec3,
+    /// The rope pulls: it is a straight line.
+    pub tight: bool,
+    /// The place that a throw goes to, its normal, and if it holds well.
+    pub mark: Option<(Vec3, Vec3, bool)>,
+    /// How near the spike is to coming out (0 to 1).
+    pub loose: f32,
+}
+
+/// The place where the drawn rope ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RopeEnd {
+    /// At the belly of the bear.
+    #[default]
+    Bear,
+    /// The rope hangs from its last bend to this place.
+    At(Vec3),
+}
+
+/// The rope of the bear. Each tuning value of the rope is here.
+#[derive(GodotClass)]
+#[class(base = Node3D, init)]
+pub struct BfRope {
+    /// The length of the rope in metres.
+    #[export]
+    #[init(val = RopeParams::default().length)]
+    length_m: f32,
+
+    /// The bear can throw the spike. If not, it only plants it by hand.
+    #[export]
+    #[init(val = true)]
+    can_throw: bool,
+
+    /// A bear that hangs still fills its stamina in this time, in seconds.
+    /// 0: the stamina does not come back on the rope.
+    #[export]
+    #[init(val = RopeParams::default().rest_seconds)]
+    rest_seconds: f32,
+
+    /// The speed up the rope in m/s.
+    #[export]
+    #[init(val = RopeParams::default().up_speed)]
+    up_speed: f32,
+
+    /// The speed down the rope in m/s.
+    #[export]
+    #[init(val = RopeParams::default().down_speed)]
+    down_speed: f32,
+
+    /// How fast the speed up and down the rope changes, in m/s each second.
+    #[export]
+    #[init(val = RopeParams::default().reel_accel)]
+    reel_accel: f32,
+
+    /// A full stamina lasts this long on the way up the rope, in seconds.
+    #[export]
+    #[init(val = RopeParams::default().up_stamina_seconds)]
+    up_stamina_seconds: f32,
+
+    /// The push of the stick on a swing, in m/s each second.
+    #[export]
+    #[init(val = RopeParams::default().push)]
+    swing_push: f32,
+
+    /// How fast a swing loses its speed, in 1/s.
+    #[export]
+    #[init(val = RopeParams::default().drag)]
+    swing_drag: f32,
+
+    /// The highest speed on the rope in m/s.
+    #[export]
+    #[init(val = RopeParams::default().max_speed)]
+    max_swing_speed: f32,
+
+    /// The rope catches a bear that falls this far below its last step, in
+    /// metres. With the spike above the bear, it catches at once.
+    #[export]
+    #[init(val = RopeParams::default().catch_drop)]
+    catch_drop_m: f32,
+
+    /// The rope does not catch a bear with ground this near below it, in metres.
+    #[export]
+    #[init(val = RopeParams::default().catch_clearance)]
+    catch_clearance_m: f32,
+
+    /// The speed of a kick off a wall, in m/s.
+    #[export]
+    #[init(val = RopeParams::default().kick_speed)]
+    kick_speed: f32,
+
+    /// A leap off the rope adds a jump of this height, in metres.
+    #[export]
+    #[init(val = RopeParams::default().leap_height)]
+    leap_height_m: f32,
+
+    /// The speed of a thrown spike, in m/s.
+    #[export]
+    #[init(val = RopeParams::default().throw_speed)]
+    throw_speed: f32,
+
+    /// The speed of a spike that comes back, in m/s.
+    #[export]
+    #[init(val = RopeParams::default().return_speed)]
+    return_speed: f32,
+
+    /// How far the game looks around the aim for a good place, in degrees.
+    #[export]
+    #[init(val = RopeParams::default().aim_help.to_degrees())]
+    aim_help_degrees: f32,
+
+    /// A quick throw in the air goes this far up over the way of the bear, in degrees.
+    #[export]
+    #[init(val = RopeParams::default().swing_aim.to_degrees())]
+    swing_aim_degrees: f32,
+
+    /// The help for a quick throw in the air, in degrees.
+    #[export]
+    #[init(val = RopeParams::default().swing_aim_help.to_degrees())]
+    swing_aim_help_degrees: f32,
+
+    /// The player holds the rope button this long to aim, in seconds.
+    #[export]
+    #[init(val = RopeParams::default().hold_to_aim)]
+    hold_to_aim_seconds: f32,
+
+    /// With this grip or less, the spike does not hold (0 to 1).
+    #[export]
+    #[init(val = RopeParams::default().no_hold_grip)]
+    no_hold_grip: f32,
+
+    /// With this grip or more, the spike holds for ever (0 to 1).
+    #[export]
+    #[init(val = RopeParams::default().firm_hold_grip)]
+    firm_hold_grip: f32,
+
+    /// Just below `firm_hold_grip`, the spike holds the bear this long, in seconds.
+    #[export]
+    #[init(val = RopeParams::default().loose_hold_seconds)]
+    loose_hold_seconds: f32,
+
+    /// The thickness of the rope in metres.
+    #[export]
+    #[init(val = 0.011)]
+    thickness_m: f32,
+
+    /// The length of the spike in metres.
+    #[export]
+    #[init(val = 0.11)]
+    spike_length_m: f32,
+
+    /// The colour of the rope.
+    #[export]
+    #[init(val = Color::from_rgb(0.62, 0.47, 0.27))]
+    rope_colour: Color,
+
+    /// The colour of the spike.
+    #[export]
+    #[init(val = Color::from_rgb(0.42, 0.40, 0.40))]
+    spike_colour: Color,
+
+    show: RopeShow,
+    /// How strongly the rope shakes after a catch or a plant, in metres.
+    shake: f32,
+    shake_time: f32,
+    tube: Option<Gd<MeshInstance3D>>,
+    spike: Option<Gd<MeshInstance3D>>,
+    mark: Option<Gd<MeshInstance3D>>,
+    mark_material: Option<Gd<StandardMaterial3D>>,
+    base: Base<Node3D>,
+}
+
+#[godot_api]
+impl INode3D for BfRope {
+    fn ready(&mut self) {
+        self.base_mut().add_to_group(ROPE_GROUP);
+        self.base_mut().set_as_top_level(true);
+        // After the bear and before the camera takes the frame.
+        self.base_mut().set_process_priority(50);
+        self.make_nodes();
+    }
+
+    fn process(&mut self, delta: f64) {
+        self.draw(delta as f32);
+    }
+}
+
+impl BfRope {
+    /// The tuning values for `rope.rs`. The bear adds what it knows: the
+    /// reach of its paws and its gravity.
+    pub fn params(&self) -> RopeParams {
+        RopeParams {
+            length: self.length_m.max(1.0),
+            rest_seconds: self.rest_seconds.max(0.0),
+            up_speed: self.up_speed.max(0.0),
+            down_speed: self.down_speed.max(0.0),
+            reel_accel: self.reel_accel.max(0.1),
+            up_stamina_seconds: self.up_stamina_seconds,
+            push: self.swing_push.max(0.0),
+            drag: self.swing_drag.max(0.0),
+            max_speed: self.max_swing_speed.max(1.0),
+            catch_drop: self.catch_drop_m.max(0.05),
+            catch_clearance: self.catch_clearance_m.max(0.25),
+            kick_speed: self.kick_speed.max(0.0),
+            leap_height: self.leap_height_m.max(0.0),
+            throw_speed: self.throw_speed,
+            return_speed: self.return_speed,
+            aim_help: self.aim_help_degrees.clamp(0.0, 60.0).to_radians(),
+            swing_aim: self.swing_aim_degrees.clamp(0.0, 90.0).to_radians(),
+            swing_aim_help: self.swing_aim_help_degrees.clamp(0.0, 60.0).to_radians(),
+            hold_to_aim: self.hold_to_aim_seconds.max(0.05),
+            no_hold_grip: self.no_hold_grip,
+            firm_hold_grip: self.firm_hold_grip.max(self.no_hold_grip + 0.01),
+            loose_hold_seconds: self.loose_hold_seconds.max(0.1),
+            ..RopeParams::default()
+        }
+    }
+
+    /// Tells if the bear can throw the spike.
+    pub fn can_throw(&self) -> bool {
+        self.can_throw
+    }
+
+    /// Sets what the rope looks like, once in each physics step.
+    pub fn show(&mut self, show: RopeShow) {
+        self.show = show;
+    }
+
+    /// Shakes the rope: `amount` is the speed of the pull in m/s.
+    pub fn shake(&mut self, amount: f32) {
+        self.shake = self.shake.max((amount * 0.012).clamp(0.0, 0.06));
+        self.shake_time = 0.0;
+    }
+
+    fn make_nodes(&mut self) {
+        let mut material = StandardMaterial3D::new_gd();
+        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
+        material.set_roughness(0.95);
+        material.set_cull_mode(CullMode::DISABLED);
+        let mut tube = MeshInstance3D::new_alloc();
+        tube.set_name("Tube");
+        tube.set_material_override(&material.upcast::<Material>());
+        self.base_mut().add_child(&tube);
+        self.tube = Some(tube);
+
+        // The spike: a cone with its point down, and its origin at the point
+        // where it goes into the rock.
+        let mut cone = CylinderMesh::new_gd();
+        cone.set_top_radius(0.011);
+        cone.set_bottom_radius(0.001);
+        cone.set_height(self.spike_length_m.max(0.02));
+        cone.set_radial_segments(6);
+        cone.set_rings(1);
+        let mut metal = StandardMaterial3D::new_gd();
+        metal.set_albedo(self.spike_colour);
+        metal.set_metallic(0.6);
+        metal.set_roughness(0.45);
+        cone.set_material(&metal.upcast::<Material>());
+        let mut spike = MeshInstance3D::new_alloc();
+        spike.set_name("Spike");
+        spike.set_mesh(&cone);
+        spike.set_visible(false);
+        self.base_mut().add_child(&spike);
+        self.spike = Some(spike);
+
+        // The mark of the aim: a flat ring on the surface.
+        let mut ring = TorusMesh::new_gd();
+        ring.set_inner_radius(0.075);
+        ring.set_outer_radius(0.1);
+        ring.set_rings(20);
+        ring.set_ring_segments(4);
+        let mut glow = StandardMaterial3D::new_gd();
+        glow.set_shading_mode(ShadingMode::UNSHADED);
+        glow.set_transparency(Transparency::ALPHA);
+        glow.set_flag(Flags::DISABLE_DEPTH_TEST, true);
+        glow.set_billboard_mode(BillboardMode::DISABLED);
+        ring.set_material(&glow.clone().upcast::<Material>());
+        let mut mark = MeshInstance3D::new_alloc();
+        mark.set_name("Mark");
+        mark.set_mesh(&ring);
+        mark.set_visible(false);
+        self.base_mut().add_child(&mark);
+        self.mark = Some(mark);
+        self.mark_material = Some(glow);
+    }
+
+    /// The belly of the bear in this frame.
+    fn belly(&self) -> Option<Vector3> {
+        let bear = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(crate::bear::BEAR_GROUP)?
+            .try_cast::<crate::bear::BfBear>()
+            .ok()?;
+        let belly = bear.bind().belly();
+        Some(belly)
+    }
+
+    fn draw(&mut self, dt: f32) {
+        self.shake_time += dt;
+        self.shake *= (-3.5 * dt).exp();
+        self.draw_mark();
+        let end = match self.show.end {
+            RopeEnd::At(place) => Some(place),
+            RopeEnd::Bear => self.belly().map(|b| Vec3::new(b.x, b.y, b.z)),
+        };
+        let out = !self.show.pins.is_empty() && end.is_some();
+        if let Some(tube) = &mut self.tube {
+            tube.set_visible(out);
+        }
+        if let Some(spike) = &mut self.spike {
+            spike.set_visible(out);
+        }
+        let (true, Some(end)) = (out, end) else {
+            return;
+        };
+        let mut pins = self.show.pins.clone();
+        let top = pins[0];
+        pins.push(end);
+        let line = curve(
+            &pins,
+            if self.show.tight { 0.0 } else { 0.06 },
+            self.shake,
+            self.shake_time,
+        );
+        let mesh = tube_mesh(&line, 0.5 * self.thickness_m.max(0.002), self.rope_colour);
+        if let Some(tube) = &mut self.tube {
+            tube.set_mesh(&mesh);
+        }
+        // The spike points into the rock. A loose one wiggles.
+        let wiggle = self.show.loose * self.show.loose * 0.25 * (self.shake_time * 31.0).sin();
+        let dir = self.show.spike_dir.normalize_or(-Vec3::Y);
+        let side = dir.any_orthonormal_vector();
+        let dir = (dir + side * wiggle).normalize();
+        let turn = glam::Quat::from_rotation_arc(-Vec3::Y, dir);
+        let place = top + dir * (0.18 * self.spike_length_m);
+        if let Some(spike) = &mut self.spike {
+            spike.set_global_transform(Transform3D::new(
+                Basis::from_quaternion(Quaternion::new(turn.x, turn.y, turn.z, turn.w)),
+                Vector3::new(place.x, place.y, place.z),
+            ));
+        }
+    }
+
+    fn draw_mark(&mut self) {
+        let mark_at = self.show.mark;
+        let camera = self
+            .base()
+            .get_viewport()
+            .and_then(|v| v.get_camera_3d())
+            .map(|c| c.get_global_position());
+        let Some(mark) = &mut self.mark else {
+            return;
+        };
+        mark.set_visible(mark_at.is_some());
+        let Some((at, normal, firm)) = mark_at else {
+            return;
+        };
+        let place = at + normal * 0.02;
+        let turn = glam::Quat::from_rotation_arc(Vec3::Y, normal.normalize_or(Vec3::Y));
+        let place = Vector3::new(place.x, place.y, place.z);
+        // The same size on the screen at each distance.
+        let far = camera.map_or(4.0, |c| c.distance_to(place));
+        let size = (far * 0.28).clamp(0.6, 5.0);
+        let basis = Basis::from_quaternion(Quaternion::new(turn.x, turn.y, turn.z, turn.w));
+        mark.set_global_transform(Transform3D::new(
+            basis * Basis::from_scale(Vector3::splat(size)),
+            place,
+        ));
+        if let Some(material) = &mut self.mark_material {
+            material.set_albedo(if firm {
+                Color::from_rgba(0.98, 0.95, 0.80, 0.9)
+            } else {
+                Color::from_rgba(0.95, 0.55, 0.20, 0.9)
+            });
+        }
+    }
+}
+
+/// The line that the rope is drawn along: through all pins, with a sag in
+/// the last part and a shake that goes away.
+fn curve(pins: &[Vec3], sag: f32, shake: f32, time: f32) -> Vec<Vec3> {
+    let mut line = vec![pins[0]];
+    let last = pins.len() - 2;
+    for (i, w) in pins.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let long = a.distance(b);
+        let bent = i == last && (sag > 0.0 || shake > 1e-4);
+        let n = if bent {
+            ((long / PIECE_M).ceil() as usize).clamp(1, MAX_PIECES)
+        } else {
+            1
+        };
+        let along = (b - a).normalize_or(-Vec3::Y);
+        let side = along.any_orthonormal_vector();
+        // Less sag on a rope that hangs straight down.
+        let level = 1.0 - along.y * along.y;
+        for k in 1..=n {
+            let t = k as f32 / n as f32;
+            let mut p = a.lerp(b, t);
+            if bent {
+                p.y -= 4.0 * t * (1.0 - t) * (sag * long * level).min(0.35);
+                let wave = (t * std::f32::consts::PI * 3.0).sin() * (time * 38.0).cos();
+                p += side * (shake * wave);
+            }
+            line.push(p);
+        }
+    }
+    line
+}
+
+/// A tube along a line, with a twist of light and dark strands.
+fn tube_mesh(line: &[Vec3], radius: f32, colour: Color) -> Gd<ArrayMesh> {
+    let count = line.len() * SIDES;
+    let mut positions = Vec::with_capacity(count);
+    let mut normals = Vec::with_capacity(count);
+    let mut colours = Vec::with_capacity(count);
+    let mut indices: Vec<i32> = Vec::with_capacity(count * 6);
+    let mut side = Vec3::ZERO;
+    let mut along = 0.0;
+    for (i, p) in line.iter().enumerate() {
+        let before = line[i.saturating_sub(1)];
+        let after = line[(i + 1).min(line.len() - 1)];
+        let dir = (after - before).normalize_or(-Vec3::Y);
+        if i > 0 {
+            along += p.distance(before);
+        }
+        // Keep the side of the last ring, so that the tube does not turn.
+        side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+        let up = dir.cross(side);
+        for k in 0..SIDES {
+            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let n = side * a.cos() + up * a.sin();
+            let q = *p + n * radius;
+            positions.push(Vector3::new(q.x, q.y, q.z));
+            normals.push(Vector3::new(n.x, n.y, n.z));
+            let strand = 0.86 + 0.14 * (along * 90.0 + a).sin();
+            colours.push(Color::from_rgb(
+                colour.r * strand,
+                colour.g * strand,
+                colour.b * strand,
+            ));
+        }
+        if i > 0 {
+            let (a, b) = (((i - 1) * SIDES) as i32, (i * SIDES) as i32);
+            for k in 0..SIDES as i32 {
+                let l = (k + 1) % SIDES as i32;
+                indices.extend([a + k, b + k, a + l, a + l, b + k, b + l]);
+            }
+        }
+    }
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    let positions = PackedVector3Array::from(positions);
+    let normals = PackedVector3Array::from(normals);
+    let colours = PackedColorArray::from(colours);
+    let indices = PackedInt32Array::from(indices);
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_drawn_rope_goes_through_each_pin() {
+        let pins = [
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(1.0, 4.0, 0.0),
+            Vec3::new(3.0, 1.0, 0.0),
+        ];
+        let line = curve(&pins, 0.06, 0.02, 0.3);
+        for pin in pins {
+            let near = line
+                .iter()
+                .map(|p| p.distance(pin))
+                .fold(f32::MAX, f32::min);
+            assert!(near < 1e-3, "{pin}: {near}");
+        }
+        // A tight rope with no shake is straight.
+        assert_eq!(curve(&pins, 0.0, 0.0, 0.3).len(), pins.len());
+        // A loose rope sags.
+        let level = [Vec3::ZERO, Vec3::X * 4.0];
+        let low = curve(&level, 0.06, 0.0, 0.0)
+            .iter()
+            .map(|p| p.y)
+            .fold(f32::MAX, f32::min);
+        assert!((-0.4..-0.1).contains(&low), "{low}");
+    }
+}

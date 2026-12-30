@@ -145,6 +145,7 @@ impl INode for BfTestRunner {
                     || name == "giant-check"
                     || name == "smoke-cave"
                     || name == "swim-film"
+                    || name == "rope"
                 {
                     continue;
                 }

@@ -39,6 +39,7 @@ pub const GRIP_META: &str = "bf_grip";
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
 
+mod rope_glue;
 mod swim_glue;
 mod tape_glue;
 
@@ -147,6 +148,8 @@ struct Controls {
     jump: bool,
     /// The let-go button (R21). In the water, it dives.
     let_go: bool,
+    /// The rope buttons (`plan/rope.md`).
+    rope: rope_glue::RopeInput,
 }
 
 /// The group that holds the bear. Other nodes find it there.
@@ -157,6 +160,10 @@ pub const BEAR_GROUP: &str = "bf_bear";
 /// Keys: W, A, S, D or the arrow keys to move, Shift to jog, Space to
 /// jump, C to let go of a wall. Gamepad: left stick to move, A to jump,
 /// the right shoulder button to jog, B to let go.
+///
+/// The rope (`plan/rope.md`): R or X plants the spike, holds to aim a throw,
+/// and brings the spike back. E or the right trigger goes up the rope, Q or
+/// the left trigger goes down.
 ///
 /// In deep water, hold the let-go button to dive and to go down, and hold
 /// jump to go up. A bear that does nothing under water drifts up slowly.
@@ -784,6 +791,8 @@ pub struct BfBear {
     /// The bear is in the curtain of this fall now (for the events).
     in_fall: Option<u32>,
 
+    /// The rope with the spike (`bear/rope_glue.rs`).
+    rope: rope_glue::RopeKit,
     /// The bear floats now, or it is under water.
     swimming: bool,
     /// The bear is under water: the player took it down (`swim::is_diving`).
@@ -813,6 +822,8 @@ pub struct BfBear {
     test_input: Option<(Vector2, bool)>,
     /// The test push up (1) or down (-1) in the water (`set_test_dive`).
     test_dive: f32,
+    /// The test buttons of the rope (`set_test_rope`).
+    test_rope: rope_glue::RopeInput,
     /// The replay tape that the bear records now (S-124, `tape_glue.rs`).
     recording: Option<tape_glue::Recording>,
     /// The replay that gives the input now (S-124, `BfReplay`).
@@ -905,6 +916,7 @@ impl ICharacterBody3D for BfBear {
             jog,
             jump: jump_down,
             let_go: let_go_down,
+            rope,
         } = self.tick_controls();
         let jump_pressed = jump_down && !self.jump_was_down;
         self.jump_was_down = jump_down;
@@ -916,12 +928,17 @@ impl ICharacterBody3D for BfBear {
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
 
+        self.rope_buttons(delta, rope);
         match self.mode {
+            Mode::Walk if self.hangs_on_rope() => {
+                self.hang(delta, wish, jog, jump_pressed, let_go_pressed)
+            }
             Mode::Walk => self.walk(delta, wish, jog, jump_pressed),
             Mode::Climb(climb) => self.climb(delta, climb, wish, jump_pressed, let_go_pressed),
             Mode::Mantle { from, to, time } => self.mantle(delta, from, to, time),
             Mode::Tumble => self.tumble(delta),
         }
+        self.rope_after(delta);
         if self.mode != Mode::Tumble {
             self.pose_body(delta);
             self.turn_capsule();
@@ -1257,6 +1274,17 @@ impl BfBear {
         self.test_dive = dive;
     }
 
+    /// Holds the rope button for a test, and pushes up (1) or down (-1) the
+    /// rope. It counts only while `set_test_input` is on.
+    #[func]
+    pub fn set_test_rope(&mut self, button: bool, climb: f32) {
+        self.test_rope = rope_glue::RopeInput {
+            button,
+            up: climb > 0.0,
+            down: climb < 0.0,
+        };
+    }
+
     /// Tells if the bear is under water.
     #[func]
     pub fn is_diving(&self) -> bool {
@@ -1275,6 +1303,7 @@ impl BfBear {
     pub fn clear_test_input(&mut self) {
         self.test_input = None;
         self.test_dive = 0.0;
+        self.test_rope = rope_glue::RopeInput::default();
     }
 
     /// Gives the gravity on the bear (m/s each second) and the factor
@@ -1352,6 +1381,9 @@ impl BfBear {
                 self.water.map_or(0.0, |w| w.depth),
                 self.wet.mean() * 100.0
             ),
+            Mode::Walk if self.hangs_on_rope() => {
+                format!("rope   stamina {stamina:.0}%")
+            }
             Mode::Walk if self.exhausted => format!("walk (tired)   stamina {stamina:.0}%"),
             Mode::Walk => format!("walk   stamina {stamina:.0}%"),
             Mode::Mantle { .. } => format!("onto a ledge   stamina {stamina:.0}%"),
@@ -1394,6 +1426,7 @@ impl BfBear {
             Mode::Mantle { .. } => ("mantle", 0.0, -1.0),
             Mode::Tumble => ("tumble", 0.0, -1.0),
             Mode::Walk if self.swimming => ("swim", 0.0, -1.0),
+            Mode::Walk if self.hangs_on_rope() => ("rope", 0.0, -1.0),
             Mode::Walk => {
                 let state = if !on_floor {
                     if velocity.y > 0.0 {
@@ -1549,7 +1582,12 @@ impl BfBear {
         // Just after the bear leaves a wall, it keeps its speed in the
         // air if the player gives no direction.
         let keeps_speed = !on_floor && wish == Vector2::ZERO && self.regrab_left > 0.0;
-        if !keeps_speed {
+        if let (false, Some(v)) = (
+            on_floor,
+            self.rope_flight(velocity, wish, rate * control * delta),
+        ) {
+            (velocity.x, velocity.z) = v;
+        } else if !keeps_speed {
             let (vx, vz) = approach((velocity.x, velocity.z), target, rate * control * delta);
             velocity.x = vx;
             velocity.z = vz;
@@ -1584,6 +1622,7 @@ impl BfBear {
             self.event("jump");
         }
 
+        velocity = self.rope_tether(velocity, delta);
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
         // A hard hit (a landing, a wall in the air) makes the bear tumble.
@@ -2439,6 +2478,9 @@ impl BfBear {
                 self.climb_turn_rate * 2.5,
                 AnimMode::Swim(self.swim_move()),
             ),
+            Mode::Walk if self.hangs_on_rope() => {
+                (self.hang_turn(), self.climb_turn_rate, AnimMode::Ground)
+            }
             Mode::Walk | Mode::Tumble => (
                 Quaternion::from_axis_angle(Vector3::UP, self.yaw),
                 self.climb_turn_rate * 2.5,
@@ -2493,6 +2535,7 @@ impl BfBear {
                 jog,
                 jump: self.test_dive > 0.0,
                 let_go: self.test_dive < 0.0,
+                rope: self.test_rope,
             };
         }
         let tree = self.base().get_tree();
@@ -2544,6 +2587,7 @@ impl BfBear {
             jog,
             jump,
             let_go,
+            rope: Self::read_rope_input(&input),
         }
     }
 

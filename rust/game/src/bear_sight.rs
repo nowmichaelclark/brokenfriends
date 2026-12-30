@@ -15,7 +15,8 @@
 //! `--bf-sight-sets=rim:0.5,sheen:0.2;rim:1` compares values of
 //! `BfBearModel` at each place, with no new build. The first set, number 0,
 //! is always the bear of the game. A value is a number or a colour (#7a5530). `--bf-sight-places=slope,sky` takes only
-//! some places (the start of a name).
+//! some places (the start of a name). `--bf-sight-at=x,y,z,heading;...` adds
+//! places of your own, also in the air: the bear is there for 0.2 s.
 
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::bear_model::BfBearModel;
@@ -52,6 +53,8 @@ struct Place {
     look: Vector2,
     pitch_deg: f32,
     water: Water,
+    /// The steps of the game before the picture.
+    ticks: u32,
 }
 
 struct Active {
@@ -179,6 +182,21 @@ impl BfBearSight {
             .into_iter()
             .filter(|p| only.is_empty() || only.iter().any(|o| p.name.starts_with(o.as_str())))
             .collect();
+        let mut places = places;
+        for (k, text) in arg("at").iter().flat_map(|s| s.split(';')).enumerate() {
+            let n: Vec<f32> = text.split(',').filter_map(|v| v.parse().ok()).collect();
+            if let [x, y, z, heading] = n[..] {
+                let way = heading.to_radians();
+                places.push(Place {
+                    name: format!("at-{k}"),
+                    at: Vector3::new(x, y, z),
+                    look: Vector2::new(way.sin(), -way.cos()),
+                    pitch_deg: -20.0,
+                    water: Water::Dry,
+                    ticks: 12,
+                });
+            }
+        }
         let mut sets = vec![Vec::new()];
         for text in arg("sets").iter().flat_map(|s| s.split(';')) {
             sets.push(
@@ -246,7 +264,7 @@ impl BfBearSight {
             .bind_mut()
             .set_look(behind, place.pitch_deg.to_radians());
         a.tick += 1;
-        if a.tick < if dive { 130 } else { 84 } {
+        if a.tick < place.ticks {
             return;
         }
         let shot = |tree: &Gd<SceneTree>| -> Option<Gd<Image>> {
@@ -367,6 +385,7 @@ fn find_places(t: &BfTerrain, sun: Vector2) -> Vec<Place> {
                 look,
                 pitch_deg: pitch,
                 water,
+                ticks: if water == Water::Dive { 130 } else { 84 },
             });
         }
     };

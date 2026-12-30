@@ -371,12 +371,29 @@ fn main() {
         );
         let h = w * 9 / 16;
         let style = RockStyle::for_recipe(&recipe);
-        let portals = portal::place(&g.zone, &world.caves, &g.obstacles, &recipe);
+        let portals = portal::outcrops(&g.zone, &world.caves, &g.obstacles, &recipe);
         println!(
             "seed {seed}: wild {:.2}, {}",
             recipe.dials.wild,
             style.summary()
         );
+        for p in portals
+            .iter()
+            .filter(|p| p.kind == portal::PortalKind::Shelf)
+        {
+            let (o, t) = (p.form.origin, p.form.turn);
+            let (x, z) = (
+                o[0] - 11.0 * t[1] + 5.0 * t[0],
+                o[2] + 11.0 * t[0] + 5.0 * t[1],
+            );
+            let yaw = (x - o[0]).atan2(z - o[2]).to_degrees();
+            let y = g.zone.heights.sample_world(x, z);
+            let rock = g.zone.geology.as_ref().map(|r| r.rock_at(o[0], o[2]));
+            println!(
+                "shelf at {o:.0?} {rock:?}: view {seed},{x:.1},{z:.1},{yaw:.0},10,{:.1}",
+                (o[1] - y - 1.0).max(1.0)
+            );
+        }
         let mut rows: Vec<Vec<u8>> = Vec::new();
         let mut n = 0;
         for (si, sys) in world.caves.systems.iter().enumerate() {

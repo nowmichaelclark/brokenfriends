@@ -187,6 +187,30 @@ impl RockMesh {
         edges.values().filter(|c| **c == 1).count()
     }
 
+    /// Keeps only the connected parts that `keep` takes, by their box.
+    pub fn keep_parts(&mut self, keep: impl Fn(V3, V3) -> bool) {
+        let mut on = vec![true; self.positions.len()];
+        for part in self.parts() {
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for &i in &part {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(self.positions[i as usize][k]);
+                    hi[k] = hi[k].max(self.positions[i as usize][k]);
+                }
+            }
+            if !keep(lo, hi) {
+                part.iter().for_each(|&i| on[i as usize] = false);
+            }
+        }
+        let old = std::mem::take(&mut self.indices);
+        self.indices = old
+            .chunks_exact(3)
+            .filter(|t| on[t[0] as usize])
+            .flatten()
+            .copied()
+            .collect();
+    }
+
     /// The parts of the mesh (groups of joined triangles), as lists of
     /// vertex indices.
     pub fn parts(&self) -> Vec<Vec<u32>> {

@@ -32,12 +32,14 @@
 use super::mesh::{mesh_field, Ground, RockMesh};
 use super::sdf::{self, length, normalize, smax, sub, Look, Part, V3};
 use super::{chipped, Fabric, Form, Kind, Palette, Rng, RockStyle, FILLET_SINK_M, SKIRT_M};
+use rayon::prelude::*;
+
 use crate::caves::mouths::{along, way_in};
 use crate::caves::{CaveSystem, Caves, Mouth, MouthKind};
 use crate::detmath::sin_cos;
 use crate::heightmap::HeightMap;
 use crate::highlands::Zone;
-use crate::noise::hash2;
+use crate::noise::{hash01, hash2};
 use crate::obstacles::Obstacle;
 use crate::recipe::{Mode, ZoneRecipe};
 use crate::scatter::{exclusions, Exclusion, ScatterParams};
@@ -58,10 +60,12 @@ pub enum PortalKind {
     Chimney,
     /// The rock over the mouth of a cave with a shape of its own (`lintel.rs`).
     Lintel,
+    /// A shelf of hard rock on a steep face, with no mouth (`lintel.rs`).
+    Shelf,
 }
 
 impl PortalKind {
-    pub const ALL: [PortalKind; 12] = [
+    pub const ALL: [PortalKind; 13] = [
         PortalKind::Crag,
         PortalKind::Shelter,
         PortalKind::Slot,
@@ -74,6 +78,7 @@ impl PortalKind {
         PortalKind::Pores,
         PortalKind::Chimney,
         PortalKind::Lintel,
+        PortalKind::Shelf,
     ];
 
     pub fn name(self) -> &'static str {
@@ -90,6 +95,7 @@ impl PortalKind {
             PortalKind::Pores => "pore mouth",
             PortalKind::Chimney => "vent",
             PortalKind::Lintel => "lintel",
+            PortalKind::Shelf => "shelf",
         }
     }
 }
@@ -108,6 +114,8 @@ pub(super) enum Outline {
     Flower { w: f32, h: f32, m: f32, deep: f32 },
     /// The roof of a cave as it is, and a free lane before it (`lintel.rs`).
     Door { w: f32, h: f32, lane: f32 },
+    /// No way in (`lintel.rs`).
+    Open,
 }
 
 impl Outline {
@@ -115,6 +123,7 @@ impl Outline {
     /// point (0, 0) is the middle of the floor.
     fn distance(self, x: f32, y: f32) -> f32 {
         match self {
+            Outline::Open => f32::MAX,
             Outline::Round { w, h } => {
                 let c = (h - w).max(0.0);
                 if y < c {
@@ -236,6 +245,10 @@ impl Portal {
     /// is the cave value there and `above` the height over the ground.
     fn passage(&self, w: V3, cave: f32, above: f32) -> f32 {
         let l = self.form.to_local(w);
+        if self.outline == Outline::Open {
+            // Only the caves behind it stay free.
+            return cave - 0.2;
+        }
         if let Outline::Door { w, h, lane } = self.outline {
             // In the hill the cave has its own walls. Before it the lane is as
             // high as the bear needs, and the overhang starts over the roof.
@@ -247,6 +260,7 @@ impl Portal {
             // The hole gets wider upward.
             let k = 1.0 + self.flare * l[1].max(0.0);
             let q = match self.outline {
+                Outline::Open => f32::MAX,
                 Outline::Flower { w, m, deep, .. } => {
                     let r = (l[0] * l[0] + l[2] * l[2]).sqrt();
                     r - w * k * flower(l[0], l[2], r, m, deep)
@@ -292,11 +306,8 @@ impl Portal {
         let mut d = self.form.shape(&self.look, w, voxel_m);
         let above = w[1] - ground.sample_world(w[0], w[2]);
         if let Some(outcrop) = &self.outcrop {
-            let at = |x: f32, z: f32| ground.sample_world(w[0] + x, w[2] + z);
-            let gx = 0.5 * (at(1.0, 0.0) - at(-1.0, 0.0));
-            let gz = 0.5 * (at(0.0, 1.0) - at(0.0, -1.0));
-            let off = above / (1.0 + gx * gx + gz * gz).sqrt();
-            d = sdf::smin(d, outcrop.distance(self.form.to_local(w), off), 0.2);
+            let off = outcrop.off(w, |x, z| ground.sample_world(x, z));
+            d = sdf::smin(d, outcrop.distance(self.form.to_local(w), off, above), 0.2);
         }
         if d > k {
             return d;
@@ -325,7 +336,7 @@ impl Portal {
         let heights = ground.heights;
         let low = self.form.origin[1] - 4.0;
         let g = heights.sample_world(self.form.origin[0], self.form.origin[2]);
-        mesh_field(
+        let mut mesh = mesh_field(
             &self.form,
             &self.look,
             palette,
@@ -334,8 +345,101 @@ impl Portal {
             SKIRT_M + (g - low).clamp(0.0, 30.0),
             |w, _, v| self.field(caves, heights, w, v),
             |p| -caves.air_value(heights, p),
-        )
+        );
+        if let Some(outcrop) = &self.outcrop {
+            // A small piece high on the hill is a crumb that hangs on a wall.
+            let floor = self.form.origin[1];
+            let shelf = self.kind == PortalKind::Shelf;
+            mesh.keep_parts(|lo, hi| {
+                let size = [0, 1, 2].map(|k| hi[k] - lo[k]);
+                if shelf {
+                    return size[0].max(size[2]) > 4.5;
+                }
+                lo[1] < floor + 1.0 && size[1] < 1.5 || size[0].max(size[1]).max(size[2]) > 2.2
+            });
+            // The rock is the rock of its hill, so it has the layers and the colours
+            // of the face behind it (`outcrop.gdshader`).
+            for (i, p) in mesh.positions.iter().enumerate() {
+                let q = outcrop.behind(*p, |x, z| heights.sample_world(x, z));
+                if let Some(c) = ground.colour(q[0], q[1]) {
+                    mesh.colours[i] = [c[0], c[1], c[2], 1.0];
+                }
+            }
+        }
+        mesh
     }
+}
+
+/// The bare rock round the mouths of all caves of a world with a land
+/// (`lintel.rs`). It does not change the zone or its caves.
+pub fn outcrops(
+    zone: &Zone,
+    caves: &Caves,
+    obstacles: &[Obstacle],
+    recipe: &ZoneRecipe,
+) -> Vec<Portal> {
+    if recipe.mode == Mode::Plain || zone.land.is_none() {
+        return Vec::new();
+    }
+    let style = RockStyle::for_recipe(recipe);
+    let busy = exclusions(zone, obstacles, &ScatterParams::default());
+    let all: Vec<_> = caves
+        .systems
+        .iter()
+        .enumerate()
+        .flat_map(|(si, sys)| {
+            sys.mouths
+                .iter()
+                .enumerate()
+                .map(move |(mi, m)| (si, mi, m))
+        })
+        .collect();
+    let mut out: Vec<Portal> = all
+        .into_par_iter()
+        .filter_map(|(si, mi, m)| {
+            let seed = hash2(si as i32 * 97 + mi as i32, 0x0907, zone.seed ^ 0x11E1);
+            super::lintel::make(zone, caves, &busy, (si, mi), m, &style, seed)
+        })
+        .collect();
+    out.extend(shelves(zone, caves, &busy, &style));
+    out
+}
+
+/// The shelves of hard rock on the steep faces of a world.
+fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) -> Vec<Portal> {
+    /// One try in each square of this size, in metres.
+    const CELL_M: f32 = 26.0;
+    /// The most shelves of a world.
+    const MOST: usize = 110;
+    let half = 0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0;
+    let n = (2.0 * half / CELL_M) as i32;
+    let seed = zone.seed ^ 0x5E1F;
+    let mut sites: Vec<(u32, [f32; 2])> = (0..n * n)
+        .into_par_iter()
+        .filter_map(|c| {
+            let (i, k) = (c % n, c / n);
+            let at = |a: i32, salt: u32| (a as f32 + hash01(i, k, seed ^ salt)) * CELL_M - half;
+            let p = [at(i, 1), at(k, 2)];
+            let near = |x: f32, z: f32, r: f32| (x - p[0]).hypot(z - p[1]) < r;
+            let free = !crate::caves::wet_near(zone, p[0], p[1], 6.0)
+                && !busy.iter().any(|b| near(b.x, b.z, b.radius + 6.0))
+                && !caves
+                    .mouths()
+                    .any(|m| near(m.pos[0], m.pos[2], m.radius_m + 16.0));
+            free.then(|| (hash2(i, k, seed ^ 3), p))
+        })
+        .collect();
+    sites.sort_unstable_by_key(|s| s.0);
+    let mut made: Vec<Portal> = sites
+        .par_iter()
+        .filter_map(|(hash, p)| super::lintel::shelf(zone, *p, style, *hash))
+        .collect();
+    made.truncate(MOST);
+    for (i, p) in made.iter_mut().enumerate() {
+        p.index = i;
+        p.form.number = 10_000 + i as u32;
+    }
+    made
 }
 
 /// Makes the rock of all mouths of a zone. The plain recipe has none.
@@ -352,15 +456,8 @@ pub fn place(
     let busy = exclusions(zone, obstacles, &ScatterParams::default());
     let mut out: Vec<Portal> = Vec::new();
     for (si, sys) in caves.systems.iter().enumerate() {
-        // The mouths of the other kinds have the shape of their own cave, and
-        // rock over it.
+        // The mouths of the other kinds have the shape of their own cave.
         if sys.kind != crate::caves::CaveKind::Halls {
-            if zone.land.is_some() {
-                out.extend(sys.mouths.iter().enumerate().filter_map(|(mi, m)| {
-                    let seed = hash2(si as i32 * 97 + mi as i32, 0x0907, zone.seed ^ 0x11E1);
-                    super::lintel::make(zone, caves, &busy, (si, mi), m, &style, seed)
-                }));
-            }
             continue;
         }
         for (mi, m) in sys.mouths.iter().enumerate() {
@@ -752,7 +849,7 @@ fn make(
             Outline::Round { w, h }
         }
         // It has a door, not a mouth: `lintel.rs` makes it.
-        PortalKind::Lintel => return None,
+        PortalKind::Lintel | PortalKind::Shelf => return None,
         PortalKind::Pores => {
             let w = rad * 0.95;
             blend = 0.9;

@@ -43,8 +43,8 @@ use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::{
     BoxMesh, BoxShape3D, Camera3D, CanvasLayer, CollisionShape3D, DirectionalLight3D, INode, Image,
     ImageTexture, Input, InputEventJoypadButton, InputEventJoypadMotion, Label, MeshInstance3D,
-    Node3D, Os, PhysicsRayQueryParameters3D, RenderingServer, StandardMaterial3D, StaticBody3D,
-    SubViewport, Texture2D,
+    Node3D, Os, PhysicsRayQueryParameters3D, RenderingServer, ShaderMaterial, StandardMaterial3D,
+    StaticBody3D, SubViewport, Texture2D,
 };
 use godot::global::{JoyAxis, JoyButton};
 use godot::prelude::*;
@@ -525,18 +525,19 @@ impl BfBearCourse {
             let on = |p: Vector2, y: f32| Vector3::new(p.x, y, p.y);
             if matches!(place, Place::Jetty | Place::JettyWater) {
                 drop(t);
-                // The jetty is 3 m long. It ends at the deep place.
+                // The jetty is 3 m long. It ends at the deep place. It goes
+                // far down, so the bear can't swim in under it.
                 let back = middle + shore * 1.5;
                 if a.jetty.is_none() {
                     let block = Block {
-                        size: [2.0, 0.4, 3.0],
+                        size: [2.0, 6.0, 3.0],
                         at: [0.0; 3],
                         pitch: 0.0,
                         roll: 0.0,
                         grip: 1.0,
                     };
                     let turn = Basis::from_axis_angle(Vector3::UP, (-shore.x).atan2(-shore.y));
-                    let place = Transform3D::new(turn, on(back, spot.level + JETTY_UP_M - 0.2));
+                    let place = Transform3D::new(turn, on(back, spot.level + JETTY_UP_M - 3.0));
                     a.jetty = Some(self.make_block(&block, place));
                 }
                 return Some(if place == Place::Jetty {
@@ -779,6 +780,64 @@ impl BfBearCourse {
         find("Model").filter(|n| n.is_visible())
     }
 
+    /// Where the shader of the model shows a point of a limb: the limb bends
+    /// in an arc and the foot turns around its end. The same sums as in
+    /// `vertex()` of the shader in `bear_model.rs`. A model with no such
+    /// values shows the point where it is.
+    fn shown(node: &Gd<Node3D>) -> impl Fn(Vector3) -> Vector3 {
+        let material = node
+            .clone()
+            .try_cast::<MeshInstance3D>()
+            .ok()
+            .and_then(|m| m.get_active_material(0))
+            .and_then(|m| m.try_cast::<ShaderMaterial>().ok());
+        let read = |name: &str| material.as_ref().map(|m| m.get_shader_parameter(name));
+        let number = |name: &str, or: f32| {
+            read(name)
+                .and_then(|v| v.try_to::<f32>().ok())
+                .unwrap_or(or)
+        };
+        let vector = |name: &str| read(name).and_then(|v| v.try_to::<Vector3>().ok());
+        let (angle, ankle) = (number("bend_angle", 0.0), number("bend_ankle", 0.0));
+        let length = number("bend_length", 1.0).max(1e-4);
+        let (along, side) = (vector("bend_along"), vector("bend_side"));
+        let turn = read("end_turn").and_then(|v| v.try_to::<Vector4>().ok());
+        let at = vector("end_at");
+        let ease = |from: f32, to: f32, x: f32| {
+            let e = ((x - from) / (to - from)).clamp(0.0, 1.0);
+            e * e * (3.0 - 2.0 * e)
+        };
+        move |mut p| {
+            let Some(along) = along else {
+                return p;
+            };
+            let t = p.dot(along) / length;
+            if let (Some(side), true) = (side, angle != 0.0) {
+                let inside = t.clamp(0.0, 0.86);
+                let k = angle / 0.86;
+                let r = length / k;
+                let mut h = k * (inside - 0.43);
+                let x = r * (h.sin() + (angle * 0.5).sin());
+                let y = r * (h.cos() - (angle * 0.5).cos());
+                let third = along.cross(side);
+                h *= 1.0 - ankle * ease(0.55, 0.86, t);
+                let dir = along * h.cos() - side * h.sin();
+                let out = side * h.cos() + along * h.sin();
+                p = along * x
+                    + side * y
+                    + dir * ((t - inside) * length)
+                    + out * side.dot(p)
+                    + third * third.dot(p);
+            }
+            if let (Some(q), Some(at)) = (turn, at) {
+                let e = ease(0.62, 0.92, t);
+                let q = Quaternion::new(q.x * e, q.y * e, q.z * e, 1.0 + (q.w - 1.0) * e);
+                p = at + q.normalized() * (p - at);
+            }
+            p
+        }
+    }
+
     /// Finds the end of each limb from its mesh.
     fn look_at_limbs(&self, a: &mut Active, bear: &Gd<BfBear>) {
         for (tip, id) in a.tips.iter_mut().zip(LIMBS) {
@@ -892,8 +951,9 @@ impl BfBearCourse {
             };
             let t = node.get_global_transform();
             let tip = &mut a.tips[i];
-            let end = t * tip.end;
-            let now: Vec<Vector3> = tip.points.iter().map(|p| t * *p).collect();
+            let shown = Self::shown(&node);
+            let end = t * shown(tip.end);
+            let now: Vec<Vector3> = tip.points.iter().map(|p| t * shown(*p)).collect();
             let (mut room, mut slid) = (9.0, 0.0);
             if let Some((point, normal)) = self.surface(bear, t.origin, end) {
                 let height = |q: &Vector3| (*q - point).dot(normal);

@@ -42,7 +42,7 @@ if [ -z "$seeds" ]; then seeds="1,7,42"; [ "$film" = 0 ] || seeds=1; fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 first="${seeds%%,*}"
-stage="walk,jog,shift,turn,weave,circle jump,gap,drop hill,side,steps,steep,slick wall no_,one_ chain_circuit,chain_flat"
+stage="walk,jog,shift,turn,weave,circle,stand jump,gap,drop hill,side,steps,steep,slick wall no_,one_ chain_circuit,chain_flat"
 real="beach,swim_turn,jetty dive,chain_water,water real_hill,real_cliff real_edge,real_rough"
 
 # One line for each part of the run: a name, a seed and the cases.

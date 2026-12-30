@@ -508,6 +508,8 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("real_edge_walk", "edge", "", "f 5; 0 1.5"),
     ("real_rough", "rough", "", "f+jog 1.5; l+jog 1 #turn90; l+jog+jump .12 #jump; l+jog @land/2; f+jog 1.2; r+jog 1 #turn90; b+jog 1.2 #turn90; 0 .7"),
     ("real_rough_one_leg", "rough", "r", "f+jog 2.5; l+jog 1.5 #turn90; 0 .8"),
+    // Last, so it doesn't change the step cycle of the others.
+    ("stand", "flat", "", "f+jog .6; 0 7 #stand"),
 ];
 
 /// All cases of the course.

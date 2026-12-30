@@ -172,8 +172,8 @@ fn stone(
         out.uvs[like],
         out.baked[like],
     );
-    // Fresh breaks and old faces: each stone has its own tone.
-    let tone = 0.68 + 0.42 * r(7);
+    // Dust lies on the floor and less on a stone, so a stone is darker.
+    let tone = 0.62 + 0.3 * r(7);
     let mut face = |t: [V; 3]| {
         let a = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
         let b = [0, 1, 2].map(|k| t[2][k] - t[0][k]);

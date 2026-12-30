@@ -1,8 +1,11 @@
 # The rope with a spike
 
 The spec is `plan/rope.md`. Tuning values: the node `Rope` (`BfRope`) in
-`main.tscn`, group `bf_rope`. Values that nobody signed are in
-`game/assumed.md`.
+`main.tscn`, group `bf_rope`.
+
+**Assumed, for Mikey to sign:** a thrown spike as well as a planted one, 15 m
+of rope, and 8 s for a full rest on the rope. All other numbers and the
+materials are guesses.
 
 | File (`rust/game/src/`) | Has |
 |---|---|

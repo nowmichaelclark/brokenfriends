@@ -524,8 +524,8 @@ impl Default for Flow {
             stumble: 2.2,
             reach_time: 0.16,
             brace_time: 0.26,
-            land_give: 0.30,
-            land_deepest: 0.075,
+            land_give: 0.24,
+            land_deepest: 0.072,
             give_frequency: 2.9,
             give_slow: 1.5,
             give_damping: 0.55,
@@ -534,7 +534,7 @@ impl Default for Flow {
             brake_step: 0.0022,
             turn_lag: 0.5,
             head_lead: 1.6,
-            weight_shift: 0.017,
+            weight_shift: 0.024,
             hug: 0.022,
             run_bounce: 2.0,
             run_twist: 2.6,
@@ -629,6 +629,8 @@ pub struct BearAnim {
     was_climbing: bool,
     /// The time since the bear took hold of the wall.
     grab_time: f32,
+    /// The bear came to the wall at a run, and its feet run on up the wall.
+    runs_up: bool,
     /// The number of ray casts of the holds, for the tests.
     hold_casts: usize,
     /// How far the body is from the middle of the bear, in model space.
@@ -639,6 +641,10 @@ pub struct BearAnim {
     edge_from: [Vec3; 2],
     /// This hand let go of the edge.
     edge_off: [bool; 2],
+    /// The leg that comes over the edge first.
+    edge_first: usize,
+    /// The place on the edge that a hand still has to take.
+    edge_hand: [Option<Vec3>; 2],
     /// The time since the bear left the floor.
     air_time: f32,
     grounded: bool,
@@ -653,6 +659,10 @@ pub struct BearAnim {
     rise: f32,
     /// The bear slid or rolled in the last step.
     was_carried: bool,
+    /// The time that a dive goes on when the water is reached, in seconds.
+    dives: f32,
+    /// The time that is left for a bear that swam to wade out, in seconds.
+    swam: f32,
     /// 1 when the bear just lost its balance.
     balance: f32,
     /// 1 while the bear stumbles after its own weight, 0 when it is steady.
@@ -717,12 +727,15 @@ impl Default for BearAnim {
             }; 4],
             was_climbing: false,
             grab_time: 0.0,
+            runs_up: false,
             hold_casts: 0,
             hang: SecondOrder::new(3.0, 0.6, 0.0, Vec3::ZERO),
             edge_time: 0.0,
             edge_step: [None; 2],
             edge_from: [Vec3::ZERO; 2],
             edge_off: [false; 2],
+            edge_first: 0,
+            edge_hand: [None; 2],
             air_time: 0.0,
             grounded: false,
             fall_speed: 0.0,
@@ -732,6 +745,8 @@ impl Default for BearAnim {
             roll: Somersault::default(),
             rise: 0.0,
             was_carried: false,
+            dives: 0.0,
+            swam: 0.0,
             balance: 0.0,
             trips: 0.0,
             rough: 0.0,
@@ -917,7 +932,29 @@ impl BearAnim {
             AnimMode::Swim(m) => Some(m),
             _ => None,
         };
-        let plunge = self.plunge(&input.view, mode_ground && !input.on_floor, origin, ground);
+        // Out of the water onto a beach: the bear lies in it, so the paws go
+        // down first and push, and the hips come up over the feet.
+        if swim_move.is_some() {
+            // A bear that only wades through deep places does not lie down.
+            self.swam = if self.swim.weight() > 0.75 { 0.3 } else { 0.0 };
+        } else if self.swam > 0.0 {
+            self.swam -= dt;
+            if mode_ground && input.on_floor && gait == Gait::Walk {
+                self.rise = self.rise.max(0.85);
+                self.swam = 0.0;
+            }
+        }
+        let in_air = mode_ground && !input.on_floor;
+        let mut plunge = self.plunge(&input.view, in_air, origin, ground);
+        if plunge.is_some() {
+            self.dives = 0.2;
+        } else if in_air && self.dives > 0.0 {
+            // The paws are in the water already, and the dive goes on.
+            self.dives -= dt;
+            plunge = Some(input.view.velocity);
+        } else {
+            self.dives = 0.0;
+        }
         let swim = self
             .swim
             .update(&p.swim, swim_move.as_ref(), plunge, turn, input.limbs, dt);
@@ -981,6 +1018,16 @@ impl BearAnim {
             flies: mode_ground && !grounded && !carried,
         };
         self.was_carried = carried;
+        if slides && input.view.bump > 0.25 {
+            // A bump goes through the seat, the head and the arms.
+            let hit = input.view.bump.min(4.0);
+            self.give.kick(0.30 * hit);
+            self.squash.kick((0.5 * hit * p.land_squash).min(2.0));
+            self.head.kick(Vec3::new(0.45 * hit, 0.0, 0.0));
+            for arm in 0..2 {
+                self.limbs[arm].kick(Vec2::new(-0.6 * hit, 1.1 * hit));
+            }
+        }
 
         let mut homes = [0, 1].map(|c| rig.contact_home(p, gait, c));
         if gait.lies() {
@@ -1124,7 +1171,7 @@ impl BearAnim {
         let height = self.height_goal(rig, p, &now, homes, normal);
         let height = self.height.update(dt, height) + bob - self.flow.rise_low * self.rise_low();
         // A hard landing takes longer to come up from.
-        let hard = smooth((self.last_hit - 4.8) / 3.5);
+        let hard = smooth((self.last_hit - 4.4) / 2.2);
         let rate =
             self.flow.give_frequency + (self.flow.give_slow - self.flow.give_frequency) * hard;
         self.give
@@ -1143,8 +1190,8 @@ impl BearAnim {
         let goal = self.lean_goal(p, &now, &on_wall);
         let tilt = self
             .tilt
-            .update(dt, goal.clamp_length_max(0.9))
-            .clamp_length_max(1.1);
+            .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
+            .clamp_length_max(1.3);
         let hop_lean = match gait {
             // The body leans over the leg that it stands on.
             Gait::Hop { leg } => -SIDE[2 + leg] * p.hop_lean * on,
@@ -1344,8 +1391,15 @@ impl BearAnim {
                 Mat3::from_quat(body_turn * local) * stretch_along(rest_dir, length),
                 joint,
             );
-            if i < 2 && grounded && contact.is_none() {
-                self.keep_above(&mut in_model, rest, normal);
+            let rolls = carried && self.roll.ball > 0.0;
+            if (i < 2 && grounded || rolls) && contact.is_none() {
+                // At the end of a roll, the feet go ahead to the ground.
+                let folds = rolls && now.view.part < 0.8;
+                self.keep_above(&mut in_model, rest, normal, 0.0, folds);
+            } else if slides {
+                // The limbs come up from the slope softly when it sits down.
+                let floor = Self::seat_ground(&now) - 0.12 * (1.0 - smooth(now.view.time / 0.25));
+                self.keep_above(&mut in_model, rest, Vec3::Y, floor, i >= 2);
             }
             limbs[i] = body_inverse * in_model;
             let tip = in_model.transform_point3(rest);
@@ -1420,7 +1474,9 @@ impl BearAnim {
             self.last_hit = hit;
             self.squash
                 .kick((0.6 * hit * p.land_squash).clamp(0.0, 4.5));
-            self.give.kick(hit * f.land_give);
+            // A small jump gives a little, and a deep fall gives a lot more.
+            let deep = 0.6 + 1.7 * smooth((hit - 3.9) / 2.0);
+            self.give.kick(hit * deep * f.land_give);
             // The speed on goes into a lean, the arms fall on.
             let on = (0.05 * hit * now.speed).min(1.2);
             self.tilt.kick(Vec2::new(on, 0.0));
@@ -1622,16 +1678,33 @@ impl BearAnim {
     }
 
     /// Turns an arm that hangs into the ground up out of it.
-    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3) {
+    /// `shorter` pulls the limb in instead: a turn would throw it around when
+    /// the joint is low.
+    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3, floor: f32, shorter: bool) {
         let paw = limb.transform_point3(rest);
-        let above = paw.dot(normal);
+        let above = paw.dot(normal) - floor;
         if above < 0.02 {
             let joint = Vec3::from(limb.translation);
             let to = paw - joint;
-            let up = paw + normal * (0.02 - above) - joint;
-            let turn =
-                Quat::from_rotation_arc(to.normalize_or(-Vec3::Y), up.normalize_or(-Vec3::Y));
-            limb.matrix3 = (Mat3::from_quat(turn) * Mat3::from(limb.matrix3)).into();
+            // An arm that points at the ground has no side to turn to, so it
+            // does not turn: a turn there would throw it from side to side.
+            let mut along = to.normalize_or(-Vec3::Y);
+            if !shorter {
+                let up = (to + normal * (0.02 - above)).normalize_or(along);
+                let aside = along.reject_from(normal).length();
+                let most = 1.1 * smooth((aside - 0.15) / 0.75);
+                let turn = Quat::from_rotation_arc(along, up);
+                let part = most / turn.to_axis_angle().1.abs().max(most).max(1e-3);
+                let turn = Quat::IDENTITY.slerp(turn, part);
+                limb.matrix3 = (Mat3::from_quat(turn) * Mat3::from(limb.matrix3)).into();
+                along = turn * along;
+            }
+            // The elbow bends for the rest of the way.
+            let high = joint.dot(normal) - floor;
+            let low = -along.dot(normal) * to.length();
+            let part = if low > 1e-3 { (high - 0.01) / low } else { 1.0 };
+            let part = part.clamp(0.45, 1.0);
+            limb.matrix3 = (stretch_along(along, part) * Mat3::from(limb.matrix3)).into();
         }
     }
 

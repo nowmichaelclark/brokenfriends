@@ -133,12 +133,14 @@ impl BearAnim {
         // A bear that is about to fall over swings its arms around.
         let falls = (1.0 - now.view.balance.clamp(0.0, 1.0)).max(self.trips);
         let round = TAU * 2.3 * self.time + 2.1 * arm as f32;
-        a += falls * Vec2::new(0.95 * round.sin(), 0.55 * round.cos());
+        // The circle is in front of the shoulder, not behind the back.
+        a += falls * Vec2::new(0.45 + 0.85 * round.sin(), 0.15 + 0.30 * round.cos());
         // A lean to one side lifts the arm of the other side.
         a.y += (side * body.roll * 1.2).clamp(-0.1, 0.5) * (1.0 - self.air.weight);
+        a.y = a.y.min(1.05);
         // A bear that stands: the paws are never quite still.
-        a.x += body.calm * 0.05 * noise(0.5, 21.0);
-        a.y += body.calm * (0.03 + 0.03 * noise(0.4, 31.0)) - 1.5 * body.life.breath;
+        a.x += body.calm * 0.13 * noise(0.45, 21.0);
+        a.y += body.calm * (0.05 + 0.05 * noise(0.4, 31.0)) - 2.0 * body.life.breath;
 
         // In the air: a throw up, out for the balance, and ready to land.
         let air = &self.air;

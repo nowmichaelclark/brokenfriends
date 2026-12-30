@@ -66,7 +66,7 @@ impl Somersault {
             self.speed = (self.angle - last).max(0.0) / dt;
         } else if self.angle != 0.0 {
             // The movement went on: the turn ends by itself.
-            self.angle += self.speed.max(13.0) * dt;
+            self.angle += self.speed.max(16.0) * dt;
         }
         self.active = part.is_some();
         if self.angle >= TAU - 1e-3 || (part.is_none() && self.angle.abs() < 1e-3) {
@@ -87,16 +87,22 @@ impl Somersault {
 
     /// The bear is so far over that its feet can not carry it.
     pub fn is_over(&self) -> bool {
-        self.angle > 0.0 && self.angle < TAU - 0.75
+        self.angle > 0.0 && self.angle < TAU - 0.30
     }
 }
 
 impl BearAnim {
+    /// How high the ground is in the model of a bear that slides: the round
+    /// end of its collision shape does not lie on a slope.
+    pub(super) fn seat_ground(now: &Now) -> f32 {
+        (SWIM_MIDDLE_M - BODY_RADIUS) * (1.0 - now.view.normal.y.clamp(0.0, 1.0))
+    }
+
     /// The height of the hips of a bear that slides, over the origin of the
     /// model. The bear lies on the slope, and the round end of its collision
     /// shape stands off it.
     pub(super) fn seat_height(&self, now: &Now) -> f32 {
-        let off = (SWIM_MIDDLE_M - BODY_RADIUS) * (1.0 - now.view.normal.y.clamp(0.0, 1.0));
+        let off = Self::seat_ground(now);
         // Bumps come through, more at speed.
         let bumps = 0.005 * (now.velocity.length() / 4.0).min(1.5);
         self.flow.seat_height + off + bumps * smooth_noise(self.time * 9.0, 70.0)
@@ -110,11 +116,18 @@ impl BearAnim {
         let back = if v.tuck {
             0.30
         } else {
-            -0.30 - 0.10 * speed - 0.18 * v.brake
+            // On a steep face it nearly lies on its back.
+            let steep = v.normal.y.clamp(0.0, 1.0).acos() - 0.65;
+            -0.30 - 0.10 * speed - 0.18 * v.brake - 1.45 * steep.max(0.0)
         };
-        let shake = 0.05 * speed * smooth_noise(self.time * 7.0, 71.0);
+        let shake = 0.07 * speed * smooth_noise(self.time * 7.0, 71.0);
+        // It looks for its balance, back and forth.
+        let shake = shake + 0.10 * smooth_noise(self.time * 1.1, 79.0) * f32::from(!v.tuck);
         let turn = self.seat_turn(now);
-        let sway = 0.06 * speed * smooth_noise(self.time * 2.3, 72.0);
+        // A steep face throws it from one side to the other.
+        let face = (0.8 - v.normal.y).clamp(0.0, 0.4);
+        let sway = (0.06 + 0.5 * face) * speed * smooth_noise(self.time * 2.3, 72.0)
+            + 0.16 * smooth_noise(self.time * 0.9, 78.0);
         Vec2::new(back + shake, -0.42 * turn + sway)
     }
 
@@ -145,14 +158,24 @@ impl BearAnim {
             1.05 + 0.25 * speed + 0.30 * noise(2.7, 75.0),
         );
         let mut length = 1.0;
-        // The paw on the inner side drags on the ground.
-        let inner = (side * self.seat_turn(now)).max(0.0);
+        // The paw on the inner side drags on the ground. On a straight way,
+        // now one paw and then the other one touches it.
+        let touch = smooth(1.8 * side * smooth_noise(self.time * 0.8, 80.0) - 0.25);
+        let inner = (side * self.seat_turn(now)).max(0.8 * touch);
         a = a.lerp(Vec2::new(-0.45, 0.70), smooth(inner));
         a.y += 0.35 * (-side * self.seat_turn(now)).max(0.0);
         // Both paws push into the ground behind the hips.
         let k = smooth(v.brake * 1.5);
-        a = a.lerp(Vec2::new(-0.75 + 0.05 * noise(8.0, 76.0), 0.42), k);
-        length += 0.10 * k.max(inner);
+        // A bear that lies on its back on a steep face has the ground right
+        // behind it: its arms go out to the sides and take turns to grab.
+        let flat = (-body.pitch / 0.85).clamp(0.0, 1.0);
+        // The faster it goes, the faster they try.
+        let grab = 1.5 * noise(2.4 + 0.8 * speed, 85.0);
+        let behind = Vec2::new(-0.85, 0.42).lerp(Vec2::new(0.25, 1.25), flat)
+            + Vec2::new(0.65 * grab.max(0.0), 0.45 * grab) * (0.35 + 0.65 * flat);
+        a = a.lerp(behind - Vec2::new(0.8 * body.pitch, 0.0), k);
+        a.x += 0.05 * k * noise(8.0, 76.0);
+        length += 0.10 * k.max(inner) * (1.0 - flat);
         a.x += 0.8 * body.pitch;
         a.y -= 0.5 * side * body.roll;
         (a, length)
@@ -168,9 +191,17 @@ impl BearAnim {
             return (Vec2::new(2.05, 0.05), 0.68);
         }
         let turn = side * self.seat_turn(now);
-        let ahead = 1.42 + 0.10 * bump - 0.17 * v.brake;
+        // A leg comes up now and then, and its heel finds the ground again.
+        let kick = smooth(2.2 * smooth_noise(self.time * 1.3, 81.0 + 6.0 * leg as f32) - 0.6);
+        let ahead = 1.42 + 0.16 * bump + 0.34 * kick * (1.0 - v.brake) - 0.17 * v.brake;
         let out = 0.22 + 0.25 * v.brake + 0.25 * turn.max(0.0);
         let length = 0.94 + 0.05 * bump + 0.12 * v.brake;
+        // On its back on a steep face, it kicks with bent legs.
+        let flat = smooth((-body.pitch - 0.45) / 0.5);
+        let rate = 2.4 + 0.8 * speed;
+        let pedal = 1.4 * smooth_noise(self.time * rate, 86.0 + 5.0 * leg as f32);
+        let ahead = ahead + flat * (0.50 + 0.45 * pedal);
+        let (out, length) = (out + 0.12 * flat, length - flat * (0.16 + 0.10 * pedal));
         (Vec2::new(ahead + body.pitch, out), length)
     }
 
@@ -183,19 +214,26 @@ impl BearAnim {
         let hug = Vec2::new(1.0, -0.05);
         let open = Vec2::new(0.9, 0.75);
         let a = reach.lerp(hug, smooth((t - 0.10) / 0.18));
-        (a.lerp(open, smooth((t - 0.72) / 0.2)), 0.92)
+        // The elbows bend while the bear lies on its arms.
+        let bent = smooth(t / 0.15) * smooth((0.75 - t) / 0.3);
+        (a.lerp(open, smooth((t - 0.72) / 0.2)), 0.95 - 0.28 * bent)
     }
 
     pub(super) fn ball_leg(&self, leg: usize) -> (Vec2, f32) {
         let t = self.roll.angle / TAU;
         let first = SIDE[2 + leg] == self.roll.side;
         // The last push off the ground, the tuck, and the reach for it.
-        let push = (Vec2::new(if first { -0.2 } else { -0.7 }, 0.08), 1.05);
+        let push = (Vec2::new(if first { 0.1 } else { -0.35 }, 0.08), 1.0);
         let tuck = (Vec2::new(1.75, 0.08), 0.68);
-        let out = (Vec2::new(if first { 0.75 } else { 0.25 }, 0.10), 0.95);
+        // One foot takes the ground, and the other one is still tucked in.
+        let out = if first {
+            (Vec2::new(0.25, 0.10), 0.98)
+        } else {
+            (Vec2::new(0.95, 0.10), 0.78)
+        };
         let mix =
             |a: (Vec2, f32), b: (Vec2, f32), k: f32| (a.0.lerp(b.0, k), a.1 + (b.1 - a.1) * k);
-        let g = mix(push, tuck, smooth((t - 0.08) / 0.22));
+        let g = mix(push, tuck, smooth((t - 0.03) / 0.22));
         mix(g, out, smooth((t - 0.70) / 0.2))
     }
 

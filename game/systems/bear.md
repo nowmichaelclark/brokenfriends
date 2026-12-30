@@ -19,12 +19,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
     bear. It uses 3% of the stamina.
   - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
-    the bear sits down and slides. The stick turns the slide. The stick
-    back brakes it. Jump leaves it. The let-go button starts a slide on
-    ground of 16 degrees or more, and makes the bear small and fast in it.
-    A slide that gets slow on flatter ground ends in a run.
+    the bear sits down and slides. The stick to the side carves. The stick up
+    the hill brakes, and on a steep face the paws then hold. Without a brake,
+    the slide slowly gets faster. Jump leaves it with its speed. The let-go
+    button starts a slide on 16 degrees or more, and makes the bear small and
+    fast in it. A slow slide on flatter ground ends in a run.
   - **Out of a tumble.** After the first hit, the stick ends a tumble: the
-    bear rolls onto its feet in 0.3 s and keeps most of its speed.
+    bear rolls onto its feet in 0.3 s and keeps most of its speed. On a
+    steep face, the stick turns the tumble into a slide.
   - **Steps.** The bear walks up a step of 10 cm without a stop. It
     scrambles onto a step of 21 cm. A higher step is a wall to climb. A
     bear with fewer limbs steps less high.
@@ -32,10 +34,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     a slope, a hard landing and rough ground cost balance. At zero, the bear
     stumbles for 0.45 s and has less control. A slower run saves it.
     If not, a steep hill makes the bear slide. A walk is always steady.
-  - **Slopes.** The bear runs a little faster down a slope, and a little
-    slower up it.
+  - **Slopes.** The bear runs a little faster down and a little slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
-    before, the speeds, the balance and the way down to ground or water.
+    before, the speeds, the balance, and how far a wall, the ground and water
+    are.
   - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps`
     (or `all`) turns parts off. Each part also has a switch on `Bear`.
 - **Climbing** (`rust/game/src/climb.rs`, R11). The bear climbs each
@@ -137,7 +139,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the ears and the hump stay behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
     one pushes. The legs reach for the ground, and the paws for a wall.
-    The body goes down by the speed of the landing.
+    The body goes down by the speed of the landing: 4 to 8 cm.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits, leans back and steers
@@ -146,16 +148,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **A bear that waits** (`life.rs`) breathes, moves its weight, looks
     around and does small things. The first step of a walk ends them.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
-    When the body is 8 cm away from it, the limb steps. A fan of 4 rays
-    (2 for a foot) looks for a new hold; the distance, the angle and the
-    grip give each one a score. The hands step in turn, each with the
-    foot of the other side. The body hangs from the hand that holds, and
-    the arm pulls it on. Over an edge, the chest goes first, then one
-    knee, then the other foot. With no hold, the hand tries again after
-    0.15 s.
+    When the body is 8 cm away from it, the limb steps. A fan of rays
+    looks for a new hold and gives each one a score. The hands step in
+    turn, each with the foot of the other side. Over an edge, the hands
+    push and one knee goes first. A low step takes one foot.
   - **Cost.** One step takes about 7 microseconds in the cloud
-    container and 2 ray casts at most on the ground. The playtest
-    recorder writes the time (`anim_us` in `samples.jsonl`).
+    container and 2 ray casts at most on the ground (`anim_us`).
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:

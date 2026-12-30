@@ -191,7 +191,9 @@ impl BearAnim {
                 };
             } else {
                 let u = match (c == lead, runs) {
-                    (true, _) => 0.35,
+                    // Out of a roll, one foot takes the bear at once.
+                    (true, true) => 0.7,
+                    (true, false) => 0.35,
                     (false, true) => 0.0,
                     (false, false) => 0.2,
                 };
@@ -218,8 +220,12 @@ impl BearAnim {
             }
         }
         if runs {
-            // The leading foot starts its stance now.
-            self.phase = if lead == 0 { 0.02 } else { 0.52 };
+            // The leading foot starts its stance when it is on the ground.
+            let soon = match self.feet[lead].state {
+                FootState::Swing { u, .. } => (1.0 - u) * (1.0 - self.duty),
+                FootState::Planted => 0.0,
+            };
+            self.phase = (1.02 - soon + 0.5 * lead as f32).fract();
         }
     }
 

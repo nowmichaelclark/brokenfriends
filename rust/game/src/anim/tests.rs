@@ -168,18 +168,19 @@ fn the_rig_has_the_size_of_the_bear() {
 #[test]
 fn a_bear_that_stands_has_its_rest_pose() {
     let mut w = Walker::new(Plane::flat());
-    w.run(0.0, 3.0);
+    // Later, it moves its weight and its feet.
+    w.run(0.0, 1.0);
     for foot in 0..2 {
         let home = w.rig.foot_home(foot);
         assert!(w.tip(2 + foot).distance(home) < 0.004, "foot {foot}");
         let rest = w.rig.body_joint + w.rig.limb_joint[foot] + w.rig.limb_tip[foot];
-        assert!(w.tip(foot).distance(rest) < 0.02, "paw {foot}");
+        assert!(w.tip(foot).distance(rest) < 0.035, "paw {foot}");
     }
     let lift = w.pose.body.translation.y - w.rig.body_joint.y;
     assert!(lift.abs() < 0.004, "lift {lift}");
-    // A bear that stands uses no ray casts.
+    // A bear that stands uses no ray casts, until it moves a foot.
     let casts = w.ground.casts;
-    w.run(0.0, 1.0);
+    w.run(0.0, 0.4);
     assert_eq!(w.ground.casts, casts);
 }
 
@@ -375,7 +376,8 @@ fn a_landing_squashes_the_body_and_it_comes_back() {
     );
     w.run(0.0, 3.0);
     let tall = (w.pose.body.matrix3 * Vec3::Y).length();
-    assert!((tall - 1.0).abs() < 0.01, "the body is {tall} tall at rest");
+    // The breath still moves it.
+    assert!((tall - 1.0).abs() < 0.02, "the body is {tall} tall at rest");
 }
 
 #[test]

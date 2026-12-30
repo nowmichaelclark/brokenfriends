@@ -109,6 +109,21 @@ pub struct MoveView {
     /// In the air: the distance down to a surface of water below the bear, in
     /// metres. Infinite if there is none.
     pub water: f32,
+    /// The distance from the body to a wall that the bear can climb on its way,
+    /// in metres. Infinite if it does not get there in the next 0.3 s.
+    pub wall: f32,
+    /// The normal of that wall.
+    pub wall_normal: Vec3,
+    /// How high the way of this mantle goes, in metres (0.1 to 0.2 is a step,
+    /// more is the top of a wall).
+    pub rise: f32,
+    /// The bumps that a slide takes in this step, into the body, in m/s.
+    pub bump: f32,
+    /// The push of the stick across the way of a slide or a swim: -1 is to the
+    /// right of the bear, 1 to its left.
+    pub side: f32,
+    /// Just out of the water: 1 is still flat, 0 stands. It goes down in 0.3 s.
+    pub ashore: f32,
     /// The bear stumbles now: quick small steps after its own weight.
     pub stumble: bool,
 }
@@ -135,6 +150,12 @@ impl Default for MoveView {
             balance: 1.0,
             tip: Vec2::ZERO,
             water: f32::INFINITY,
+            wall: f32::INFINITY,
+            wall_normal: Vec3::Y,
+            rise: 0.0,
+            bump: 0.0,
+            side: 0.0,
+            ashore: 0.0,
             stumble: false,
         }
     }
@@ -190,11 +211,19 @@ pub struct FlowParams {
     pub slide_drag: f32,
     /// How fast a slide turns, in rad/s.
     pub slide_steer: f32,
+    /// How fast the stick pushes a slide to the side, across the hill, in
+    /// m/s each second, and the speed that it can give.
+    pub slide_carve: f32,
+    pub slide_carve_speed: f32,
     /// The paws hold a slide on firm ground at this speed, in m/s.
     pub slide_hold_speed: f32,
     /// How strongly the paws slow a slide above that speed, in m/s each
     /// second on firm ground.
     pub slide_brake: f32,
+    /// A slide without a brake gets faster by this much each second, up to
+    /// the most, in m/s.
+    pub slide_gain: f32,
+    pub slide_gain_most: f32,
     /// The same when the stick points back.
     pub slide_back_brake: f32,
     /// The part of the lost speed that a slide keeps where the ground bends
@@ -234,8 +263,12 @@ impl Default for FlowParams {
             slide_friction: 0.14,
             slide_drag: 0.05,
             slide_steer: 2.6,
+            slide_carve: 9.0,
+            slide_carve_speed: 4.5,
             slide_hold_speed: 5.0,
             slide_brake: 12.0,
+            slide_gain: 1.3,
+            slide_gain_most: 3.0,
             slide_back_brake: 24.0,
             slide_bend_keep: 0.6,
             roll_length: 1.0,
@@ -391,6 +424,8 @@ pub struct SlideInput {
     pub gravity: f32,
     pub wish: Vec2,
     pub tuck: bool,
+    /// The time that the bear slides without a brake, in seconds.
+    pub loose: f32,
     /// How well the bear can brake and steer (0 to 1). Fewer paws hold less.
     pub paws: f32,
     pub dt: f32,
@@ -415,17 +450,32 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
         p.slide_friction * rough * i.gravity * n.y.max(0.0) + p.slide_drag * speed * speed;
     // The paws.
     let level = Vec2::new(v.x, v.z);
-    let back = if level.length() > 0.1 {
-        (-i.wish.dot(level.normalize())).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    // The stick away from the way of the slide brakes, and so does the stick
+    // up the hill: the bear can stop from each way.
+    let fall = Vec2::new(n.x, n.z);
+    let mut back = 0.0f32;
+    if level.length() > 0.1 {
+        back = -i.wish.dot(level.normalize());
+    }
+    if fall.length() > 0.2 {
+        back = back.max(-i.wish.dot(fall.normalize()));
+    }
+    let back = back.clamp(0.0, 1.0);
     let mut force = back * p.slide_back_brake;
     if !i.tuck {
-        let hold = p.slide_hold_speed + 6.0 * (0.7 - grip).max(0.0);
+        // The paws give way little by little, and more if the player leans
+        // down the hill. A brake gets the hold back.
+        let lean = if fall.length() > 0.2 {
+            i.wish.dot(fall.normalize()).max(0.0)
+        } else {
+            0.0
+        };
+        let more = (i.loose * p.slide_gain).min(p.slide_gain_most);
+        let hold =
+            p.slide_hold_speed + 6.0 * (0.7 - grip).max(0.0) + more * (0.5 + 0.5 * lean) + lean;
         force = force.max(((speed - hold) / 1.5).clamp(0.0, 1.0) * p.slide_brake);
     }
-    force *= i.paws.clamp(0.0, 1.0) * (0.3 + 0.7 * grip);
+    force *= i.paws.clamp(0.0, 1.0) * (0.45 + 0.55 * grip);
     slow += force;
     let brake = (force / p.slide_brake.max(0.1)).clamp(0.0, 1.0);
     v *= (speed - slow * i.dt).max(0.0) / speed;
@@ -437,6 +487,16 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
         let flat = turned - n * turned.dot(n);
         if flat.length() > 1e-3 {
             v = flat.normalize() * v.length();
+        }
+        // A push to the side carves across the hill at once.
+        if fall.length() > 0.2 {
+            let f = fall.normalize();
+            let side = Vec3::new(-f.y, 0.0, f.x);
+            let push = i.wish.x * side.x + i.wish.y * side.z;
+            let has = v.dot(side) * push.signum();
+            if has < p.slide_carve_speed {
+                v += side * (push * p.slide_carve * (0.3 + 0.7 * i.paws) * i.dt);
+            }
         }
     }
     (v, brake)
@@ -903,6 +963,7 @@ mod tests {
                     gravity: 14.0,
                     wish,
                     tuck,
+                    loose: 0.0,
                     paws,
                     dt: DT,
                 },

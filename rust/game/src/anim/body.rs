@@ -50,7 +50,10 @@ impl BearAnim {
         match now.mode {
             AnimMode::Ground if now.slides => self.seat_lean(now) * (1.0 - self.lie),
             // A ball does not lean, and it comes up with its weight ahead.
-            AnimMode::Ground if self.roll.angle != 0.0 => Vec2::new(0.10, 0.0),
+            AnimMode::Ground if self.roll.angle != 0.0 => {
+                let up = smooth((self.roll.angle - 0.6 * TAU) / (0.3 * TAU));
+                Vec2::new(0.10 + 0.45 * up, 0.0)
+            }
             AnimMode::Ground if self.grounded => {
                 let pull = now.accel_m.clamp_length_max(34.0);
                 // The rise of the ground ahead and to the left side.
@@ -93,7 +96,8 @@ impl BearAnim {
                 // Over the edge with the chest first, then up onto the feet.
                 let t = self.edge_part(now);
                 let over = smooth(t / 0.25) * (1.0 - smooth((t - 0.35) / 0.65));
-                Vec2::new(0.95 * over + 0.12, 0.0)
+                let deep = if Self::vaults(now) { 0.30 } else { 0.95 };
+                Vec2::new(deep * over + 0.12, 0.0)
             }
             AnimMode::Swim(_) => Vec2::ZERO,
         }
@@ -164,6 +168,11 @@ impl BearAnim {
         head = head.lerp(Vec3::new(0.60, 0.0, 0.0), self.roll.ball);
         if now.slides {
             head.y += 0.35 * self.seat_turn(now);
+            if !now.view.tuck {
+                // It looks around on a long way down.
+                head.y += 0.45 * smooth_noise(self.time * 0.7, 82.0);
+                head.x += 0.16 * smooth_noise(self.time * 1.0, 83.0) + 0.05;
+            }
         }
         head.x = head.x.clamp(-0.65 - self.lie, 0.6);
         head

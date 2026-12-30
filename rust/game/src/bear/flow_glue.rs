@@ -23,12 +23,19 @@ pub(super) struct Slide {
     pub(super) time: f32,
     pub(super) brake: f32,
     pub(super) tuck: bool,
+    /// The time without a brake, in seconds.
+    loose: f32,
+    /// The hit of the ground in this step, in m/s.
+    bump: f32,
 }
 
 /// The steepest ground that a slide stays on. A steeper face is a fall.
-const SLIDE_MAX_DEGREES: f32 = 80.0;
+pub(super) const SLIDE_MAX_DEGREES: f32 = 80.0;
 /// A slide or a roll without ground for this long is in the air, in seconds.
 const OFF_GROUND_S: f32 = 0.07;
+/// A sliding bear that is this near to the face still brakes and steers, in
+/// metres.
+const SLIDE_NEAR_M: f32 = 0.35;
 /// How far the snap holds a slide on the ground, in metres.
 const SLIDE_SNAP_M: f32 = 0.16;
 /// The snap of Godot for the other movements, in metres.
@@ -49,6 +56,10 @@ impl BfBear {
             slide_friction: self.slide_friction.max(0.0),
             slide_drag: self.slide_drag.max(0.0),
             slide_steer: self.slide_steer_degrees.to_radians(),
+            slide_carve: self.slide_carve.max(0.0),
+            slide_gain: self.slide_gain.max(0.0),
+            slide_gain_most: self.slide_gain_most.max(0.0),
+            slide_carve_speed: self.slide_carve_speed.max(0.0),
             slide_hold_speed: self.slide_hold_speed.max(0.5),
             slide_brake: self.slide_brake.max(0.0),
             slide_back_brake: self.slide_back_brake.max(0.0),
@@ -307,6 +318,8 @@ impl BfBear {
             time: 0.0,
             brake: 0.0,
             tuck: self.dive_down,
+            loose: 0.0,
+            bump: 0.0,
         });
         self.thrown = None;
         self.push_time = 0.0;
@@ -336,7 +349,14 @@ impl BfBear {
         let grip = self.grip_below(slide.normal);
         slide.tuck = self.dive_down;
         let paws = 0.25 * self.limbs.count() as f32;
-        if slide.off == 0.0 {
+        // A small hop over a bump is still the slide: the paws reach the face.
+        let gap = if slide.off > 0.0 && !slide.lip {
+            self.gap_to(slide.normal)
+        } else {
+            0.0
+        };
+        let near = gap < SLIDE_NEAR_M;
+        if !slide.lip && near {
             let input = SlideInput {
                 velocity: slide.velocity,
                 normal: slide.normal,
@@ -344,10 +364,18 @@ impl BfBear {
                 gravity: self.fall_acceleration,
                 wish: Vec2::new(wish.x, wish.y),
                 tuck: slide.tuck,
+                loose: slide.loose,
                 paws,
                 dt: delta,
             };
             (slide.velocity, slide.brake) = slide_step(&input, &p);
+            slide.velocity -= slide.normal * (gap * 12.0).min(4.0);
+            let fall = Vec2::new(slide.normal.x, slide.normal.z).normalize_or_zero();
+            slide.loose = if input.wish.dot(fall) < -0.3 {
+                (slide.loose - 4.0 * delta).max(0.0)
+            } else {
+                slide.loose + delta
+            };
         } else if slide.lip {
             let gap = self.gap_to(slide.normal);
             let gravity = self.fall_acceleration;
@@ -394,12 +422,18 @@ impl BfBear {
             slide.off = 0.0;
             slide.lip = false;
             let beside = wall.map_or(before, |n| before + n * hit(n));
+            slide.bump = hardest;
             slide.velocity = slide_bend(beside, slide.normal, normal, &p);
             slide.normal = normal;
         } else {
             slide.off += delta;
+            slide.bump = 0.0;
             slide.velocity = after;
-            let most = if slide.lip { 0.35 } else { OFF_GROUND_S };
+            let most = if slide.lip || near {
+                0.35
+            } else {
+                OFF_GROUND_S
+            };
             if slide.off >= most {
                 self.end_slide(after, "air");
                 return;
@@ -409,7 +443,15 @@ impl BfBear {
         let slope = slope_angle(slide.normal);
         let speed = slide.velocity.length();
         self.mode = Mode::Slide(slide);
-        if slope.to_degrees() > self.max_slope_degrees && speed < self.slide_catch_speed {
+        // Slippery ground holds only a bear that is nearly at rest.
+        let catch = if grip >= self.firm_grip {
+            self.slide_catch_speed
+        } else if grip > self.loose_grip {
+            self.let_go_slide_speed * 0.6
+        } else {
+            0.0
+        };
+        if slope.to_degrees() > self.max_slope_degrees && speed < catch {
             self.base_mut().set_velocity(to_godot(slide.velocity));
             self.try_grab(delta, wish);
             if matches!(self.mode, Mode::Climb(_)) {
@@ -609,10 +651,9 @@ impl BfBear {
             return false;
         }
         let tuck = self.presses.tucked(self.tuck_window * 1.5);
-        let eager = self.last_wish.length() > 0.3
-            && self.settle.time >= self.recover_seconds * 1.5
-            && velocity.length() < self.recover_walk_speed;
-        if !tuck && !eager {
+        let wants = self.last_wish.length() > 0.3 && self.settle.time >= self.recover_seconds * 1.5;
+        let eager = wants && velocity.length() < self.recover_walk_speed;
+        if !tuck && !wants {
             return false;
         }
         let from = to_glam(at) + Vec3::Y * 0.1;
@@ -635,7 +676,9 @@ impl BfBear {
         let along = v - hit.normal * v.dot(hit.normal);
         let slope = slope_angle(hit.normal).to_degrees();
         let steep = slope > self.max_slope_degrees;
-        if steep && !(tuck && self.flow_slide && slope < SLIDE_MAX_DEGREES) {
+        // On a long steep face, the stick is enough to sit down and slide.
+        let slides = self.flow_slide && slope < SLIDE_MAX_DEGREES;
+        if if steep { !slides } else { !tuck && !eager } {
             return false;
         }
         self.get_up(false);
@@ -777,6 +820,11 @@ impl BfBear {
         self.mantle_path = Path::new(to_glam(from), to_glam(to), start, end, seconds);
         self.base_mut().set_velocity(Vector3::ZERO);
         self.mode = Mode::Mantle { time: 0.0 };
+        // It moves in this step, so the bear does not stop for one step.
+        if self.flow_edges {
+            let delta = self.base().get_physics_process_delta_time() as f32;
+            self.mantle(delta, 0.0);
+        }
     }
 
     /// The speed at the end of a mantle: the walk of the stick, if it points
@@ -801,7 +849,8 @@ impl BfBear {
         let path = self.mantle_path;
         // A small arc lifts the feet above the edge.
         let part = (time / path.seconds).clamp(0.0, 1.0);
-        let lift = (part * std::f32::consts::PI).sin() * 0.04;
+        // It starts and ends with no jerk.
+        let lift = (part * std::f32::consts::PI).sin().powi(2) * 0.04;
         let position = path.at(time) + Vec3::Y * lift;
         self.base_mut().set_global_position(to_godot(position));
         self.base_mut().set_velocity(Vector3::ZERO);
@@ -815,6 +864,22 @@ impl BfBear {
     }
 
     /// Writes what the animation reads about this step.
+    /// The distance to a wall that the bear runs or falls into in the next
+    /// 0.3 s, and the normal of the wall.
+    fn wall_ahead(&mut self, velocity: Vec3) -> Option<(f32, Vec3)> {
+        let level = Vec3::new(velocity.x, 0.0, velocity.z);
+        if level.length() < 0.5 || !self.gait_profile().climb.can_climb {
+            return None;
+        }
+        let way = level.normalize();
+        let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
+        let far = RADIUS + level.length() * 0.4;
+        let steep = self.max_slope_degrees.to_radians();
+        let hit = self.surface()?.cast(centre, centre + way * far)?;
+        let faces = slope_angle(hit.normal) > steep && way.dot(hit.normal) < -0.3;
+        faces.then(|| ((hit.point - centre).length() - RADIUS, hit.normal))
+    }
+
     pub(super) fn update_view(&mut self, delta: f32) {
         let velocity = match self.mode {
             Mode::Climb(climb) => climb.velocity(),
@@ -861,22 +926,35 @@ impl BfBear {
             .water
             .filter(|w| state == MoveState::Air && w.depth > 0.15 && w.level < feet_y)
             .map_or(f32::INFINITY, |w| feet_y - w.level);
+        // The paws reach for a wall before the body gets there.
+        let wall = if matches!(state, MoveState::Walk | MoveState::Run | MoveState::Air) {
+            self.wall_ahead(velocity)
+        } else {
+            None
+        };
         let normal = match self.mode {
             Mode::Climb(climb) => climb.normal,
             Mode::Slide(slide) => slide.normal,
             _ if on_floor => to_glam(self.base().get_floor_normal()),
             _ => Vec3::Y,
         };
+        let feet = self.base().get_global_position();
+        let relief = match self.mode {
+            Mode::Slide(_) => self.relief_under(feet).y,
+            _ => 0.0,
+        };
         let wish = Vec2::new(self.last_wish.x, self.last_wish.y);
         let yaw = self.yaw;
         let jog = self.jog_down;
         let last_yaw = std::mem::replace(&mut self.view_yaw, yaw);
         let mantle = self.mantle_path.seconds;
+        let rise = self.mantle_path.to.y - self.mantle_path.from.y;
         if !matches!(self.mode, Mode::Walk) || self.swimming {
             self.balance = Balance::default();
         }
         let balance = self.balance;
         let mode = self.mode;
+        let last_relief = std::mem::replace(&mut self.last_relief, relief);
         let view = &mut self.view;
         view.enter(state, delta);
         view.acceleration = (velocity - view.velocity) / delta.max(1e-4);
@@ -887,10 +965,34 @@ impl BfBear {
         view.normal = normal;
         view.drop = drop;
         view.water = water;
+        (view.wall, view.wall_normal) = wall.unwrap_or((f32::INFINITY, Vec3::Y));
+        view.rise = match mode {
+            Mode::Mantle { .. } => rise,
+            _ => 0.0,
+        };
         view.land_age += delta;
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;
+        // The cups and clefts that the eye sees are bumps too.
+        view.bump = match mode {
+            Mode::Slide(slide) => {
+                slide.bump + ((relief - last_relief).abs() / delta.max(1e-3)).min(2.0)
+            }
+            _ => 0.0,
+        };
+        let heading = Vec2::new(velocity.x, velocity.z).normalize_or_zero();
+        view.side = match state {
+            MoveState::Slide | MoveState::Swim | MoveState::Dive => wish.perp_dot(heading),
+            _ => 0.0,
+        };
+        view.ashore = match (state, view.before) {
+            (MoveState::Swim | MoveState::Dive, _) => 1.0,
+            (MoveState::Stand | MoveState::Walk | MoveState::Run | MoveState::Air, _) => {
+                (view.ashore - delta / 0.3).max(0.0)
+            }
+            _ => 0.0,
+        };
         view.part = match mode {
             Mode::Roll(roll) => roll.part(),
             Mode::Mantle { time } => (time / mantle.max(0.01)).clamp(0.0, 1.0),

@@ -691,6 +691,27 @@ pub struct BfBear {
     #[init(val = 150.0)]
     slide_steer_degrees: f32,
 
+    /// How fast the stick pushes a slide to the side, across the hill, in m/s
+    /// each second.
+    #[export]
+    #[init(val = FlowParams::default().slide_carve)]
+    slide_carve: f32,
+
+    /// A slide without a brake gets faster by this much each second, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_gain)]
+    slide_gain: f32,
+
+    /// The most speed that this gives, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_gain_most)]
+    slide_gain_most: f32,
+
+    /// The most speed across the hill that this push gives, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_carve_speed)]
+    slide_carve_speed: f32,
+
     /// The paws hold a slide at about this speed, in m/s. With the let-go
     /// button held, they do not.
     #[export]
@@ -819,6 +840,10 @@ pub struct BfBear {
 
     /// The way from the body to the drawn bear just after a step.
     step_gap: Vec3,
+    /// The height of the relief in the last step (`MoveView::bump`).
+    last_relief: f32,
+    /// How fast a swimming bear turns now, in rad/s.
+    swim_spin: f32,
     /// The balance of the bear on its feet.
     balance: Balance,
     /// The way from the place on the wall to the body, just after a grab.
@@ -973,6 +998,32 @@ pub struct BfBear {
     #[export]
     #[init(val = SwimParams::default().water_drag)]
     water_drag: f32,
+
+    /// How fast the speed above the speed of the strokes fades at the
+    /// surface, in 1/s (0: a hard brake).
+    #[export]
+    #[init(val = SwimParams::default().glide_fade)]
+    glide_fade: f32,
+
+    /// The same under water: a dive glides on.
+    #[export]
+    #[init(val = SwimParams::default().glide_fade_under)]
+    glide_fade_under: f32,
+
+    /// The fastest turn of the body in the water, in degrees per second.
+    #[export]
+    #[init(val = 400.0)]
+    swim_turn_degrees: f32,
+
+    /// How fast that turn starts and ends, in degrees per second each second.
+    #[export]
+    #[init(val = 2600.0)]
+    swim_turn_ease: f32,
+
+    /// How fast the stick turns a glide in the water, in degrees per second.
+    #[export]
+    #[init(val = SwimParams::default().glide_turn.to_degrees())]
+    glide_turn_degrees: f32,
 
     /// In the thickest water, the drag is this much more, in 1/s.
     #[export]
@@ -1704,6 +1755,14 @@ impl BfBear {
         }
     }
 
+    /// The normal of the wall that the bear holds, while it does not climb up.
+    pub fn held_wall(&self) -> Option<Vec3> {
+        match self.mode {
+            Mode::Climb(climb) if climb.velocity().y < 0.1 => Some(climb.normal),
+            _ => None,
+        }
+    }
+
     /// Tells if the bear is on a wall now.
     #[func]
     pub fn is_climbing(&self) -> bool {
@@ -2162,6 +2221,8 @@ impl BfBear {
         self.set_centre(climb.centre + self.grab_gap);
         self.mode = Mode::Climb(climb);
         self.was_sliding = false;
+        self.swimming = false;
+        self.diving = false;
         self.event("grab");
     }
 
@@ -2248,11 +2309,24 @@ impl BfBear {
                 // The upright bear looks at the wall that it came from.
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
-                let to = to_godot(feet) + Vector3::new(0.0, 0.02, 0.0);
+                let to = to_godot(feet) + Vector3::new(0.0, 0.008, 0.0);
                 self.start_mantle(to, climb.velocity(), self.mantle_time);
             }
             Step::LetGo { velocity } => {
                 self.event("let_go:slide_or_edge");
+                // On a slippery face, the bear sits down and slides on.
+                if self.flow_slide
+                    && climb.slide_speed > 0.5
+                    && climb.angle.to_degrees() < flow_glue::SLIDE_MAX_DEGREES
+                {
+                    let along = velocity - climb.normal * velocity.dot(climb.normal);
+                    // The upright body is farther from the face than the
+                    // body on the wall.
+                    let out = (HALF_HEIGHT - RADIUS) * climb.normal.y.max(0.0) + 0.005;
+                    self.set_centre(climb.centre + self.grab_gap + climb.normal * out);
+                    self.start_slide(along, climb.normal, "wall");
+                    return;
+                }
                 self.let_go(to_godot(velocity));
                 if self.flow_climb {
                     self.timers.forgive(self.wall_coyote_time);
@@ -2965,7 +3039,7 @@ impl BfBear {
         let feet = self.base().get_global_position();
         let low = match self.mode {
             Mode::Walk if self.base().is_on_floor() => self.relief_under(feet),
-            Mode::Climb(_) => self.relief_under(feet),
+            Mode::Climb(_) | Mode::Slide(_) => self.relief_under(feet),
             _ => Vector3::ZERO,
         };
         self.sink += (low - self.sink) * (1.0 - (-14.0 * delta).exp());

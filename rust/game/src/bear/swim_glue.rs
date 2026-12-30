@@ -37,6 +37,17 @@ impl BfBear {
             paddle_acceleration: self.paddle_acceleration,
             thick_accel_loss: self.thick_accel_loss,
             water_drag: self.water_drag,
+            glide_fade: if self.flow_water {
+                self.glide_fade
+            } else {
+                0.0
+            },
+            glide_fade_under: if self.flow_water {
+                self.glide_fade_under
+            } else {
+                0.0
+            },
+            glide_turn: self.glide_turn_degrees.to_radians(),
             thick_drag: self.thick_drag,
             thick_paddle_viscosity: self.thick_paddle_viscosity,
             thick_paddle_stamina_seconds: self.thick_paddle_stamina_seconds,
@@ -112,6 +123,7 @@ impl BfBear {
             (false, true, Some(w)) => {
                 // Wade in, or fall in from above.
                 self.swimming = true;
+                self.swim_spin = 0.0;
                 let mut velocity = self.base().get_velocity();
                 let fastest = if self.flow_water {
                     self.plunge_speed
@@ -249,8 +261,21 @@ impl BfBear {
 
         if wish != Vector2::ZERO {
             let wanted = wish.x.atan2(wish.y);
-            let step = self.turn_speed_degrees.to_radians() * delta;
-            self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
+            let left = angle_difference(self.yaw, wanted);
+            if self.flow_water {
+                // The turn starts and ends softly.
+                let most = self.swim_turn_degrees.to_radians();
+                let ease = self.swim_turn_ease.to_radians().max(0.1) * delta;
+                let want = (left * 9.0).clamp(-most, most);
+                self.swim_spin += (want - self.swim_spin).clamp(-ease, ease);
+                self.yaw += self.swim_spin * delta;
+            } else {
+                let step = self.turn_speed_degrees.to_radians() * delta;
+                self.yaw += left.clamp(-step, step);
+            }
+        } else {
+            self.swim_spin *= (-8.0 * delta).exp();
+            self.yaw += self.swim_spin * delta;
         }
         self.air_time = 0.0;
         self.timers = JumpTimers::default();

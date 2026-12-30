@@ -41,6 +41,13 @@ const ROCK_OVER_M: f32 = 1.0;
 const IN_THE_WALL_M: f32 = 0.6;
 /// Farther away than this, something put the bear at a new place.
 const LOST_M: f32 = 6.0;
+/// Tells if a point is in the air: over the ground, or in a cave. Then the floor
+/// is below it. This is a few numbers, and the search for the floor of a high
+/// cave (`floor_at`) is hundreds.
+pub(crate) fn in_the_air(t: &crate::terrain::BfTerrain, at: Vector3) -> bool {
+    at.y > t.height_at(at.x, at.z) || t.in_cave(at.x, at.y, at.z)
+}
+
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
@@ -2835,12 +2842,37 @@ impl BfBear {
             .filter(|h| h.is_finite())
     }
 
+    /// Tells if a point is surely over the floor, at a small cost.
+    fn over_the_floor(&self, at: Vector3) -> bool {
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+            .is_some_and(|t| in_the_air(&t.bind(), at))
+    }
+
     /// Gives the place of the bear and the ground under it. The wall of a
     /// cave is a mesh, and a bear that is close to it can be a few centimetres
     /// in the rock of the field. The ground there is the hill above the cave,
     /// up to 200 m higher, so it does not count (`None`). A bear that is deep
     /// in the rock gets its last place in the open.
     fn open_ground(&mut self, at: Vector3) -> (Vector3, Option<f32>) {
+        // The feet of a body with its middle here are over the floor too.
+        let feet = at - Vector3::new(0.0, HALF_HEIGHT, 0.0);
+        if self.over_the_floor(at) && self.over_the_floor(feet) {
+            self.open_at = Some(at);
+            return (at, None);
+        }
+        // Deep in the rock, the way up to the hill is long to search, and the
+        // last place in the open says it all.
+        let up = |i: i32| at + Vector3::new(0.0, 0.1 * ROCK_OVER_M * i as f32, 0.0);
+        if !(0..=10).any(|i| self.over_the_floor(up(i))) {
+            match self.open_at {
+                Some(open) if open.distance_to(at) < IN_THE_WALL_M => return (at, None),
+                Some(open) if open.distance_to(at) < LOST_M => return (open, None),
+                _ => {}
+            }
+        }
         let Some(ground) = self.ground_height(at) else {
             return (at, None);
         };
@@ -3434,6 +3466,10 @@ impl BfBear {
     /// collision of an area.
     fn stay_above_ground(&mut self) {
         let mut position = self.base().get_global_position();
+        if self.over_the_floor(position) {
+            self.open_at = Some(position);
+            return;
+        }
         let (place, ground) = self.open_ground(position);
         if place != position {
             let far = place.distance_to(position);
@@ -3444,8 +3480,12 @@ impl BfBear {
         let Some(ground) = ground else {
             return;
         };
+        // A bear that stands on something is not below the ground.
+        if position.y >= ground - 0.25 || self.base().is_on_floor() {
+            return;
+        }
         // On a cell that twists, the collision can be below the bilinear
-        // floor. A bear that stands on it is not below the ground.
+        // floor.
         let slack = self.floor_slack(position);
         if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));

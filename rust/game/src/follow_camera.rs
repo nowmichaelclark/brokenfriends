@@ -1,6 +1,6 @@
 //! The third-person camera.
 
-use crate::bear::{BfBear, BEAR_GROUP};
+use crate::bear::{in_the_air, BfBear, BEAR_GROUP};
 use crate::lost_limb::BEAR_PARTS_LAYER;
 use crate::motion::{
     arm_pitch, bear_distance, body_room, clear_distance, fade_at, follow_lift, out_of_ground,
@@ -502,7 +502,7 @@ impl ICamera3D for BfFollowCamera {
         // player sees, so there only the sphere counts.
         let field = near_cave
             && !terrain.as_ref().is_some_and(|t| {
-                t.floor_at(target.x, target.y, target.z) > target.y
+                in_the_rock(t, target)
                     && bodies
                         .as_ref()
                         .is_some_and(|b| b.sweep(target, Vector3::UP, 0.0).is_some())
@@ -612,7 +612,7 @@ impl ICamera3D for BfFollowCamera {
             let in_rock = |d: f32| {
                 terrain.as_ref().filter(|_| field).is_some_and(|t| {
                     let p = boom.at(d);
-                    t.floor_at(p[0], p[1], p[2]) > p[1]
+                    in_the_rock(t, to_vector(p))
                 })
             };
             let (from, to) = free?;
@@ -628,7 +628,7 @@ impl ICamera3D for BfFollowCamera {
             let p = boom(yaw, pitch).at(self.current_distance);
             let ground = terrain.as_ref().is_none_or(|t| {
                 if near_cave {
-                    t.floor_at(p[0], p[1], p[2]) <= p[1]
+                    !in_the_rock(t, to_vector(p))
                 } else {
                     let top = t.camera_heights_at(p[0], p[2], near_radius).y;
                     p[1] >= top + self.close_clearance_m
@@ -933,6 +933,11 @@ fn open_side(now: f32, full: f32, least: f32, room: impl Fn(f32) -> f32) -> Opti
         }
     }
     best.map(|(turn, _)| turn)
+}
+
+/// Tells if a point is under the floor of the terrain or in the rock of a cave.
+fn in_the_rock(t: &BfTerrain, p: Vector3) -> bool {
+    !in_the_air(t, p) && t.floor_at(p.x, p.y, p.z) > p.y
 }
 
 /// The height of the middle of the bear above its feet, in metres.

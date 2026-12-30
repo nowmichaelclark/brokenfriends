@@ -20,6 +20,7 @@ Read only the files that your row touches.
 | Water look | `systems/water-look.md` | The look of lakes, ponds and rivers: depth colour, shore wash, plumes, foam where falls land, one look from a lake down its river |
 | Swimming and diving | `systems/swimming.md` | The bear in water: controls, strokes, floating limbs, `BfUnderWater` (the view under water) |
 | The bear | `systems/bear.md` | `BfBear`, climbing, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
+| When the bear fails | `systems/bear-fails.md` | Dust, stuffing, open seams and stitches: `BfBearPuffs`, `show_wounds` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
 | Debug and test tools | `systems/debug-tools.md` | `BfDevMenu`, `BfTestRunner`, `BfAutoplay`, `BfDebugOverlay`, `BfFlyCamera`, `BfRecorder` |
 | Look tour and checks | `systems/check-tools.md` | `BfLookTour`, `BfMouthCheck`, `BfSwimCheck` |

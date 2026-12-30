@@ -198,8 +198,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Seams.** Each limb has a seam health from 0 to 1. In a tumble, a
     hit on a limb faster than 7 m/s takes 0.09 for each m/s more. A
     fall of 6 m tears the legs. A frayed or torn seam droops, and its
-    ragdoll joint is looser. Each new stage puffs out stuffing (white
-    flecks). Below 0.1, the limb dangles on a thread (Verlet points)
+    ragdoll joint is looser. `bear-fails.md` has the look. Below 0.1, the limb dangles on a thread (Verlet points)
     and counts as missing for the gait. The thread wears while the
     bear moves, and the limb falls off after 8 m at most.
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that

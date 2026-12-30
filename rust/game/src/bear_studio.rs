@@ -9,7 +9,9 @@
 //!
 //! `--bf-bear=NAME:NUMBER,...` and `--bf-bear-sizes=FILE.json` change the
 //! bear (`bear_looks.rs`), and `--bf-studio-shots=stand,walk` makes only
-//! some shots (the start of a name). `--bf-studio-film=4` takes 20 pictures
+//! some shots (the start of a name). `--bf-studio-at=play` films on the
+//! real ground with the follow camera, and `near` with the studio camera.
+//! These pictures are not cut to a square. `--bf-studio-film=4` takes 20 pictures
 //! each second for 4 seconds of each shot, for a film.
 //! It needs a window. `tools/bear-studio.sh` runs it and joins the pictures.
 
@@ -18,6 +20,7 @@ use crate::bear_model::BfBearModel;
 use crate::follow_camera::{BfFollowCamera, FOLLOW_CAMERA_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::terrain::TERRAIN_GROUP;
+use godot::classes::rendering_server::RenderingInfo;
 use godot::classes::{
     BoxMesh, BoxShape3D, Camera3D, CollisionShape3D, DirectionalLight3D, INode, MeshInstance3D, Os,
     RenderingServer, StandardMaterial3D, StaticBody3D,
@@ -391,7 +394,9 @@ impl BfBearStudio {
                 let to_sun = l.get_global_transform().basis.col_c();
                 to_sun.x.atan2(to_sun.z)
             });
-        self.make_stage(floor, sun);
+        if arg("at").is_none() {
+            self.make_stage(floor, sun);
+        }
         let mut camera = Camera3D::new_alloc();
         camera.set_name("StudioCamera");
         camera.set_fov(FOV_DEG);
@@ -513,16 +518,36 @@ impl BfBearStudio {
             if let Some(image) = tree.get_root().get_texture().and_then(|t| t.get_image()) {
                 // The middle square: the bear fills it.
                 let size = image.get_size();
+                let whole = arg("at").is_some();
                 let side = size.x.min(size.y);
                 let corner = Vector2i::new((size.x - side) / 2, (size.y - side) / 2);
-                let part = image
-                    .get_region(Rect2i::new(corner, Vector2i::new(side, side)))
-                    .unwrap_or(image);
+                let part = if whole {
+                    image
+                } else {
+                    image
+                        .get_region(Rect2i::new(corner, Vector2i::new(side, side)))
+                        .unwrap_or(image)
+                };
                 let _ = part.save_png(&GString::from(file.as_str()));
             }
             a.armed = false;
             a.done += 1;
             if a.done >= s.count {
+                // What the picture cost, for a check of the bits that fly.
+                let seen = |what| server.get_rendering_info(what);
+                let puffs = bear.get_node_or_null("Puffs");
+                let (us, bits) = puffs.map_or((Vector2::ZERO, 0), |mut p| {
+                    let us = p.call("microseconds", &[]);
+                    (us.to::<Vector2>(), p.call("count", &[]).to::<i64>())
+                });
+                godot_print!(
+                    "BfBearStudio: {} draws {} triangles {}, bits {bits}, step idle {:.1} us, busy {:.1} us",
+                    s.name,
+                    seen(RenderingInfo::TOTAL_DRAW_CALLS_IN_FRAME),
+                    seen(RenderingInfo::TOTAL_PRIMITIVES_IN_FRAME),
+                    us.x,
+                    us.y
+                );
                 a.index += 1;
                 a.tick = 0;
                 a.done = 0;
@@ -536,7 +561,9 @@ impl BfBearStudio {
             self.base().get_tree().quit();
             return;
         };
-        let real = matches!(s.act, Act::Follow { .. });
+        let place = arg("at");
+        let follows = matches!(s.act, Act::Follow { .. }) || place.as_deref() == Some("play");
+        let real = follows || place.is_some();
         // The camera stands `KEY_DEG` beside the sun, and the bear turns.
         let key = a.sun + KEY_DEG.to_radians();
         let face = match s.act {
@@ -578,6 +605,7 @@ impl BfBearStudio {
                 Act::Air => a.floor + side * 1.5 + Vector3::new(0.0, 4.0, 0.0),
                 Act::Follow { .. } => start.unwrap_or(a.floor),
             };
+            let at = if real { start.unwrap_or(at) } else { at };
             b.go_to_facing(at + Vector3::new(0.0, 0.02, 0.0), look);
             if s.act == Act::Crawl {
                 b.set_limb("LeftLeg".into(), false);
@@ -637,7 +665,7 @@ impl BfBearStudio {
             _ => (Vector2::ZERO, false),
         };
         bear.bind_mut().set_test_input(wish, jog);
-        if real {
+        if follows {
             if a.tick == 0 {
                 follow.make_current();
             }

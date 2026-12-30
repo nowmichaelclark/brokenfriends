@@ -422,7 +422,7 @@ impl BfBearPuffs {
         let n = (count.max(0) as f32 * self.amount.max(0.0)).round() as usize;
         let out = to_glam(out).normalize_or(Vec3::Y);
         self.bits
-            .fluff(to_glam(at), out, n, power, 0.7 + 0.3 * power);
+            .fluff(to_glam(at), out, n, power, 0.75 + 0.45 * power);
         self.make_pool();
     }
 
@@ -445,7 +445,14 @@ impl BfBearPuffs {
             return;
         }
         let feet = bear.get_global_position();
-        self.hit(feet, hit, on_feet);
+        // No dust under water.
+        let wet = self.terrain().is_some_and(|t| {
+            let water = t.bind().water_at_point(feet.x, feet.y + 0.2, feet.z, 0.2);
+            water.is_some_and(|w| w.level > feet.y + 0.1)
+        });
+        if !wet {
+            self.hit(feet, hit, on_feet);
+        }
     }
 
     fn hit(&mut self, feet: Vector3, hit: HitNow, on_feet: bool) {
@@ -493,15 +500,17 @@ impl BfBearPuffs {
         self.bits.floor = floor;
     }
 
+    fn terrain(&self) -> Option<Gd<BfTerrain>> {
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|n| n.try_cast::<BfTerrain>().ok())
+    }
+
     /// The colour of the dust: the ground there, a little paler.
     fn ground_colour(&self, at: Vector3) -> [f32; 3] {
         const PLAIN: [f32; 3] = [0.66, 0.54, 0.38];
-        let terrain = self
-            .base()
-            .get_tree()
-            .get_first_node_in_group(TERRAIN_GROUP)
-            .and_then(|n| n.try_cast::<BfTerrain>().ok());
-        let Some(terrain) = terrain else {
+        let Some(terrain) = self.terrain() else {
             return PLAIN;
         };
         let terrain = terrain.bind();

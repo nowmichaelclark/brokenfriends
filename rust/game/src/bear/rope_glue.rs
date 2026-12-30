@@ -136,6 +136,20 @@ impl BfBear {
         t.origin + t.basis * Vector3::new(0.0, 0.03, 0.055)
     }
 
+    /// The body part of the visible bear, and the rope that it wears on it.
+    pub fn worn_rope(
+        &self,
+        p: &crate::worn_rope::WornParams,
+    ) -> Option<(
+        Gd<godot::classes::MeshInstance3D>,
+        crate::worn_rope::WornMesh,
+    )> {
+        let model = self.model.as_ref()?.bind();
+        let part = crate::bear_shape::PartId::Body;
+        let mesh = crate::worn_rope::worn_mesh(model.skin(part)?, p);
+        Some((model.part(part)?, mesh))
+    }
+
     /// Tells if the bear hangs on its rope.
     pub fn hangs_on_rope(&self) -> bool {
         self.rope.rope.hangs()
@@ -818,6 +832,7 @@ impl BfBear {
                 let far = way.length().max(1e-3);
                 let left = (left * p.throw_speed.max(1.0) / far).clamp(0.0, 1.0);
                 show.pins = vec![body + way * (1.0 - left)];
+                show.out = Some(far * (1.0 - left));
                 show.spike_dir = way / far;
             }
             Rope::Returning { left } => {
@@ -826,10 +841,16 @@ impl BfBear {
                 let far = way.length().max(1e-3);
                 let part = (left * p.return_speed.max(1.0) / far).clamp(0.0, 1.0);
                 show.pins = vec![body + way * part];
+                show.out = Some(far * part);
                 show.spike_dir = way / far;
             }
             Rope::Planted(planted) => {
                 show.pins = planted.line.pins().collect();
+                show.out = Some(if planted.on_bear {
+                    planted.line.out()
+                } else {
+                    p.length
+                });
                 show.spike_dir = -planted.hit.normal;
                 show.tight = planted.hanging && self.rope.tight;
                 if let Some((_, low)) = planted.loose.filter(|_| !planted.on_bear) {

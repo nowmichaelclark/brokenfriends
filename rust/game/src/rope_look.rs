@@ -3,20 +3,23 @@
 //! them in `bear/rope_glue.rs` and tells this node what to show.
 
 use crate::rope::RopeParams;
+use crate::worn_rope::{loops_left, WornMesh, WornParams, WornSwing};
 use glam::Vec3;
-use godot::classes::base_material_3d::{BillboardMode, CullMode, Flags, ShadingMode, Transparency};
+use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, StandardMaterial3D,
-    TorusMesh,
+    ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, Shader, ShaderMaterial,
+    StandardMaterial3D, TorusMesh,
 };
 use godot::prelude::*;
 
 /// The group that holds the rope node. The bear finds it there.
 pub const ROPE_GROUP: &str = "bf_rope";
 
-/// The sides of the tube of the rope.
-const SIDES: usize = 5;
+/// The rope and its spike, on the bear and in the world.
+const ROPE_SHADER: &str = include_str!("rope.gdshader");
+/// The loops go on and off the bear this fast, in loops per second.
+const WEAR_RATE: f32 = 14.0;
 /// The longest straight piece of the drawn rope, in metres.
 const PIECE_M: f32 = 0.12;
 /// The most pieces between two bends.
@@ -38,6 +41,8 @@ pub struct RopeShow {
     pub mark: Option<(Vec3, Vec3, bool)>,
     /// How near the spike is to coming out (0 to 1).
     pub loose: f32,
+    /// How much rope is in use, in metres. `None`: the bear wears all of it.
+    pub out: Option<f32>,
 }
 
 /// The place where the drawn rope ends.
@@ -211,6 +216,11 @@ pub struct BfRope {
     spike: Option<Gd<MeshInstance3D>>,
     mark: Option<Gd<MeshInstance3D>>,
     mark_material: Option<Gd<StandardMaterial3D>>,
+    /// The rope that the bear wears: a child of its body part.
+    worn: Option<Gd<MeshInstance3D>>,
+    worn_material: Option<Gd<ShaderMaterial>>,
+    swing: WornSwing,
+    loops: f32,
     base: Base<Node3D>,
 }
 
@@ -225,6 +235,7 @@ impl INode3D for BfRope {
     }
 
     fn process(&mut self, delta: f64) {
+        self.wear(delta as f32);
         self.draw(delta as f32);
     }
 }
@@ -279,10 +290,7 @@ impl BfRope {
     }
 
     fn make_nodes(&mut self) {
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
-        material.set_roughness(0.95);
-        material.set_cull_mode(CullMode::DISABLED);
+        let material = self.rope_material();
         let mut tube = MeshInstance3D::new_alloc();
         tube.set_name("Tube");
         tube.set_material_override(&material.upcast::<Material>());
@@ -330,16 +338,88 @@ impl BfRope {
         self.mark_material = Some(glow);
     }
 
-    /// The belly of the bear in this frame.
-    fn belly(&self) -> Option<Vector3> {
-        let bear = self
-            .base()
+    fn rope_material(&self) -> Gd<ShaderMaterial> {
+        let mut shader = Shader::new_gd();
+        shader.set_code(ROPE_SHADER);
+        let mut material = ShaderMaterial::new_gd();
+        material.set_shader(&shader);
+        for (name, value) in [
+            ("rope_colour", self.rope_colour.to_variant()),
+            ("spike_colour", self.spike_colour.to_variant()),
+            ("radius", (0.5 * self.thickness_m).to_variant()),
+        ] {
+            material.set_shader_parameter(name, &value);
+        }
+        material
+    }
+
+    fn bear(&self) -> Option<Gd<crate::bear::BfBear>> {
+        self.base()
             .get_tree()
             .get_first_node_in_group(crate::bear::BEAR_GROUP)?
             .try_cast::<crate::bear::BfBear>()
-            .ok()?;
+            .ok()
+    }
+
+    /// The belly of the bear in this frame.
+    fn belly(&self) -> Option<Vector3> {
+        let bear = self.bear()?;
         let belly = bear.bind().belly();
         Some(belly)
+    }
+
+    /// The rope that the bear wears: loops as a sash, and the spike below
+    /// them (`worn_rope.rs`). The mesh is made once. It hangs on the body
+    /// part, thus it follows each movement and each tumble.
+    fn wear(&mut self, dt: f32) {
+        if self.worn.as_ref().is_none_or(|n| !n.is_instance_valid()) {
+            let params = WornParams {
+                radius: 0.5 * self.thickness_m.max(0.002),
+                ..WornParams::default()
+            };
+            let Some((mut body, mesh)) = self.bear().and_then(|b| b.bind().worn_rope(&params))
+            else {
+                return;
+            };
+            let material = self.rope_material();
+            let mut node = MeshInstance3D::new_alloc();
+            node.set_name("WornRope");
+            node.set_mesh(&array_mesh(mesh));
+            node.set_material_override(&material);
+            node.set_layer_mask(body.get_layer_mask());
+            body.add_child(&node);
+            self.worn = Some(node);
+            self.worn_material = Some(material);
+            self.swing = WornSwing::default();
+            self.loops = loops_left(self.show.out, self.length_m);
+        }
+        let (Some(node), Some(material)) = (&mut self.worn, &mut self.worn_material) else {
+            return;
+        };
+        let wanted = loops_left(self.show.out, self.length_m);
+        let step = WEAR_RATE * dt;
+        self.loops += (wanted - self.loops).clamp(-step, step);
+        let on = node.get_global_transform_interpolated();
+        let turn = on.basis.orthonormalized().transposed();
+        let middle = Vec3::new(on.origin.x, on.origin.y, on.origin.z);
+        let to_body = |w: Vec3| {
+            let b = turn * Vector3::new(w.x, w.y, w.z);
+            Vec3::new(b.x, b.y, b.z)
+        };
+        let swing = self.swing.step(middle, to_body, dt);
+        material.set_shader_parameter("loops", &self.loops.to_variant());
+        let swing = Vector3::new(swing.x, swing.y, swing.z);
+        material.set_shader_parameter("swing", &swing.to_variant());
+        // The bear fades when the camera is very near: the rope also.
+        if let Some(body) = node
+            .get_parent()
+            .and_then(|p| p.try_cast::<MeshInstance3D>().ok())
+        {
+            let shown = body.get_instance_shader_parameter("shown");
+            if !shown.is_nil() {
+                node.set_instance_shader_parameter("shown", &shown);
+            }
+        }
     }
 
     fn draw(&mut self, dt: f32) {
@@ -369,7 +449,7 @@ impl BfRope {
             self.shake,
             self.shake_time,
         );
-        let mesh = tube_mesh(&line, 0.5 * self.thickness_m.max(0.002), self.rope_colour);
+        let mesh = array_mesh(WornMesh::plain(&line, 0.5 * self.thickness_m.max(0.002)));
         if let Some(tube) = &mut self.tube {
             tube.set_mesh(&mesh);
         }
@@ -455,54 +535,22 @@ fn curve(pins: &[Vec3], sag: f32, shake: f32, time: f32) -> Vec<Vec3> {
     line
 }
 
-/// A tube along a line, with a twist of light and dark strands.
-fn tube_mesh(line: &[Vec3], radius: f32, colour: Color) -> Gd<ArrayMesh> {
-    let count = line.len() * SIDES;
-    let mut positions = Vec::with_capacity(count);
-    let mut normals = Vec::with_capacity(count);
-    let mut colours = Vec::with_capacity(count);
-    let mut indices: Vec<i32> = Vec::with_capacity(count * 6);
-    let mut side = Vec3::ZERO;
-    let mut along = 0.0;
-    for (i, p) in line.iter().enumerate() {
-        let before = line[i.saturating_sub(1)];
-        let after = line[(i + 1).min(line.len() - 1)];
-        let dir = (after - before).normalize_or(-Vec3::Y);
-        if i > 0 {
-            along += p.distance(before);
-        }
-        // Keep the side of the last ring, so that the tube does not turn.
-        side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
-        let up = dir.cross(side);
-        for k in 0..SIDES {
-            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
-            let n = side * a.cos() + up * a.sin();
-            let q = *p + n * radius;
-            positions.push(Vector3::new(q.x, q.y, q.z));
-            normals.push(Vector3::new(n.x, n.y, n.z));
-            let strand = 0.86 + 0.14 * (along * 90.0 + a).sin();
-            colours.push(Color::from_rgb(
-                colour.r * strand,
-                colour.g * strand,
-                colour.b * strand,
-            ));
-        }
-        if i > 0 {
-            let (a, b) = (((i - 1) * SIDES) as i32, (i * SIDES) as i32);
-            for k in 0..SIDES as i32 {
-                let l = (k + 1) % SIDES as i32;
-                indices.extend([a + k, b + k, a + l, a + l, b + k, b + l]);
-            }
-        }
-    }
+fn array_mesh(mesh: WornMesh) -> Gd<ArrayMesh> {
+    let vector = |v: &Vec3| Vector3::new(v.x, v.y, v.z);
+    let positions: PackedVector3Array = mesh.positions.iter().map(vector).collect();
+    let normals: PackedVector3Array = mesh.normals.iter().map(vector).collect();
+    let uvs: PackedVector2Array = mesh.uvs.iter().map(|v| Vector2::new(v.x, v.y)).collect();
+    let colours: PackedColorArray = mesh
+        .colours
+        .iter()
+        .map(|c| Color::from_rgb(c[0], c[1], c[2]))
+        .collect();
+    let indices = PackedInt32Array::from(mesh.indices);
     let mut arrays = VarArray::new();
     arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
-    let positions = PackedVector3Array::from(positions);
-    let normals = PackedVector3Array::from(normals);
-    let colours = PackedColorArray::from(colours);
-    let indices = PackedInt32Array::from(indices);
     arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
     arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::TEX_UV.ord() as usize, &uvs.to_variant());
     arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let mut mesh = ArrayMesh::new_gd();

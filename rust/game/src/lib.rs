@@ -75,6 +75,7 @@ mod water_mesh;
 mod waterfall;
 mod waterfall_mesh;
 mod wetness;
+mod worn_rope;
 mod zone_colours;
 
 struct BfExtension;

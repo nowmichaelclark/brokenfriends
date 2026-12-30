@@ -329,14 +329,15 @@ impl BfRopeFilm {
         };
         let mut eye = f.eye.take().unwrap_or_else(|| {
             let mut eye = Camera3D::new_alloc();
-            eye.set_fov(50.0);
+            eye.set_fov(60.0);
             eye.set_near(0.03);
             self.base_mut().add_child(&eye);
             eye
         });
         let at = bear.get_global_transform_interpolated().origin + Vector3::UP * 0.25;
         // The camera is a little late, so that the speed shows.
-        f.looks_at += (at - f.looks_at) * (1.0 - (-7.0 * delta).exp());
+        let ahead = f.looks_at + bear.get_velocity() * (0.8 * delta);
+        f.looks_at = ahead + (at - ahead) * (1.0 - (-6.0 * delta).exp());
         let yaw = (-f.way.x).atan2(-f.way.y) + f.camera.0.to_radians();
         let pitch = f.camera.1.to_radians();
         let dir = Vector3::new(

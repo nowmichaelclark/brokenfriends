@@ -1156,21 +1156,24 @@ mod tests {
     fn the_bear_goes_up_and_down_the_rope_at_its_speed() {
         let p = RopeParams::default();
         let (mut line, mut body) = hanging(8.0, 0.0, &p);
-        let mut v = Vec3::ZERO;
-        let mut go = |line: &mut Line, body: &mut Vec3, reel: f32, seconds: usize| {
+        let (mut v, mut now) = (Vec3::ZERO, 0.0f32);
+        let mut go = |line: &mut Line, body: &mut Vec3, wanted: f32, seconds: usize| {
             for _ in 0..seconds * 60 {
+                let step = p.reel_accel * DT;
+                now += (wanted - now).clamp(-step, step);
+                let reel = now;
                 let s = line.swing(*body, v, reel, Vec3::ZERO, DT, &p);
-                assert!(s.travel.length() < 4.0, "a jump: {}", s.travel);
+                assert!(s.travel.length() < 2.0, "a jump: {}", s.travel);
                 *body += s.travel * DT;
                 v = s.after;
             }
         };
         let start = body.y;
         go(&mut line, &mut body, p.up_speed, 4);
-        assert!((body.y - start - 4.0 * p.up_speed).abs() < 0.05, "{body}");
+        assert!((body.y - start - 4.0 * p.up_speed).abs() < 0.2, "{body}");
         let high = body.y;
         go(&mut line, &mut body, -p.down_speed, 4);
-        assert!((high - body.y - 4.0 * p.down_speed).abs() < 0.15, "{body}");
+        assert!((high - body.y - 4.0 * p.down_speed).abs() < 0.7, "{body}");
         // The rope ends.
         go(&mut line, &mut body, -p.down_speed, 10);
         assert!((line.out() - p.length).abs() < 1e-3);
@@ -1450,6 +1453,7 @@ mod tests {
         let pin = Hit {
             point: Vec3::new(0.0, 6.0, 0.0),
             normal: -Vec3::Y,
+            id: 1,
         };
         let mut body = Vec3::new(-6.0, 0.6, 0.0);
         let mut v = Vec3::new(3.0, 0.0, 0.0);
@@ -1471,6 +1475,7 @@ mod tests {
         let floor = Hit {
             point: Vec3::ZERO,
             normal: Vec3::Y,
+            id: 1,
         };
         let line = Line::new(&floor, Vec3::new(0.5, -0.5, 0.0), &p);
         assert_eq!(line.lift(&mut rock, &p), 0.0);

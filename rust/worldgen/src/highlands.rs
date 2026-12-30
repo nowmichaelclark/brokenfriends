@@ -465,7 +465,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         _ => None,
     };
     // Sand and broken ice have no beds and no cliffs of rock.
-    let rock = params.land.is_some_and(|l| !l.kind.loose());
+    // (Nor do the soft steps of lime.)
+    let rock = params
+        .land
+        .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
@@ -476,9 +479,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
     }
     let sea = match (&params.land, &params.geology) {
-        (Some(l), Some(g)) if l.sea > 0.0 => {
-            Some(crate::landform::sea::flood(&mut eroded, l.sea, g))
-        }
+        (Some(l), Some(g)) if l.sea > 0.0 => Some(crate::landform::sea::flood(
+            &mut eroded,
+            l.sea,
+            land.as_ref().and_then(|b| b.sea),
+            g,
+        )),
         _ => None,
     };
     // The land before the cuts of the places and the water.
@@ -596,6 +602,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     }
     for (at, area) in &places.springs {
         add_inflow(&mut rain, cell_at(*at), area / (cell_m * cell_m));
+    }
+
+    if params.land.is_some() {
+        let least = params.river_min_area_m2 / (cell_m * cell_m);
+        let wide = |area: f32| {
+            (params.river_min_width_m * (area / least).max(1.0).sqrt())
+                .min(params.river_max_width_m)
+                / cell_m
+        };
+        let on = |i: usize| !lake[i] && full[i].is_nan();
+        rain.join_beside(&routing, csize, least, wide, on);
     }
 
     // Some shallow basins away from the rivers keep their hollow: they
@@ -1050,6 +1067,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
         crate::rims::thicken(&water, &mut heights);
         crate::rims::ease_slabs(&water, &mut heights);
+        crate::fall_site::deepen_mouths(&water, &mut heights, &riverbed);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
             crate::landform::cliffs::flights(&mut heights, &water, g);

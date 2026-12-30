@@ -156,6 +156,138 @@ pub fn flow(surface: &[f32], size: usize) -> Flow {
     }
 }
 
+/// Two rivers with less ground than this between them join, in cells.
+const BESIDE_CELLS: f32 = 4.5;
+/// A river looks at most this far for a larger one beside it, in cells.
+const BESIDE_MOST: isize = 14;
+
+impl Flow {
+    /// Turns the water of one cell to another cell.
+    fn turn(&mut self, cell: usize, to: usize) {
+        let water = self.area[cell];
+        for (first, sign) in [(self.receiver[cell], -1.0), (to as u32, 1.0)] {
+            let mut at = first as usize;
+            while at != cell {
+                self.area[at] += sign * water;
+                let next = self.receiver[at] as usize;
+                if next == at {
+                    break;
+                }
+                at = next;
+            }
+        }
+        self.receiver[cell] = to as u32;
+    }
+
+    /// Makes a river that runs close beside a larger one go into it. On an
+    /// even slope the rain makes rivers side by side with only a thin wall of
+    /// ground between them. A real wall like that breaks at the first flood.
+    ///
+    /// `least` is the area of the smallest river, `wide` is the width of a
+    /// river in cells for its area, and `on` tells which cells take part.
+    pub fn join_beside(
+        &mut self,
+        surface: &[f32],
+        size: usize,
+        least: f32,
+        wide: impl Fn(f32) -> f32,
+        on: impl Fn(usize) -> bool,
+    ) {
+        let s = size as isize;
+        let place = |i: usize| ((i % size) as isize, (i / size) as isize);
+        let (mut own, mut other): (Vec<usize>, Vec<usize>) = Default::default();
+        for k in 0..self.order.len() {
+            let i = self.order[k] as usize;
+            let mine = self.area[i];
+            if mine < least || self.receiver[i] as usize == i || !on(i) {
+                continue;
+            }
+            own.clear();
+            let mut at = i;
+            for _ in 0..3 * BESIDE_MOST {
+                own.push(at);
+                at = self.receiver[at] as usize;
+            }
+            let (x, z) = place(i);
+            let half = 0.5 * wide(mine);
+            let mut best: Option<(isize, usize)> = None;
+            for dz in -BESIDE_MOST..=BESIDE_MOST {
+                for dx in -BESIDE_MOST..=BESIDE_MOST {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 1 || nz < 1 || nx >= s - 1 || nz >= s - 1 {
+                        continue;
+                    }
+                    let j = (nz * s + nx) as usize;
+                    if self.area[j] < mine || surface[j] >= surface[i] {
+                        continue;
+                    }
+                    let far = dx * dx + dz * dz;
+                    let most = half + 0.5 * wide(self.area[j]) + BESIDE_CELLS;
+                    if far as f32 <= most * most
+                        && best.is_none_or(|b| (far, j) < b)
+                        && !own.contains(&j)
+                        && on(j)
+                    {
+                        best = Some((far, j));
+                    }
+                }
+            }
+            let Some((_, goal)) = best else {
+                continue;
+            };
+            // Do they meet soon on their own?
+            let mut at = goal;
+            let soon = (0..BESIDE_MOST).any(|_| {
+                at = self.receiver[at] as usize;
+                own.contains(&at)
+            });
+            if soon {
+                continue;
+            }
+            // The way to the other river goes down all the time. It can come to
+            // it farther down.
+            other.clear();
+            let mut at = goal;
+            for _ in 0..3 * BESIDE_MOST {
+                other.push(at);
+                at = self.receiver[at] as usize;
+            }
+            let mut way = vec![i];
+            let mut there = false;
+            while !there && way.len() < 3 * BESIDE_MOST as usize {
+                let from = way[way.len() - 1];
+                let (x, z) = place(from);
+                let next = NEIGHBOURS
+                    .iter()
+                    .map(|(dx, dz, _)| (x + dx, z + dz))
+                    .filter(|(nx, nz)| *nx >= 0 && *nz >= 0 && *nx < s && *nz < s)
+                    .map(|(nx, nz)| {
+                        let far = other.iter().map(|o| {
+                            let (gx, gz) = place(*o);
+                            (nx - gx) * (nx - gx) + (nz - gz) * (nz - gz)
+                        });
+                        (far.min().unwrap_or(0), (nz * s + nx) as usize)
+                    })
+                    .filter(|(_, j)| surface[*j] < surface[from] && !own.contains(j) && on(*j))
+                    .min();
+                let Some((far, j)) = next else {
+                    break;
+                };
+                way.push(j);
+                there = far == 0;
+            }
+            if !there {
+                continue;
+            }
+            for w in way.windows(2) {
+                if self.receiver[w[0]] as usize != w[1] {
+                    self.turn(w[0], w[1]);
+                }
+            }
+        }
+    }
+}
+
 /// The basins that `partial_fill_basins` records are at least this deep.
 const RECORD_MIN_DEPTH: f32 = 0.2;
 /// A hollow that the land asks for is at least this deep, in metres.
@@ -422,6 +554,31 @@ fn basin_record(
 
 #[cfg(test)]
 mod tests {
+    /// Two rivers side by side on an even slope become one, and no water is lost.
+    #[test]
+    fn rivers_side_by_side_join() {
+        let n = 80;
+        // An even slope to +Z with two ditches 6 cells apart.
+        let surface: Vec<f32> = (0..n * n)
+            .map(|i| {
+                let (x, z) = ((i % n) as f32, (i / n) as f32);
+                let ditch = (x - 36.0).abs().min((x - 42.0).abs()).min(3.0);
+                100.0 - 0.05 * z + 0.024 * ditch + 0.0001 * (x - 36.0).abs()
+            })
+            .collect();
+        let mut f = super::flow(&surface, n);
+        let row = 70 * n;
+        let before = (f.area[row + 36], f.area[row + 42]);
+        assert!(before.0 > 100.0 && before.1 > 100.0, "{before:?}");
+        f.join_beside(&surface, n, 60.0, |_| 2.0, |_| true);
+        let after = (f.area[row + 36], f.area[row + 42]);
+        assert!(after.0.min(after.1) < 60.0, "{after:?}");
+        assert!(after.0 + after.1 > before.0 + before.1 - 60.0, "{after:?}");
+        for (i, r) in f.receiver.iter().enumerate() {
+            assert!(*r as usize == i || surface[*r as usize] < surface[i]);
+        }
+    }
+
     use super::*;
 
     fn grid(size: usize, f: impl Fn(f32, f32) -> f32) -> Vec<f32> {

@@ -2645,6 +2645,24 @@ fn shallow_arms(water: &Water, heights: &mut HeightMap, riverbed: &[u8], hills: 
     }
 }
 
+/// Gives the floor of a lake some depth in the bed of a river, also where the
+/// apron of a fall goes far out into it: that was a wide shelf under a hand of
+/// water (seeded 283 at (36, 189)). It gets deeper with the distance from the
+/// shore.
+pub(crate) fn deepen_mouths(water: &Water, heights: &mut HeightMap, riverbed: &[u8]) {
+    const SLOPE: f32 = 0.35;
+    const DEEP_M: f32 = 0.7;
+    let far = far_from(|i| water.owner[i] == 0, water.size, water.spacing, 8.0);
+    for (i, h) in heights.data.iter_mut().enumerate() {
+        let o = water.owner[i] as usize;
+        if o == 0 || riverbed[i] == 0 || water.bodies[o - 1].kind == WaterKind::River {
+            continue;
+        }
+        let deep = (SLOPE * (far[i] - 1.0)).clamp(0.0, DEEP_M);
+        *h = h.min(water.bodies[o - 1].level - deep);
+    }
+}
+
 /// Gives the strips of a river that lie in a lake to the lake.
 ///
 /// The end of an old bed can stay as a few wet samples between those of the

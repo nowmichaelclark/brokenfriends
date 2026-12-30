@@ -10,6 +10,7 @@ mod anim;
 mod anim_swim;
 mod atmosphere;
 mod autoplay;
+mod ball;
 mod bear;
 mod bear_looks;
 mod bear_model;

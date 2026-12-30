@@ -99,6 +99,16 @@ impl BfLostLimb {
         self.limb
     }
 
+    /// The distance from a point to the nearest part of the limb, in metres.
+    pub fn distance_to(&self, point: Vector3) -> f32 {
+        let at = self.base().get_global_transform();
+        let [a, b] = self.float.map_or([Vector3::ZERO; 2], |f| f.ends);
+        let (a, b) = (at * a, at * b);
+        let along = b - a;
+        let part = (point - a).dot(along) / along.length_squared().max(1e-6);
+        point.distance_to(a + along * part.clamp(0.0, 1.0))
+    }
+
     /// Tells if the limb floats in water.
     pub fn is_afloat(&self) -> bool {
         self.afloat

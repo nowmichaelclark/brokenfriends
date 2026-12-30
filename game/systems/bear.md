@@ -39,6 +39,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     a slope, a hard landing and rough ground cost balance. At zero, the bear
     stumbles for 0.45 s and has less control. A slower run saves it.
     If not, a steep hill makes the bear slide. A walk is always steady.
+  - **Ball** (`ball.rs`, a draft; `ball_rolls`). With no limbs, the stick
+    rolls the bear like a ball at a jog, faster down a hill. Jump is a low
+    hop. The first limb that it sews on ends it.
   - **Slopes.** The bear runs a little faster down and a little slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
@@ -58,7 +61,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
     One hop uses 4% of the stamina.
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
-    after that, the bear cannot grab a wall.
+    after that, the bear cannot grab a wall. It keeps most of a fast fall.
+    A tired bear only hops.
+  - **Tired.** The paws hold up to 56 degrees and slip slowly on steeper
+    rock (`slide_rest_degrees`). There the strength comes back slowly.
   - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. At zero, the bear is tired and walks until 30% is back.
@@ -125,7 +131,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     in locks and a little shiny. Code sets it with
     `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
   - **Cost.** About 10 000 triangles and 8 draw calls (plus the
-    shadow passes). The build takes about 9 ms at the start.
+    shadow passes).
 - **The animation** (R18, `rust/game/src/anim.rs`, `anim/`). The bear
   has no skeleton and no clips. In each physics step, Rust gives each
   part a new transform. The animation only follows the movement code.
@@ -167,7 +173,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   |---|---|---|---|
   | 2 | walk; full climb | walk (95%); climb up to 68 degrees | walk (95%); no climb |
   | 1 | hop (60%); jump 60% | hop (51%); climb up to 68 degrees | hop (42%); small jumps; no climb |
-  | 0 | arm-crawl (30%); no jump | one-arm drag (18%) | wriggle (10%); no climb |
+  | 0 | arm-crawl (30%); no jump | one-arm drag (18%) | ball, or wriggle (10%) |
 
   - **Hop.** The one foot stands below the middle of the body. The body
     goes up 3.5 cm in each hop and leans over the leg. The arms go out
@@ -179,10 +185,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Climb costs.** The climb stamina costs more with fewer limbs: one
     arm x1.6, one leg x1.15, no legs x1.3 (the factors multiply). A
     bear without arms lets go of a wall.
-  - **Debug keys.** 1 to 4 remove or give back the left arm, the right
-    arm, the left leg and the right leg. 0 gives back all limbs. A
-    removed limb falls into the world. Code calls `set_limb("LeftArm", false)` and
-    `restore_limbs()` on `Bear`.
+  - **Debug keys.** 1 to 4 remove or give back a limb. 0 gives back all.
+    Code calls `set_limb("LeftArm", false)` and `restore_limbs()`.
   - **Recorder.** Each sample has the number of limbs and the gait.
     Each change is an event (`limb_off:LeftArm`, `gait:hop`).
 - **Tumbles and torn seams** (R11, R12, `tumble.rs`, `ragdoll.rs`,
@@ -206,17 +210,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
-    A limb that comes off inside the ground (a bear that drags itself up
-    a slope) starts above it. The terrain has collision only near the
-    camera, so a limb that slides when the bear goes far away can fall
-    through. It goes back on the ground and stays there.
-  - **Sew a limb on.** Stand still on a lost limb for 1 s. The seam is
-    new again. A restart (a death or a new zone) gives back all limbs
+    One that falls through the ground far from the camera goes back on it.
+  - **Sew a limb on.** Be still for 1 s, 0.45 m or less from a lost limb.
+    Holding a wall or the seat counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.
   - **Dev tools.** Key 5 (or the dev menu, Limbs page) throws the bear a
-    little. Key 6 throws it hard into the ground, and this can tear
-    limbs. Code calls `damage_seam("LeftArm", 0.5)` and
-    `seam_health("LeftArm")`.
+    little, and key 6 hard. Code calls `damage_seam("LeftArm", 0.5)`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,
     `seam:<limb>:<stage>`, `limb_lost` and `limb_sewn`. A ragdoll that
     falls 1 m through the ground gives `back_on_ground` and gets up. A

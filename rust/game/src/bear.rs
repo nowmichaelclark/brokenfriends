@@ -56,6 +56,7 @@ pub const GRIP_META: &str = "bf_grip";
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
 
+mod ball_glue;
 mod flow_glue;
 mod knock_glue;
 mod rope_glue;
@@ -519,9 +520,25 @@ pub struct BfBear {
     #[init(val = TearParams::default().thread_wear_per_m)]
     thread_wear_per_m: f32,
 
-    /// The bear sews a lost limb on again when it is this near to it, in metres.
+    /// A bear with no limbs rolls like a ball. Without this, it wriggles.
     #[export]
-    #[init(val = 0.25)]
+    #[init(val = true)]
+    ball_rolls: bool,
+
+    /// How fast the stick rolls the ball on level ground, in m/s.
+    #[export]
+    #[init(val = crate::ball::BallParams::default().speed)]
+    ball_speed: f32,
+
+    /// The hop of the ball, as a part of the jump of the bear.
+    #[export]
+    #[init(val = crate::ball::BallParams::default().hop)]
+    ball_hop: f32,
+
+    /// The bear sews a lost limb on again when it is this near to it, in metres:
+    /// from its body to the nearest part of the limb.
+    #[export]
+    #[init(val = 0.45)]
     sew_distance_m: f32,
 
     /// The bear must stand still on a lost limb this long to sew it on, in seconds.
@@ -1054,6 +1071,9 @@ pub struct BfBear {
     settle: Settle,
     /// The place of the bear in the last step, for the wear of threads.
     last_feet: Vector3,
+    /// The nearest lost limb of the bear, for the look of its head.
+    near_limb: Option<Vec3>,
+    look_wait: u32,
     /// Counts the steps between two looks for lost limbs to sew.
     sew_wait: u32,
     /// How long the bear stands still on a lost limb, in seconds.
@@ -2137,6 +2157,10 @@ impl BfBear {
             return;
         };
         let jump_pressed = jump_pressed && self.footing() > 0.5;
+        if self.is_ball() {
+            self.roll_as_ball(delta, wish, jump_pressed);
+            return;
+        }
         let max_slope = self.max_slope_degrees.to_radians();
         self.base_mut().set_floor_max_angle(max_slope);
         let on_floor = self.base().is_on_floor();
@@ -3072,10 +3096,21 @@ impl BfBear {
         // A bear that floats beside its limb can sew it on too, but not one
         // that dives.
         let dives = self.diving || (self.swimming && self.dive_down);
-        let still = self.mode == Mode::Walk
-            && self.last_wish == Vector2::ZERO
-            && !dives
-            && (self.base().is_on_floor() || self.swimming);
+        // On a slope, it holds the wall or sits, in place of standing.
+        let rests = match self.mode {
+            Mode::Walk => self.base().is_on_floor() || self.swimming,
+            Mode::Climb(climb) => climb.velocity().length() < 0.1,
+            Mode::Slide(slide) => slide.velocity.length() < 0.3,
+            _ => false,
+        };
+        // On its seat, the stick up the hill holds the bear in its place.
+        let holds = matches!(self.mode, Mode::Slide(_));
+        let still = rests && (holds || self.last_wish == Vector2::ZERO) && !dives;
+        if lost {
+            self.look_for_limbs(feet);
+        } else {
+            self.near_limb = None;
+        }
         if !(lost && still) {
             self.sew_hold = 0.0;
             return;
@@ -3088,13 +3123,35 @@ impl BfBear {
         }
     }
 
+    /// Finds the nearest lost limb now and then, for the pose.
+    fn look_for_limbs(&mut self, from: Vector3) {
+        self.look_wait = self.look_wait.saturating_sub(1);
+        if self.look_wait > 0 {
+            return;
+        }
+        self.look_wait = 15;
+        let tree = self.base().get_tree();
+        self.near_limb = tree
+            .get_nodes_in_group(LOST_LIMB_GROUP)
+            .iter_shared()
+            .filter_map(|n| n.try_cast::<BfLostLimb>().ok())
+            .filter(|l| self.seams.stage(l.bind().limb()) == Stage::Detached)
+            .map(|l| l.get_global_position())
+            .min_by(|a, b| a.distance_to(from).total_cmp(&b.distance_to(from)))
+            .filter(|at| at.distance_to(from) < 15.0)
+            .map(to_glam);
+    }
+
     /// Sews on a lost limb of the bear that is near and at rest, after
     /// the bear stood still on it for `sew_seconds`. `dt` is the time
     /// since the last call.
     fn try_sew(&mut self, dt: f32) {
-        // A bear that floats has its limb beside it, not at its feet.
+        // A bear that floats or holds a wall has its limb beside it, not at its
+        // feet.
         let (up, more) = if self.swimming {
-            (HALF_HEIGHT, 1.6)
+            (HALF_HEIGHT, 1.2)
+        } else if self.is_climbing() {
+            (HALF_HEIGHT, 1.0)
         } else {
             (0.1, 1.0)
         };
@@ -3109,7 +3166,7 @@ impl BfBear {
                 let limb = l.bind().limb();
                 self.seams.stage(limb) == Stage::Detached
                     && (l.bind().is_frozen() || l.bind().is_afloat())
-                    && l.get_global_position().distance_to(centre) <= reach
+                    && l.bind().distance_to(centre) <= reach
             });
         let Some(lost) = found else {
             self.sew_hold = 0.0;

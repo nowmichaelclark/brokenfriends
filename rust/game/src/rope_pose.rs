@@ -287,6 +287,7 @@ mod tests {
                 Affine3A::from_mat3_translation(Mat3::from_rotation_x(0.2) * long, joint)
             }),
             hump: Vec3::ZERO,
+            ends: [Quat::IDENTITY; 4],
         }
     }
 

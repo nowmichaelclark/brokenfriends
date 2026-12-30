@@ -7,14 +7,47 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   jumps. The jump has coyote time and a jump buffer. When a new zone
   shows, the bear goes to the flattest place near the centre. If the
   bear is below the ground, the code puts it back on the ground.
+- **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
+  each movement into the next. The bear answers the stick in the same step
+  as before.
+  - **Turns and air.** A turn at a run takes the speed around. The air
+    keeps the speed of the jump. The stick bends it, and can brake it.
+  - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
+    hard landing (8 m/s) is a tumble, but two things save it: a run up to a
+    fall of 2.3 m, and a tuck up to 3.6 m. A bear that stands lands on its
+    feet and loses a part of its speed.
+  - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
+    bear. It uses 3% of the stamina.
+  - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
+    the bear sits down and slides. The stick turns the slide. The stick
+    back brakes it. Jump leaves it. The let-go button starts a slide on
+    ground of 16 degrees or more, and makes the bear small and fast in it.
+    A slide that gets slow on flatter ground ends in a run.
+  - **Out of a tumble.** After the first hit, the stick ends a tumble: the
+    bear rolls onto its feet in 0.3 s and keeps most of its speed.
+  - **Steps.** The bear walks up a step of 10 cm without a stop. It
+    scrambles onto a step of 21 cm. A higher step is a wall to climb. A
+    bear with fewer limbs steps less high.
+  - **Balance.** A run down a slope of more than 24 degrees, a sharp turn on
+    a slope, a hard landing and rough ground cost balance. At zero, the bear
+    stumbles for 0.45 s and has less control. A slower run saves it.
+    If not, a steep hill makes the bear slide. A walk is always steady.
+  - **Slopes.** The bear runs a little faster down a slope, and a little
+    slower up it.
+  - **For the poses.** `MoveView` tells the animation the state, the state
+    before, the speeds, the balance and the way down to ground or water.
+  - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps`
+    (or `all`) turns parts off. Each part also has a switch on `Bear`.
 - **Climbing** (`rust/game/src/climb.rs`, R11). The bear climbs each
   surface that is too steep to walk (more than 50 degrees).
   - **Start.** Push into the surface. On the ground, the climb starts
-    after 0.15 s. In the air, it starts at once.
+    after 0.15 s, or after 0.03 s in a run. In the air, it starts at once.
+    The speed of the bear carries it on up or along the wall for a moment.
   - **Move.** "Into the wall" is up. "Away from the wall" is down.
     Left and right move to the side.
   - **Stop.** The climb stops on ground flatter than 45 degrees. At
-    the edge of a ledge, the bear moves onto the top in 0.2 s.
+    the edge of a ledge, the bear moves onto the top in 0.2 s and walks or
+    runs on.
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
     One hop uses 4% of the stamina (a normal climb of 0.35 m uses
     about 1.7%). A new hop starts only after the last hop ends.
@@ -81,54 +114,48 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Wet.** Each part has a wet value from 0 to 1. Wet fur is darker,
     in locks and a little shiny. Code sets it with
     `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
-  - **Cost.** About 9 500 triangles and 8 draw calls (plus the
-    shadow passes). The build takes about 20 ms at the start
-    [unverified on a laptop].
-- **The animation** (R18, `rust/game/src/anim.rs`). The bear has no
-  skeleton and no animation clips. In each physics step, Rust gives
-  each part a new transform. The movement code stays in control; the
-  animation only follows it.
-  - **Stride wheel.** The distance that the bear moves turns a wheel.
-    The wheel tells each leg when to stand and when to swing. A fast
-    bear makes longer strides.
-  - **Planted feet.** A foot that stands stays at one place in the
-    world. One ray finds the ground for each step. A bear that stands
-    moves a foot back below its hip if the foot is too far away.
-  - **Aim IK.** A teddy bear has no knees or elbows. Each limb turns at
-    its joint toward its target and stretches a little. IK (inverse
-    kinematics) finds the turn of a limb from the place of its end.
-  - **Body.** It bounces with the steps and rolls toward the foot that
-    stands. It tilts with acceleration, leans with the speed and the
-    slope, and sways a little when the bear stands.
-  - **Ground.** On a slope, each foot is at the height of its ground,
-    and the body comes down. On sand, the feet sink 1.5 cm and the
-    steps are higher. On low grip (sand, ash rock), the planted feet
-    slide and the steps become shorter and faster.
-  - **Jump.** The body stretches at the start of a jump and squashes
-    on the landing. In the air, the arms go up and the legs hang. In a
-    long fall, the arms and the legs wave.
-  - **Springs.** A spring type (`spring.rs`, `SecondOrder`) makes the
-    soft parts. The paws, the head, the ears and the hump stay behind
-    when the bear accelerates, and then swing back. The hump is a part
-    of the body mesh; the fur shader moves it.
-  - **Holds on a wall.** Each hand and foot holds one place on the
-    wall. A hand holds above its shoulder, and a foot below its hip.
-    When the body moves 5.5 cm away from that place, the limb steps.
-    A fan of 4 rays (2 for a foot) looks for a new hold a little ahead
-    in the climb direction. Each hit gets a score from its distance,
-    how much it faces the bear, and its grip. The two hands step in
-    turn, and so do the two feet.
-  - **The body hangs from the hands.** It follows the hands a little,
-    hangs lower while a hand steps, and its shoulders follow the line
-    of the hands. With one arm, it hangs to the side of that hand. If
-    no ray finds a hold (above the top of a wall), the hand reaches to
-    the wall and tries again after 0.15 s.
+  - **Cost.** About 10 000 triangles and 8 draw calls (plus the
+    shadow passes). The build takes about 9 ms at the start.
+- **The animation** (R18, `rust/game/src/anim.rs`, `anim/`). The bear
+  has no skeleton and no clips. In each physics step, Rust gives each
+  part a new transform. The animation only follows the movement code.
+  - **Contacts and springs** (`limb.rs`). A limb either holds a place in
+    the world (a foot, a paw on a wall), or springs move it. Each one
+    starts where the other one ends, with its speed. So no change of
+    movement jumps, and the player never waits for a pose.
+  - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
+    wheel tells each leg when to stand and when to step. A foot that
+    stands stays at one place. One ray finds the ground for each step.
+    A limb is stiff: it turns at its joint and becomes shorter, and the
+    model shows that as a bend. A foot turns at its end, so its sole is
+    flat on a slope. The body comes down until both legs reach. A step
+    that ends higher or lower than expected makes the bear stumble. On
+    sand, the feet sink and the steps are higher. On low grip, the feet
+    slide and the steps are shorter and faster.
+  - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
+    back in a stop. The head leads a turn and stays level. The paws,
+    the ears and the hump stay behind and swing back (`spring.rs`).
+  - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
+    one pushes. The legs reach for the ground, and the paws for a wall.
+    The body goes down by the speed of the landing.
+  - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
+    water goes in head first, and stays an arrow until it is slow.
+  - **Slide and roll** (`seat.rs`). The bear sits, leans back and steers
+    with a paw. A bear without legs slides on its belly. A roll is one
+    turn over a shoulder. It always ends, also in the air.
+  - **A bear that waits** (`life.rs`) breathes, moves its weight, looks
+    around and does small things. The first step of a walk ends them.
+  - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
+    When the body is 8 cm away from it, the limb steps. A fan of 4 rays
+    (2 for a foot) looks for a new hold; the distance, the angle and the
+    grip give each one a score. The hands step in turn, each with the
+    foot of the other side. The body hangs from the hand that holds, and
+    the arm pulls it on. Over an edge, the chest goes first, then one
+    knee, then the other foot. With no hold, the hand tries again after
+    0.15 s.
   - **Cost.** One step takes about 7 microseconds in the cloud
-    container. On the ground, it uses 2 ray casts at most while the
-    bear moves, and none while the bear stands. On a wall, a step of a
-    hand uses 4 ray casts and a step of a foot 2; a bear that holds
-    still uses none. The playtest recorder writes the time (`anim_us`
-    in `samples.jsonl`).
+    container and 2 ray casts at most on the ground. The playtest
+    recorder writes the time (`anim_us` in `samples.jsonl`).
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:
@@ -157,8 +184,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     Each change is an event (`limb_off:LeftArm`, `gait:hop`).
 - **Tumbles and torn seams** (R11, R12, `tumble.rs`, `ragdoll.rs`,
   `tear.rs`, `verlet.rs`, `lost_limb.rs`).
-  - **Tumble.** A hit at 7 m/s or more makes the bear tumble. This is a
-    landing after a fall of about 1.3 m, or a wall in the air. A slide
+  - **Tumble.** A hit at 8 m/s or more makes the bear tumble. This is a
+    landing after a fall of about 1.6 m, or a wall in the air. A roll or a
+    slide can save it (see Flow). A slide
     off a wall at 3 m/s or more also makes a tumble. The bear becomes a
     ragdoll: 6 Jolt rigid bodies (the body, the head and four limbs)
     with cone-twist joints. The ears stay on the head. The ragdoll
@@ -220,6 +248,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Speed.** On open ground it comes nearer in some frames
     (`ease_in_rate`), for a body or in a cave at once. It goes back at
     4 m/s.
+  - **A long slide.** Behind a bear that slides down a steep face is only
+    the face. There the camera goes up and looks down the way
+    (`slide_camera`). It stops as soon as the player turns the look.
   - **No free place at all** (between stepping stones): only then it goes
     up or turns around the bear (S-247).
   - **Check:** `--bf-test=hill-camera` (`check-tools.md`).

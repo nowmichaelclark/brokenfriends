@@ -9,6 +9,9 @@
 //! - **Under water: a frog stroke.** The body lies along its way. Both
 //!   arms sweep out and back together, the bear glides, the arms come
 //!   forward under the chest, and the legs kick together.
+//! - **Into the water.** A bear that comes with speed dives in: its body
+//!   follows the way of the fall like an arrow, with the paws first. It
+//!   stays an arrow until the water has slowed it, and then it strokes.
 //! - **Rest.** A bear that does nothing treads water slowly. Under water it
 //!   hangs loose, with its limbs out.
 //! - **Fewer limbs.** Each limb that is left keeps its stroke. The body
@@ -117,6 +120,8 @@ pub struct SwimAnim {
     /// The place in the stroke, from 0 to 1.
     phase: f32,
     pitch: SecondOrder<f32>,
+    /// 1 while the bear dives in as an arrow, 0 when it strokes.
+    arrow: f32,
 }
 
 impl Default for SwimAnim {
@@ -127,6 +132,7 @@ impl Default for SwimAnim {
             effort: 0.0,
             phase: 0.0,
             pitch: SecondOrder::new(1.3, 0.85, 0.0, 0.0),
+            arrow: 0.0,
         }
     }
 }
@@ -136,6 +142,8 @@ impl Default for SwimAnim {
 const PADDLE_START: [f32; 4] = [0.0, 0.5, 0.75, 0.25];
 /// The part of a dog paddle stroke that pushes.
 const POWER_PART: f32 = 0.42;
+/// Below this speed in the water (m/s), an arrow becomes a stroke.
+const ARROW_SPEED: f32 = 1.5;
 const SIDE: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
 
 fn smooth(u: f32) -> f32 {
@@ -168,6 +176,26 @@ fn paddle_arc(u: f32) -> (f32, f32) {
 /// A limb raised by `ahead` in front of the belly and `out` to its side.
 fn raise(side: f32, out: f32, ahead: f32) -> Quat {
     Quat::from_rotation_z(side * out) * Quat::from_rotation_x(-ahead)
+}
+
+/// The turns of an arm between two poses. An arm goes from behind to over the
+/// head in front of the body, never on the shortest way, because that way can
+/// change its side in one step.
+pub fn between_arms(side: f32, from: Quat, to: Quat, k: f32) -> Quat {
+    let angles = |q: Quat| {
+        let d = q * -Vec3::Y;
+        let ahead = d.z.atan2(-d.y);
+        let ahead = if ahead < -1.9 { ahead + TAU } else { ahead };
+        (ahead, (d.x * side).clamp(-1.0, 1.0).asin())
+    };
+    // `raise` with the sideways turn inside, so both angles are exact.
+    let turn = |(ahead, out): (f32, f32)| {
+        Quat::from_rotation_x(-ahead) * Quat::from_rotation_z(side * out)
+    };
+    let (a, b) = (angles(from), angles(to));
+    let rest_a = turn(a).inverse() * from;
+    let rest_b = turn(b).inverse() * to;
+    (turn((mix(a.0, b.0, k), mix(a.1, b.1, k))) * rest_a.slerp(rest_b, k)).normalize()
 }
 
 /// An arm in the dog paddle. `pitch` is how far the body tips forward: the
@@ -240,6 +268,16 @@ fn loose(i: usize, u: f32) -> (Quat, f32) {
     }
 }
 
+/// A limb of a bear that dives in: the arms together ahead of the head, the
+/// legs together behind.
+fn arrow_limb(i: usize) -> (Quat, f32) {
+    if i < 2 {
+        (raise(SIDE[i], 0.10, 3.0), 1.10)
+    } else {
+        (raise(SIDE[i], 0.02, -0.22), 1.06)
+    }
+}
+
 impl SwimAnim {
     /// How far the body tips forward now, in radians; 0 out of the water.
     pub fn body_pitch(&self) -> f32 {
@@ -247,19 +285,26 @@ impl SwimAnim {
     }
 
     /// Moves the strokes by one step. `swim` is `None` out of the water.
-    /// `turn` is the turn of the model in the world.
+    /// `plunge` is the velocity in the world of a bear in the air that goes
+    /// into the water head first. `turn` is the turn of the model in the
+    /// world.
     pub fn update(
         &mut self,
         p: &SwimAnimParams,
         swim: Option<&SwimMove>,
+        plunge: Option<Vec3>,
         turn: Quat,
         limbs: LimbSet,
         dt: f32,
     ) -> SwimPose {
         ease(
             &mut self.weight,
-            f32::from(swim.is_some()),
-            if swim.is_some() { 7.0 } else { 12.0 },
+            f32::from(swim.is_some() || plunge.is_some()),
+            match (swim, plunge) {
+                (_, Some(_)) => 12.0,
+                (Some(_), _) => 7.0,
+                _ => 6.5,
+            },
             dt,
         );
         if self.weight < 1e-3 {
@@ -272,9 +317,21 @@ impl SwimAnim {
             self.weight = 1.0;
         }
         let m = swim.copied().unwrap_or_default();
-        let v = turn.inverse() * m.velocity;
+        let v = turn.inverse() * plunge.unwrap_or(m.velocity);
         let along = Vec3::new(v.x, 0.0, v.z).length();
         let speed = v.length();
+        let arrow = match swim {
+            // The water takes the speed, and the arrow opens.
+            Some(_) if self.arrow > 0.0 => ((speed - ARROW_SPEED) / 0.8).clamp(0.0, 1.0),
+            Some(_) => 0.0,
+            None => f32::from(plunge.is_some()),
+        };
+        let rate = if arrow > self.arrow { 16.0 } else { 7.0 };
+        ease(&mut self.arrow, arrow, rate, dt);
+        if self.arrow < 1e-3 {
+            self.arrow = 0.0;
+        }
+        let arrow = self.arrow;
         ease(&mut self.under, f32::from(m.under), 5.0, dt);
         ease(&mut self.effort, f32::from(m.paddling), 6.0, dt);
         let (under, effort) = (self.under, self.effort);
@@ -303,9 +360,18 @@ impl SwimAnim {
         let surface_pitch = mix(p.tread_pitch, p.paddle_pitch, effort);
         let hover_pitch = 0.7;
         let under_pitch = mix(hover_pitch, FRAC_PI_2 - climb, moving * effort);
-        let pitch = self
-            .pitch
-            .update(dt, mix(surface_pitch, under_pitch, under));
+        // An arrow points along its way, and its nose goes down a moment
+        // ahead of the fall.
+        let along_way = along.atan2(v.y - 1.2 * f32::from(plunge.is_some()));
+        // The water holds a long body: it turns up slower than it turned over.
+        let quick = if plunge.is_some() { 3.4 } else { 2.0 };
+        let stroke_pitch = mix(surface_pitch, under_pitch, under);
+        self.pitch
+            .tune(mix(1.3, quick, arrow), mix(0.85, 0.9, arrow), 0.0);
+        let pitch = self.pitch.update(
+            dt,
+            mix(stroke_pitch, along_way.clamp(0.3, 2.7), smooth(arrow)),
+        );
 
         // The body rolls toward the arm that pulls. With an arm on one side
         // only, each pull also turns the bear, and it swings back.
@@ -343,7 +409,7 @@ impl SwimAnim {
         // The body goes up and down a little with the strokes.
         let bob = (1.0 - under) * mix(0.004, 0.007, effort) * (2.0 * wave).sin();
         let surge = under * effort * 0.018 * (wave - 1.0).sin();
-        let shift = Vec3::new(0.0, (1.0 - under) * p.surface_lift + bob, 0.0)
+        let shift = Vec3::new(0.0, (1.0 - under) * p.surface_lift + bob, 0.0) * (1.0 - arrow)
             + Quat::from_rotation_x(pitch) * Vec3::Y * surge;
 
         let mut out = [(Quat::IDENTITY, 1.0); 4];
@@ -364,14 +430,23 @@ impl SwimAnim {
                 rest.0.slerp(frog.0, effort).normalize(),
                 mix(rest.1, frog.1, effort),
             );
-            *limb = (
+            let stroke = (
                 dog.0.slerp(deep.0, under).normalize(),
                 mix(dog.1, deep.1, under),
+            );
+            let dive = arrow_limb(i);
+            *limb = (
+                if i < 2 {
+                    between_arms(side, stroke.0, dive.0, arrow)
+                } else {
+                    stroke.0.slerp(dive.0, arrow).normalize()
+                },
+                mix(stroke.1, dive.1, arrow),
             );
         }
 
         // The head looks ahead, and down a little under water.
-        let level = p.head_level.clamp(0.0, 1.0) * mix(1.0, 0.8, under);
+        let level = p.head_level.clamp(0.0, 1.0) * mix(mix(1.0, 0.8, under), 0.25, arrow);
         let head = Vec3::new((-level * pitch).clamp(-1.35, 0.4), -0.6 * yaw, 0.0);
         SwimPose {
             weight: self.weight,
@@ -394,7 +469,7 @@ mod tests {
         let p = SwimAnimParams::default();
         let mut a = SwimAnim::default();
         let poses = (0..steps)
-            .map(|_| a.update(&p, Some(&m), Quat::IDENTITY, limbs, DT))
+            .map(|_| a.update(&p, Some(&m), None, Quat::IDENTITY, limbs, DT))
             .collect();
         (a, poses)
     }
@@ -508,7 +583,9 @@ mod tests {
         let (mut a, _) = swim(paddle(), LimbSet::ALL, 120);
         let mut last = 1.0;
         for _ in 0..90 {
-            last = a.update(&p, None, Quat::IDENTITY, LimbSet::ALL, DT).weight;
+            last = a
+                .update(&p, None, None, Quat::IDENTITY, LimbSet::ALL, DT)
+                .weight;
         }
         assert_eq!(last, 0.0);
         assert_eq!(a.body_pitch(), 0.0);

@@ -481,7 +481,7 @@ impl Line {
                 return;
             };
             let far = exit(surface, &near, end).unwrap_or(near);
-            let at = corner(&near, &far, p.skin);
+            let at = on_rock(surface, pin, start, &near, &far, p.skin);
             let rope = at.distance(pin);
             if rope < p.skin {
                 return;
@@ -598,6 +598,33 @@ fn exit(surface: &mut impl Surface, near: &Hit, end: Vec3) -> Option<Hit> {
         }
         step *= 1.6;
     }
+}
+
+/// Gives the place of a bend: on the rock, not at the corner that its two
+/// faces would make in the air. On a round rock, that corner is far out.
+/// `clear` is the last place of the body with a free line to `pin`.
+fn on_rock(
+    surface: &mut impl Surface,
+    pin: Vec3,
+    clear: Vec3,
+    near: &Hit,
+    far: &Hit,
+    skin: f32,
+) -> Vec3 {
+    let out = corner(near, far, skin);
+    let mid = near.point.lerp(far.point, 0.5);
+    let Some(rock) = surface.cast(out, mid - (out - mid) * 0.2) else {
+        return out;
+    };
+    let low = rock.point + rock.normal * skin;
+    // The lowest place that the rope reaches from both sides.
+    for part in [0.0, 0.15, 0.4] {
+        let at = low.lerp(out, part);
+        if surface.cast(pin, at).is_none() && surface.cast(at, clear).is_none() {
+            return at;
+        }
+    }
+    out
 }
 
 /// Gives the place of a bend from the two places where a line goes into
@@ -947,26 +974,6 @@ pub fn stamina_on_rope(
         0.0
     };
     (stamina + change * dt).clamp(0.0, 1.0)
-}
-
-/// Gives the speed over the ground (x, z) of a bear that flies after it
-/// let go of a swing, until it lands. Above the speed of a run, the
-/// stick can brake and turn the bear, but it does not take the speed
-/// away. `change` is the most change of the speed in this step.
-pub fn air_after_rope(velocity: Vec2, wish: Vec2, run_speed: f32, change: f32) -> Vec2 {
-    let push = wish.length();
-    if push < 0.01 {
-        return velocity;
-    }
-    let ahead = wish / push;
-    let along = velocity.dot(ahead);
-    let target = if along >= run_speed * push {
-        // Only the speed to the side goes: this turns the bear.
-        ahead * along
-    } else {
-        wish * run_speed
-    };
-    velocity + (target - velocity).clamp_length_max(change)
 }
 
 #[cfg(test)]
@@ -1735,24 +1742,6 @@ mod tests {
         assert!(no_legs.push_part < all.push_part && no_legs.can_plant);
         assert_eq!(throw_range(Place::UnderWater, &all, &p), 0.0);
         assert!(throw_range(Place::Water, &all, &p) < p.length);
-    }
-
-    #[test]
-    fn the_air_after_a_swing_keeps_the_speed() {
-        let (run, change) = (3.2, 18.0 * 0.45 * DT);
-        let fast = Vec2::new(8.0, 0.0);
-        assert_eq!(air_after_rope(fast, Vec2::ZERO, run, change), fast);
-        assert_eq!(air_after_rope(fast, Vec2::X, run, change), fast);
-        // The stick back is a brake. The stick to the side turns.
-        assert!(air_after_rope(fast, -Vec2::X, run, change).x < 8.0);
-        let side = air_after_rope(fast, Vec2::Y, run, change);
-        assert!(side.y > 0.0 && side.x < 8.0, "{side}");
-        // Below the speed of a run, it is the normal rule of the air.
-        let mut slow = Vec2::ZERO;
-        for _ in 0..60 {
-            slow = air_after_rope(slow, Vec2::X, run, change);
-        }
-        assert!((slow.x - run).abs() < 1e-3, "{slow}");
     }
 
     /// The way out of a shaft: climb, plant, hang and rest, climb on.

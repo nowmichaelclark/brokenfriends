@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::rope::{
-    air_after_rope, button, find_target, ground_place, hold_of, quick_target, rope_profile,
-    stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
+    button, find_target, ground_place, hold_of, quick_target, rope_profile, stamina_on_rope,
+    throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
@@ -57,8 +57,8 @@ pub(super) struct RopeKit {
     from_air: bool,
     /// The place that a throw goes to, while the player aims.
     mark: Option<Hit>,
-    /// The bear flies off a swing: it keeps its speed until it lands.
-    flies: bool,
+    /// The bear flew off a swing, and the time since then.
+    leapt: Option<f32>,
     /// The rope pulls in this step.
     tight: bool,
     /// The wall at the feet of a bear that hangs: its normal.
@@ -233,7 +233,7 @@ impl BfBear {
             .is_some_and(|l| l.distance(body) > TELEPORT_M)
         {
             self.rope.rope = Rope::Coiled;
-            self.rope.flies = false;
+            self.rope.leapt = None;
             self.rope.tight = false;
             self.rope.last = None;
         }
@@ -390,7 +390,6 @@ impl BfBear {
     /// The spike comes out and comes back. A bear that hangs flies on.
     fn rope_back(&mut self) {
         if self.rope.rope.hangs() {
-            self.rope.flies = true;
             self.regrab_left = self.regrab_time * 0.5;
         }
         self.rope.rope.pull_back(&self.rope.p.clone());
@@ -470,27 +469,6 @@ impl BfBear {
             v += along * more;
         }
         to_godot(planted.line.tether(body, v, delta, &self.rope.p))
-    }
-
-    /// The bear flies off a swing. Gives its new speed over the ground, or
-    /// `None` for the normal rule of the air.
-    pub(super) fn rope_flight(
-        &self,
-        velocity: Vector3,
-        wish: Vector2,
-        change: f32,
-    ) -> Option<(f32, f32)> {
-        if !self.rope.flies {
-            return None;
-        }
-        let run = self.jog_speed * self.gait_profile().speed_scale;
-        let v = air_after_rope(
-            Vec2::new(velocity.x, velocity.z),
-            Vec2::new(wish.x, wish.y),
-            run,
-            change,
-        );
-        Some((v.x, v.y))
     }
 
     /// One step of a bear that hangs on the rope.
@@ -684,12 +662,9 @@ impl BfBear {
         self.event("rope_top");
         let way = feet - body;
         self.yaw = way.x.atan2(way.z);
-        self.mantle_len = self.mantle_time * 1.6;
-        self.mode = Mode::Mantle {
-            from: self.base().get_global_position(),
-            to: to_godot(feet) + Vector3::new(0.0, 0.02, 0.0),
-            time: 0.0,
-        };
+        let to = to_godot(feet) + Vector3::new(0.0, 0.02, 0.0);
+        let speed = to_glam(self.base().get_velocity());
+        self.start_mantle(to, speed, self.mantle_time * 1.4);
         self.set_hanging(false);
         true
     }
@@ -718,7 +693,7 @@ impl BfBear {
     fn leave_rope(&mut self, velocity: Vec3) {
         self.rope.tight = false;
         self.rope.wall = None;
-        self.rope.flies = true;
+        self.rope.leapt = Some(0.0);
         self.rope.since = 0.0;
         self.timers = JumpTimers::default();
         self.regrab_left = self.regrab_time * 0.5;
@@ -780,7 +755,7 @@ impl BfBear {
         let on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
         let firm = !tumbles && (self.mode != Mode::Walk || on_floor || self.swimming);
         if firm || tumbles || self.rope.rope.hangs() {
-            self.rope.flies = false;
+            self.rope.leapt = None;
         }
         let mut caught = None;
         if let Some(mut surface) = self.surface() {

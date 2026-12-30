@@ -69,6 +69,10 @@ uniform vec3 bend_along = vec3(0.0, -1.0, 0.0);
 uniform vec3 bend_side = vec3(0.0, 0.0, 1.0);
 // 1 keeps the end of the limb straight (a foot at an ankle).
 uniform float bend_ankle = 0.0;
+// The turn of a foot around its end (a quaternion), so that the sole lies
+// on the ground, and the place of that end.
+uniform vec4 end_turn = vec4(0.0, 0.0, 0.0, 1.0);
+uniform vec3 end_at = vec3(0.0);
 
 #ifdef LONG_FUR
 // Layers of the mesh, one over the other. UV2.x is the place of a layer,
@@ -85,6 +89,10 @@ varying vec3 obj_normal;
 
 float hash(vec3 p) {
     return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+vec3 turned(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
 void vertex() {
@@ -106,6 +114,7 @@ void vertex() {
         VERTEX += NORMAL * l + vec3(0.0, -pile_droop, 0.0) * l * layer;
     }
 #endif
+    float along_limb = dot(VERTEX, bend_along) / bend_length;
     if (bend_angle != 0.0) {
         // The limb is an arc. Its two ends stay on the line `bend_along`.
         float t = dot(VERTEX, bend_along) / bend_length;
@@ -125,6 +134,12 @@ void vertex() {
             + out_dir * side + third * dot(VERTEX, third);
         NORMAL = dir * dot(NORMAL, bend_along) + out_dir * dot(NORMAL, bend_side)
             + third * dot(NORMAL, third);
+    }
+    if (end_turn.w < 0.9999) {
+        float e = smoothstep(0.62, 0.92, along_limb);
+        vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), end_turn, e));
+        VERTEX = end_at + turned(q, VERTEX - end_at);
+        NORMAL = turned(q, NORMAL);
     }
 }
 
@@ -878,6 +893,8 @@ impl BfBearModel {
         }
         let start = std::time::Instant::now();
         let params = self.anim_params();
+        // The feet turn in the shader, together with the bend of the limbs.
+        self.anim.flow.flat_feet = f32::from(self.limb_bend_deg > 0.0);
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         self.rope
@@ -903,6 +920,7 @@ impl BfBearModel {
         // One more pass makes the limbs straight when the bend is turned off.
         let bends = self.limb_bend_deg > 0.0 || self.bent;
         self.bent = self.limb_bend_deg > 0.0;
+        let stands = 1.0 - blend.map_or(0.0, |b| b.weight());
         let mix = |i: usize, to: glam::Affine3A| -> Transform3D {
             match blend.and_then(|b| b.from[i].map(|from| (from, b.weight()))) {
                 Some((from, k)) => to_transform(&mix_affine(&from, &to, k)),
@@ -931,7 +949,8 @@ impl BfBearModel {
                     if let Some(l) = LIMBS.iter().position(|&x| x == limb) {
                         let mut to = pose.limbs[l];
                         if let (true, Some(rig)) = (bends, self.rig) {
-                            to = bend_limb(material, &rig, l, to, bend, crawls);
+                            let end = glam::Quat::IDENTITY.slerp(pose.ends[l], stands);
+                            to = bend_limb(material, &rig, l, (to, end), bend, crawls);
                         }
                         node.set_transform(mix(i, to));
                     }
@@ -1161,6 +1180,8 @@ impl BfBearModel {
         if let (true, Some((_, _, material))) = (self.bent, part) {
             let mut material = material.clone();
             material.set_shader_parameter("bend_angle", &0.0_f32.to_variant());
+            let none = Vector4::new(0.0, 0.0, 0.0, 1.0);
+            material.set_shader_parameter("end_turn", &none.to_variant());
         }
     }
 
@@ -1488,7 +1509,7 @@ fn bend_limb(
     material: &mut Gd<ShaderMaterial>,
     rig: &Rig,
     limb: usize,
-    pose: glam::Affine3A,
+    (pose, end): (glam::Affine3A, glam::Quat),
     most: f32,
     crawls: bool,
 ) -> glam::Affine3A {
@@ -1517,6 +1538,13 @@ fn bend_limb(
     material.set_shader_parameter("bend_length", &length.to_variant());
     material.set_shader_parameter("bend_along", &to_vector(along).to_variant());
     material.set_shader_parameter("bend_side", &to_vector(side).to_variant());
+    // The foot turns at its end. Two quaternions are the same turn: the
+    // shader needs the one with a positive w.
+    let end = if end.w < 0.0 { -end } else { end };
+    let end_turn = Vector4::new(end.x, end.y, end.z, end.w);
+    material.set_shader_parameter("end_turn", &end_turn.to_variant());
+    let end_at = to_vector(along * (length * chord));
+    material.set_shader_parameter("end_at", &end_at.to_variant());
     // The arc is shorter than the limb: take that part out of the shrink.
     let scale = 1.0 / chord - 1.0;
     let longer = glam::Mat3::IDENTITY

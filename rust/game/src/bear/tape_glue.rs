@@ -251,6 +251,8 @@ impl BfBear {
             Mode::Walk => "walk",
             Mode::Climb(_) => "climb",
             Mode::Mantle { .. } => "mantle",
+            Mode::Slide(_) => "seat_slide",
+            Mode::Roll(_) => "roll",
             Mode::Tumble => "tumble",
         }
     }

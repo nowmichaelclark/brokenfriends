@@ -102,13 +102,23 @@ impl BfBear {
         };
         let line = swim::float_line(self.wet.mean(), density, &p);
         let was_swimming = self.swimming;
+        // A leap takes the bear out of the water.
+        if self.leap_left > 0.0 && self.base().get_velocity().y > 0.0 {
+            self.water_state = WaterState::Dry;
+            return false;
+        }
         let state = swim::classify(depth, below, self.swimming, line, &p);
         match (self.swimming, state == WaterState::Swim, self.water) {
             (false, true, Some(w)) => {
                 // Wade in, or fall in from above.
                 self.swimming = true;
                 let mut velocity = self.base().get_velocity();
-                velocity.y = velocity.y.max(-self.water_entry_speed.max(0.0));
+                let fastest = if self.flow_water {
+                    self.plunge_speed
+                } else {
+                    self.water_entry_speed
+                };
+                velocity.y = velocity.y.max(-fastest.max(0.0));
                 self.base_mut().set_velocity(velocity);
                 self.thrown = None;
                 self.event(&format!("swim_start:#{}:{}", w.number, w.kind));
@@ -134,6 +144,10 @@ impl BfBear {
                 self.event("dive_start");
             } else {
                 self.event("dive_end");
+                // A bear that swims up fast with the button held leaps on.
+                if self.rise_down && self.base().get_velocity().y > 0.6 && self.leap() {
+                    return false;
+                }
             }
             self.splash_burst();
         }
@@ -158,6 +172,31 @@ impl BfBear {
         }
     }
 
+    /// A leap out of the water, with the speed that the bear has. Gives true
+    /// if the bear is in the air now.
+    fn leap(&mut self) -> bool {
+        let limbs = swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &self.swim_params());
+        let thin = self.water.is_some_and(|w| w.viscosity < 0.5);
+        if !self.flow_water || self.exhausted || !thin || limbs < 0.3 {
+            return false;
+        }
+        let mut velocity = self.base().get_velocity();
+        let up = jump_speed(self.water_leap_height * limbs, self.fall_acceleration);
+        velocity.y = velocity.y.max(up);
+        self.base_mut().set_velocity(velocity);
+        self.stamina = (self.stamina - self.water_leap_stamina.max(0.0)).max(0.0);
+        self.leap_left = 0.3;
+        self.leaps = true;
+        self.swimming = false;
+        self.diving = false;
+        self.water_state = WaterState::Dry;
+        self.after_change();
+        self.presses.forget_jump();
+        self.event("leap_water");
+        self.splash_burst();
+        true
+    }
+
     /// One step of a bear that floats or dives: the float spring or the push
     /// up and down, the paddle, the viscosity, the current and the stamina
     /// (`swim::swim_step`). At the surface, then the bank: a low bank is a
@@ -166,6 +205,10 @@ impl BfBear {
         let Some(w) = self.water else {
             return;
         };
+        if !self.diving && self.presses.take_jump(self.jump_buffer_time) && self.leap() {
+            self.base_mut().move_and_slide();
+            return;
+        }
         let p = self.swim_params();
         let feet = self.base().get_global_position();
         let mut velocity = self.base().get_velocity();
@@ -339,13 +382,9 @@ impl BfBear {
         self.swimming = false;
         self.bank_stuck = StuckTimer::default();
         self.yaw = wish.x.atan2(wish.y);
-        self.mantle_len = plan.seconds;
-        self.base_mut().set_velocity(Vector3::ZERO);
-        self.mode = Mode::Mantle {
-            from: self.base().get_global_position(),
-            to: Vector3::new(top.point.x, top.point.y + 0.02, top.point.z),
-            time: 0.0,
-        };
+        let to = Vector3::new(top.point.x, top.point.y + 0.02, top.point.z);
+        let speed = self.view.velocity;
+        self.start_mantle(to, speed, plan.seconds);
         true
     }
 

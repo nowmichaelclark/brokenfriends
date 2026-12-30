@@ -78,6 +78,7 @@ makes the zip of the crashed session.
 | Hop up a wall (uses stamina) | Space | bottom button (A) |
 | Jump off a wall | Space with S (away from the wall) | A with the stick away from the wall |
 | Let go of a wall | C | B |
+| Roll in a run; slide on a slope | C | B |
 | Dive, go down in water | hold C | hold B |
 | Come up in water | hold Space | hold the bottom button (A) |
 | Turn the camera | mouse | right stick |

@@ -24,6 +24,29 @@ pub trait SpringValue:
 
 impl<T> SpringValue for T where T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T> {}
 
+/// A value with a size, for a limit of its speed.
+pub trait Length {
+    fn size(&self) -> f32;
+}
+
+impl Length for f32 {
+    fn size(&self) -> f32 {
+        self.abs()
+    }
+}
+
+impl Length for glam::Vec2 {
+    fn size(&self) -> f32 {
+        self.length()
+    }
+}
+
+impl Length for glam::Vec3 {
+    fn size(&self) -> f32 {
+        self.length()
+    }
+}
+
 /// A second-order spring. Call `update` one time in each step.
 #[derive(Clone, Copy, Debug)]
 pub struct SecondOrder<T> {
@@ -87,11 +110,44 @@ impl<T: SpringValue> SecondOrder<T> {
         self.value
     }
 
+    /// Gives the speed of the value now, for each second.
+    pub fn speed(&self) -> T {
+        self.speed
+    }
+
     /// Puts the spring at rest at `value`.
     pub fn reset(&mut self, value: T) {
         self.last_target = value;
         self.value = value;
         self.speed = value * 0.0;
+    }
+
+    /// Something else moves the value now. The spring takes over its place
+    /// and its speed (at most `most` for each second), so that it goes on
+    /// from there when it is free again.
+    pub fn follow(&mut self, dt: f32, value: T, most: f32)
+    where
+        T: Length,
+    {
+        if dt <= 0.0 {
+            return;
+        }
+        let speed = (value - self.value) * (1.0 / dt);
+        let size = speed.size();
+        let speed = if size > most {
+            speed * (most / size)
+        } else {
+            speed
+        };
+        // The mean of a few steps, so one uneven step is no throw.
+        self.speed = self.speed + (speed - self.speed) * 0.4;
+        self.value = value;
+        self.last_target = value;
+    }
+
+    /// Moves the value at once and keeps its speed.
+    pub fn shift(&mut self, by: T) {
+        self.value = self.value + by;
     }
 
     /// Adds to the speed of the value. Use this for a hit, for example

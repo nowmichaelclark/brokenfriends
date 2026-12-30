@@ -473,7 +473,7 @@ impl BfBear {
             .get_tree()
             .get_first_node_in_group(FOLLOW_CAMERA_GROUP)
             .and_then(|n| n.try_cast::<crate::follow_camera::BfFollowCamera>().ok())
-            .map(|c| c.bind().look())
+            .map(|c| c.bind().aim())
             .unwrap_or((self.yaw + std::f32::consts::PI, 0.0));
         // The look goes from the camera to the bear.
         let look = -Vec3::new(

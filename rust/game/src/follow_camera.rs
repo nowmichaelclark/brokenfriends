@@ -243,6 +243,8 @@ pub struct BfFollowCamera {
     hold_low: f32,
     /// The player turned the look since the bear holds on.
     open_hands_off: bool,
+    /// The time since the player turned the look, in seconds.
+    look_idle: f32,
     /// All that the camera turned by itself since the start, in radians
     /// (`turned_alone`).
     alone: f32,
@@ -352,6 +354,13 @@ impl ICamera3D for BfFollowCamera {
             .clone()
             .try_cast::<BfBear>()
             .is_ok_and(|b| b.bind().holds_on());
+        // On the rope, the rock behind the camera changes all the time. A look
+        // that the player turned a moment ago stays; then the bear must show.
+        let on_rope = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .is_ok_and(|b| b.bind().on_its_rope());
+        self.look_idle += delta;
         let low = if holds { HOLD_LOWER_M } else { 0.0 };
         self.hold_low += (low - self.hold_low) * (1.0 - (-10.0 * delta).exp());
         target.y -= self.hold_low;
@@ -699,7 +708,12 @@ impl ICamera3D for BfFollowCamera {
         // Until the camera is on the open side, and at a wall that a swing
         // ends at, it goes up or around to a place with room, so the bear
         // stays in view.
-        let least = if holds { self.min_distance_m } else { 0.0 };
+        let least = if holds && (!self.open_hands_off || (on_rope && self.look_idle > LOOK_REST_S))
+        {
+            self.min_distance_m
+        } else {
+            0.0
+        };
         let roomy = |d: &(f32, f32)| d.1 >= least;
         let (from, wanted) = if let Some(d) =
             reach(base + swing_back, tilt + lift_back).filter(roomy)
@@ -877,6 +891,9 @@ const OVER_EDGE_S: f32 = 0.5;
 const HOLD_LOWER_M: f32 = 0.12;
 /// The camera has no room for this long before it turns to the open side.
 const OPEN_WAIT_S: f32 = 0.1;
+/// A look that the player turned stays for this long, also with the bear on
+/// its rope out of view, in seconds.
+const LOOK_REST_S: f32 = 0.7;
 
 /// A value that starts and stops softly on its way.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1187,6 +1204,7 @@ impl BfFollowCamera {
             self.yaw += std::mem::take(&mut self.open).at;
             self.open_goal = None;
             self.open_hands_off = true;
+            self.look_idle = 0.0;
         }
         let lo = self.min_pitch_degrees.to_radians();
         let hi = self.max_pitch_degrees.to_radians().max(lo);
@@ -1203,6 +1221,12 @@ impl BfFollowCamera {
         (self.yaw, self.pitch)
     }
 
+    /// The look of the player as the picture shows it, with the turn to the
+    /// open side: the way that an aim goes.
+    pub fn aim(&self) -> (f32, f32) {
+        (self.yaw + self.open.at, self.pitch)
+    }
+
     /// All that the camera turned around the bear by itself, in radians. A
     /// stick that the player holds keeps its way in the world during a turn.
     pub fn turned_alone(&self) -> f32 {
@@ -1217,6 +1241,7 @@ impl BfFollowCamera {
             self.open = Eased::default();
             self.open_goal = None;
             self.open_hands_off = true;
+            self.look_idle = 0.0;
         }
         self.yaw = yaw;
         self.pitch = pitch;

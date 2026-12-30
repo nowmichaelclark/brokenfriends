@@ -328,7 +328,6 @@ within 600 m of the start point.
 
 ## What demo 2 does not have
 
-- Diving under water. The bear floats only (assumed).
 - Underground rivers, and rivers that fall into a sinkhole.
 - Caves that change while the game runs (digging, collapse), except
   the crumbling floor of R23.

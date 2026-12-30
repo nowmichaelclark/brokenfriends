@@ -30,6 +30,9 @@
 //!   wall. When the body moves too far from it, the limb steps to a new
 //!   place that a fan of rays finds. The hands step in turn, and the
 //!   body hangs from them.
+//! - **The swim** (`anim_swim.rs`). In water, the body turns onto its
+//!   belly and the limbs stroke: a dog paddle at the surface, a frog
+//!   stroke under water.
 //!
 //! Model space: the origin is between the feet, Y is up, the bear looks
 //! along +Z and its left side is +X.
@@ -38,6 +41,7 @@
 // over the index is the clear way to read them.
 #![allow(clippy::needless_range_loop)]
 
+use crate::anim_swim::{SwimAnim, SwimAnimParams, SwimMove};
 use crate::bear_shape::PartId;
 use crate::climb::{Hit, Surface};
 use crate::limbs::{Gait, GaitProfile, LimbSet};
@@ -59,6 +63,10 @@ const SIDE: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
 /// If the bear moves more than this distance in one step, it is a jump
 /// to a new place (for example a restart). The animation starts again.
 const TELEPORT_M: f32 = 1.0;
+
+/// The height of the middle of the bear above its feet, in metres: half of
+/// its height (`HALF_HEIGHT` of the bear).
+const SWIM_MIDDLE_M: f32 = 0.20;
 
 /// The bear is "on the ground" for this time after it leaves the floor.
 /// A bump in the ground must not start the air pose.
@@ -253,6 +261,8 @@ pub struct AnimParams {
     /// The roll of the body on a wall for each metre between the heights
     /// of the hands.
     pub hang_roll: f32,
+    /// The strokes in the water.
+    pub swim: SwimAnimParams,
 }
 
 impl Default for AnimParams {
@@ -316,6 +326,7 @@ impl Default for AnimParams {
             hang_follow: 0.4,
             hang_sag: 0.01,
             hang_roll: 3.0,
+            swim: SwimAnimParams::default(),
         }
     }
 }
@@ -329,6 +340,8 @@ pub enum AnimMode {
     Climb { travel: f32 },
     /// The bear moves from a wall onto a ledge.
     Mantle,
+    /// The bear floats, or it is under water.
+    Swim(SwimMove),
 }
 
 /// What the animation reads in each step.
@@ -464,6 +477,8 @@ pub struct BearAnim {
     head: SecondOrder<Vec3>,
     ears: [SecondOrder<Vec2>; 2],
     hump: SecondOrder<Vec3>,
+    /// The strokes in the water.
+    swim: SwimAnim,
 }
 
 impl Default for BearAnim {
@@ -512,6 +527,7 @@ impl Default for BearAnim {
             head: SecondOrder::new(p.head_frequency, p.head_damping, 0.0, Vec3::ZERO),
             ears: [SecondOrder::new(p.ear_frequency, p.ear_damping, 0.0, Vec2::ZERO); 2],
             hump: SecondOrder::new(p.hump_frequency, p.hump_damping, 0.0, Vec3::ZERO),
+            swim: SwimAnim::default(),
         }
     }
 }
@@ -682,14 +698,22 @@ impl BearAnim {
         let speed = flat(velocity).length();
 
         let on_ground_mode = input.mode == AnimMode::Ground;
+        let swim_move = match input.mode {
+            AnimMode::Swim(m) => Some(m),
+            _ => None,
+        };
+        let swim = self
+            .swim
+            .update(&p.swim, swim_move.as_ref(), turn, input.limbs, dt);
         let turn_now = crate::motion::angle_difference(self.last_heading, heading) / dt;
         self.last_heading = heading;
         let turn_target = if on_ground_mode { turn_now } else { 0.0 };
         self.turn_rate += (turn_target - self.turn_rate) * blend(15.0, dt);
 
-        // On the floor or in the air.
-        if input.on_floor {
-            self.air_time = 0.0;
+        // On the floor or in the air. The water stops a fall.
+        if input.on_floor || swim_move.is_some() {
+            self.air_time = if input.on_floor { 0.0 } else { AIR_DELAY_S };
+            self.fall_speed = 0.0;
         } else {
             self.air_time += dt;
             self.fall_speed = self.fall_speed.max(-velocity.y);
@@ -829,7 +853,7 @@ impl BearAnim {
             AnimMode::Ground => Vec2::new((-velocity.y * 0.04).clamp(-0.2, 0.3), 0.0),
             // On a wall, the shoulders follow the line of the hands.
             AnimMode::Climb { .. } => Vec2::new(0.0, hang_roll),
-            AnimMode::Mantle => Vec2::ZERO,
+            AnimMode::Mantle | AnimMode::Swim(_) => Vec2::ZERO,
         };
         let tilt = self
             .tilt
@@ -877,11 +901,18 @@ impl BearAnim {
             * Quat::from_rotation_x(pitch)
             * Quat::from_rotation_z(roll)
             * Quat::from_rotation_y(spin))
+        .normalize()
+        .slerp(swim.body, swim.weight)
         .normalize();
         // A squash makes the body shorter and wider. The hips come down
         // by the same part, so the feet stay on the ground.
         let scale = Vec3::new(1.0 + 0.5 * squash, 1.0 - squash, 1.0 + 0.5 * squash);
         let body_place = rig.body_joint + Vec3::Y * (height - squash * rig.hip_height()) + hang;
+        // In the water, the body turns around the middle of the bear.
+        let middle = Vec3::new(0.0, SWIM_MIDDLE_M, 0.0);
+        let from_pivot = (middle - rig.body_joint - rig.hip_pivot) * scale;
+        let swim_place = middle + swim.shift - body_turn * from_pivot - rig.hip_pivot;
+        let body_place = body_place.lerp(swim_place, swim.weight);
         let body = Affine3A::from_translation(body_place + rig.hip_pivot)
             * Affine3A::from_mat3(Mat3::from_quat(body_turn) * Mat3::from_diagonal(scale))
             * Affine3A::from_translation(-rig.hip_pivot);
@@ -946,6 +977,12 @@ impl BearAnim {
             }
             let local = self.free[i].slerp(aim_local, weight).normalize();
             let stretch = 1.0 + (stretch - 1.0) * weight;
+            let (stroke, reach) = swim.limbs[i];
+            let local = local.slerp(stroke, swim.weight).normalize();
+            let stretch = stretch + (reach - stretch) * swim.weight;
+            if swim.weight > 0.999 {
+                self.free[i] = local;
+            }
             let in_model = Affine3A::from_mat3_translation(
                 Mat3::from_quat(body_turn * local) * stretch_along(rest_dir, stretch),
                 joint,
@@ -963,7 +1000,8 @@ impl BearAnim {
                 .clamp(-0.5 - self.lie, 0.5),
             (self.turn_rate * p.head_turn).clamp(-0.5, 0.5),
             -p.head_level * roll,
-        );
+        )
+        .lerp(swim.head, swim.weight);
         let h = self.head.update(dt, head_target).clamp_length_max(1.5);
         let head =
             Quat::from_rotation_y(h.y) * Quat::from_rotation_x(h.x) * Quat::from_rotation_z(h.z);
@@ -976,6 +1014,8 @@ impl BearAnim {
                 -p.ear_flop * accel_m.z,
                 p.ear_flop * (accel_m.x - side * accel_m.y),
             );
+            // Water pushes the ears back.
+            let target = target + Vec2::new(-swim.ears * swim.weight, 0.0);
             let e = self.ears[i].update(dt, target).clamp_length_max(0.7);
             *ear = Quat::from_rotation_x(e.x) * Quat::from_rotation_z(e.y);
         }
@@ -1371,6 +1411,8 @@ impl BearAnim {
                     Quat::from_rotation_x(reach + 0.3 * phase.sin())
                 }
                 AnimMode::Mantle => Quat::IDENTITY,
+                // The strokes set the limbs (`anim_swim.rs`).
+                AnimMode::Swim(_) => self.free[i],
                 AnimMode::Ground => {
                     // In the air, the legs stay behind on the way up and
                     // come forward and kick on the way down.
@@ -1442,6 +1484,13 @@ impl BearAnim {
             paw += normal * (0.02 - above);
         }
         paw
+    }
+
+    /// How far the body tips forward in the water now, in radians (0: the
+    /// bear stands, PI / 2: it lies on its belly). The collision capsule
+    /// turns with it.
+    pub fn swim_pitch(&self) -> f32 {
+        self.swim.body_pitch()
     }
 
     /// Gives the place on the stride wheel, from 0 to 1.

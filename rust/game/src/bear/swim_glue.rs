@@ -4,12 +4,16 @@
 //! only reads the world and moves the body.
 
 use super::*;
+use crate::anim_swim::SwimMove;
 use crate::bear_shape::PartId;
 use crate::swim::{plan_bank, swim_step, BankProbe, SwimInput};
 use crate::wetness::WetParams;
-use godot::classes::base_material_3d::{ShadingMode, TextureParam, Transparency};
+use godot::classes::base_material_3d::{
+    Flags as MaterialFlags, ShadingMode, TextureParam, Transparency,
+};
+use godot::classes::cpu_particles_3d::EmissionShape;
 use godot::classes::image::Format;
-use godot::classes::{Image, ImageTexture};
+use godot::classes::{Curve, Gradient, Image, ImageTexture, PlaneMesh};
 
 impl BfBear {
     /// Gives the tuning values of the swim from the exported fields.
@@ -44,6 +48,15 @@ impl BfBear {
             bank_pull_seconds: self.bank_pull_seconds,
             bank_thick_extra: self.bank_thick_extra,
             bank_stuck_seconds: self.bank_stuck_seconds,
+            dive_min_depth_m: self.dive_min_depth_m,
+            dive_speed: self.dive_speed,
+            rise_speed: self.rise_speed,
+            under_speed: self.under_speed,
+            under_jog_speed: self.under_jog_speed,
+            drift_up_speed: self.drift_up_speed,
+            dive_acceleration: self.dive_acceleration,
+            arm_share: self.swim_arm_share,
+            leg_share: self.swim_leg_share,
         }
     }
 
@@ -56,8 +69,8 @@ impl BfBear {
     }
 
     /// Puts the feet of the bear at the float line of the water, if they
-    /// are lower, and stops it there (after a tumble or a teleport into
-    /// water). The next step starts the swim.
+    /// are lower, and stops it there (after a teleport into water). The
+    /// next step starts the swim.
     pub(super) fn float_to_surface(&mut self, level: f32, density: f32) {
         let line = swim::float_line(self.wet.mean(), density, &self.swim_params());
         let mut at = self.base().get_global_position();
@@ -88,6 +101,7 @@ impl BfBear {
             None => (None, 0.0, 1.0),
         };
         let line = swim::float_line(self.wet.mean(), density, &p);
+        let was_swimming = self.swimming;
         let state = swim::classify(depth, below, self.swimming, line, &p);
         match (self.swimming, state == WaterState::Swim, self.water) {
             (false, true, Some(w)) => {
@@ -110,14 +124,44 @@ impl BfBear {
             }
             _ => {}
         }
+        let diving = self.swimming
+            && depth.is_some_and(|depth| {
+                swim::is_diving(self.diving, self.dive_down, below, depth, line, &p)
+            });
+        if diving != self.diving {
+            self.diving = diving;
+            if diving {
+                self.event("dive_start");
+            } else {
+                self.event("dive_end");
+            }
+            self.splash_burst();
+        }
+        if was_swimming && !self.swimming {
+            self.stand_up_from_water();
+        }
         self.water_state = state;
         self.splash_update();
         self.swimming
     }
 
-    /// One step of a floating bear: the float spring, the paddle, the
-    /// viscosity, the current and the stamina (`swim::swim_step`). Then
-    /// the bank: a low bank is a pull-up, a steep one a climb.
+    /// A bear that leaves the water stands up. It lay on its belly, so its
+    /// feet can be in the ground.
+    fn stand_up_from_water(&mut self) {
+        let mut at = self.base().get_global_position();
+        if let Some(ground) = self.ground_height(at) {
+            let lift = ground - at.y;
+            if (0.0..0.3).contains(&lift) {
+                at.y = ground;
+                self.base_mut().set_global_position(at);
+            }
+        }
+    }
+
+    /// One step of a bear that floats or dives: the float spring or the push
+    /// up and down, the paddle, the viscosity, the current and the stamina
+    /// (`swim::swim_step`). At the surface, then the bank: a low bank is a
+    /// pull-up, a steep one a climb.
     pub(super) fn swim(&mut self, delta: f32, wish: Vector2, jog: bool) {
         let Some(w) = self.water else {
             return;
@@ -126,6 +170,7 @@ impl BfBear {
         let feet = self.base().get_global_position();
         let mut velocity = self.base().get_velocity();
         velocity += self.fall_push(delta, velocity);
+        let vertical = f32::from(self.rise_down) - f32::from(self.dive_down);
         let out = swim_step(
             &SwimInput {
                 velocity: [velocity.x, velocity.y, velocity.z],
@@ -136,7 +181,8 @@ impl BfBear {
                 flow: w.flow,
                 wish: [wish.x, wish.y],
                 jog,
-                speed_scale: self.gait_profile().speed_scale,
+                dive: self.diving.then_some(vertical),
+                speed_scale: swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &p),
                 wind: [self.wind.x, self.wind.z],
                 wet: self.wet.mean(),
                 stamina: self.stamina,
@@ -150,6 +196,8 @@ impl BfBear {
         if out.became_tired {
             self.event("tired:swim");
         }
+        self.paddling = out.paddling;
+        self.swim_jog = jog && !self.exhausted;
         let v = out.velocity;
         self.base_mut().set_velocity(Vector3::new(v[0], v[1], v[2]));
         self.base_mut().move_and_slide();
@@ -163,7 +211,8 @@ impl BfBear {
         self.air_time = 0.0;
         self.timers = JumpTimers::default();
 
-        if wish == Vector2::ZERO {
+        // Under water, the bear swims along a wall and does not grab it.
+        if wish == Vector2::ZERO || self.diving {
             self.bank_stuck.update(delta, false, p.bank_stuck_seconds);
             return;
         }
@@ -172,6 +221,73 @@ impl BfBear {
         }
         // A steep or high bank: the bear can grab it from the water.
         self.try_grab(delta, wish);
+    }
+
+    /// What the strokes need to know (`anim_swim.rs`). The current carries
+    /// the bear, so it does not count as a swim.
+    pub(super) fn swim_move(&self) -> SwimMove {
+        let v = self.base().get_velocity();
+        let flow = self.water.map_or([0.0; 2], |w| w.flow);
+        let full_speed = match (self.diving, self.swim_jog) {
+            (true, true) => self.under_jog_speed,
+            (true, false) => self.under_speed,
+            (false, true) => self.paddle_jog_speed,
+            (false, false) => self.paddle_speed,
+        };
+        SwimMove {
+            under: self.diving,
+            paddling: self.paddling,
+            jog: self.swim_jog,
+            velocity: Vec3::new(v.x - flow[0], v.y, v.z - flow[1]),
+            full_speed,
+        }
+    }
+
+    /// Turns the collision capsule with the body of a swimming bear, so that
+    /// its head does not go into a wall. On land it stands.
+    pub(super) fn turn_capsule(&mut self) {
+        let pitch = self.model.as_ref().map_or(0.0, |m| m.bind().swim_pitch());
+        let pitch = if self.swimming { pitch } else { 0.0 };
+        let Some(shape) = &mut self.shape else {
+            return;
+        };
+        let turn = if pitch.abs() < 0.01 {
+            Basis::IDENTITY
+        } else {
+            Basis::from_axis_angle(Vector3::UP, self.yaw)
+                * Basis::from_axis_angle(Vector3::RIGHT, pitch)
+        };
+        if shape.get_basis() != turn {
+            shape.set_basis(turn);
+        }
+    }
+
+    /// One step of a tumble in the water (S-170): each part of the ragdoll
+    /// floats, and the river carries it. After `tumble_float_seconds` the
+    /// bear swims from there. Gives true when the tumble ended.
+    pub(super) fn tumble_in_water(&mut self, delta: f32, torso: Vector3) -> bool {
+        let Some(w) = self.water else {
+            return false;
+        };
+        let (gravity, drag) = (self.ragdoll_gravity(), self.part_water_drag);
+        if let Some(ragdoll) = &mut self.ragdoll {
+            ragdoll.water(&w, gravity, drag, delta);
+        }
+        if !swim::tumble_ends_in_water(torso.y - 0.05, w.level, w.depth, &self.swim_params()) {
+            return false;
+        }
+        if self.float_time == 0.0 {
+            self.splash_burst();
+        }
+        self.float_time += delta;
+        if self.float_time < self.tumble_float_seconds.max(0.0) {
+            return false;
+        }
+        self.float_time = 0.0;
+        self.event(&format!("tumble_water:#{}", w.number));
+        self.get_up(true);
+        self.read_water();
+        true
     }
 
     /// Looks for a bank ahead of a swimming bear. A low bank that the bear
@@ -324,6 +440,7 @@ impl BfBear {
             let v = self.base().get_velocity();
             Vector2::new(v.x, v.z).length() > 0.15
                 && matches!(self.water_state, WaterState::Wade | WaterState::Swim)
+                && !self.diving
         };
         let feet = self.base().get_global_position();
         let level = self.water.map(|w| w.level);
@@ -336,6 +453,109 @@ impl BfBear {
                 splash.set_emitting(on);
             }
         }
+        self.trail_update(level);
+    }
+
+    /// The rings on the water around a floating bear, and the bubbles behind
+    /// a bear that swims under it.
+    fn trail_update(&mut self, level: Option<f32>) {
+        let at = self.base().get_global_position() + Vector3::new(0.0, HALF_HEIGHT, 0.0);
+        let level = level.filter(|_| self.swimming);
+        let v = self.base().get_velocity();
+        let flow = self.water.map_or([0.0; 2], |w| w.flow);
+        let rel = Vector2::new(v.x - flow[0], v.z - flow[1]).length();
+        let rings_on = self.ring_amount > 0 && level.is_some() && !self.diving;
+        if let (Some(rings), Some(level)) = (&mut self.rings, level) {
+            rings.set_global_position(Vector3::new(at.x, level + RING_ABOVE_M, at.z));
+            // A bear that rests makes few rings. The river takes them along.
+            rings.set_speed_scale(if rel > 0.2 { 1.0 } else { 0.4 });
+            let along = Vector3::new(flow[0], 0.0, flow[1]);
+            let speed = along.length();
+            rings.set_direction(if speed > 0.01 {
+                along / speed
+            } else {
+                Vector3::RIGHT
+            });
+            rings.set_param_min(Parameter::INITIAL_LINEAR_VELOCITY, speed);
+            rings.set_param_max(Parameter::INITIAL_LINEAR_VELOCITY, speed);
+        }
+        if let Some(rings) = &mut self.rings {
+            if rings.is_emitting() != rings_on {
+                rings.set_emitting(rings_on);
+            }
+        }
+        // A bubble must not come out of the water.
+        let bubbles_on = self.bubble_amount > 0
+            && self.diving
+            && self.paddling
+            && level.is_some_and(|l| l - at.y > 0.55);
+        if let Some(bubbles) = &mut self.bubbles {
+            bubbles.set_global_position(at);
+            if bubbles.is_emitting() != bubbles_on {
+                bubbles.set_emitting(bubbles_on);
+            }
+        }
+    }
+
+    /// Makes the bubbles: small rings of light that go up behind the bear.
+    pub(super) fn make_bubbles(&mut self) -> Gd<CpuParticles3D> {
+        let mut p = CpuParticles3D::new_alloc();
+        p.set_name("Bubbles");
+        p.set_as_top_level(true);
+        p.set_emitting(false);
+        p.set_amount(self.bubble_amount.max(1));
+        p.set_lifetime(1.1);
+        p.set_randomness_ratio(0.5);
+        p.set_use_local_coordinates(false);
+        p.set_emission_shape(EmissionShape::SPHERE);
+        p.set_emission_sphere_radius(0.09);
+        p.set_direction(Vector3::UP);
+        p.set_spread(40.0);
+        p.set_gravity(Vector3::new(0.0, 0.35, 0.0));
+        p.set_param_min(Parameter::INITIAL_LINEAR_VELOCITY, 0.05);
+        p.set_param_max(Parameter::INITIAL_LINEAR_VELOCITY, 0.18);
+        p.set_param_min(Parameter::SCALE, 0.35);
+        p.set_param_max(Parameter::SCALE, 1.0);
+        let mut quad = QuadMesh::new_gd();
+        quad.set_size(Vector2::new(0.026, 0.026));
+        let mut material = water_material(ring_texture(0.62, 0.3, 0.18), 0.75);
+        material.set_billboard_mode(BillboardMode::PARTICLES);
+        material.set_render_priority(crate::under_water::OVER_VIEW_PRIORITY);
+        quad.set_material(&material.upcast::<Material>());
+        p.set_mesh(&quad);
+        self.base_mut().add_child(&p);
+        p
+    }
+
+    /// Makes the rings on the water: flat, they grow and fade.
+    pub(super) fn make_rings(&mut self) -> Gd<CpuParticles3D> {
+        let mut p = CpuParticles3D::new_alloc();
+        p.set_name("Rings");
+        p.set_as_top_level(true);
+        p.set_emitting(false);
+        p.set_amount(self.ring_amount.max(1));
+        p.set_lifetime(1.7);
+        p.set_use_local_coordinates(false);
+        p.set_emission_shape(EmissionShape::SPHERE);
+        p.set_emission_sphere_radius(0.001);
+        p.set_gravity(Vector3::ZERO);
+        p.set_spread(0.0);
+        let mut grow = Curve::new_gd();
+        grow.add_point(Vector2::new(0.0, 0.22));
+        grow.add_point(Vector2::new(1.0, 1.0));
+        p.set_param_curve(Parameter::SCALE, &grow);
+        let mut fade = Gradient::new_gd();
+        fade.set_color(0, Color::from_rgba(1.0, 1.0, 1.0, 1.0));
+        fade.set_color(1, Color::from_rgba(1.0, 1.0, 1.0, 0.0));
+        p.set_color_ramp(&fade);
+        let mut plane = PlaneMesh::new_gd();
+        plane.set_size(Vector2::new(0.85, 0.85));
+        let mut material = water_material(ring_texture(0.88, 0.11, 0.0), 0.17);
+        material.set_render_priority(1);
+        plane.set_material(&material.upcast::<Material>());
+        p.set_mesh(&plane);
+        self.base_mut().add_child(&p);
+        p
     }
 
     /// One burst of the splash, where the bear falls into the water.
@@ -354,25 +574,53 @@ impl BfBear {
     }
 }
 
+/// The rings lie this far above the water, in metres.
+const RING_ABOVE_M: f32 = 0.012;
+
+/// A pale material with no light of its own, for the rings and the bubbles.
+fn water_material(texture: Option<Gd<ImageTexture>>, alpha: f32) -> Gd<StandardMaterial3D> {
+    let mut material = StandardMaterial3D::new_gd();
+    material.set_albedo(Color::from_rgba(0.9, 0.95, 1.0, alpha));
+    material.set_cull_mode(CullMode::DISABLED);
+    material.set_transparency(Transparency::ALPHA);
+    material.set_shading_mode(ShadingMode::UNSHADED);
+    material.set_flag(MaterialFlags::ALBEDO_FROM_VERTEX_COLOR, true);
+    if let Some(texture) = texture {
+        material.set_texture(TextureParam::ALBEDO, &texture);
+    }
+    material
+}
+
+/// A white ring (64 x 64 pixels): its radius and its width as parts of half
+/// the picture, and how much the inside shows.
+fn ring_texture(radius: f32, width: f32, inside: f32) -> Option<Gd<ImageTexture>> {
+    alpha_texture(64, |r| {
+        let line = 1.0 - ((r - radius).abs() / width.max(0.01)).min(1.0);
+        line.max(if r < radius { inside } else { 0.0 })
+    })
+}
+
 /// A soft round drop: white, with an alpha that falls from the middle to
 /// the edge (16 × 16 pixels).
-fn drop_texture() -> Option<Gd<ImageTexture>> {
-    const N: usize = 16;
-    let mut bytes = Vec::with_capacity(N * N * 4);
-    for y in 0..N {
-        for x in 0..N {
-            let (dx, dy) = (
-                x as f32 + 0.5 - N as f32 * 0.5,
-                y as f32 + 0.5 - N as f32 * 0.5,
-            );
-            let r = (dx * dx + dy * dy).sqrt() / (N as f32 * 0.5);
-            let alpha = (1.0 - r).clamp(0.0, 1.0).sqrt();
-            bytes.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
+pub(super) fn drop_texture() -> Option<Gd<ImageTexture>> {
+    alpha_texture(16, |r| (1.0 - r).max(0.0).sqrt())
+}
+
+/// A white round picture of `n` x `n` pixels. `alpha` gives the alpha from the
+/// distance to the middle (1 at the edge).
+fn alpha_texture(n: usize, alpha: impl Fn(f32) -> f32) -> Option<Gd<ImageTexture>> {
+    let half = n as f32 * 0.5;
+    let mut bytes = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (x as f32 + 0.5 - half, y as f32 + 0.5 - half);
+            let a = alpha((dx * dx + dy * dy).sqrt() / half).clamp(0.0, 1.0);
+            bytes.extend_from_slice(&[255, 255, 255, (a * 255.0) as u8]);
         }
     }
     let image = Image::create_from_data(
-        N as i32,
-        N as i32,
+        n as i32,
+        n as i32,
         false,
         Format::RGBA8,
         &PackedByteArray::from(bytes),

@@ -135,20 +135,21 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Water meshes are tiles, not one mesh for each lake** (S-160). This
   keeps the water at 16 draw calls or fewer. `demo-2.md` asks for one
   mesh for each lake; a tile holds all water in 1024 m × 1024 m.
-- **The swim** (S-163). The numbers are the first guesses of `demo-2.md`:
-  wade at 60%, swim from 0.25 m, float line 0.18 m (0.26 m when soaked),
-  paddle 0.8 m/s (jog 1.3 m/s), 25% of the speed in the thickest water, a
-  pull-up onto a bank up to 0.30 m high in 0.35 s (up to three times longer
-  in thick water). Mikey: is the paddle too slow, is thick water too hard?
-- **A bear cannot sink or drown.** With no stamina it floats and paddles at
-  0.3 m/s. Only a waterfall or a fall into a deep pool can hurt it.
+- **The swim** (S-163). The numbers are the first guesses of `demo-2.md`
+  (`systems/swimming.md`). Mikey: is the paddle too slow, is thick water too
+  hard?
+- **A bear cannot sink or drown, and there is no breath** (S-170). Only a
+  waterfall or a fall into a deep pool can hurt it. Mikey: should a long dive
+  cost something?
+- **Diving** (S-170). The let-go button (C, B) goes down, jump goes up. With
+  no button, a bear that swims keeps its depth and an idle one drifts up at
+  0.15 m/s. It can dive in tar too. The strokes, the speeds, the look of the
+  water and the 1.4 s before a thrown bear swims are guesses.
 - **A bear deep under water rises at 1.5 m/s at most** (S-254,
-  `float_max_rise_speed`). Before, the float spring grew with the depth. It
-  threw a bear from the bed of a 190 m lake at 95 m/s and tore off limbs.
-- **Stamina in water.** A jog uses it (20 s) in any water. A paddle in water
-  thicker than 0.5 uses it too (40 s at viscosity 1). It comes back in 12 s
-  while the bear floats without spending it (also while it paddles in thin
-  water). The bear can jog in water again at 30%.
+  `float_max_rise_speed`), so a deep lake cannot throw it out.
+- **Stamina in water.** A jog uses it (20 s), and a paddle in water thicker
+  than 0.5 too (40 s at viscosity 1). It comes back in 12 s in a float. A dive
+  uses none.
 - **A wade is not moved by the current.** Only a floating bear goes with the
   flow of a river. Most river places are deeper than 0.25 m, so the case is
   rare.
@@ -161,8 +162,6 @@ Each line is a choice that a session made because the plans did not answer it. M
   a height does not dunk the head.
 - **Wet fur dries in 60 s in the sun**, three times slower in a cave
   (in the cave, a place where `in_cave` is true).
-- **The splash is a few white drops.** There are no ripple rings on the water
-  around the bear yet.
 - **Rivers need 50 000 m² of wet area** (S-162). `demo-2.md` proposes
   150 000 m². With that value, seeds 7 and 42 had no river inside the
   smoke wall, and seed 1 had 216 m of river. Closed lakes catch most of

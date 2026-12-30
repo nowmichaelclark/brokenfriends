@@ -32,10 +32,17 @@ use std::fmt::Write as _;
 
 /// The longest time that a bear paddles to a shore, in seconds.
 const PADDLE_LIMIT_S: f32 = 150.0;
+/// The longest time that a bear wades to dry ground after a swim, in seconds.
+const WADE_LIMIT_S: f32 = 8.0;
 /// The time after the exit in which the fur must dry, in seconds.
 const DRY_LIMIT_S: f32 = 75.0;
 /// The time that the bear floats with no push, in seconds.
 const FLOAT_S: f32 = 4.0;
+/// The dive: how long the bear goes down, how long it swims along with no
+/// button, and how long it may take to come up, in seconds.
+const DIVE_DOWN_S: f32 = 3.0;
+const DIVE_ALONG_S: f32 = 3.0;
+const RISE_LIMIT_S: f32 = 12.0;
 /// The lake, the thick body and the river must be nearer to the centre of
 /// the zone than this, in metres (inside the smoke wall).
 const RADIUS_M: f32 = 580.0;
@@ -56,6 +63,9 @@ enum Kind {
     /// The deepest place of the largest deep pool in a cave (cave water
     /// pass, 2026-12-20): the bear floats and paddles to a low bank.
     Cave,
+    /// The same deep places of the lake and of the cave pool: the bear dives,
+    /// swims under the water and comes up again (S-170).
+    Dive,
 }
 
 impl Kind {
@@ -67,27 +77,37 @@ impl Kind {
             Kind::Steep => "steep",
             Kind::Tumble => "tumble",
             Kind::Cave => "cave",
+            Kind::Dive => "dive",
         }
     }
 }
 
 /// A place to drop the bear.
 #[derive(Clone)]
-struct Spot {
+pub(crate) struct Spot {
     kind: Kind,
     body: u32,
-    x: f32,
-    z: f32,
-    level: f32,
+    pub(crate) x: f32,
+    pub(crate) z: f32,
+    pub(crate) level: f32,
     viscosity: f32,
     density: f32,
     /// The speed of the current at the spot, in m/s.
     flow: [f32; 2],
     /// The unit direction to the nearest shore, and the distance.
-    shore: [f32; 2],
-    shore_m: f32,
+    pub(crate) shore: [f32; 2],
+    pub(crate) shore_m: f32,
     /// The slope of the shore (rise over run), for the steep case.
     rise: f32,
+    /// The depth of the water, in metres.
+    depth: f32,
+}
+
+impl Spot {
+    /// The kind of the place, for example "lake".
+    pub(crate) fn name(&self) -> &'static str {
+        self.kind.name()
+    }
 }
 
 enum Stage {
@@ -99,6 +119,8 @@ enum Stage {
     Paddle { t: f32 },
     /// Wait for the fur to dry.
     Dry { t: f32 },
+    /// Go down, swim under the water, and come up.
+    Dive { t: f32 },
 }
 
 struct Active {
@@ -131,12 +153,21 @@ struct Facts {
     drift: [f32; 2],
     exit_s: f32,
     exit_by: String,
+    /// How long the bear wades on its way out now, in seconds.
+    wade_s: f32,
     min_wet_dry_s: f32,
     stamina_min: f32,
     /// The state of the bear at the end of the float.
     end_state: String,
     /// How far the bear went from the drop place in the float, in metres.
     moved_m: f32,
+    /// The deepest place of the bear in the dive, below the surface, in metres.
+    deepest_m: f32,
+    /// Where the swim under the water began, and how far the bear came.
+    under_from: Option<Vector3>,
+    under_m: f32,
+    /// How long the bear came up, in seconds.
+    rise_s: f32,
 }
 
 /// The swim check test.
@@ -299,6 +330,7 @@ impl BfSwimCheck {
                         Kind::Steep,
                         Kind::Tumble,
                         Kind::Cave,
+                        Kind::Dive,
                     ] {
                         if !spots.iter().any(|s| s.kind == kind) {
                             let _ = writeln!(a.report, "- {}: no place in this zone", kind.name());
@@ -337,7 +369,7 @@ impl BfSwimCheck {
                     let level = terrain
                         .call("water_level_at", &[pos.x.to_variant(), pos.z.to_variant()])
                         .to::<f32>();
-                    let level = if level.is_nan() || spot.kind == Kind::Cave {
+                    let level = if level.is_nan() || matches!(spot.kind, Kind::Cave | Kind::Dive) {
                         spot.level
                     } else {
                         level
@@ -353,6 +385,9 @@ impl BfSwimCheck {
                     a.facts.speed_sum = 0.0;
                     if matches!(spot.kind, Kind::River | Kind::Tumble) {
                         self.end_case(&mut bear);
+                    } else if spot.kind == Kind::Dive {
+                        a.stage = Stage::Dive { t: 0.0 };
+                        bear.call("set_test_dive", &[(-1.0f32).to_variant()]);
                     } else {
                         a.stage = Stage::Paddle { t: 0.0 };
                         bear.call(
@@ -389,6 +424,14 @@ impl BfSwimCheck {
                         let s = v.to_string();
                         s == "idle" || s == "walk" || s == "jog"
                     });
+                // A bear that wades goes on to dry ground, for a while: its fur
+                // cannot dry in the water.
+                a.facts.wade_s = if out && on_water {
+                    a.facts.wade_s + delta
+                } else {
+                    0.0
+                };
+                let out = out && (!on_water || a.facts.wade_s > WADE_LIMIT_S);
                 let measured = spot.kind == Kind::Thick && *t >= 10.0;
                 if out || measured || *t > PADDLE_LIMIT_S {
                     a.facts.exit_s = *t;
@@ -417,6 +460,50 @@ impl BfSwimCheck {
                     } else {
                         self.end_case(&mut bear);
                     }
+                }
+            }
+            Stage::Dive { t } => {
+                let spot = &a.spots[a.spot_index];
+                let was = *t;
+                *t += delta;
+                let deep = spot.level - pos.y;
+                if deep > a.facts.deepest_m {
+                    a.facts.deepest_m = deep;
+                }
+                // Down, then along with no button, then up.
+                let along = DIVE_DOWN_S + DIVE_ALONG_S;
+                if was < DIVE_DOWN_S && *t >= DIVE_DOWN_S {
+                    a.shots.push((0.0, "deep".to_string()));
+                    a.facts.under_from = Some(pos);
+                    bear.call("set_test_dive", &[0.0f32.to_variant()]);
+                    // To the shore in the small pool: the bank stops the bear.
+                    bear.call(
+                        "set_test_input",
+                        &[
+                            Vector2::new(spot.shore[0], spot.shore[1]).to_variant(),
+                            false.to_variant(),
+                        ],
+                    );
+                }
+                if was < along && *t >= along {
+                    let from = a.facts.under_from.unwrap_or(pos);
+                    a.facts.under_m = Vector2::new(pos.x - from.x, pos.z - from.z).length();
+                    bear.call(
+                        "set_test_input",
+                        &[Vector2::ZERO.to_variant(), false.to_variant()],
+                    );
+                    bear.call("set_test_dive", &[1.0f32.to_variant()]);
+                }
+                let line = (0.18 + 0.08 * get("wet")) / spot.density.max(0.5);
+                if *t >= along && a.facts.rise_s == 0.0 && deep < line + 0.06 {
+                    a.facts.rise_s = *t - along;
+                    bear.call("set_test_dive", &[0.0f32.to_variant()]);
+                }
+                let up = a.facts.rise_s > 0.0 && *t > along + a.facts.rise_s + 2.0;
+                if up || *t > along + RISE_LIMIT_S {
+                    a.facts.float_error_m = line - deep;
+                    a.facts.wet_after_float = get("wet");
+                    self.end_case(&mut bear);
                 }
             }
             Stage::Dry { t } => {
@@ -561,6 +648,26 @@ impl BfSwimCheck {
                     problems.push("the tumble did not end at the water".into());
                 }
             }
+            Kind::Dive => {
+                let want = (spot.depth - 0.6).clamp(0.2, 2.0);
+                if f.deepest_m < want {
+                    problems.push(format!("went only {:.2} m down", f.deepest_m));
+                }
+                if f.deepest_m > spot.depth + 0.3 {
+                    problems.push(format!("went {:.2} m down, through the bed", f.deepest_m));
+                }
+                if f.under_m < 1.0 {
+                    problems.push(format!("swam only {:.1} m under the water", f.under_m));
+                }
+                if f.rise_s == 0.0 {
+                    problems.push(format!("did not come up in {RISE_LIMIT_S:.0} s"));
+                }
+                for want in ["dive_start", "dive_end"] {
+                    if !f.events.iter().any(|e| e.starts_with(want)) {
+                        problems.push(format!("no {want}"));
+                    }
+                }
+            }
             Kind::Steep | Kind::Cave => {
                 if f.exit_by == "NOT OUT" {
                     problems.push("did not get out of the water in 150 s".into());
@@ -588,6 +695,13 @@ impl BfSwimCheck {
         match spot.kind {
             Kind::Tumble => {
                 let _ = write!(a.report, ", state {} after {FLOAT_S:.0} s", f.end_state);
+            }
+            Kind::Dive => {
+                let _ = write!(
+                    a.report,
+                    ", water {:.1} m deep, down to {:.1} m in {DIVE_DOWN_S:.0} s, {:.1} m along in {DIVE_ALONG_S:.0} s, up in {:.1} s",
+                    spot.depth, f.deepest_m, f.under_m, f.rise_s
+                );
             }
             Kind::River => {
                 let _ = write!(
@@ -623,6 +737,7 @@ impl BfSwimCheck {
             "set_test_input",
             &[Vector2::ZERO.to_variant(), false.to_variant()],
         );
+        bear.call("set_test_dive", &[0.0f32.to_variant()]);
         a.spot_index += 1;
         if a.spot_index < a.spots.len() {
             self.begin_case(bear);
@@ -663,7 +778,7 @@ impl BfSwimCheck {
 /// Finds the places to drop the bear: the deepest place of the largest
 /// lake, of the thickest deep body and of the fastest deep river place,
 /// all inside the smoke wall.
-fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
+pub(crate) fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
     let Some(zone) = terrain.zone() else {
         return Vec::new();
     };
@@ -688,6 +803,7 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
             shore,
             shore_m,
             rise: 0.0,
+            depth: here.depth,
         })
     };
     if let Some(b) = water.largest_lake_within(RADIUS_M) {
@@ -745,6 +861,16 @@ fn find_spots(terrain: &BfTerrain) -> Vec<Spot> {
         out.extend(spot(Kind::River, c.body, at));
     }
     out.extend(cave_spot(terrain));
+    // The dives use the deep places of the lake and of the cave pool.
+    let dives: Vec<Spot> = out
+        .iter()
+        .filter(|s| matches!(s.kind, Kind::Lake | Kind::Cave) && s.depth >= 1.0)
+        .map(|s| Spot {
+            kind: Kind::Dive,
+            ..s.clone()
+        })
+        .collect();
+    out.extend(dives);
     out
 }
 
@@ -788,6 +914,7 @@ fn cave_spot(terrain: &BfTerrain) -> Option<Spot> {
         shore: [bank.1[0] / d, bank.1[1] / d],
         shore_m: d,
         rise: 0.0,
+        depth: cell.level - cell.floor,
     })
 }
 
@@ -863,6 +990,7 @@ fn steep_spot(terrain: &BfTerrain) -> Option<Spot> {
                                 shore: [-out_dir[0], -out_dir[1]],
                                 shore_m: 3.0,
                                 rise,
+                                depth: here.depth,
                             },
                         ));
                     }

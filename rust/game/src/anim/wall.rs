@@ -273,6 +273,18 @@ impl BearAnim {
                 }
                 HoldState::Held => hold.speed = Vec3::ZERO,
             }
+            if i < 2 && hold.state != HoldState::Held {
+                // Never through the shoulder: a paw near it goes past it.
+                let joint = origin + turn * (rig.body_joint + rig.limb_joint[i]);
+                let off = hold.pos - joint;
+                let near = 1.0 - off.length() / (0.75 * rig.limb_tip[i].length());
+                if near > 0.0 {
+                    let past = turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8);
+                    let out = (off + past * 0.05).normalize_or(past);
+                    let push = 0.75 * rig.limb_tip[i].length() - off.length();
+                    hold.pos += out * push * smooth(near / 0.3);
+                }
+            }
             self.holds[i] = hold;
             on.targets[i] = Some(to_model * (hold.pos - origin));
         }

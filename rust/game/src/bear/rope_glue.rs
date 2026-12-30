@@ -4,6 +4,7 @@
 //! (`rope_look.rs`) what to show.
 
 use super::*;
+use crate::knock::{self, Knock, Reach};
 use crate::rope::{
     button, catch, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
     stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
@@ -685,7 +686,32 @@ impl BfBear {
             self.leave_rope(after);
             return;
         }
-        if hurts {
+        if self.flow_fails {
+            // Feet that are up take the hit. Else it is a step on the ladder of
+            // `knock.rs`.
+            let v = caught.velocity;
+            let k = wall.map_or(Knock::Scrape, |n| {
+                knock::wall(v, n, Reach::Flies, &self.knock_params())
+            });
+            match (k, wall) {
+                (Knock::Slam(_) | Knock::Wreck, Some(n)) if hurts => {
+                    // The rope holds the ragdoll too (`rope_after`).
+                    self.start_slam(k, v, n, "rope_wall");
+                    return;
+                }
+                _ if hurts => {
+                    self.start_tumble(to_godot(s.after), "rope_wall");
+                    return;
+                }
+                (Knock::Bonk(_), Some(n))
+                    if takes_hit(n, stick, self.limbs.legs(), &p) < p.wall_speed =>
+                {
+                    let away = self.bonk_on_rope(k, v, n);
+                    self.base_mut().set_velocity(to_godot(away));
+                }
+                _ => {}
+            }
+        } else if hurts {
             // The rope holds the ragdoll too (`rope_after`).
             self.start_tumble(to_godot(s.after), "rope_wall");
             return;
@@ -757,6 +783,14 @@ impl BfBear {
                 }
             }
         }
+    }
+
+    /// A light hit on the rope: the bear goes back from the wall and holds on.
+    fn bonk_on_rope(&mut self, k: Knock, v: Vec3, n: Vec3) -> Vec3 {
+        let into = (-v.dot(n)).max(0.0);
+        self.event(&format!("bonk:rope:{into:.1}m/s"));
+        self.show_hit(k, n);
+        Stagger::start(v, n, k.power(), &self.knock_params()).go
     }
 
     /// At the end of the way up: onto the ground at the top.

@@ -644,6 +644,9 @@ impl ZoneRecipe {
         if highlands.land.map(|l| l.kind) == Some(crate::landform::Kind::IceFront) {
             looks.ground.of_ice(draw.unit("looks.ice"));
         }
+        if highlands.land.map(|l| l.kind) == Some(crate::landform::Kind::Pools) {
+            looks.ground.of_lime(draw.unit("looks.lime"));
+        }
         looks.ground.not_black();
         // Loose rock has the colours of the cliff that it fell from.
         let ground = &looks.ground;

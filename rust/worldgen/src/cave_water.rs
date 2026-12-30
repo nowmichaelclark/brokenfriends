@@ -724,6 +724,8 @@ struct Gen<'a> {
     /// A cache of the floor reads: (cell, probe height in cm) -> floor.
     floors: HashMap<(i32, i32, i32), Option<f32>>,
     stats: BTreeMap<&'static str, u32>,
+    /// The water of the lakes outside in the caves (`under_rock`), found first.
+    under: HashMap<(usize, usize), (Wet, f32)>,
     /// The first level that holds, for each planned lake (by its number).
     first: HashMap<(usize, usize), Option<usize>>,
     /// The air over a floor that a lake found: the floor and how high the air
@@ -1124,7 +1126,7 @@ impl Gen<'_> {
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
         if under_rock_look(plan.note).is_some() {
-            return self.under_rock(start, plan.level);
+            return self.under.remove(&id);
         }
         // A basin whose rim is lower than planned gets less water.
         let Some(first) = self.first.get(&id).copied().flatten() else {
@@ -1342,6 +1344,7 @@ impl CaveWater {
             keep: keep.clone(),
             taken: HashMap::new(),
             floors: HashMap::new(),
+            under: HashMap::new(),
             first: HashMap::new(),
             spans: HashMap::new(),
             stats: BTreeMap::new(),
@@ -1378,6 +1381,22 @@ impl CaveWater {
         };
 
         let mineral = caves.params.forms.water.as_ref();
+        // The lakes outside come into the caves before all other water: a
+        // stream of another cave ends where it comes to one.
+        for (si, sys) in caves.systems.iter().enumerate() {
+            for (pi, plan) in sys.extra.pools.iter().enumerate() {
+                if plan.gour.is_some() || under_rock_look(plan.note).is_none() {
+                    continue;
+                }
+                let start = gen.cell_of(plan.at[0], plan.at[2]);
+                if let Some((wet, level)) = gen.under_rock(start, plan.level) {
+                    for (&c, &f) in &wet {
+                        gen.take(c, f, level);
+                    }
+                    gen.under.insert((si, pi), (wet, level));
+                }
+            }
+        }
         for (si, sys) in caves.systems.iter().enumerate() {
             let mood = system_moods[si];
             let ch = mood.chances();
@@ -1609,8 +1628,10 @@ impl CaveWater {
                     _ => CaveLook::GlowGreen,
                 };
                 let pool_look = under_rock_look(plan.note).unwrap_or(pool_look);
-                for (&c, &f) in &wet {
-                    gen.take(c, f, lvl);
+                if under_rock_look(plan.note).is_none() {
+                    for (&c, &f) in &wet {
+                        gen.take(c, f, lvl);
+                    }
                 }
                 let s = Start {
                     at: plan.at,

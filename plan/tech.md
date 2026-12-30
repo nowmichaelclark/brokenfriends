@@ -195,7 +195,9 @@ all of it. This is more work, but it removes the C++ dependency.
   4096 costs about 5 ms more on Intel UHD Graphics (S-139).
 - **The terrain shader.** Use the light terrain shader
   (`terrain_light.gdshader`). The default shader of Terrain3D costs
-  about 25 ms more at 1080p on Intel UHD Graphics (S-139).
+  about 25 ms more at 1080p on Intel UHD Graphics (S-139). Near the eye the
+  mesh of the terrain is halved one time (`relief_rings`), for the shape of
+  the ground of each rock (`ground_relief.rs`).
 - **No sky map in each pixel.** Use a flat ambient colour and no sky
   reflections. Do not change a sky value each frame: each change draws
   the sky light map again.

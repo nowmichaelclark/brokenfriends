@@ -28,6 +28,18 @@ them.
 - It looks at the bare ground of each seed first, and then builds the 24
   nearest zones with their water. There is no rendering.
 
+## The ground close by
+
+The height map has one sample for each metre. `rust/worldgen/src/ground_relief.rs`
+holds the shape between the samples, from 0.3 to 3 m, and the rock makes it: mud
+plates that curl up, salt ridges, thin steps of sandstone, deep clefts between
+blocks of limestone, lumps of old lava, cups in ice. The terrain shader moves the
+ground near the eye down by it, up to 0.36 m, and never up. So the collision stays
+as it was, and the drawn bear goes down with the ground (`BfTerrain::relief_under`).
+A cliff near the eye has it too. Cave walls and far ground have it as light only.
+Hard rock splits along long straight joints with short ones between them, and in
+parts it is whole. Only mud, salt and lava have cells. Turf hides most of it.
+
 ## Scale
 
 - Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and
@@ -45,6 +57,16 @@ them.
 | Great canyon | Grand Canyon | one wall: a river 90 m wide, a dark V, a bench, uneven cliffs to a rim up to 1,450 m up |
 | Horn peaks | Rocky Mountains | one crest over a flat ice valley, bowls with small lakes, thin ridges |
 | Wide falls | Niagara | a river 300 to 700 m wide on a plain, a curved edge, a deep pool, a gorge (`cataract.rs`) |
+
+Four lands that came later (`landform/coasts.rs`, 2026-12-29). They take about 8%
+of the seeds, and the other seeds keep their land.
+
+| Land | The place | What it has |
+|---|---|---|
+| Broken coast | Twelve Apostles, Moher | a high plain that the sea cuts along the cracks: inlets, stacks, stumps, sand in the bays |
+| Stone spires | Bryce Canyon | the edge of a high plain, cut in fins, and the fins in spires, with lanes between them |
+| White steps | Pamukkale, Huanglong | 100 to 200 pools on a fan of lime, each behind a round dam |
+| Impact crater | Tycho, Victoria Crater | a bowl with walls that slid down in steps, a flat floor or a lake, and peaks in the middle |
 
 ## Rules that hold for nearly all places
 

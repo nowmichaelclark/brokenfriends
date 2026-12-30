@@ -1858,8 +1858,13 @@ fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
     ways
 }
 
+/// The middle lines of the tunnels of all caves.
+pub(super) fn all_ways(made: &[super::super::CaveSystem]) -> Vec<(V3, f32)> {
+    made.iter().flat_map(|s| tunnels(&s.edges)).collect()
+}
+
 /// True if a stone stands in one of the ways.
-fn closes(s: &Stone, ways: &[(V3, f32)]) -> bool {
+pub(super) fn closes(s: &Stone, ways: &[(V3, f32)]) -> bool {
     let (c, r) = s.shape.ball();
     ways.iter().any(|(q, free)| {
         let d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];

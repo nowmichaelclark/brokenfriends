@@ -271,6 +271,9 @@ pub struct Climb {
     pub pull: Vec2,
     /// How much the bear scrambles, from 0 (it climbs) to 1.
     pub scramble: f32,
+    /// How long the bear pushes at a place where the climb can't go on, in
+    /// seconds.
+    pub blocked: f32,
 }
 
 /// The fastest that a grab carries the bear up the wall, in m/s.
@@ -316,6 +319,7 @@ impl Climb {
             },
             pull: Vec2::ZERO,
             scramble: 0.0,
+            blocked: 0.0,
         }
     }
 
@@ -384,6 +388,8 @@ impl Climb {
     ) -> Step {
         let (right, up) = wall_axes(self.normal);
         let hold = p.hold();
+        let blocked = std::mem::replace(&mut self.blocked, 0.0);
+        let pushes = if input.length() > 0.3 { dt } else { 0.0 };
 
         // The slide.
         let along = p.gravity * slope_angle(self.normal).sin();
@@ -440,6 +446,21 @@ impl Climb {
             below = surface.cast(from, from - dir * (dist + p.half_height));
         }
         let Some(below) = below else {
+            // The edge is thin or has a groove behind it: the bear reaches
+            // over it.
+            if input.y > 0.3 {
+                if let Some(feet) = self.over_the_edge(surface, p) {
+                    return Step::Ground { feet };
+                }
+            }
+            // A slow bear stops at the edge and holds on. A fast one goes on
+            // with its speed.
+            let holds = self.slide_speed < 0.01 && velocity.length() < 1.2 * speed.max(0.5);
+            if holds && surface.cast(self.centre, self.centre - depth).is_some() {
+                self.stop();
+                self.blocked = blocked + pushes;
+                return Step::Hold;
+            }
             return Step::LetGo { velocity };
         };
         let angle = slope_angle(below.normal);
@@ -451,6 +472,7 @@ impl Climb {
             // stops at the edge of it and holds on.
             if self.angle <= p.max_angle && self.slide_speed < 0.01 {
                 self.stop();
+                self.blocked = blocked + pushes;
                 return Step::Hold;
             }
             return Step::LetGo { velocity };
@@ -479,6 +501,25 @@ impl Climb {
         self.put_on(surface, near, centre, dt, p);
         self.angle = angle;
         Step::Hold
+    }
+
+    /// Looks for a place to stand behind the edge above the bear, as far as its
+    /// arms reach.
+    fn over_the_edge(&self, surface: &mut impl Surface, p: &ClimbParams) -> Option<Vec3> {
+        let into = Vec3::new(-self.normal.x, 0.0, -self.normal.z).normalize_or_zero();
+        let high = self.centre + Vec3::Y * 2.0 * p.half_height;
+        for k in 1..=5 {
+            let over = high + into * (0.13 * k as f32);
+            // Something is in the way over the edge.
+            if surface.cast(high, over).is_some() {
+                return None;
+            }
+            let hit = surface.cast(over, over - Vec3::Y * 4.0 * p.half_height);
+            if let Some(hit) = hit.filter(|h| slope_angle(h.normal) < p.stop_angle) {
+                return Some(hit.point);
+            }
+        }
+        None
     }
 
     /// Puts the bear at `centre` on the surface of `hit`.

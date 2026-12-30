@@ -30,6 +30,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the slide slowly gets faster. Jump leaves it with its speed. The let-go
     button starts a slide on 16 degrees or more, and makes the bear small and
     fast in it. A slow slide on flatter ground ends in a run.
+  - **Dunes.** A jog down loose sand of 11 degrees or more turns into a slide
+    (`sand_slides`). A jump out of a fast one is long.
   - **Out of a tumble.** After the first hit, the let-go button or the stick
     (slower) puts the bear on its feet, or in a slide on a steep face.
   - **Steps.** The bear walks up a step of 10 cm without a stop. It
@@ -63,8 +65,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
     after that, the bear cannot grab a wall. It keeps most of a fast fall.
     A tired bear only hops.
+  - **Scramble.** With the jog button, the bear gallops up firm rock of 50 to
+    about 68 degrees at up to 1.8 m/s, and slows down before it is tired.
   - **Tired.** The paws hold up to 56 degrees and slip slowly on steeper
-    rock (`slide_rest_degrees`). There the strength comes back slowly.
+    rock (`slide_rest_degrees`). There the strength comes back slowly. It climbs on
+    at 60%, or from 30% after a new push of the stick.
   - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. At zero, the bear is tired and walks until 30% is back.
@@ -79,11 +84,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     its own grip with the metadata `bf_grip`.
   - **Cost.** A climb step uses 5 or 6 ray casts. A walk step uses 2
     ray casts at most, and only while the player pushes a direction.
-    No physics body moves while the bear climbs.
 - **Wading, swimming and diving** (S-163, S-170) are in `swimming.md`:
   the controls, the strokes, the ragdoll in water and the view under water.
 - **`BfBearModel`** is the visible bear (R17, R35), a child of `BfBear`.
-  Rust makes it when the game starts. No model file is used.
+  Rust makes it when the game starts.
   - **Parts.** Each part is a union of SDF shapes (ellipsoids and
     round cones). An SDF gives the distance to the nearest surface.
     `fast-surface-nets` makes a mesh from it (`bear_shape.rs`).
@@ -93,8 +97,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Details.** The round bear (R35) has a big head, a short snout,
     button eyes, a stitched nose and a mouth of thread. The paws and
     the soles have pale felt pads. The body has a round belly and a
-    hump at the back. The arms reach past the hips. The points of each
-    mesh move onto the true surface, so few triangles look round.
+    hump at the back. The arms reach past the hips.
   - **Seams.** The body has a seam down the belly and the back. Each
     part has a seam position at its joint for tearing (`tear.rs`), with
     no ring that shows.
@@ -104,15 +107,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     folds are darker: the mesh holds that, so it costs nothing.
   - **It shows on each ground.** The sun gives the bear a light side and a
     dark side (`light_wrap`, `underside`). The edges are softly darker
-    (`sheen`), more so far from the camera. So the bear is round on yellow
-    ground. Where the sun does not come, it has a little warm light of its
-    own, from above (`own_light`, `own_shape`). So it shows on dark ground,
-    in caves and in the smog. Keep that light low: at 0.7 the bear is
+    (`sheen`), more so far from the camera. Where the sun does not come, it has a little warm light of its
+    own, from above (`own_light`, `own_shape`). Keep that light low: at 0.7 the bear is
     nearly white on a dark cliff. There is no line of light at the edges,
     because it would show where two parts meet. `--bf-test=bear-sight`
     measures it (`check-tools.md`).
-  - **Shadows.** The cells of the shadow map are large for a small bear,
-    so its own shadow was only dark marks at the chin and the shoulders.
+  - **Shadows.** The shadow map is too coarse for the shadow of the bear on itself.
     Things nearer than `shadow_out_m` (0.3 m) toward the sun make no
     shadow on the bear, and that is the bear itself. A rock or a wall
     still does, and the bear makes its full shadow on the ground.
@@ -212,15 +212,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     costs almost nothing. At most 12 lost limbs stay in the world.
     One that falls through the ground far from the camera goes back on it.
   - **Sew a limb on.** Be still for 1 s, 0.45 m or less from a lost limb.
-    Holding a wall or the seat counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
+    Holding a wall, the seat or a slow swim (0.7 m) counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.
   - **Dev tools.** Key 5 (or the dev menu, Limbs page) throws the bear a
     little, and key 6 hard. Code calls `damage_seam("LeftArm", 0.5)`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,
     `seam:<limb>:<stage>`, `limb_lost` and `limb_sewn`. A ragdoll that
     falls 1 m through the ground gives `back_on_ground` and gets up. A
-    bear deep in the rock of a cave goes back to its last open place.
-    The report has a section "Tumbles and limbs". Each sample has
+    bear deep in the rock of a cave goes back to its last open place. Each sample has
     `seam_min`, the lowest seam health.
   - **Cost.** The ragdoll exists only during a tumble: 6 bodies, 5
     joints and the same 8 meshes as the bear. The bear and the rays do

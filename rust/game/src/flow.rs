@@ -143,6 +143,9 @@ pub struct MoveView {
     pub hit_normal: Vec3,
     /// The bear gallops up a steep slope on all fours.
     pub scramble: bool,
+    /// The bear pushes on, but the climb can't: an overhang or an edge with no
+    /// room stops it. True after 0.35 s, for a sign to the player.
+    pub blocked: bool,
     /// The place of the nearest lost limb of the bear, in the world.
     pub limb_near: Option<Vec3>,
 }
@@ -182,6 +185,7 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
+            blocked: false,
             limb_near: None,
         }
     }
@@ -235,6 +239,9 @@ pub struct FlowParams {
     pub slide_friction: f32,
     /// The drag of a slide for each (m/s) of speed squared, in 1/m.
     pub slide_drag: f32,
+    /// The same two on the loose sand of a dune.
+    pub sand_friction: f32,
+    pub sand_drag: f32,
     /// How fast a slide turns, in rad/s.
     pub slide_steer: f32,
     /// How fast the stick pushes a slide to the side, across the hill, in
@@ -292,6 +299,8 @@ impl Default for FlowParams {
             land_slide_angle: 34f32.to_radians(),
             slide_friction: 0.14,
             slide_drag: 0.05,
+            sand_friction: 0.03,
+            sand_drag: 0.03,
             slide_steer: 2.6,
             slide_carve: 9.0,
             slide_carve_speed: 4.5,
@@ -462,6 +471,8 @@ pub struct SlideInput {
     pub paws: f32,
     /// The bear cannot hold on here: no strength, or too few paws.
     pub tired: bool,
+    /// How much of the ground is the loose sand of a dune (0 to 1).
+    pub sand: f32,
     pub dt: f32,
 }
 
@@ -479,7 +490,7 @@ pub fn face_rest(speed: f32, p: &FlowParams) -> f32 {
     if calm <= 0.0 {
         0.0
     } else {
-        0.12 + 0.28 * calm
+        0.2 + 0.4 * calm
     }
 }
 
@@ -519,8 +530,10 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
     let grip = i.grip.clamp(0.0, 1.0);
     // Loose sand takes more, slick rock takes less.
     let rough = if grip < 0.2 { 2.0 } else { 0.5 + 0.6 * grip };
+    let on = |rock: f32, sand: f32| rock + (sand - rock) * i.sand.clamp(0.0, 1.0);
+    let friction = on(p.slide_friction * rough, p.sand_friction);
     let mut slow =
-        p.slide_friction * rough * i.gravity * n.y.max(0.0) + p.slide_drag * speed * speed;
+        friction * i.gravity * n.y.max(0.0) + on(p.slide_drag, p.sand_drag) * speed * speed;
     // The paws.
     let level = Vec2::new(v.x, v.z);
     // The stick away from the way of the slide brakes, and so does the stick
@@ -530,7 +543,8 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
     if level.length() > 0.1 {
         back = -i.wish.dot(level.normalize());
     }
-    if fall.length() > 0.2 {
+    // On a dune, the speed takes the bear up the next slope.
+    if fall.length() > 0.2 && i.sand < 0.5 {
         back = back.max(-i.wish.dot(fall.normalize()));
     }
     let back = back.clamp(0.0, 1.0);
@@ -546,7 +560,9 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
         let more = (i.loose * p.slide_gain).min(p.slide_gain_most);
         let hold =
             p.slide_hold_speed + 6.0 * (0.7 - grip).max(0.0) + more * (0.5 + 0.5 * lean) + lean;
-        force = force.max(((speed - hold) / 1.5).clamp(0.0, 1.0) * p.slide_brake);
+        // The paws find no hold in loose sand.
+        let paws = ((speed - hold) / 1.5).clamp(0.0, 1.0) * p.slide_brake;
+        force = force.max(paws * (1.0 - i.sand));
     }
     force *= i.paws.clamp(0.0, 1.0) * (0.45 + 0.55 * grip);
     slow += force;
@@ -569,7 +585,12 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
             let push = i.wish.x * side.x + i.wish.y * side.z;
             let has = v.dot(side) * push.signum();
             if has < p.slide_carve_speed {
+                let had = v.length();
                 v += side * (push * p.slide_carve * (0.3 + 0.7 * i.paws) * i.dt);
+                // On a gentle dune, the stick turns the way and gives no speed.
+                if i.sand > 0.5 {
+                    v = v.clamp_length_max(had);
+                }
             }
         }
     }
@@ -622,6 +643,26 @@ pub fn slide_ends(speed: f32, slope: f32, walk_angle: f32, tuck: bool, run: f32)
     // On a steep part, only a slow bear gets up.
     let steep = (slope / walk_angle.max(0.1)).clamp(0.0, 1.0);
     speed < run * (1.7 - 1.3 * steep)
+}
+
+/// From this slope on, a run down loose sand turns into a slide, in degrees.
+const SAND_DEGREES: f32 = 11.0;
+
+/// Tells if a bear that runs with `velocity` down a slope of loose sand sits
+/// down and slides. `jog` is the speed of a jog.
+pub fn sand_takes(velocity: Vec3, normal: Vec3, jog: f32) -> bool {
+    let level = Vec3::new(velocity.x, 0.0, velocity.z);
+    let fall = Vec3::new(normal.x, 0.0, normal.z).normalize_or_zero();
+    normal.y < SAND_DEGREES.to_radians().cos()
+        && level.length() > 0.8 * jog
+        && level.normalize().dot(fall) > 0.6
+}
+
+/// Tells if a slide on loose sand is over. A bear that `runs` goes on with its
+/// legs when they are as fast, and another one slides until it nearly stands.
+pub fn sand_slide_ends(velocity: Vec3, runs: bool, jog: f32) -> bool {
+    let least = if runs { 1.03 } else { 0.35 };
+    velocity.length() < least * jog
 }
 
 /// A somersault. The bear keeps its speed and can turn a little.
@@ -1045,6 +1086,7 @@ mod tests {
                     loose: 0.0,
                     paws,
                     tired: false,
+                    sand: 0.0,
                     dt: DT,
                 },
                 &p,
@@ -1086,6 +1128,7 @@ mod tests {
                     loose: 0.0,
                     paws: 1.0,
                     tired,
+                    sand: 0.0,
                     dt: DT,
                 };
                 v = slide_step(&i, &p).0;
@@ -1141,6 +1184,44 @@ mod tests {
         }
         assert!(far < 0.25 && last < 0.03, "{far} {at}");
         assert!(v.length() > RUN, "{v}");
+    }
+
+    #[test]
+    fn a_dune_slide_gets_fast_and_goes_up_the_next_one() {
+        let p = FlowParams::default();
+        let on = |degrees: f32, v: f32, seconds: f32, wish: f32| {
+            let a = degrees.to_radians();
+            let normal = Vec3::new(0.0, a.cos(), a.sin());
+            let mut v = Vec3::new(0.0, -a.sin(), a.cos()) * v;
+            let mut way = 0.0;
+            for _ in 0..(seconds / DT) as usize {
+                let i = SlideInput {
+                    velocity: v,
+                    normal,
+                    grip: 0.8,
+                    gravity: 14.0,
+                    wish: Vec2::new(0.0, wish),
+                    tuck: false,
+                    loose: 0.0,
+                    paws: 1.0,
+                    tired: false,
+                    sand: 1.0,
+                    dt: DT,
+                };
+                v = slide_step(&i, &p).0;
+                way += v.length() * DT;
+            }
+            (v.length(), way)
+        };
+        let (fast, _) = on(16.0, 3.0, 3.0, 1.0);
+        assert!(fast > 7.0 && fast < 11.0, "{fast}");
+        let (up, way) = on(-15.0, fast, 0.8, 1.0);
+        assert!(up > 2.0 && way > 3.5, "{up} {way}");
+        assert!(on(16.0, 8.0, 1.0, -1.0).0 < 1.0);
+        let n = Vec3::new(0.0, 0.96, 0.28);
+        assert!(sand_takes(Vec3::Z * 3.2, n, RUN));
+        assert!(!sand_takes(Vec3::Z * 1.4, n, RUN));
+        assert!(!sand_takes(Vec3::NEG_Z * 3.2, n, RUN));
     }
 
     #[test]

@@ -370,6 +370,13 @@ pub struct BfBear {
     #[init(val = 0.3)]
     regrab_stamina_part: f32,
 
+    /// A bear whose strength ran out on a wall climbs on by itself at this part
+    /// of it. A new push of the stick or a jump does it from
+    /// `regrab_stamina_part`.
+    #[export]
+    #[init(val = 0.6)]
+    rested_part: f32,
+
     /// With this grip or more, the bear does not slide on a wall (0 to 1).
     #[export]
     #[init(val = 0.7)]
@@ -571,6 +578,17 @@ pub struct BfBear {
     #[export]
     #[init(val = true)]
     flow_slide: bool,
+
+    /// A run down a dune of loose sand turns into a slide.
+    #[export]
+    #[init(val = true)]
+    sand_slides: bool,
+
+    /// How much faster up the bear leaps out of a fast slide on a dune, in
+    /// m/s.
+    #[export]
+    #[init(val = 1.6)]
+    sand_leap: f32,
 
     /// The let-go button on the ground makes a roll.
     #[export]
@@ -1052,8 +1070,17 @@ pub struct BfBear {
     speed_before: Vec3,
     /// The bonk that goes on.
     stagger: Option<Stagger>,
+    /// The strength ran out on a wall. The bear holds a wall again by itself
+    /// when it is rested, and at once after a new push of the stick.
+    worn_out: bool,
+    /// How long the stick is at rest, in seconds.
+    stick_rest: f32,
     /// The bear is flat on a wall after a slam.
     flat: Option<knock_glue::Flat>,
+    /// The bear was in the water a moment ago, in seconds.
+    wet_left: f32,
+    /// How long the bear runs down a dune, in seconds.
+    sand_run: f32,
     /// The last place in the open, not in the rock (`open_ground`).
     open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
@@ -1529,6 +1556,13 @@ impl ICharacterBody3D for BfBear {
         self.rise_down = jump_down;
         self.jog_down = jog;
         self.presses.update(delta, jump_pressed, let_go_pressed);
+        // A new push, a jump or a rest ends the wait of a worn out bear.
+        let pushes = wish != Vector2::ZERO;
+        let new_push = pushes && self.stick_rest > 0.08;
+        if new_push || jump_pressed || self.stamina >= self.rested_part.clamp(0.0, 1.0) {
+            self.worn_out = false;
+        }
+        self.stick_rest = if pushes { 0.0 } else { self.stick_rest + delta };
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
         self.leap_left = (self.leap_left - delta).max(0.0);
@@ -1633,6 +1667,7 @@ impl BfBear {
         self.last_feet = position;
         self.stamina = 1.0;
         self.exhausted = false;
+        self.worn_out = false;
         self.wind = Vector3::ZERO;
         self.lift = Vector2::ZERO;
         self.ground_slow = 0.0;
@@ -2377,6 +2412,9 @@ impl BfBear {
         if self.mode == Mode::Walk {
             self.try_tuck(wish);
         }
+        if self.mode == Mode::Walk && jogging {
+            self.try_sand(delta);
+        }
     }
 
     /// Gives the change of velocity that a waterfall makes in this step
@@ -2429,6 +2467,7 @@ impl BfBear {
         let can_grab = wish != Vector2::ZERO
             && self.gait_profile().climb.can_climb
             && !self.exhausted
+            && !self.worn_out
             && self.regrab_left <= 0.0
             && velocity.length() <= self.max_grab_speed.max(timed);
         if !can_grab {
@@ -2572,7 +2611,8 @@ impl BfBear {
             self.event(if sliding_now { "slide" } else { "slide_stop" });
         }
 
-        let moving = input.length() > 0.05;
+        // A push at a place where the climb can't go on costs nothing.
+        let moving = input.length() > 0.05 && climb.blocked == 0.0;
         let sliding = climb.slide_speed > 0.01;
         let share = if self.flow_climb && self.jog_down && moving && input.y > -0.3 {
             let limbs = match self.limbs.count() {
@@ -2592,11 +2632,13 @@ impl BfBear {
         if self.stamina <= 0.0 {
             self.stamina = 0.0;
             self.exhausted = true;
+            self.worn_out = true;
             self.event("let_go:no_stamina");
             self.let_go(to_godot(climb.slide_velocity()));
             return;
         }
 
+        let blocked = climb.blocked;
         match climb.step(&mut surface, input, delta, &p) {
             Step::Hold => {
                 let settle = (-self.grab_settle_rate.max(1.0) * delta).exp();
@@ -2607,6 +2649,7 @@ impl BfBear {
             // A roof is over the edge: there is no room to stand.
             Step::Ground { feet } if self.no_room_up_there(feet) => {
                 climb.stop();
+                climb.blocked = blocked + delta;
                 self.mode = Mode::Climb(climb);
             }
             Step::Ground { feet } => {
@@ -3142,13 +3185,28 @@ impl BfBear {
         // On its seat, the stick up the hill holds the bear in its place.
         let holds = matches!(self.mode, Mode::Slide(_));
         let still = rests && (holds || self.last_wish == Vector2::ZERO) && !dives;
+        // At the edge of the water, the bear floats in and out. There it sews
+        // while it is slow, and also when the stick pushes to the limb.
+        let wet = self.swimming || self.water_state != WaterState::Dry;
+        let slow = self.view.velocity.length() < 0.8 && self.mode != Mode::Tumble;
+        let still = still || (wet && slow && !dives);
+        self.wet_left = if wet {
+            1.0
+        } else {
+            (self.wet_left - delta).max(0.0)
+        };
         if lost {
             self.look_for_limbs(feet);
         } else {
             self.near_limb = None;
         }
         if !(lost && still) {
-            self.sew_hold = 0.0;
+            // One wave does not undo the stitches.
+            self.sew_hold = if lost && self.wet_left > 0.0 {
+                (self.sew_hold - 0.5 * delta).max(0.0)
+            } else {
+                0.0
+            };
             return;
         }
         self.sew_wait = self.sew_wait.saturating_sub(1);
@@ -3185,7 +3243,7 @@ impl BfBear {
         // A bear that floats or holds a wall has its limb beside it, not at its
         // feet.
         let (up, more) = if self.swimming {
-            (HALF_HEIGHT, 1.2)
+            (HALF_HEIGHT, 1.5)
         } else if self.is_climbing() {
             (HALF_HEIGHT, 1.0)
         } else {
@@ -3201,11 +3259,15 @@ impl BfBear {
             .find(|l| {
                 let limb = l.bind().limb();
                 self.seams.stage(limb) == Stage::Detached
-                    && (l.bind().is_frozen() || l.bind().is_afloat())
+                    && (l.bind().is_frozen()
+                        || l.bind().is_afloat()
+                        || l.get_linear_velocity().length() < 0.4)
                     && l.bind().distance_to(centre) <= reach
             });
         let Some(lost) = found else {
-            self.sew_hold = 0.0;
+            if self.wet_left <= 0.0 {
+                self.sew_hold = 0.0;
+            }
             return;
         };
         self.sew_hold += dt;

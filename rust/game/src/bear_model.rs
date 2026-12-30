@@ -30,7 +30,7 @@ global uniform float bf_cave_sky;
 // The light of a cave with no sky (AO).
 uniform float cave_dark : hint_range(0.0, 1.0) = 0.35;
 
-uniform vec3 fur_colour : source_color = vec3(0.58, 0.37, 0.235);
+uniform vec3 fur_colour : source_color = vec3(0.55, 0.337, 0.227);
 uniform vec3 pale_colour : source_color = vec3(0.74, 0.66, 0.52);
 uniform vec3 dark_colour : source_color = vec3(0.022, 0.018, 0.016);
 uniform vec3 worn_colour : source_color = vec3(0.61, 0.44, 0.31);
@@ -44,8 +44,9 @@ uniform float sheen = -0.45;
 // A little light of its own where the sun does not come, so the bear shows
 // on dark ground. In the sun it has none: there it is darker than the pale
 // ground and the sky.
-uniform float own_light = 0.5;
-uniform float own_back = 0.7;
+uniform float own_light = 0.7;
+uniform float own_back = 0.45;
+uniform vec3 own_colour = vec3(1.0, 0.894, 0.643);
 // How deep the light sees the fibres, in metres.
 uniform float relief_m = 0.0006;
 // The seam down the middle of the belly and the back: how dark it is.
@@ -275,7 +276,7 @@ void light() {
         // Also a part of it on the side away from the sun: the ground that
         // the camera sees there is dark too.
         float lit = clamp(across * (1.0 + ROUGHNESS), 0.0, 1.0);
-        DIFFUSE_LIGHT += vec3(1.0, 0.93, 0.84) * own * mix(1.0, own_back * (1.0 - lit), ATTENUATION);
+        DIFFUSE_LIGHT += own_colour * own * mix(1.0, own_back * (1.0 - lit), ATTENUATION);
     }
     // The shine of the buttons and of wet fur (GGX).
     float a = ROUGHNESS * ROUGHNESS;
@@ -301,7 +302,7 @@ const FUR_TEXTURE_SIZE: usize = 128;
 pub struct BfBearModel {
     /// The colour of the mohair fur.
     #[export]
-    #[init(val = Color::from_rgb(0.58, 0.37, 0.235))]
+    #[init(val = Color::from_rgb(0.55, 0.337, 0.227))]
     fur_colour: Color,
 
     /// The colour of the felt pads on the paws and the feet.
@@ -343,12 +344,17 @@ pub struct BfBearModel {
     /// A little light of the bear itself where the sun does not come, so it
     /// shows on dark ground (0: none).
     #[export]
-    #[init(val = 0.5)]
+    #[init(val = 0.7)]
     own_light: f32,
+
+    /// The colour of `own_light`: warm, so the fur stays honey in the shade.
+    #[export]
+    #[init(val = Color::from_rgb(1.0, 0.894, 0.643))]
+    own_colour: Color,
 
     /// The part of `own_light` on the side of the bear away from the sun.
     #[export]
-    #[init(val = 0.7)]
+    #[init(val = 0.45)]
     own_back: f32,
 
     /// How deep the light sees the fibres, in metres (0: a flat cloth).
@@ -1397,6 +1403,7 @@ impl BfBearModel {
             ("tiles_per_metre", self.fur_tiles_per_metre.to_variant()),
             ("sheen", self.sheen.to_variant()),
             ("own_light", self.own_light.to_variant()),
+            ("own_colour", colour(self.own_colour)),
             ("own_back", self.own_back.to_variant()),
             ("relief_m", self.fibre_relief_m.to_variant()),
             ("sun_dir", sun.to_variant()),

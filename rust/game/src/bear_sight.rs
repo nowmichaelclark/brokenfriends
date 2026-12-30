@@ -441,9 +441,9 @@ fn find_places(t: &BfTerrain, sun: Vector2) -> Vec<Place> {
                 let d = Vector3::new(a.sin(), 0.0, a.cos());
                 let next = t.floor_at(p.x + d.x, floor + 1.0, p.y + d.z);
                 let flat = (next - floor).abs() < 0.5;
-                let water = t.water_level_at(p.x, p.y);
+                let water = depth(p) > 0.0 && t.water_level_at(p.x, p.y) > floor;
                 if flat
-                    && !(water > floor)
+                    && !water
                     && t.cave_ray(from, -d, 8.0) > 5.0
                     && t.cave_ray(from, d, 12.0) > 4.0
                 {

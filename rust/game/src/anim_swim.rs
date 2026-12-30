@@ -12,6 +12,8 @@
 //! - **Into the water.** A bear that comes with speed dives in: its body
 //!   follows the way of the fall like an arrow, with the paws first. It
 //!   stays an arrow until the water has slowed it, and then it strokes.
+//! - **A turn.** The head goes first and the body follows it: it banks, bends
+//!   to the side of the turn, and one arm pulls it around.
 //! - **Rest.** A bear that does nothing treads water slowly. Under water it
 //!   hangs loose, with its limbs out.
 //! - **Fewer limbs.** Each limb that is left keeps its stroke. The body
@@ -122,6 +124,11 @@ pub struct SwimAnim {
     pitch: SecondOrder<f32>,
     /// 1 while the bear dives in as an arrow, 0 when it strokes.
     arrow: f32,
+    /// The heading of the model in the step before, how far the body is behind
+    /// it in a turn, and how hard the bear turns (1 is full to the left).
+    heading: Option<f32>,
+    behind: f32,
+    turns: SecondOrder<f32>,
 }
 
 impl Default for SwimAnim {
@@ -133,6 +140,9 @@ impl Default for SwimAnim {
             phase: 0.0,
             pitch: SecondOrder::new(1.3, 0.85, 0.0, 0.0),
             arrow: 0.0,
+            heading: None,
+            behind: 0.0,
+            turns: SecondOrder::new(2.2, 0.9, 0.0, 0.0),
         }
     }
 }
@@ -377,6 +387,18 @@ impl SwimAnim {
             mix(stroke_pitch, along_way.clamp(0.3, 2.7), smooth(arrow)),
         );
 
+        // A turn: the model turns at once, and the body comes after it.
+        let ahead = turn * Vec3::Z;
+        let heading = ahead.x.atan2(ahead.z);
+        let last = self.heading.replace(heading).filter(|_| swim.is_some());
+        let turned = last.map_or(0.0, |last| (heading - last + PI).rem_euclid(TAU) - PI);
+        self.behind = (self.behind + turned) * (-7.0 * dt).exp();
+        self.behind = self.behind.clamp(-0.9, 0.9);
+        let turns = self
+            .turns
+            .update(dt, (self.behind / 0.7).clamp(-1.0, 1.0))
+            .clamp(-1.0, 1.0);
+
         // The body rolls toward the arm that pulls. With an arm on one side
         // only, each pull also turns the bear, and it swings back.
         let pull = |i: usize| {
@@ -399,6 +421,7 @@ impl SwimAnim {
         } else {
             0.0
         };
+        yaw -= self.behind;
         let mut flex = 0.0;
         if limbs.count() == 0 {
             // No limbs: the body waves from side to side, and up and down a
@@ -406,7 +429,9 @@ impl SwimAnim {
             yaw = 0.42 * wave.sin() * mix(0.35, 1.0, effort);
             flex = 0.16 * (wave + 1.2).sin() * mix(0.35, 1.0, effort);
         }
+        let bank = Quat::from_rotation_z(-turns * mix(0.25, 0.6, under));
         let body = Quat::from_rotation_y(yaw)
+            * bank
             * Quat::from_rotation_x(pitch + flex)
             * Quat::from_rotation_y(roll);
 
@@ -438,6 +463,22 @@ impl SwimAnim {
                 dog.0.slerp(deep.0, under).normalize(),
                 mix(dog.1, deep.1, under),
             );
+            // In a turn the legs bend to its side, the arm there pulls down and
+            // back, and the other one sweeps wide.
+            let k = turns.abs() * mix(0.5, 1.0, under);
+            let stroke = if i >= 2 {
+                (
+                    Quat::from_rotation_z(0.75 * turns * under) * stroke.0,
+                    stroke.1,
+                )
+            } else {
+                let pulls = if turns * side > 0.0 {
+                    raise(side, 0.55, 1.0)
+                } else {
+                    raise(side, 1.15, 1.5)
+                };
+                (stroke.0.slerp(pulls, 0.75 * k).normalize(), stroke.1)
+            };
             let dive = arrow_limb(i);
             *limb = (
                 if i < 2 {
@@ -451,7 +492,11 @@ impl SwimAnim {
 
         // The head looks ahead, and down a little under water.
         let level = p.head_level.clamp(0.0, 1.0) * mix(mix(1.0, 0.8, under), 0.25, arrow);
-        let head = Vec3::new((-level * pitch).clamp(-1.35, 0.4), -0.6 * yaw, 0.0);
+        let head = Vec3::new(
+            (-level * pitch).clamp(-1.35, 0.4),
+            (-0.6 * (yaw + self.behind) + 0.8 * self.behind + 0.3 * turns).clamp(-0.9, 0.9),
+            0.0,
+        );
         SwimPose {
             weight: self.weight,
             body,

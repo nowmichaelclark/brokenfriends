@@ -659,6 +659,10 @@ pub struct BearAnim {
     rise: f32,
     /// The bear slid or rolled in the last step.
     was_carried: bool,
+    /// The time that a dive goes on when the water is reached, in seconds.
+    dives: f32,
+    /// The time that is left for a bear that swam to wade out, in seconds.
+    swam: f32,
     /// 1 when the bear just lost its balance.
     balance: f32,
     /// 1 while the bear stumbles after its own weight, 0 when it is steady.
@@ -741,6 +745,8 @@ impl Default for BearAnim {
             roll: Somersault::default(),
             rise: 0.0,
             was_carried: false,
+            dives: 0.0,
+            swam: 0.0,
             balance: 0.0,
             trips: 0.0,
             rough: 0.0,
@@ -926,7 +932,28 @@ impl BearAnim {
             AnimMode::Swim(m) => Some(m),
             _ => None,
         };
-        let plunge = self.plunge(&input.view, mode_ground && !input.on_floor, origin, ground);
+        // Out of the water onto a beach: the bear lies in it, so the paws go
+        // down first and push, and the hips come up over the feet.
+        if swim_move.is_some() {
+            self.swam = 0.3;
+        } else if self.swam > 0.0 {
+            self.swam -= dt;
+            if mode_ground && input.on_floor && gait == Gait::Walk {
+                self.rise = self.rise.max(0.85);
+                self.swam = 0.0;
+            }
+        }
+        let in_air = mode_ground && !input.on_floor;
+        let mut plunge = self.plunge(&input.view, in_air, origin, ground);
+        if plunge.is_some() {
+            self.dives = 0.2;
+        } else if in_air && self.dives > 0.0 {
+            // The paws are in the water already, and the dive goes on.
+            self.dives -= dt;
+            plunge = Some(input.view.velocity);
+        } else {
+            self.dives = 0.0;
+        }
         let swim = self
             .swim
             .update(&p.swim, swim_move.as_ref(), plunge, turn, input.limbs, dt);
@@ -1133,7 +1160,7 @@ impl BearAnim {
         let height = self.height_goal(rig, p, &now, homes, normal);
         let height = self.height.update(dt, height) + bob - self.flow.rise_low * self.rise_low();
         // A hard landing takes longer to come up from.
-        let hard = smooth((self.last_hit - 4.8) / 3.5);
+        let hard = smooth((self.last_hit - 4.4) / 2.2);
         let rate =
             self.flow.give_frequency + (self.flow.give_slow - self.flow.give_frequency) * hard;
         self.give
@@ -1435,7 +1462,7 @@ impl BearAnim {
             self.squash
                 .kick((0.6 * hit * p.land_squash).clamp(0.0, 4.5));
             // A small jump gives a little, and a deep fall gives a lot more.
-            let deep = (hit / 4.0).powf(1.3).clamp(0.5, 2.4);
+            let deep = 0.6 + 1.7 * smooth((hit - 3.9) / 2.0);
             self.give.kick(hit * deep * f.land_give);
             // The speed on goes into a lean, the arms fall on.
             let on = (0.05 * hit * now.speed).min(1.2);

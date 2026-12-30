@@ -291,5 +291,6 @@ shafts, smooth cave floors and minerals like spots of paint. So:
   the rock round its crust. Flowstone and gypsum cover nearly the whole wall.
 - `scatter.rs`: a land with cliffs has groups of boulders, more under a cliff, with
   the tile and the tone of their rock.
-- `terrain_light.gdshader`, `edge_part`: the light is sharp at the edge of a bed.
+- A seventh reviewer: 5.0 and 4.8. The mouths were drill holes, because the rock
+  had no grain there. Now a pit is a block between cracks (`Duct::facet`).
 - `waterfall.gdshader`: falling water is a veil of strands with the rock behind it.

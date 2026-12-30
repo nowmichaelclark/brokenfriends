@@ -46,6 +46,16 @@ them.
 | Horn peaks | Rocky Mountains | one crest over a flat ice valley, bowls with small lakes, thin ridges |
 | Wide falls | Niagara | a river 300 to 700 m wide on a plain, a curved edge, a deep pool, a gorge (`cataract.rs`) |
 
+Four lands that came later (`landform/coasts.rs`, 2026-12-29). They take about 8%
+of the seeds, and the other seeds keep their land.
+
+| Land | The place | What it has |
+|---|---|---|
+| Broken coast | Twelve Apostles, Moher | a high plain that the sea cuts along the cracks: inlets, stacks, stumps, sand in the bays |
+| Stone spires | Bryce Canyon | the edge of a high plain, cut in fins, and the fins in spires, with lanes between them |
+| White steps | Pamukkale, Huanglong | 100 to 200 pools on a fan of lime, each behind a round dam |
+| Impact crater | Tycho, Victoria Crater | a bowl with walls that slid down in steps, a flat floor or a lake, and peaks in the middle |
+
 ## Rules that hold for nearly all places
 
 1. One stack of layers for each world. A layer keeps its level in the whole

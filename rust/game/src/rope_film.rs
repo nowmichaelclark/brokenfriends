@@ -350,7 +350,7 @@ impl BfRopeFilm {
         });
         let at = bear.get_global_transform_interpolated().origin + Vector3::UP * 0.25;
         // The camera is a little late, so that the speed shows.
-        let ahead = f.looks_at + bear.get_velocity() * (0.8 * delta);
+        let ahead = f.looks_at + bear.get_velocity() * (0.96 * delta);
         f.looks_at = ahead + (at - ahead) * (1.0 - (-6.0 * delta).exp());
         let yaw = (-f.way.x).atan2(-f.way.y) + f.camera.0.to_radians();
         let pitch = f.camera.1.to_radians();

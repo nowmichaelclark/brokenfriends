@@ -23,6 +23,16 @@ const RUNS_THROUGH: f32 = 2.2;
 const FADE_IN_S: f32 = 0.32;
 const FADE_OUT_S: f32 = 0.3;
 
+/// The gravity that a load of 1 stands for, in m/s each second.
+const GRAVITY: f32 = 9.8;
+/// A bear that lets go faster than this stretches and tucks, in m/s.
+const LEAP_SPEED: f32 = 2.5;
+/// The times after it lets go: the end of the stretch, of the tuck, and of
+/// the whole move, in seconds.
+const STRETCH_S: f32 = 0.16;
+const TUCK_S: f32 = 0.5;
+const LEAP_S: f32 = 0.7;
+
 /// What the bear does on the rope now. All directions are in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RopeMove {
@@ -49,22 +59,41 @@ pub struct RopePose {
     /// The way that the feet walked on a wall, in metres.
     walked: f32,
     last: Option<RopeMove>,
-    /// How far each leg goes ahead and out, in radians.
-    legs: [SecondOrder<Vec2>; 2],
+    /// How much of the swing shows in the body and the legs (0 to 1). It
+    /// stays for a moment after the paws are off the rope.
+    life: f32,
+    /// The time since the bear let go, in seconds.
+    away: f32,
+    /// The velocity in the last step.
+    before: Vec3,
+    /// How far each leg goes ahead and out, in radians, and its length.
+    legs: [SecondOrder<Vec3>; 2],
+    /// The lean of the body: ahead, and around itself.
+    lean: SecondOrder<Vec2>,
+    /// How far the body drops along the rope under a load, in metres.
+    drop: SecondOrder<f32>,
+    /// The turn of the head: to the side, and down.
+    look: SecondOrder<Vec2>,
     time: f32,
 }
 
 impl Default for RopePose {
     fn default() -> RopePose {
         // The legs are not the same, so that they do not swing as one piece.
-        let leg = |frequency| SecondOrder::new(frequency, 0.38, 0.4, Vec2::ZERO);
+        let leg = |frequency| SecondOrder::new(frequency, 0.42, 1.0, Vec3::Z);
         RopePose {
             weight: 0.0,
             fade: 0.0,
             climbed: 0.0,
             walked: 0.0,
             last: None,
-            legs: [leg(1.9), leg(1.6)],
+            life: 0.0,
+            away: 0.0,
+            before: Vec3::ZERO,
+            legs: [leg(2.1), leg(1.7)],
+            lean: SecondOrder::new(1.7, 0.5, 0.8, Vec2::ZERO),
+            drop: SecondOrder::new(2.6, 0.4, 0.0, 0.0),
+            look: SecondOrder::new(2.2, 0.7, 0.8, Vec2::ZERO),
             time: 0.0,
         }
     }
@@ -155,10 +184,11 @@ impl RopePose {
     }
 
     /// One step. `model` is the turn of the bear in the world. `now` is
-    /// `None` off the rope: the pose fades out.
+    /// `None` off the rope: the pose fades out. `air`: the bear flies.
     pub fn step(
         &mut self,
         now: Option<RopeMove>,
+        air: bool,
         model: Quat,
         pose: &mut Pose,
         rig: &Rig,
@@ -172,23 +202,33 @@ impl RopePose {
         self.fade = (self.fade + to).clamp(0.0, 1.0);
         self.weight = self.fade * self.fade * (3.0 - 2.0 * self.fade);
         self.time = (self.time + dt) % 1024.0;
+        let started = now.is_some() && self.last.is_none();
         if now.is_some() {
             self.last = now;
-        } else if self.fade <= 0.0 {
+        } else if self.fade <= 0.0 && self.life <= 0.0 {
             *self = RopePose::default();
             return;
         }
         let Some(m) = self.last else {
             return;
         };
+        self.follow_the_swing(now.is_some(), started, air, &m, model, dt);
+        // The body leans and drops first: the limbs go with it.
+        let lean = self.lean.value() * self.life;
+        let drop = m.along * (-self.drop.value() * self.life);
+        let place = pose.body.translation + glam::Vec3A::from(model.inverse() * drop);
+        let turned = Affine3A::from_rotation_x(lean.x) * Affine3A::from_rotation_y(lean.y);
+        pose.body.translation = glam::Vec3A::ZERO;
+        pose.body = turned * pose.body;
+        pose.body.translation = place;
+
         let body = turn_of(&pose.body);
         let to_body = (model * body).inverse();
         let along = (to_body * m.along).normalize_or(Vec3::Y);
-        let v = to_body * m.velocity;
         let k = self.weight;
 
         // The paws, hand over hand.
-        if m.reel.abs() < RUNS_THROUGH {
+        if m.reel.abs() < RUNS_THROUGH && now.is_some() {
             self.climbed += m.reel * dt;
         }
         let paws = self.paws(along, m.arms);
@@ -209,7 +249,8 @@ impl RopePose {
             let i = leg + 2;
             let rest = rig.limb_tip[i];
             let long = rest.length();
-            let target = if let Some(n) = m.wall {
+            let wall = m.wall.filter(|_| now.is_some());
+            let target = if let Some(n) = wall {
                 let n = to_body * n;
                 let along_wall = m.velocity - n * m.velocity.dot(n);
                 if leg == 0 {
@@ -221,26 +262,127 @@ impl RopePose {
                 let off = 0.12 * u.cos().max(0.0);
                 let dir = -n * (0.95 - off) - Vec3::Y * (0.55 - step) + Vec3::X * (side * 0.18);
                 let a = angles(dir);
-                self.legs[leg].reset(a);
+                self.legs[leg].reset(Vec3::new(a.x, a.y, 0.92));
                 dir.normalize_or(-Vec3::Y) * (long * 0.92)
             } else {
-                let pump = (v.z * 0.13).clamp(-0.55, 0.85);
-                let kick = 0.10 * (self.time * 2.3 + leg as f32 * 2.4).sin();
-                let goal = Vec2::new(0.12 + pump + side * 0.10 + kick, 0.10 - v.x * side * 0.05);
-                let a = self.legs[leg].update(dt, goal);
-                // The knees bend when the legs are behind.
-                let bent = 1.0 - 0.22 * (-(a.x - 0.05)).clamp(0.0, 1.0) - 0.05;
+                let a = self.legs[leg].value();
                 let (sa, ca) = a.x.sin_cos();
                 let (so, co) = (a.y * side).sin_cos();
-                Vec3::new(ca * so, -ca * co, sa) * (long * bent)
+                Vec3::new(ca * so, -ca * co, sa) * (long * a.z.clamp(0.6, 1.12))
             };
-            reach(&mut pose.limbs[i], rest, target, k);
+            reach(&mut pose.limbs[i], rest, target, self.life);
         }
 
-        // The bear looks up along the rope and past it.
-        let up = 0.18 + 0.12 * (v.y * 0.3).clamp(-1.0, 1.0);
-        let look = Quat::from_rotation_y(0.22) * Quat::from_rotation_x(-up);
-        pose.head = pose.head.slerp(look, 0.8 * k).normalize();
+        let look = self.look.value();
+        let look = Quat::from_rotation_y(look.x) * Quat::from_rotation_x(look.y);
+        pose.head = pose.head.slerp(look, 0.85 * self.life).normalize();
+    }
+
+    /// The life of the bear on the rope: its legs lead the swing and trail
+    /// it, its body leans against them and drops under a load, and it looks
+    /// where it goes. After it lets go fast, it stretches, tucks and opens.
+    fn follow_the_swing(
+        &mut self,
+        hangs: bool,
+        started: bool,
+        air: bool,
+        m: &RopeMove,
+        model: Quat,
+        dt: f32,
+    ) {
+        let v = model.inverse() * m.velocity;
+        // How much the bear swings ahead (1) or back (-1).
+        let s = (v.z / 4.0).tanh();
+        let fast = (m.velocity.length() / 4.0).min(1.0);
+        // The pump: 0 on the way down, 1 from the lowest place on up.
+        let pump = (0.45 + 0.45 * v.y).clamp(0.0, 1.0);
+        let pump = pump * pump * (3.0 - 2.0 * pump);
+        if started {
+            // The body stops, and the legs fly on past it.
+            for leg in &mut self.legs {
+                leg.reset(Vec3::new(-0.75 * s, 0.1, 1.0));
+            }
+            self.before = m.velocity;
+        }
+        let pull = if dt > 0.0 && hangs {
+            (m.velocity - self.before) / dt + Vec3::Y * GRAVITY
+        } else {
+            Vec3::ZERO
+        };
+        self.before = m.velocity;
+        let load = (pull.dot(m.along) / GRAVITY - 1.0).clamp(-0.8, 1.6);
+
+        self.away = if hangs { 0.0 } else { self.away + dt };
+        let leaps = !hangs && air && m.wall.is_none() && m.velocity.length() > LEAP_SPEED;
+        let shows = hangs || (leaps && self.away < LEAP_S);
+        let step = if shows {
+            dt / FADE_IN_S
+        } else {
+            -dt / FADE_OUT_S
+        };
+        self.life = (self.life + step).clamp(0.0, 1.0);
+
+        let t = self.time;
+        for (leg, spring) in self.legs.iter_mut().enumerate() {
+            let side = [1.0, -1.0][leg];
+            let late = leg as f32 * 2.4;
+            let kick = 0.13 * (1.0 - 0.6 * fast) * (t * 2.6 + late).sin();
+            let goal = if hangs {
+                // Ahead: short legs trail on the way down, and long legs
+                // kick up in front from the lowest place on. Back: the legs
+                // trail behind.
+                let (ahead, long) = if s > 0.0 {
+                    (s * (-0.55 + 1.95 * pump), 1.0 + s * (-0.24 + 0.34 * pump))
+                } else {
+                    (0.75 * s, 1.0 + 0.3 * s)
+                };
+                Vec3::new(
+                    0.1 + ahead + side * (0.10 + 0.10 * fast) + kick,
+                    0.12 - v.x * side * 0.06,
+                    long - 0.06 * load,
+                )
+            } else if self.away < STRETCH_S {
+                Vec3::new(-0.65 + side * 0.12, 0.1, 1.1)
+            } else if self.away < TUCK_S {
+                Vec3::new(1.45 + side * 0.08, 0.16, 0.62)
+            } else {
+                Vec3::new(0.45 + side * 0.3, 0.2, 1.0)
+            };
+            spring.update(dt, goal);
+        }
+        let lean = if hangs && m.wall.is_none() {
+            let back = if s > 0.0 {
+                s * (0.22 - 0.68 * pump)
+            } else {
+                -0.28 * s
+            };
+            Vec2::new(
+                back,
+                (-v.x * 0.05).clamp(-0.3, 0.3) + 0.08 * (t * 1.3).sin(),
+            )
+        } else if hangs {
+            Vec2::ZERO
+        } else if self.away < STRETCH_S {
+            Vec2::new(-0.25, 0.0)
+        } else if self.away < TUCK_S {
+            Vec2::new(0.4, 0.0)
+        } else {
+            Vec2::ZERO
+        };
+        self.lean.update(dt, lean);
+        let drop = if hangs { 0.026 * load } else { 0.0 };
+        self.drop.update(dt, drop);
+
+        // The bear looks where it swings to, and up the rope when it is slow.
+        let ahead = Vec2::new(
+            v.x.atan2(v.z.max(1.0)).clamp(-0.6, 0.6),
+            (-(v.y / v.z.abs().max(1.5)).atan() * 0.6).clamp(-0.5, 0.45),
+        );
+        let slow = Vec2::new(0.22 + 0.25 * (t * 0.7).sin(), -0.2 + 0.1 * (t * 1.1).sin());
+        let look = slow.lerp(ahead, if s < 0.0 { 0.35 * fast } else { fast });
+        // The head stays on its way while the body leans.
+        self.look
+            .update(dt, look - Vec2::new(0.0, 0.7 * self.lean.value().x));
     }
 
     /// The places of the paws on the rope, relative to the body joint.
@@ -310,6 +452,7 @@ mod tests {
             pose = rest(&rig);
             s.step(
                 Some(hangs(0.0, Vec3::ZERO)),
+                false,
                 Quat::IDENTITY,
                 &mut pose,
                 &rig,
@@ -335,9 +478,53 @@ mod tests {
             now.wall = (i % 7 == 0).then(|| Vec3::new(t.sin(), 0.0, t.cos()).normalize());
             let mut pose = rest(&rig);
             let now = (i % 50 > 9).then_some(now);
-            s.step(now, Quat::from_rotation_y(t), &mut pose, &rig, 1.0 / 60.0);
+            s.step(
+                now,
+                i % 3 == 0,
+                Quat::from_rotation_y(t),
+                &mut pose,
+                &rig,
+                1.0 / 60.0,
+            );
             assert!(pose.limbs.iter().all(|l| l.is_finite()), "step {i}");
         }
+    }
+
+    /// The way of a foot ahead of its joint, on a swing with this velocity.
+    fn foot_ahead(velocity: Vec3) -> f32 {
+        let rig = rig();
+        let mut s = RopePose::default();
+        let mut pose = rest(&rig);
+        for _ in 0..120 {
+            pose = rest(&rig);
+            let now = Some(hangs(0.0, velocity));
+            s.step(now, false, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
+        }
+        let foot = pose.body * pose.limbs[2];
+        foot.transform_vector3(rig.limb_tip[2]).z
+    }
+
+    #[test]
+    fn the_legs_trail_the_way_down_and_lead_the_way_up() {
+        let down = foot_ahead(Vec3::new(0.0, -4.0, 5.0));
+        let up = foot_ahead(Vec3::new(0.0, 4.0, 5.0));
+        assert!(down < 0.0 && up > 0.05, "down {down}, up {up}");
+    }
+
+    #[test]
+    fn a_bear_that_lets_go_stretches_and_then_tucks() {
+        let rig = rig();
+        let mut s = RopePose::default();
+        let mut long = Vec::new();
+        for i in 0..200 {
+            let mut pose = rest(&rig);
+            let now = (i < 100).then(|| hangs(0.0, Vec3::new(0.0, 3.0, 6.0)));
+            s.step(now, true, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
+            long.push(pose.limbs[2].transform_vector3(rig.limb_tip[2]).length());
+        }
+        let most = long[101..115].iter().copied().fold(0.0, f32::max);
+        let least = long[115..135].iter().copied().fold(1.0, f32::min);
+        assert!(least < 0.8 * most, "{most}, {least}");
     }
 
     #[test]
@@ -355,7 +542,7 @@ mod tests {
                 )),
                 _ => None,
             };
-            s.step(now, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
+            s.step(now, i > 300, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
             let ends = [0, 1, 2, 3].map(|i| pose.limbs[i].transform_point3(rig.limb_tip[i]));
             if let Some(last) = last {
                 for limb in 0..4 {

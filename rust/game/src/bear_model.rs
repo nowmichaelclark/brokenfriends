@@ -897,8 +897,9 @@ impl BfBearModel {
         self.anim.flow.flat_feet = f32::from(self.limb_bend_deg > 0.0);
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
+        let air = input.view.state == crate::flow::MoveState::Air;
         self.rope
-            .step(self.rope_move, turn, &mut pose, &rig, input.dt);
+            .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
         self.apply_pose(&pose);
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;

@@ -1742,7 +1742,10 @@ impl BearAnim {
         heading: f32,
     ) {
         let (phase, flow) = (self.phase, self.flow);
+        // After a tumble, the bear still knows which limbs it had.
+        let bonk = self.bonk;
         *self = BearAnim::default();
+        self.bonk = bonk;
         self.phase = phase;
         self.flow = flow;
         self.gait = gait;

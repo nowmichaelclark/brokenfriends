@@ -1005,7 +1005,9 @@ fn a_slam_is_flat_on_the_wall() {
 fn a_bear_looks_at_the_place_of_a_lost_arm() {
     let mut w = Walker::new(Plane::flat());
     w.run(0.0, 0.5);
+    // It comes back from a tumble without the arm.
     w.limbs = without(&[0]);
+    w.anim.reset();
     w.run(0.0, 0.5);
     // The left side is +X.
     let nose = w.pose.head * Vec3::Z;

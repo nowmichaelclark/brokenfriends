@@ -2,6 +2,7 @@
 //! the wet value of each part, and the pose of the parts (`anim`).
 
 use crate::anim::{AnimInput, AnimParams, BearAnim, Ground, Pose, Rig, LIMBS};
+use crate::anim_swim::SwimAnimParams;
 use crate::bear_shape::{self, PartId, Recipe, Seam};
 use crate::lost_limb::PartLook;
 use crate::ragdoll::RagdollPart;
@@ -475,6 +476,66 @@ pub struct BfBearModel {
     #[init(val = 3.0)]
     hang_roll: f32,
 
+    /// Strokes each second of a bear that treads water.
+    #[export]
+    #[init(val = 0.8)]
+    swim_tread_rate: f32,
+
+    /// Strokes each second of the dog paddle.
+    #[export]
+    #[init(val = 1.9)]
+    swim_paddle_rate: f32,
+
+    /// Strokes each second of the dog paddle with jog.
+    #[export]
+    #[init(val = 2.8)]
+    swim_jog_rate: f32,
+
+    /// Frog strokes each second under water.
+    #[export]
+    #[init(val = 1.05)]
+    swim_frog_rate: f32,
+
+    /// How far the body tips forward when it treads water, in degrees.
+    #[export]
+    #[init(val = 25.0)]
+    swim_tread_pitch_degrees: f32,
+
+    /// How far the body tips forward in the dog paddle, in degrees.
+    #[export]
+    #[init(val = 64.0)]
+    swim_paddle_pitch_degrees: f32,
+
+    /// How far an arm reaches ahead in the dog paddle, in degrees from straight down.
+    #[export]
+    #[init(val = 72.0)]
+    swim_arm_reach_degrees: f32,
+
+    /// How far an arm goes back in the dog paddle, in degrees from straight down.
+    #[export]
+    #[init(val = 35.0)]
+    swim_arm_back_degrees: f32,
+
+    /// How far a leg swings to each side of its middle in the dog paddle, in degrees.
+    #[export]
+    #[init(val = 32.0)]
+    swim_leg_kick_degrees: f32,
+
+    /// How far the body rolls with each arm stroke, in degrees.
+    #[export]
+    #[init(val = 7.0)]
+    swim_roll_degrees: f32,
+
+    /// The part of the body tilt that the head removes in the water, to look ahead (0 to 1).
+    #[export]
+    #[init(val = 0.85)]
+    swim_head_level: f32,
+
+    /// The body at the surface is this much higher than its collision shape, in metres, so that the eyes are out of the water.
+    #[export]
+    #[init(val = 0.035)]
+    swim_surface_lift_m: f32,
+
     /// How far a torn limb droops toward the ground, in degrees (at a seam that is almost gone).
     #[export]
     #[init(val = 40.0)]
@@ -619,6 +680,11 @@ impl BfBearModel {
         self.apply_pose(&pose);
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;
+    }
+
+    /// How far the body tips forward in the water now, in radians.
+    pub fn swim_pitch(&self) -> f32 {
+        self.anim.swim_pitch()
     }
 
     /// Gives the pose to the nodes of the parts. While the bear gets up,
@@ -940,6 +1006,20 @@ impl BfBearModel {
             hang_follow: self.hang_follow.clamp(0.0, 1.0),
             hang_sag: self.hang_sag_m.max(0.0),
             hang_roll: self.hang_roll,
+            swim: SwimAnimParams {
+                tread_rate: self.swim_tread_rate.max(0.0),
+                paddle_rate: self.swim_paddle_rate.max(0.0),
+                jog_rate: self.swim_jog_rate.max(0.0),
+                frog_rate: self.swim_frog_rate.max(0.0),
+                tread_pitch: self.swim_tread_pitch_degrees.to_radians(),
+                paddle_pitch: self.swim_paddle_pitch_degrees.to_radians(),
+                arm_reach: self.swim_arm_reach_degrees.to_radians(),
+                arm_back: self.swim_arm_back_degrees.to_radians(),
+                leg_kick: self.swim_leg_kick_degrees.to_radians(),
+                roll: self.swim_roll_degrees.to_radians(),
+                head_level: self.swim_head_level.clamp(0.0, 1.0),
+                surface_lift: self.swim_surface_lift_m,
+            },
         }
     }
 

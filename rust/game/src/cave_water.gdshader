@@ -134,8 +134,11 @@ void fragment() {
 		// A pool or a stream seen from below (from a lower floor) does not
 		// show: it has no underside. The side of the sheet counts and not the
 		// height: a stream that comes down a tunnel is over the camera too.
-		vec3 up = cross(dFdx(world_pos), dFdy(world_pos));
-		if (dot(up, to_eye) * up.y < 0.0) {
+		// `VERTEX` is relative to the eye, so it stays exact when the camera
+		// goes through the surface. The world place does not: it made stripes.
+		vec3 side = cross(dFdx(VERTEX), dFdy(VERTEX));
+		float side_up = (INV_VIEW_MATRIX * vec4(side, 0.0)).y;
+		if (dot(side, -VERTEX) * side_up < 0.0) {
 			discard;
 		}
 		float shore_dist = UV.x;

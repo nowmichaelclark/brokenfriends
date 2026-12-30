@@ -18,7 +18,8 @@ Read only the files that your row touches.
 | Rock forms | `systems/rocks.md` | Arches, mesas, hoodoos and other rock forms from distance fields, `BfRocks` |
 | Water | `systems/water.md` | `BfWater`: lakes, ponds, rivers and falls |
 | Water look | `systems/water-look.md` | The look of lakes, ponds and rivers: depth colour, shore wash, plumes, foam where falls land, one look from a lake down its river |
-| The bear | `systems/bear.md` | `BfBear`, climbing, wading and swimming, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
+| Swimming and diving | `systems/swimming.md` | The bear in water: controls, strokes, floating limbs, `BfUnderWater` (the view under water) |
+| The bear | `systems/bear.md` | `BfBear`, climbing, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
 | Debug and test tools | `systems/debug-tools.md` | `BfDevMenu`, `BfTestRunner`, `BfAutoplay`, `BfDebugOverlay`, `BfFlyCamera`, `BfRecorder` |
 | Look tour and checks | `systems/check-tools.md` | `BfLookTour`, `BfMouthCheck`, `BfSwimCheck` |
@@ -77,6 +78,8 @@ makes the zip of the crashed session.
 | Hop up a wall (uses stamina) | Space | bottom button (A) |
 | Jump off a wall | Space with S (away from the wall) | A with the stick away from the wall |
 | Let go of a wall | C | B |
+| Dive, go down in water | hold C | hold B |
+| Come up in water | hold Space | hold the bottom button (A) |
 | Turn the camera | mouse | right stick |
 | Release the mouse | Esc (click the window to hold it again) | |
 | Dev menu | F10 | hold Back/Select for 0.6 s |
@@ -193,7 +196,7 @@ Mikey does not build on his laptop (decision R10).
   `--bf-look-seeds=1,7,42`, `--bf-look-kinds=deep_chamber,wide`; one place:
   `--bf-look-at=seed,x,z,yaw,pitch`, `--bf-look-mark=DIR,N`; parts off: `--bf-look-hide=fog,dust`.
 - Swim check without a window (about 3 min for 3 seeds; floats, gets out,
-  dries):
+  dries, dives):
   `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42`.
 - Autoplay tour without a window (about 15 s for one seed):
   `godot --headless --path game --fixed-fps 60 -- --bf-autoplay=tour --bf-autoplay-seeds=7`.

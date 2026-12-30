@@ -524,8 +524,8 @@ impl Default for Flow {
             stumble: 2.2,
             reach_time: 0.16,
             brace_time: 0.26,
-            land_give: 0.30,
-            land_deepest: 0.075,
+            land_give: 0.24,
+            land_deepest: 0.072,
             give_frequency: 2.9,
             give_slow: 1.5,
             give_damping: 0.55,
@@ -534,7 +534,7 @@ impl Default for Flow {
             brake_step: 0.0022,
             turn_lag: 0.5,
             head_lead: 1.6,
-            weight_shift: 0.017,
+            weight_shift: 0.024,
             hug: 0.022,
             run_bounce: 2.0,
             run_twist: 2.6,
@@ -629,6 +629,8 @@ pub struct BearAnim {
     was_climbing: bool,
     /// The time since the bear took hold of the wall.
     grab_time: f32,
+    /// The bear came to the wall at a run, and its feet run on up the wall.
+    runs_up: bool,
     /// The number of ray casts of the holds, for the tests.
     hold_casts: usize,
     /// How far the body is from the middle of the bear, in model space.
@@ -639,6 +641,10 @@ pub struct BearAnim {
     edge_from: [Vec3; 2],
     /// This hand let go of the edge.
     edge_off: [bool; 2],
+    /// The leg that comes over the edge first.
+    edge_first: usize,
+    /// The place on the edge that a hand still has to take.
+    edge_hand: [Option<Vec3>; 2],
     /// The time since the bear left the floor.
     air_time: f32,
     grounded: bool,
@@ -717,12 +723,15 @@ impl Default for BearAnim {
             }; 4],
             was_climbing: false,
             grab_time: 0.0,
+            runs_up: false,
             hold_casts: 0,
             hang: SecondOrder::new(3.0, 0.6, 0.0, Vec3::ZERO),
             edge_time: 0.0,
             edge_step: [None; 2],
             edge_from: [Vec3::ZERO; 2],
             edge_off: [false; 2],
+            edge_first: 0,
+            edge_hand: [None; 2],
             air_time: 0.0,
             grounded: false,
             fall_speed: 0.0,
@@ -1344,8 +1353,9 @@ impl BearAnim {
                 Mat3::from_quat(body_turn * local) * stretch_along(rest_dir, length),
                 joint,
             );
-            if i < 2 && grounded && contact.is_none() {
-                self.keep_above(&mut in_model, rest, normal);
+            let rolls = carried && self.roll.ball > 0.0;
+            if (i < 2 && grounded || rolls) && contact.is_none() {
+                self.keep_above(&mut in_model, rest, normal, rolls);
             }
             limbs[i] = body_inverse * in_model;
             let tip = in_model.transform_point3(rest);
@@ -1420,7 +1430,9 @@ impl BearAnim {
             self.last_hit = hit;
             self.squash
                 .kick((0.6 * hit * p.land_squash).clamp(0.0, 4.5));
-            self.give.kick(hit * f.land_give);
+            // A small jump gives a little, and a deep fall gives a lot more.
+            let deep = (hit / 4.0).powf(1.3).clamp(0.5, 2.4);
+            self.give.kick(hit * deep * f.land_give);
             // The speed on goes into a lean, the arms fall on.
             let on = (0.05 * hit * now.speed).min(1.2);
             self.tilt.kick(Vec2::new(on, 0.0));
@@ -1622,12 +1634,22 @@ impl BearAnim {
     }
 
     /// Turns an arm that hangs into the ground up out of it.
-    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3) {
+    /// `shorter` pulls the limb in instead: a turn would throw it around when
+    /// the joint is low.
+    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3, shorter: bool) {
         let paw = limb.transform_point3(rest);
         let above = paw.dot(normal);
         if above < 0.02 {
             let joint = Vec3::from(limb.translation);
             let to = paw - joint;
+            if shorter {
+                let high = joint.dot(normal);
+                let part = (high - 0.01) / (high - above).max(1e-3);
+                let along = to.normalize_or(-Vec3::Y);
+                let part = part.clamp(0.45, 1.0);
+                limb.matrix3 = (stretch_along(along, part) * Mat3::from(limb.matrix3)).into();
+                return;
+            }
             let up = paw + normal * (0.02 - above) - joint;
             let turn =
                 Quat::from_rotation_arc(to.normalize_or(-Vec3::Y), up.normalize_or(-Vec3::Y));

@@ -2128,6 +2128,8 @@ impl BfBear {
         self.set_centre(climb.centre + self.grab_gap);
         self.mode = Mode::Climb(climb);
         self.was_sliding = false;
+        self.swimming = false;
+        self.diving = false;
         self.event("grab");
     }
 

@@ -92,6 +92,11 @@ impl BearAnim {
         let out = turn * -Vec3::Z;
         // A hop goes up or to the side. A slide down the wall is not a leap.
         let leaps = !start && along.length() > LEAP_SPEED && along.y > -0.4 * along.length();
+        if start {
+            self.runs_up = now.view.came_with.length() > 1.6;
+        } else if along.length() < 0.8 {
+            self.runs_up = false;
+        }
         let mut on = OnWall::default();
         for i in 0..4 {
             if !now.limbs.has(i) {
@@ -105,7 +110,11 @@ impl BearAnim {
                 p.foot_step_time
             }
             .max(0.02)
-                * if self.grab_time < 0.2 { 0.75 } else { 1.0 };
+                * if self.grab_time < 0.2 || self.runs_up && i >= 2 {
+                    0.75
+                } else {
+                    1.0
+                };
             // The two hands step in turn, and so do the two feet.
             let partner = i ^ 1;
             let partner_moves = now.limbs.has(partner)
@@ -128,7 +137,8 @@ impl BearAnim {
                         retry: HOLD_RETRY_S,
                     },
                 },
-                _ if leaps => HoldState::Free { retry: 0.0 },
+                // A bear that runs up a wall takes steps on it.
+                _ if leaps && (i < 2 || !self.runs_up) => HoldState::Free { retry: 0.0 },
                 HoldState::Free { retry } if retry > dt => HoldState::Free { retry: retry - dt },
                 HoldState::Free { .. } => match self.find_hold(ground, p, now, home, i) {
                     Some(at) => HoldState::Reach {
@@ -206,8 +216,12 @@ impl BearAnim {
                         (dir * trail).extend(-0.05)
                     };
                     let want = home_world + turn * fly;
-                    let moved = hold.pos + now.step;
-                    hold.pos = moved.lerp(want, blend(if leaps { 22.0 } else { 14.0 }, dt));
+                    // A soft pull with the speed that the limb has.
+                    let pull = if leaps { 26.0 } else { 18.0 };
+                    let off = want - (hold.pos + now.step);
+                    hold.speed += (off * pull * pull - hold.speed * (1.8 * pull)) * dt;
+                    hold.speed = hold.speed.clamp_length_max(6.0);
+                    hold.pos += now.step + hold.speed * dt;
                 }
                 HoldState::Reach { from, to, u } => {
                     let lift = p.hold_lift * if i < 2 { 1.3 } else { 1.0 };
@@ -337,7 +351,7 @@ impl BearAnim {
             let over = Vec3::new(want.x, want.y + 0.10, WALL_Z + 0.05);
             let from = origin + turn * over;
             self.hold_casts += 1;
-            let hit = ground.cast(from, from - turn * Vec3::Y * 0.28)?;
+            let hit = ground.cast(from, from - turn * Vec3::Y * 0.36)?;
             if hit.normal.y > 0.5 {
                 return Some(hit.point + hit.normal * 0.012);
             }
@@ -365,6 +379,7 @@ impl BearAnim {
         let mut targets = [None; 4];
         if self.edge_time == 0.0 {
             self.edge_off = [false; 2];
+            self.edge_first = usize::from(self.limbs[1].tip.y > self.limbs[0].tip.y);
             // The place to stand: the ground in front of the chest.
             for leg in 0..2 {
                 let ahead = Vec3::new(SIDE[leg] * 0.045, 0.40, BODY_RADIUS + 0.06);
@@ -372,6 +387,23 @@ impl BearAnim {
                 let hit = ground.cast(from, from - Vec3::Y * 0.6);
                 self.edge_step[leg] = hit.map(|h| h.point);
                 self.edge_from[leg] = now.origin + now.turn * self.limbs[2 + leg].tip;
+            }
+            // Both hands go onto the edge, if they are not there yet.
+            for arm in 0..2 {
+                let ahead = Vec3::new(SIDE[arm] * 0.065, 0.42, BODY_RADIUS + 0.045);
+                let from = now.origin + now.turn * ahead;
+                let hit = ground.cast(from, from - Vec3::Y * 0.5);
+                self.holds[arm].pos = now.origin + now.turn * self.limbs[arm].tip;
+                let hit = hit.map(|h| h.point + Vec3::Y * 0.012);
+                // A bear that leaped up is over the edge already.
+                let joint = rig.body_joint + rig.limb_joint[arm];
+                let low = hit.is_some_and(|at| {
+                    let to = now.to_model * (at - now.origin) - joint;
+                    to.length() > 1.35 * rig.limb_tip[arm].length()
+                });
+                self.edge_off[arm] = low;
+                let off = |at: &Vec3| (at.y - self.holds[arm].pos.y).abs() > 0.02;
+                self.edge_hand[arm] = hit.filter(off).filter(|_| !low);
             }
         }
         self.edge_time += now.dt;
@@ -383,6 +415,11 @@ impl BearAnim {
             let joint = rig.body_joint + rig.limb_joint[i];
             let length = rig.limb_tip[i].length();
             if i < 2 {
+                if let Some(to) = self.edge_hand[i] {
+                    let pos = &mut self.holds[i].pos;
+                    let way = (to - *pos) * blend(24.0, now.dt);
+                    *pos += way.clamp_length_max(3.5 * now.dt);
+                }
                 let at = now.to_model * (self.holds[i].pos - now.origin);
                 let far = (at - joint).length() / length;
                 let near = (0.5..1.45).contains(&far);
@@ -398,7 +435,7 @@ impl BearAnim {
                 continue;
             };
             // The leg on the side of the higher hand comes up first.
-            let first = usize::from(self.holds[1].pos.y > self.holds[0].pos.y) == leg;
+            let first = self.edge_first == leg;
             let u = (part - if first { 0.0 } else { 0.45 }) / 0.55;
             if u <= 0.0 {
                 let at = now.to_model * (self.edge_from[leg] - now.origin);

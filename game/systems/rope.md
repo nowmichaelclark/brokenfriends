@@ -11,11 +11,12 @@ materials are guesses.
 |---|---|
 | `rope.rs` | The rules, plain Rust with tests: throw, hold, bends, swing, catch, top. |
 | `bear/rope_glue.rs` | The buttons, the rays, the moves of the body, the events. |
-| `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and mark. |
+| `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and sign. |
+| `rope_sign.rs` | The sign of the aim: in reach or too far, its place on the screen and its two rings. |
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
 | `rope_lie.rs` | How the drawn rope lies on rock and ground. |
 | `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
-| `rope_throw.rs` | The times of a real throw and yank, and how far a bear that falls reaches. |
+| `rope_throw.rs` | The times of a real throw and yank. |
 | `throw_pose.rs` | The pose of the throw, the yank and the catch, over the pose on the rope. |
 | `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
 | `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
@@ -54,6 +55,9 @@ materials are guesses.
   start a hang.
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
+- **The sign** is looked up each 0.1 s in the air (at most 0.5 ms, 0.2 to 0.3 ms
+  on average) and in each step of an aim. `Flight` is the way of the bear until
+  the spike is there. `rope_too_far` is a throw that the sign warned of.
 - **Events:** `rope_plant`, `rope_wind`, `rope_throw:Xm`, `rope_miss`,
    `rope_no_target`, `rope_no_place`,
   `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,

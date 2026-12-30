@@ -1,0 +1,233 @@
+//! The sign of the aim: a whole ring where the spike will hold, and a broken
+//! ring where the rock is too far away. The bear throws where the sign says,
+//! so a miss is a mistake of the player (`plan/rope.md`, "The sign").
+//! Plain rules. `bear/rope_glue.rs` finds the place, and `rope_look.rs` draws
+//! it.
+
+use crate::climb::{Hit, Surface};
+use glam::Vec3;
+
+/// The sign is looked up again after this time in the air, in seconds.
+pub const LOOK_AGAIN_S: f32 = 0.1;
+/// The ground is nearer than this below the bear: it lands, and needs no broken
+/// ring.
+pub const LANDS_M: f32 = 2.5;
+/// How far past its reach the bear looks for rock.
+pub const TOO_FAR_M: f32 = 40.0;
+/// The sign stays inside this part of the screen.
+const EDGE: f32 = 0.84;
+
+/// What a throw does there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// The spike holds.
+    Holds,
+    /// The spike goes in, but it comes out after a while.
+    ComesLoose,
+    /// The rope does not get there.
+    TooFar,
+}
+
+/// The sign in the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sign {
+    pub at: Vec3,
+    pub normal: Vec3,
+    pub says: Says,
+    /// It lies on the rock. If not, it faces the camera, and it stays at the
+    /// edge of the screen if its place is out of view.
+    pub lies: bool,
+}
+
+/// The way of a bear that flies, from now to the moment that the spike is at
+/// its place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    /// Where the bear is when the spike leaves its paw, and its velocity.
+    pub from: Vec3,
+    pub velocity: Vec3,
+    /// The pull down, in m/s².
+    pub gravity: f32,
+    /// The length of the rope, and the speed of the spike.
+    pub length: f32,
+    pub speed: f32,
+}
+
+impl Flight {
+    /// The same way, but `wait` seconds later.
+    pub fn later(self, wait: f32) -> Flight {
+        Flight {
+            from: self.at(wait),
+            velocity: self.velocity - Vec3::Y * (self.gravity * wait),
+            ..self
+        }
+    }
+
+    fn at(&self, time: f32) -> Vec3 {
+        self.from + self.velocity * time - Vec3::Y * (0.5 * self.gravity * time * time)
+    }
+
+    /// Tells if the rope still reaches this place when the spike gets there.
+    pub fn reaches(&self, place: Vec3) -> bool {
+        /// The bear steers a little in the air.
+        const SPARE_M: f32 = 0.3;
+        let time = place.distance(self.from) / self.speed.max(1.0);
+        self.at(time).distance(place) <= self.length - SPARE_M
+    }
+}
+
+/// The rock that the bear reaches in its flight. The rest is not there.
+pub struct InReach<'a, S> {
+    pub rock: &'a mut S,
+    pub flight: Flight,
+}
+
+impl<S: Surface> Surface for InReach<'_, S> {
+    fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+        self.rock
+            .cast(from, to)
+            .filter(|hit| self.flight.reaches(hit.point))
+    }
+
+    fn grip(&mut self, hit: &Hit) -> f32 {
+        self.rock.grip(hit)
+    }
+}
+
+/// Puts a place inside the screen. `local` is the place for the camera: x to
+/// the right, y up, -z ahead. `half` is half of the width and of the height of
+/// the picture at 1 m. The new place is near the camera, in front of all haze.
+/// Also tells if the sign moved to the edge.
+pub fn on_screen(local: Vec3, half: (f32, f32)) -> (Vec3, bool) {
+    const NEAR_M: f32 = 0.2;
+    /// So far ahead of the camera is the sign.
+    const AHEAD_M: f32 = 2.0;
+    let ahead = -local.z;
+    let deep = ahead.max(NEAR_M);
+    let (x, y) = (local.x / (deep * half.0), local.y / (deep * half.1));
+    let out = x.abs().max(y.abs());
+    if ahead > NEAR_M && out <= EDGE {
+        return (local * (AHEAD_M / ahead), false);
+    }
+    // Behind the camera, the way to turn is still the same side.
+    let (x, y) = if out < 1e-3 {
+        (0.0, -EDGE)
+    } else {
+        let k = if ahead > NEAR_M {
+            (EDGE / out).min(1.0)
+        } else {
+            EDGE / out
+        };
+        (x * k, y * k)
+    };
+    let place = Vec3::new(x * half.0 * AHEAD_M, y * half.1 * AHEAD_M, -AHEAD_M);
+    (place, true)
+}
+
+/// A flat ring around Y: points, brightness (0 is the dark edge) and
+/// triangles. `parts` is 1 for a whole ring with a dot in it.
+pub fn ring(parts: usize) -> (Vec<Vec3>, Vec<f32>, Vec<i32>) {
+    let gap = if parts > 1 { 0.42 } else { 0.0 };
+    let (mut points, mut light, mut triangles) = (Vec::new(), Vec::new(), Vec::new());
+    let mut band = |inner: f32, outer: f32, bright: f32, wider: f32| {
+        const STEPS: usize = 32;
+        let steps = STEPS / parts;
+        for part in 0..parts {
+            let turn = std::f32::consts::TAU / parts as f32;
+            let start = turn * (part as f32 + 0.5 * gap) - wider;
+            let long = turn * (1.0 - gap) + 2.0 * wider;
+            let first = points.len() as i32;
+            for i in 0..=steps {
+                let (sin, cos) = (start + long * i as f32 / steps as f32).sin_cos();
+                points.push(Vec3::new(cos, 0.0, sin) * inner);
+                points.push(Vec3::new(cos, 0.0, sin) * outer);
+                light.extend([bright; 2]);
+            }
+            for i in 0..steps as i32 {
+                let a = first + 2 * i;
+                triangles.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]);
+            }
+        }
+    };
+    let wider = if parts > 1 { 0.12 } else { 0.0 };
+    band(0.066, 0.110, 0.0, wider);
+    if parts == 1 {
+        band(0.0, 0.030, 0.0, 0.0);
+    }
+    band(0.076, 0.100, 1.0, 0.0);
+    if parts == 1 {
+        band(0.0, 0.020, 1.0, 0.0);
+    }
+    (points, light, triangles)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HALF: (f32, f32) = (1.36, 0.77);
+
+    #[test]
+    fn a_sign_in_view_stays_at_its_place() {
+        let place = Vec3::new(1.0, 2.0, -10.0);
+        let (at, moved) = on_screen(place, HALF);
+        assert!(!moved && at.normalize().dot(place.normalize()) > 0.9999);
+    }
+
+    #[test]
+    fn a_sign_out_of_view_goes_to_the_edge_on_its_side() {
+        for place in [
+            Vec3::new(0.5, 30.0, -10.0),
+            Vec3::new(0.5, 8.0, 5.0),
+            Vec3::new(-40.0, 1.0, -3.0),
+            Vec3::new(-3.0, 0.2, 9.0),
+            Vec3::new(0.0, 0.0, 6.0),
+        ] {
+            let (at, moved) = on_screen(place, HALF);
+            assert!(moved && at.z < 0.0, "{place}: {at}");
+            let (x, y) = (at.x / (-at.z * HALF.0), at.y / (-at.z * HALF.1));
+            assert!(
+                (x.abs().max(y.abs()) - EDGE).abs() < 1e-3,
+                "{place}: {x} {y}"
+            );
+            assert!(x * place.x >= 0.0 && y * place.y >= 0.0, "{place}: {x} {y}");
+        }
+    }
+
+    #[test]
+    fn the_sign_knows_how_far_a_falling_bear_reaches() {
+        let still = Flight {
+            from: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            gravity: 20.0,
+            length: 19.0,
+            speed: 44.0,
+        };
+        let falls = Flight {
+            velocity: Vec3::NEG_Y * 20.0,
+            ..still
+        };
+        let up = |d: f32| Vec3::new(0.0, 0.77, 0.64) * d;
+        assert!(still.reaches(up(15.0)) && !still.reaches(up(19.0)));
+        assert!(falls.reaches(up(9.0)) && !falls.reaches(up(15.0)));
+        // Rock below a bear that falls comes nearer.
+        assert!(falls.reaches(Vec3::new(0.0, -14.0, 12.0)));
+        // The wind-up costs reach, too.
+        assert!(!falls.later(0.16).reaches(up(11.5)) && falls.reaches(up(11.5)));
+    }
+
+    #[test]
+    fn the_two_rings_have_another_shape() {
+        let (whole, light, triangles) = ring(1);
+        assert_eq!(whole.len(), light.len());
+        assert!(triangles.iter().all(|&i| (i as usize) < whole.len()));
+        let (broken, _, _) = ring(4);
+        let at = |points: &[Vec3], angle: f32| {
+            let way = Vec3::new(angle.cos(), 0.0, angle.sin());
+            points
+                .iter()
+                .any(|p| p.length() > 0.09 && p.normalize().dot(way) > 0.99)
+        };
+        assert!(at(&whole, 0.0) && !at(&broken, 0.0) && at(&broken, 0.785));
+    }
+}

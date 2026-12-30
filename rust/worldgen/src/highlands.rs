@@ -604,6 +604,17 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         add_inflow(&mut rain, cell_at(*at), area / (cell_m * cell_m));
     }
 
+    if params.land.is_some() {
+        let least = params.river_min_area_m2 / (cell_m * cell_m);
+        let wide = |area: f32| {
+            (params.river_min_width_m * (area / least).max(1.0).sqrt())
+                .min(params.river_max_width_m)
+                / cell_m
+        };
+        let on = |i: usize| !lake[i] && full[i].is_nan();
+        rain.join_beside(&routing, csize, least, wide, on);
+    }
+
     // Some shallow basins away from the rivers keep their hollow: they
     // become ponds. The flow above still uses the filled surface, thus
     // the rivers do not change.

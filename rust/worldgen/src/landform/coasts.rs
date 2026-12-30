@@ -134,6 +134,7 @@ impl<'a> Land<'a> {
         // Steeper than the other walls: with their slope each spire was a cone.
         const SHEER: f32 = 6.6;
         let apart = 19.0 + 8.0 * self.u(k, 3);
+        let bed_m = 5.0 + 4.0 * self.u(k, 4);
         Box::new(move |p| {
             let d = under.at(p.x, p.z);
             let b = w[0] * p.wz - w[1] * p.wx;
@@ -173,6 +174,12 @@ impl<'a> Land<'a> {
             let neck = most * (0.06 + 0.26 * hash01(gap.line, 3, seed));
             let wall = fin.wall.min(neck.max(0.0) / SHEER + gap.wall.max(0.0));
             let up = (SHEER * wall).clamp(0.0, tall.max(0.0));
+            // Hard beds stand out as ledges and soft beds lie back: without them a
+            // spire was a smooth cone close by. The beds go through all spires.
+            let q = (base + up) / bed_m;
+            let t = q - q.floor();
+            let ledge = (smoothstep(0.32, 0.68, t) - t) * bed_m;
+            let up = up + ledge * smoothstep(0.0, 0.5 * bed_m, up);
             [base + up, 0.0]
         })
     }

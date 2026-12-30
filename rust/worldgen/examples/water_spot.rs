@@ -20,6 +20,15 @@ fn main() {
                 .at(&z.heights, v[0], v[1])
                 .map(|h| (h.level, h.depth))
         );
+        for (i, f) in z.water.falls.iter().enumerate() {
+            let (t, b) = (f.top(), f.bottom());
+            let (dx, dz) = (b[0] - t[0], b[2] - t[2]);
+            let on = ((v[0] - t[0]) * dx + (v[1] - t[2]) * dz) / (dx * dx + dz * dz).max(1.0);
+            let on = on.clamp(0.0, 1.0);
+            if (t[0] + dx * on - v[0]).hypot(t[2] + dz * on - v[1]) < 25.0 {
+                println!("  fall {i} from {t:.1?} to {b:.1?} width {:.1}", f.width_m);
+            }
+        }
         let half = 1024.0;
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let (x, zz) = ((v[0] + half) as usize + dx, (v[1] + half) as usize + dz);

@@ -22,6 +22,8 @@
 //!   way of the bear around).
 //! - The camera is at `yaw` degrees from behind the bear and `pitch` degrees
 //!   up. It keeps the last value, and moves there smoothly.
+//! - `--bf-rope-free=M` looks from a camera of the film, M metres away, and
+//!   not through the camera of the game. It shows the whole swing.
 //! - `--bf-rope-limbs=LeftArm,RightLeg` come off before the start.
 //! - `--bf-rope-trace` prints the state of the bear four times a second.
 
@@ -29,7 +31,7 @@ use crate::bear::{BfBear, BEAR_GROUP};
 use crate::follow_camera::{BfFollowCamera, FOLLOW_CAMERA_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
-use godot::classes::{INode, Node3D, Os};
+use godot::classes::{Camera3D, INode, Node3D, Os, PhysicsRayQueryParameters3D};
 use godot::prelude::*;
 
 /// The time that the zone gets to make its walls near the bear, in seconds.
@@ -100,6 +102,10 @@ struct Film {
     total: f32,
     way: Vector2,
     camera: (f32, f32),
+    /// The free camera, its distance, and the place that it looks at.
+    free: Option<f32>,
+    eye: Option<Gd<Camera3D>>,
+    looks_at: Vector3,
     drawn: u32,
     saved: u32,
     last_trace: f32,
@@ -162,6 +168,9 @@ impl INode for BfRopeFilm {
             total: 0.0,
             way: Vector2::new(0.0, 1.0),
             camera: (0.0, 18.0),
+            free: number("free"),
+            eye: None,
+            looks_at: Vector3::ZERO,
             drawn: 0,
             saved: 0,
             last_trace: -1.0,
@@ -235,6 +244,7 @@ impl BfRopeFilm {
             let first = f.script.first().and_then(|s| s.camera);
             f.camera = first.unwrap_or(f.camera);
             aim(&mut camera, f);
+            f.looks_at = bear.get_global_position();
             if let Some(o) = self.node(OVERLAY_GROUP) {
                 if let Ok(mut o) = o.try_cast::<godot::classes::CanvasLayer>() {
                     o.set_visible(false);
@@ -306,9 +316,50 @@ impl BfRopeFilm {
             f.camera.1 += (to.1 - f.camera.1) * k;
         }
         aim(&mut camera, f);
+        self.move_eye(f, &mut bear, delta);
         f.time += delta;
         f.total += delta;
         true
+    }
+
+    /// Moves the free camera: it keeps its side, and rock pushes it nearer.
+    fn move_eye(&mut self, f: &mut Film, bear: &mut Gd<BfBear>, delta: f32) {
+        let Some(far) = f.free else {
+            return;
+        };
+        let mut eye = f.eye.take().unwrap_or_else(|| {
+            let mut eye = Camera3D::new_alloc();
+            eye.set_fov(50.0);
+            eye.set_near(0.03);
+            self.base_mut().add_child(&eye);
+            eye
+        });
+        let at = bear.get_global_transform_interpolated().origin + Vector3::UP * 0.25;
+        // The camera is a little late, so that the speed shows.
+        f.looks_at += (at - f.looks_at) * (1.0 - (-7.0 * delta).exp());
+        let yaw = (-f.way.x).atan2(-f.way.y) + f.camera.0.to_radians();
+        let pitch = f.camera.1.to_radians();
+        let dir = Vector3::new(
+            yaw.sin() * pitch.cos(),
+            pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        );
+        let mut far = far;
+        let to = f.looks_at + dir * (far + 0.3);
+        if let Some(mut query) = PhysicsRayQueryParameters3D::create(f.looks_at, to) {
+            query.set_exclude(&Array::from(&[bear.get_rid()]));
+            let hit = bear
+                .get_world_3d()
+                .and_then(|w| w.get_direct_space_state())
+                .map(|mut space| space.intersect_ray(&query))
+                .and_then(|hit| hit.get("position"));
+            if let Some(hit) = hit.and_then(|p| p.try_to::<Vector3>().ok()) {
+                far = (hit.distance_to(f.looks_at) - 0.3).max(0.8);
+            }
+        }
+        eye.look_at_from_position(f.looks_at + dir * far, f.looks_at);
+        eye.make_current();
+        f.eye = Some(eye);
     }
 
     /// Saves the frame that was drawn last.

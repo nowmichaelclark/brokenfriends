@@ -4,7 +4,7 @@
 #
 #   tools/rope-film.sh check --seed 7 --place cliff --script "plant 0.5!rope_plant;walk 4!rope_catch"
 #   tools/rope-film.sh OUT.mp4 --seed 7 --place room --script "..."
-#   options: --nth N  --back M  --heading DEG  --limbs LeftArm  --trace
+#   options: --nth N  --back M  --heading DEG  --free M  --limbs LeftArm  --trace
 #            --size 854x480  --fps 20  --keep DIR (keep the frames)  --recipe seeded|plain
 #
 # "check" needs no screen, takes 10 to 40 s and fails if an event of the script
@@ -16,7 +16,7 @@ out="$1"; shift
 size="854x480"; fps=20; keep=""; args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --seed|--place|--script|--limbs|--nth|--back|--heading) args+=("--bf-rope-${1#--}=$2"); shift 2 ;;
+    --seed|--place|--script|--limbs|--nth|--back|--heading|--free) args+=("--bf-rope-${1#--}=$2"); shift 2 ;;
     --recipe) args+=("--bf-recipe=$2"); shift 2 ;;
     --trace) args+=("--bf-rope-trace"); shift ;;
     --size) size="$2"; shift 2 ;;

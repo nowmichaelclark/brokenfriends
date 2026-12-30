@@ -1244,6 +1244,7 @@ impl BearAnim {
 
         // The limbs.
         let swims = swim_move.is_some();
+        let world_up = to_model * Vec3::Y;
         let mut limbs = [Affine3A::IDENTITY; 4];
         let mut ends = [Quat::IDENTITY; 4];
         let body_inverse = place.inverse();
@@ -1271,9 +1272,11 @@ impl BearAnim {
                             let sole = self.sole_roll(on, turn * body_turn * leg, p);
                             to = target + to_model * sole - joint;
                             // A foot next to the hip has no direction: the leg
-                            // stays below the body.
+                            // stays below the body. A bear that just got up is
+                            // not upright yet, so "below" is that of the world.
                             if grounded {
-                                to.y = to.y.min(-0.40 * rest_length);
+                                let above = to.dot(world_up) + 0.40 * rest_length;
+                                to -= world_up * above.max(0.0);
                             }
                         }
                     }

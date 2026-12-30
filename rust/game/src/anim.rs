@@ -53,7 +53,7 @@ mod body;
 mod bonk;
 mod feet;
 mod life;
-mod limb;
+pub(crate) mod limb;
 mod seat;
 #[cfg(test)]
 mod tests;
@@ -536,7 +536,7 @@ impl Default for Flow {
             brake_step: 0.0022,
             turn_lag: 0.5,
             head_lead: 1.6,
-            weight_shift: 0.024,
+            weight_shift: 0.031,
             hug: 0.022,
             run_bounce: 2.0,
             run_twist: 2.6,

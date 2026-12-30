@@ -1077,6 +1077,13 @@ impl BfBearCourse {
         let side = Vector3::new(w.y, 0.0, -w.x) * a.side_sign;
         let eye = a.side_at + side * 1.45 - forward * 0.32 + Vector3::new(0.0, 0.2, 0.0);
         camera.look_at_from_position(eye, a.side_at);
+        // The engine moves a camera at the end of the frame, after this draw.
+        // Without this, both pictures are one step behind the bear.
+        camera.force_update_transform();
+        let play = self.base().get_viewport().and_then(|v| v.get_camera_3d());
+        if let Some(mut play) = play {
+            play.force_update_transform();
+        }
         if !a.tick.is_multiple_of(a.film) {
             return;
         }

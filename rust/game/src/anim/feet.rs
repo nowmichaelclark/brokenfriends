@@ -410,7 +410,7 @@ impl BearAnim {
         let mut off = Vec3::ZERO;
         for (axis, half) in [
             (leg * Vec3::Z, p.foot_half_length),
-            (leg * Vec3::X, 0.75 * p.foot_half_length),
+            (leg * Vec3::X, 0.55 * p.foot_half_length),
         ] {
             let up = axis.dot(n);
             let level = (axis - n * up).normalize_or_zero();

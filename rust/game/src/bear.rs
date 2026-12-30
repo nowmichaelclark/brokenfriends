@@ -8,6 +8,7 @@ use crate::climb::{
 };
 use crate::flow::{Balance, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
+use crate::knock::{KnockParams, Stagger};
 use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
 use crate::lost_limb::{self, BfLostLimb, LostLimbSpec, BEAR_PARTS_LAYER, LOST_LIMB_GROUP};
 use crate::motion::{angle_difference, approach, jump_speed, JumpTimers};
@@ -35,7 +36,7 @@ const RADIUS: f32 = 0.11;
 const HALF_HEIGHT: f32 = 0.20;
 /// Ground this far above the bear is not the ground under it: the bear is in
 /// the rock of a cave wall (`open_ground`), in metres.
-const ROCK_OVER_M: f32 = 3.0;
+const ROCK_OVER_M: f32 = 1.0;
 /// This near to its last place in the open, the bear is only at the wall.
 const IN_THE_WALL_M: f32 = 0.6;
 /// Farther away than this, something put the bear at a new place.
@@ -48,6 +49,7 @@ pub const GRIP_META: &str = "bf_grip";
 pub const SOFT_META: &str = "bf_soft";
 
 mod flow_glue;
+mod knock_glue;
 mod rope_glue;
 mod swim_glue;
 mod tape_glue;
@@ -585,6 +587,127 @@ pub struct BfBear {
     #[init(val = true)]
     flow_steps: bool,
 
+    /// Hits hurt: a bonk, a slam, a wreck. Off: the rules before 2026-12-30.
+    #[export]
+    #[init(val = true)]
+    flow_fails: bool,
+
+    /// A wall at this speed makes the bear bonk, if its paws do not reach for it,
+    /// in m/s (`knock.rs`).
+    #[export]
+    #[init(val = KnockParams::default().bonk)]
+    knock_bonk: f32,
+
+    /// The same with the stick to a wall that the bear can climb. A normal run
+    /// goes up it.
+    #[export]
+    #[init(val = KnockParams::default().run_bonk)]
+    knock_run_bonk: f32,
+
+    /// In the air, the stick alone catches a wall up to this speed, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().catch)]
+    knock_catch: f32,
+
+    /// With the jump button just before the wall, the paws catch it up to this
+    /// speed, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().timed_catch)]
+    knock_timed_catch: f32,
+
+    /// How long before the wall that press counts, in seconds.
+    #[export]
+    #[init(val = KnockParams::default().catch_window)]
+    knock_catch_window: f32,
+
+    /// A wall at this speed makes the bear bounce off and tumble, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().slam)]
+    knock_slam: f32,
+
+    /// A wall at this speed takes a limb off, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().wreck)]
+    knock_wreck: f32,
+
+    /// A hit less straight than this (0 to 1) only scrapes along the wall.
+    #[export]
+    #[init(val = KnockParams::default().scrape)]
+    knock_scrape: f32,
+
+    /// A roof over the head at this speed is a bonk, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().head)]
+    knock_head: f32,
+
+    /// A landing at this speed with no roll makes the bear stagger, in m/s (7.6
+    /// is a fall of 1.5 m).
+    #[export]
+    #[init(val = KnockParams::default().land_bonk)]
+    knock_land_bonk: f32,
+
+    /// A landing at this speed with no roll makes it tumble, in m/s (9.6 is 2.3
+    /// m).
+    #[export]
+    #[init(val = KnockParams::default().land_slam)]
+    knock_land_slam: f32,
+
+    /// A landing at this speed takes a limb off, in m/s (14 is 5 m).
+    #[export]
+    #[init(val = KnockParams::default().land_wreck)]
+    knock_land_wreck: f32,
+
+    /// A roll just before the ground saves the bear up to this speed, in m/s (13
+    /// is 4.3 m).
+    #[export]
+    #[init(val = KnockParams::default().land_save)]
+    knock_land_save: f32,
+
+    /// A bear that falls onto a steep face faster than this does not sit down on
+    /// it by itself, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().sit)]
+    knock_sit: f32,
+    /// A touch slower into the face than this never makes the bear fall, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().sit_touch)]
+    knock_sit_touch: f32,
+
+    /// A bonk takes the control away for this long, in seconds.
+    #[export]
+    #[init(val = KnockParams::default().bonk_seconds)]
+    knock_bonk_seconds: f32,
+
+    /// The bear stands still for this long at the start of a bonk, in seconds.
+    #[export]
+    #[init(val = KnockParams::default().bonk_stop)]
+    knock_bonk_stop: f32,
+
+    /// How fast a bonk throws the bear back, in m/s.
+    #[export]
+    #[init(val = KnockParams::default().recoil)]
+    knock_recoil: f32,
+
+    /// The part of the speed along the wall that a bonk keeps.
+    #[export]
+    #[init(val = KnockParams::default().bonk_keep)]
+    knock_bonk_keep: f32,
+
+    /// The part of the speed that a slam gives back.
+    #[export]
+    #[init(val = KnockParams::default().bounce)]
+    knock_bounce: f32,
+
+    /// The part of a seam that the lightest slam costs.
+    #[export]
+    #[init(val = KnockParams::default().harm.0)]
+    knock_harm_least: f32,
+
+    /// The part of a seam that the hardest slam costs. A wreck takes the limb.
+    #[export]
+    #[init(val = KnockParams::default().harm.1)]
+    knock_harm_most: f32,
+
     /// The bear walks up a step of this height without a stop, in metres.
     #[export]
     #[init(val = 0.1)]
@@ -782,6 +905,12 @@ pub struct BfBear {
     #[init(val = 2.0)]
     recover_walk_speed: f32,
 
+    /// Down a steep face, the stick turns a tumble into a slide after this
+    /// time, in seconds.
+    #[export]
+    #[init(val = 1.0)]
+    recover_face_seconds: f32,
+
     /// A tumble after a fall goes on with this part of the speed along the
     /// ground (0 to 1).
     #[export]
@@ -850,6 +979,12 @@ pub struct BfBear {
     /// The stick when the player took it, and `turned_alone` of the camera
     /// then.
     stick_from: Option<(Vector2, f32)>,
+    /// A slam turns the bear this much faster than a fall does.
+    slam_spin: f32,
+    /// The velocity before the move of this step, that a touch then changes.
+    speed_before: Vec3,
+    /// The bonk that goes on.
+    stagger: Option<Stagger>,
     /// The last place in the open, not in the rock (`open_ground`).
     open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
@@ -1962,6 +2097,10 @@ impl BfBear {
             self.swim(delta, wish, jog);
             return;
         }
+        let Some(wish) = self.staggers(delta, wish) else {
+            return;
+        };
+        let jump_pressed = jump_pressed && self.footing() > 0.5;
         let max_slope = self.max_slope_degrees.to_radians();
         self.base_mut().set_floor_max_angle(max_slope);
         let on_floor = self.base().is_on_floor();
@@ -2095,7 +2234,11 @@ impl BfBear {
         // A hard hit (a landing, a wall in the air) makes the bear tumble.
         let after = self.base().get_velocity();
         let hit = impact(to_glam(velocity), to_glam(after));
-        if hit >= self.tumble_params().impact_speed && !(lands && self.flow_landings) {
+        if self.flow_fails {
+            if self.meet_wall(delta, to_glam(velocity), wish, on_floor) {
+                return;
+            }
+        } else if hit >= self.tumble_params().impact_speed && !(lands && self.flow_landings) {
             let what = if self.base().is_on_floor() {
                 "land"
             } else {
@@ -2187,11 +2330,19 @@ impl BfBear {
     /// steep to walk. This uses 2 ray casts at most.
     fn try_grab(&mut self, delta: f32, wish: Vector2) {
         let velocity = self.base().get_velocity();
+        let timed = if self.flow_fails
+            && !self.base().is_on_floor()
+            && self.presses.jumped(self.knock_catch_window)
+        {
+            self.knock_timed_catch
+        } else {
+            0.0
+        };
         let can_grab = wish != Vector2::ZERO
             && self.gait_profile().climb.can_climb
             && !self.exhausted
             && self.regrab_left <= 0.0
-            && velocity.length() <= self.max_grab_speed;
+            && velocity.length() <= self.max_grab_speed.max(timed);
         if !can_grab {
             self.push_time = 0.0;
             return;
@@ -2227,6 +2378,14 @@ impl BfBear {
         } else {
             to_glam(velocity)
         };
+        // Too fast for the paws: the bear hits the wall in the next step.
+        if self.flow_fails && !self.swimming && !self.paws_hold(speed, hit.normal, wish) {
+            return;
+        }
+        if speed.length() > self.knock_catch && timed > 0.0 {
+            self.event(&format!("catch:{:.1}m/s", speed.length()));
+        }
+        self.presses.forget_jump();
         // The paws work to stop a fast bear.
         let hard = (speed.length() - 3.5).max(0.0) * self.grab_speed_stamina.max(0.0);
         self.stamina = (self.stamina - hard).max(0.02);
@@ -2436,6 +2595,8 @@ impl BfBear {
         }
         let facing = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
         let spin = start_spin(to_glam(velocity), facing, &self.tumble_params());
+        let most = self.tumble_max_spin;
+        let spin = (spin * self.slam_spin.max(1.0)).clamp_length_max(most);
         let world_gravity = ProjectSettings::singleton()
             .get_setting("physics/3d/default_gravity")
             .try_to::<f32>()

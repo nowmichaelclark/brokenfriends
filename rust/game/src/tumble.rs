@@ -44,9 +44,9 @@ impl Default for TumbleParams {
             max_spin: 9.0,
             rest_speed: 0.4,
             rest_spin: 2.5,
-            rest_time: 0.3,
-            min_time: 0.8,
-            max_time: 4.5,
+            rest_time: 0.2,
+            min_time: 0.7,
+            max_time: 3.2,
         }
     }
 }

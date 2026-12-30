@@ -858,6 +858,18 @@ pub struct BfBear {
     #[init(val = FlowParams::default().slide_back_brake)]
     slide_back_brake: f32,
 
+    /// A tired bear rests on a face up to this steep. On a steeper one its
+    /// paws slip, and at `slide_slip_degrees` they slip at `slide_creep` m/s.
+    #[export]
+    #[init(val = 56.0)]
+    slide_rest_degrees: f32,
+    #[export]
+    #[init(val = 76.0)]
+    slide_slip_degrees: f32,
+    #[export]
+    #[init(val = FlowParams::default().slide_creep)]
+    slide_creep: f32,
+
     /// A bear that goes over a steep edge slower than this sits down and
     /// slides. A faster one flies, in m/s.
     #[export]
@@ -2278,11 +2290,7 @@ impl BfBear {
 
         // The stamina comes back on the ground, but not during a jog.
         if self.base().is_on_floor() && !jogging {
-            let gain = delta / self.stamina_recover_seconds.max(0.01);
-            self.stamina = (self.stamina + gain).min(1.0);
-            if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
-                self.exhausted = false;
-            }
+            self.recovers(delta);
         }
         self.try_grab(delta, wish);
         self.try_slide();
@@ -2826,6 +2834,16 @@ impl BfBear {
         tree.get_first_node_in_group(TERRAIN_GROUP)
             .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
             .map_or(Vector3::ZERO, |t| t.bind().relief_under(at.x, at.y, at.z))
+    }
+
+    /// The strength of the bear comes back for this long, in seconds of a rest
+    /// on level ground.
+    pub(crate) fn recovers(&mut self, seconds: f32) {
+        let gain = seconds / self.stamina_recover_seconds.max(0.01);
+        self.stamina = (self.stamina + gain).min(1.0);
+        if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
+            self.exhausted = false;
+        }
     }
 
     /// Gives `BfTerrain::floor_slack_at` for a point, or 0 without a terrain.

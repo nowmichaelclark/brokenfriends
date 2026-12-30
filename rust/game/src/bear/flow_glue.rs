@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::flow::{
-    landing, over_the_lip, slide_bend, slide_ends, slide_step, slope_speed, steer, Balance,
-    FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep,
-    Touch,
+    face_rest, landing, over_the_lip, slide_bend, slide_ends, slide_step, slope_speed, steer,
+    Balance, FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput,
+    Step as Footstep, Touch,
 };
 use crate::knock::{self, ground, Knock, Reach};
 use godot::classes::KinematicCollision3D;
@@ -64,6 +64,11 @@ impl BfBear {
             slide_hold_speed: self.slide_hold_speed.max(0.5),
             slide_brake: self.slide_brake.max(0.0),
             slide_back_brake: self.slide_back_brake.max(0.0),
+            slide_rest_angle: (
+                self.slide_rest_degrees.to_radians(),
+                self.slide_slip_degrees.to_radians(),
+            ),
+            slide_creep: self.slide_creep.max(0.0),
             slide_bend_keep: self.slide_bend_keep.clamp(0.0, 1.0),
             roll_length: self.roll_length_m.max(0.1),
             roll_speed: (self.roll_min_speed.max(0.1), self.roll_max_speed.max(0.1)),
@@ -384,6 +389,12 @@ impl BfBear {
             0.0
         };
         let near = gap < SLIDE_NEAR_M;
+        // A face that is too steep for the limbs that are left holds nobody.
+        let holds = &gait.climb;
+        let can_hold = holds.can_climb
+            && holds
+                .max_degrees
+                .is_none_or(|most| slope_angle(slide.normal).to_degrees() <= most);
         if !slide.lip && near {
             let input = SlideInput {
                 velocity: slide.velocity,
@@ -394,9 +405,13 @@ impl BfBear {
                 tuck: slide.tuck,
                 loose: slide.loose,
                 paws,
+                tired: self.exhausted || !can_hold,
                 dt: delta,
             };
             (slide.velocity, slide.brake) = slide_step(&input, &p);
+            if slide.brake > 0.5 {
+                self.recovers(delta * face_rest(slide.velocity.length(), &p));
+            }
             slide.velocity -= slide.normal * (gap * 12.0).min(4.0);
             let fall = Vec2::new(slide.normal.x, slide.normal.z).normalize_or_zero();
             slide.loose = if input.wish.dot(fall) < -0.3 {

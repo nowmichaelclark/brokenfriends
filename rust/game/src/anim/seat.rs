@@ -87,7 +87,7 @@ impl Somersault {
 
     /// The bear is so far over that its feet can not carry it.
     pub fn is_over(&self) -> bool {
-        self.angle > 0.0 && self.angle < TAU - 0.75
+        self.angle > 0.0 && self.angle < TAU - 0.55
     }
 }
 
@@ -112,9 +112,12 @@ impl BearAnim {
         } else {
             -0.30 - 0.10 * speed - 0.18 * v.brake
         };
-        let shake = 0.05 * speed * smooth_noise(self.time * 7.0, 71.0);
+        let shake = 0.07 * speed * smooth_noise(self.time * 7.0, 71.0);
+        // It looks for its balance, back and forth.
+        let shake = shake + 0.10 * smooth_noise(self.time * 1.1, 79.0) * f32::from(!v.tuck);
         let turn = self.seat_turn(now);
-        let sway = 0.06 * speed * smooth_noise(self.time * 2.3, 72.0);
+        let sway = 0.06 * speed * smooth_noise(self.time * 2.3, 72.0)
+            + 0.16 * smooth_noise(self.time * 0.9, 78.0);
         Vec2::new(back + shake, -0.42 * turn + sway)
     }
 
@@ -145,8 +148,10 @@ impl BearAnim {
             1.05 + 0.25 * speed + 0.30 * noise(2.7, 75.0),
         );
         let mut length = 1.0;
-        // The paw on the inner side drags on the ground.
-        let inner = (side * self.seat_turn(now)).max(0.0);
+        // The paw on the inner side drags on the ground. On a straight way,
+        // now one paw and then the other one touches it.
+        let touch = smooth(1.8 * side * smooth_noise(self.time * 0.8, 80.0) - 0.25);
+        let inner = (side * self.seat_turn(now)).max(0.8 * touch);
         a = a.lerp(Vec2::new(-0.45, 0.70), smooth(inner));
         a.y += 0.35 * (-side * self.seat_turn(now)).max(0.0);
         // Both paws push into the ground behind the hips.
@@ -168,7 +173,9 @@ impl BearAnim {
             return (Vec2::new(2.05, 0.05), 0.68);
         }
         let turn = side * self.seat_turn(now);
-        let ahead = 1.42 + 0.10 * bump - 0.17 * v.brake;
+        // A leg comes up now and then, and its heel finds the ground again.
+        let kick = smooth(2.2 * smooth_noise(self.time * 1.3, 81.0 + 6.0 * leg as f32) - 0.6);
+        let ahead = 1.42 + 0.16 * bump + 0.34 * kick * (1.0 - v.brake) - 0.17 * v.brake;
         let out = 0.22 + 0.25 * v.brake + 0.25 * turn.max(0.0);
         let length = 0.94 + 0.05 * bump + 0.12 * v.brake;
         (Vec2::new(ahead + body.pitch, out), length)
@@ -192,7 +199,12 @@ impl BearAnim {
         // The last push off the ground, the tuck, and the reach for it.
         let push = (Vec2::new(if first { -0.2 } else { -0.7 }, 0.08), 1.05);
         let tuck = (Vec2::new(1.75, 0.08), 0.68);
-        let out = (Vec2::new(if first { 0.75 } else { 0.25 }, 0.10), 0.95);
+        // One foot takes the ground, and the other one is still tucked in.
+        let out = if first {
+            (Vec2::new(0.55, 0.10), 0.95)
+        } else {
+            (Vec2::new(1.35, 0.10), 0.74)
+        };
         let mix =
             |a: (Vec2, f32), b: (Vec2, f32), k: f32| (a.0.lerp(b.0, k), a.1 + (b.1 - a.1) * k);
         let g = mix(push, tuck, smooth((t - 0.08) / 0.22));

@@ -117,10 +117,11 @@ impl BearAnim {
             };
             0.5 - 0.5 * (TAU * t).cos()
         };
-        let deep = calm * (0.016 + 0.020 * r.effort);
+        let deep = calm * (0.022 + 0.022 * r.effort);
         let mut life = Life {
             breath: -deep * (air - 0.4),
-            pitch: stands * r.effort * (0.12 - 0.07 * air) - 0.5 * deep * air,
+            pitch: stands * r.effort * (0.12 - 0.07 * air) - 0.5 * deep * air
+                + stands * 0.045 * smooth_noise(self.time * 0.33, 84.0),
             ..Life::default()
         };
 
@@ -128,22 +129,23 @@ impl BearAnim {
         r.weight_left -= dt * calm;
         if r.weight_left <= 0.0 {
             r.count += 1;
-            r.weight_left = 3.4 + 1.8 * pick(r.count, 1.0);
+            r.weight_left = 2.4 + 1.2 * pick(r.count, 1.0);
             let side = if r.weight_goal > 0.0 { -1.0 } else { 1.0 };
             r.weight_goal = side * (0.7 + 0.3 * pick(r.count, 2.0));
             let free = usize::from(side > 0.0);
             r.stance[free] = Vec2::new(
                 SIDE[free] * (0.007 + 0.010 * pick(r.count, 3.0)),
-                0.026 * pick(r.count, 4.0),
+                0.034 * pick(r.count, 4.0),
             );
         }
         if calm < 0.05 {
             r.stance = [Vec2::ZERO; 2];
+            r.weight_left = r.weight_left.max(1.1);
         }
         let weight = r.weight.update(dt, r.weight_goal * stands);
         life.shift = self.flow.weight_shift * weight;
-        life.roll = -0.055 * weight;
-        life.turn = 0.07 * weight;
+        life.roll = -0.075 * weight;
+        life.turn = 0.13 * weight;
 
         // The bear looks around. The body follows the head a little.
         r.glance_left -= dt;
@@ -179,7 +181,7 @@ impl BearAnim {
         let r = &mut self.rest;
         let pick = |count: u32, seed: f32| 0.5 + 0.5 * smooth_noise(count as f32, seed);
         let Some((what, arm)) = r.fidget else {
-            if stands < 0.9 || r.time < 4.0 {
+            if stands < 0.9 || r.time < 2.2 {
                 return;
             }
             r.fidget_left -= dt;
@@ -187,7 +189,7 @@ impl BearAnim {
                 return;
             }
             r.count += 1;
-            r.fidget_left = 4.0 + 6.0 * pick(r.count, 20.0);
+            r.fidget_left = 2.6 + 4.0 * pick(r.count, 20.0);
             r.fidget_time = 0.0;
             // The paw that does it: one that the bear has.
             let arm = usize::from(pick(r.count, 21.0) > 0.5);

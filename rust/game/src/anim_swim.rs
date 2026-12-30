@@ -193,9 +193,13 @@ pub fn between_arms(side: f32, from: Quat, to: Quat, k: f32) -> Quat {
         Quat::from_rotation_x(-ahead) * Quat::from_rotation_z(side * out)
     };
     let (a, b) = (angles(from), angles(to));
+    // An arm that points to the side has no such way.
+    let aside = |a: (f32, f32)| smooth((a.1.abs() - 0.75) / 0.4);
+    let short = aside(a).max(aside(b));
     let rest_a = turn(a).inverse() * from;
     let rest_b = turn(b).inverse() * to;
-    (turn((mix(a.0, b.0, k), mix(a.1, b.1, k))) * rest_a.slerp(rest_b, k)).normalize()
+    let over = turn((mix(a.0, b.0, k), mix(a.1, b.1, k))) * rest_a.slerp(rest_b, k);
+    over.slerp(from.slerp(to, k), short).normalize()
 }
 
 /// An arm in the dog paddle. `pitch` is how far the body tips forward: the
@@ -303,7 +307,7 @@ impl SwimAnim {
             match (swim, plunge) {
                 (_, Some(_)) => 12.0,
                 (Some(_), _) => 7.0,
-                _ => 6.5,
+                _ => 4.0,
             },
             dt,
         );
@@ -582,7 +586,7 @@ mod tests {
         let p = SwimAnimParams::default();
         let (mut a, _) = swim(paddle(), LimbSet::ALL, 120);
         let mut last = 1.0;
-        for _ in 0..90 {
+        for _ in 0..130 {
             last = a
                 .update(&p, None, None, Quat::IDENTITY, LimbSet::ALL, DT)
                 .weight;

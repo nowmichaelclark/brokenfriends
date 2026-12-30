@@ -102,8 +102,9 @@ impl Bonk {
         let n = self.out;
         let along = Mat3::from_cols(n * n.x, n * n.y, n * n.z);
         let scale = Mat3::IDENTITY * (1.0 + 0.4 * k) + along * (-1.4 * k);
-        // The belly goes to the wall, or down to the ground.
-        (scale, n * (-0.055 * k.max(0.0)))
+        // The belly goes to the wall. A landing has its own way down.
+        let near = if self.hit == Hit::Ground { 0.0 } else { 0.055 };
+        (scale, n * (-near * k.max(0.0)))
     }
 
     /// The turn of the head that comes on top of its spring: it wobbles, and
@@ -224,10 +225,13 @@ impl BearAnim {
             -1.0
         };
         let k = 0.35 + 0.65 * hard;
-        b.press.kick(19.0 * k);
+        b.press
+            .kick(if b.hit == Hit::Ground { 8.0 } else { 19.0 } * k);
         let (hit, cheek) = (b.hit, b.cheek);
         // The body goes on into the wall, and the wall gives it back.
-        self.hang.kick(out * (-0.45 * k));
+        if hit != Hit::Ground {
+            self.hang.kick(out * (-0.45 * k));
+        }
         let back = match hit {
             Hit::Low => 6.5,
             Hit::Top | Hit::Ground => 0.0,
@@ -251,8 +255,7 @@ impl BearAnim {
                 self.head.kick(Vec3::new(7.0 * k, 0.0, 0.0));
             }
             Hit::Ground => {
-                self.give.kick(0.9 * k);
-                self.head.kick(Vec3::new(9.0 * k, 0.0, 0.0));
+                self.head.kick(Vec3::new(7.0 * k, 0.0, 0.0));
             }
             _ => self.give.kick(0.35 * k),
         }
@@ -262,8 +265,7 @@ impl BearAnim {
                 Hit::Back => Vec2::new(13.0, 8.0),
                 Hit::Low => Vec2::new(15.0, 3.0),
                 Hit::Top => Vec2::new(4.0, 14.0),
-                // The arms go on down, and then up.
-                Hit::Ground => Vec2::new(4.0, -6.0),
+                Hit::Ground => Vec2::new(3.0, 3.0),
                 _ => Vec2::new(9.0, 12.0),
             };
             self.limbs[arm].kick(up * k);

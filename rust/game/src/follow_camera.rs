@@ -699,11 +699,7 @@ impl ICamera3D for BfFollowCamera {
         // Until the camera is on the open side, and at a wall that a swing
         // ends at, it goes up or around to a place with room, so the bear
         // stays in view.
-        let least = if holds && !self.open_hands_off {
-            self.min_distance_m
-        } else {
-            0.0
-        };
+        let least = if holds { self.min_distance_m } else { 0.0 };
         let roomy = |d: &(f32, f32)| d.1 >= least;
         let (from, wanted) = if let Some(d) =
             reach(base + swing_back, tilt + lift_back).filter(roomy)

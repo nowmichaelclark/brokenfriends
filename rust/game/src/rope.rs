@@ -1655,7 +1655,7 @@ mod tests {
         while rope.fly(body, DT, &p).is_none() {
             time += DT;
         }
-        assert!((time - 0.4).abs() < 0.03, "{time} s");
+        assert!((time - 10.0 / p.throw_speed).abs() < 0.03, "{time} s");
         assert!(matches!(rope, Rope::Planted(_)));
         rope.pull_back(&p);
         let mut event = None;

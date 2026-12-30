@@ -227,16 +227,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     not collide with the parts (physics layer 5). A frozen lost limb is
     one static body and one draw call. A dangling thread is one line
     mesh.
-- **`BfFollowCamera`** is the third-person camera. The mouse or the
-  right stick turns it around the bear. It reads the heightmap and
-  comes nearer when the ground is in the way. It stops above each
-  triangle of the ground mesh near it. (The top of the 1 m cell is metres
-  too high on a steep wall.) If the look point is in the
-  ground on such a wall, the camera moves the point out of it
-  (`look_clearance_m`).
+- **`BfFollowCamera`** is the third-person camera. It reads the heightmap and
+  comes nearer when the ground is in the way. It stops above
+  each triangle of the ground mesh. If the look point is in the
+  ground on a steep wall, the camera moves it out (`look_clearance_m`).
   - **The look belongs to the player** (Mikey, 2026-12-23). The camera
     never turns the look away because a hill, a wall, a rock or a roof is
-    in the way. Before, it went up over the bear and looked down.
+    in the way. Two exceptions wait for his word: `slide_camera` and
+    `open_camera`.
   - **The way to the bear** (`motion::Boom`). From 1.8 m to 0.9 m, the
     camera is on a line from the look point. Nearer than that, the way
     bends up to a point over the head (`close_rise_m`). The camera takes
@@ -244,14 +242,16 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Looking up.** Down to 10 degrees, the camera goes down as the look
     goes up. After that it stays near the ground behind the bear (25
     degrees at most) and tilts up, to 70 degrees.
-  - **The fade.** The bear fades with a dither from 0.38 m to 0.2 m
-    (`BfBear::set_shown`). Its shadow stays. A lost limb does not fade.
-  - **Speed.** On open ground it comes nearer in some frames
-    (`ease_in_rate`), for a body or in a cave at once. It goes back at
-    4 m/s.
+  - **The fade.** The bear fades from 0.38 m to 0.2 m
+    (`BfBear::set_shown`). Its shadow stays.
+  - **Speed.** It comes nearer in some frames on open ground, else at
+    once. It goes back at 4 m/s.
   - **A long slide.** Behind a bear that slides down a steep face is only
     the face. There the camera goes up and looks down the way
-    (`slide_camera`). It stops as soon as the player turns the look.
+    (`slide_camera`), until the player turns the look.
+  - **Below an edge.** If a bear that hangs or climbs has rock behind it,
+    the camera goes over the edge to the open side (`open_camera`), until
+    the player turns the look. A held stick keeps its way in the world.
   - **No free place at all** (between stepping stones): only then it goes
     up or turns around the bear (S-247).
   - **Check:** `--bf-test=hill-camera` (`check-tools.md`).

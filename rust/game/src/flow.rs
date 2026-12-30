@@ -42,6 +42,8 @@ pub enum MoveState {
     /// Under water.
     Dive,
     Tumble,
+    /// Flat on a wall for a moment, before a tumble.
+    Slam,
 }
 
 impl MoveState {
@@ -59,6 +61,7 @@ impl MoveState {
             MoveState::Swim => "swim",
             MoveState::Dive => "dive",
             MoveState::Tumble => "tumble",
+            MoveState::Slam => "slam",
         }
     }
 }
@@ -126,6 +129,16 @@ pub struct MoveView {
     pub ashore: f32,
     /// The bear stumbles now: quick small steps after its own weight.
     pub stumble: bool,
+    /// The time since the last hit on a wall, a roof or a post.
+    pub bonk_age: f32,
+    /// The speed into it, in m/s.
+    pub bonk_speed: f32,
+    /// The way out of the wall at that place.
+    pub bonk_normal: Vec3,
+    /// How high on the bear the hit is, from its feet, in metres.
+    pub bonk_high: f32,
+    /// 1 at the hit, 0 when the player has the control back.
+    pub dazed: f32,
 }
 
 impl Default for MoveView {
@@ -157,6 +170,11 @@ impl Default for MoveView {
             side: 0.0,
             ashore: 0.0,
             stumble: false,
+            bonk_age: 100.0,
+            bonk_speed: 0.0,
+            bonk_normal: Vec3::Y,
+            bonk_high: 0.25,
+            dazed: 0.0,
         }
     }
 }

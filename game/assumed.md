@@ -102,7 +102,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   wall. A bear that slides off keeps its speed.
 - **A jump off only lets go.** A jump up the wall that uses stamina
   (as in Breath of the Wild) does not exist yet.
-- **The camera does not change for the climb.**
+- **On a climb the camera turns only below an edge.**
 - **What fails the autoplay build** (S-133). Only a crash, an error in
   the log, a bear below the ground, or a zone that does not load. A
   stuck bear or a climb loop is only counted: on steep ground, a stuck
@@ -383,4 +383,4 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Rock forms** (`rocks.md`): mix, sizes and places are guesses. Mikey: which worlds feel right?
 - **Mineral worlds** (`mineral-worlds.md`): share (1 in 4), colours, sizes. Mikey: too bright? Should lava and hot lakes burn? Planets? Living plants? Valleys too clear?
 - **Giant places** (2026-12-24, `giant-places.md`): all guesses. Mikey: too striped? Stars too bright?
-- **Flow of the bear** (2026-12-30, `systems/bear.md`): all numbers are guesses. Mikey says in play: too slippery, too kind, or right? Should the camera rise in a long slide?
+- **Flow of the bear** (2026-12-30, `systems/bear.md`): all numbers are guesses. In play: too slippery, too kind, or right? Should the camera rise in a long slide, and turn below an edge?

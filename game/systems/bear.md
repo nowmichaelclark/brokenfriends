@@ -56,8 +56,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     after that, the bear cannot grab a wall.
   - **Fast catch.** With the stick to the wall, a bear in the air catches
     a wall at up to 12 m/s (`tuck_save_speed`). Else it tumbles from 8.
-  - **Let go (R21).** The let-go button drops the bear. It gets a
-    small push away from the wall.
+  - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. The stamina does not come back during a jog. When it is
     gone, the bear is tired and walks until 30% is back.

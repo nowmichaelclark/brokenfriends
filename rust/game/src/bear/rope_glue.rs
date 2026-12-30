@@ -1218,6 +1218,7 @@ impl BfBear {
         };
         let over_water = self.rope.swam_at.is_some();
         let mut caught = None;
+        let mut held_at = None;
         if let Some(mut surface) = self.surface() {
             let since = self.rope.since;
             if let Rope::Planted(planted) = &mut self.rope.rope {
@@ -1240,15 +1241,16 @@ impl BfBear {
                     let far = planted.line.pin().distance(body);
                     if planted.on_bear && far > planted.line.free() + 0.02 {
                         climb.centre = last;
+                        held_at = Some(last);
                     }
                 }
             }
         }
-        if let Mode::Climb(climb) = self.mode {
-            if climb.centre != body {
-                self.set_centre(climb.centre);
-                self.rope.last = Some(climb.centre);
-            }
+        // Only the rope moves the bear here. The climb itself takes a bear that
+        // just grabbed a wall softly to its place.
+        if let Some(centre) = held_at {
+            self.set_centre(centre);
+            self.rope.last = Some(centre);
         }
         if let Some(event) = caught {
             if slides {

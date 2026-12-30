@@ -113,10 +113,8 @@ goes away or breaks, a spike in it comes out too.
   today.
 - **A wall.** If the bear pushes into a wall, it grabs the wall as today. The
   rope stays on it as a safety line.
-- **Let go in a swing.** The bear keeps the speed of the swing until it lands.
-  The stick can brake and turn it. This is the rule "air that keeps speed" of
-  the hub page `Approaches to movement`, but only after the rope. Each other
-  jump stays as it is.
+- **Let go in a swing.** The bear keeps the speed of the swing, as in each
+  jump. It stretches, tucks, and opens for the landing.
 - **A hard hit.** The feet take a wall up to 12 m/s. Faster, the bear
   tumbles, and the rope holds the ragdoll. After 0.9 s, the bear has the rope
   in its paws again.

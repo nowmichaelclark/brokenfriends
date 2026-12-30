@@ -10,7 +10,8 @@ The spec is `plan/rope.md`. Tuning values: the node `Rope` (`BfRope`) in
 | `bear/rope_glue.rs` | The buttons, the rays, the moves of the body, the events. |
 | `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and mark. |
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
-| `rope_pose.rs` | Paws on the rope and swinging legs, over the pose of `anim.rs`. |
+| `rope_lie.rs` | How the drawn rope lies on rock and ground. |
+| `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
 | `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
 | `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
 
@@ -19,7 +20,12 @@ The spec is `plan/rope.md`. Tuning values: the node `Rope` (`BfRope`) in
 - **States:** `Coiled`, `Flying`, `Planted` (`hanging` or not, `on_bear` or
   not), `Returning`. The bear hangs in `Mode::Walk` with `hangs_on_rope()`.
 - **Hooks in `bear.rs`:** `rope_buttons` before the mode, `hang` in place of
-  `walk`, `rope_after` after the mode, `rope_tether` before a move.
+  `walk`, `rope_after` after the mode, `rope_tether` before a move. The air
+  after a swing is the normal air of `flow.rs`.
+- **Easy to see:** the drawn rope is never thinner than `least_width` of its
+  distance to the camera. A wide rope is lighter, with a dark edge.
+- **Cost** (debug build, cloud computer): 0.14 ms for each step on the rope
+  and 0.14 ms for each frame that draws it.
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,

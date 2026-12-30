@@ -183,7 +183,8 @@ pub fn find_grab(
 /// - Firm grip: the slide stops.
 /// - Between loose and firm grip: a slow slide with a top speed.
 /// - Loose grip: the slide gets faster and faster (it keeps momentum).
-pub fn slide_step(speed: f32, grip: f32, along: f32, dt: f32, p: &ClimbParams) -> f32 {
+/// - The paws of a bear that climbs up (`up` 1) dig in and slip half as much.
+pub fn slide_step(speed: f32, grip: f32, up: f32, along: f32, dt: f32, p: &ClimbParams) -> f32 {
     let brake = p.slide_brake * dt;
     if grip >= p.firm_grip {
         return (speed - brake).max(0.0);
@@ -193,11 +194,66 @@ pub fn slide_step(speed: f32, grip: f32, along: f32, dt: f32, p: &ClimbParams) -
         return faster;
     }
     let range = (p.firm_grip - p.loose_grip).max(1e-3);
-    let top = p.slow_slide_speed * (p.firm_grip - grip) / range;
+    let dig = 1.0 - 0.5 * up.clamp(0.0, 1.0);
+    let top = p.slow_slide_speed * (p.firm_grip - grip) / range * dig;
     if speed > top {
         (speed - brake).max(top)
     } else {
         faster.min(top)
+    }
+}
+
+/// A row of hops up a wall. A press of jump just when the last hop ends is in
+/// rhythm: the next hop goes higher and costs half. A press too early spoils
+/// it, so a player who only hammers the button gets nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rhythm {
+    /// The time since the last hop began, in seconds.
+    since: f32,
+    /// The hops in rhythm so far.
+    pub row: u32,
+    /// When the player pressed, in the same time.
+    pressed: Option<f32>,
+}
+
+impl Default for Rhythm {
+    fn default() -> Self {
+        Self {
+            since: f32::INFINITY,
+            row: 0,
+            pressed: None,
+        }
+    }
+}
+
+/// The press can come this part of the hop before its end, and this many
+/// seconds after it.
+const RHYTHM_EARLY: f32 = 0.4;
+const RHYTHM_LATE_S: f32 = 0.14;
+
+impl Rhythm {
+    pub fn update(&mut self, dt: f32, press: bool) {
+        self.since += dt;
+        // The first press after a hop counts.
+        if press && self.pressed.is_none() {
+            self.pressed = Some(self.since);
+        }
+    }
+
+    /// A hop that takes `time` starts. Gives how much higher it goes and the
+    /// part of its cost.
+    pub fn hop(&mut self, time: f32) -> (f32, f32) {
+        let good = self
+            .pressed
+            .is_some_and(|t| t > (1.0 - RHYTHM_EARLY) * time && t < time + RHYTHM_LATE_S);
+        self.row = if good { self.row + 1 } else { 0 };
+        self.since = 0.0;
+        self.pressed = None;
+        if good {
+            (1.0 + 0.12 * self.row.min(3) as f32, 0.5)
+        } else {
+            (1.0, 1.0)
+        }
     }
 }
 
@@ -487,7 +543,7 @@ impl Climb {
 
         // The slide.
         let along = p.gravity * slope_angle(self.normal).sin();
-        self.slide_speed = slide_step(self.slide_speed, self.grip, along, dt, p);
+        self.slide_speed = slide_step(self.slide_speed, self.grip, input.y, along, dt, p);
         if self.slide_speed > p.let_go_slide_speed {
             return Step::LetGo {
                 velocity: self.slide_velocity() + self.normal * 0.3,
@@ -816,6 +872,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn hops_in_rhythm_go_higher_and_hammering_does_not_help() {
+        // Presses each `every` seconds: the height and the cost of the 6th hop.
+        let play = |every: f32| {
+            let mut r = Rhythm::default();
+            let (mut wait, mut left, mut hop, mut n) = (0.0, 0.0, (1.0, 1.0), 0);
+            let mut asked = false;
+            while n < 6 {
+                wait -= DT;
+                left -= DT;
+                let press = wait <= 0.0;
+                if press {
+                    wait += every;
+                }
+                asked |= press;
+                r.update(DT, press);
+                if asked && left <= 0.0 {
+                    hop = r.hop(0.25);
+                    left = 0.25;
+                    asked = false;
+                    n += 1;
+                }
+            }
+            hop
+        };
+        assert_eq!(play(0.3), (1.36, 0.5));
+        assert_eq!(play(0.1), (1.0, 1.0));
+        assert_eq!(play(0.6), (1.0, 1.0));
+    }
+
+    #[test]
+    fn paws_that_climb_slip_less() {
+        let p = ClimbParams::default();
+        let slip = |up: f32| (0..60).fold(0.0, |v, _| slide_step(v, 0.5, up, 10.0, DT, &p));
+        assert!((slip(1.0) - 0.5 * slip(0.0)).abs() < 1e-3);
+        // A bear that holds still or goes down slips as before.
+        assert_eq!(slip(0.0), slip(-1.0));
+    }
+
     /// The speed on a long face of `degrees` after `seconds`, and the most.
     fn scramble_on(degrees: f32, seconds: f32, stamina: f32) -> (f32, f32) {
         let p = ClimbParams::default();
@@ -1076,19 +1171,19 @@ mod tests {
     fn slide_step_has_three_ranges() {
         let p = ClimbParams::default();
         // Firm grip stops a slide.
-        assert!(slide_step(1.0, 0.9, 10.0, 0.1, &p) < 1.0);
-        assert_eq!(slide_step(0.0, 0.9, 10.0, 0.1, &p), 0.0);
+        assert!(slide_step(1.0, 0.9, 0.0, 10.0, 0.1, &p) < 1.0);
+        assert_eq!(slide_step(0.0, 0.9, 0.0, 10.0, 0.1, &p), 0.0);
         // Loose grip has no top speed.
         let mut speed = 0.0;
         for _ in 0..100 {
-            speed = slide_step(speed, 0.1, 10.0, 0.1, &p);
+            speed = slide_step(speed, 0.1, 0.0, 10.0, 0.1, &p);
         }
         assert!(speed > 50.0);
         // Between them, less grip makes a faster slide.
         let top = |grip: f32| {
             let mut speed = 0.0;
             for _ in 0..100 {
-                speed = slide_step(speed, grip, 10.0, 0.1, &p);
+                speed = slide_step(speed, grip, 0.0, 10.0, 0.1, &p);
             }
             speed
         };

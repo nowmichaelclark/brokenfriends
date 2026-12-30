@@ -4,8 +4,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 
 - **`BfBear`** is the teddy bear, a `CharacterBody3D`, 0.40 m tall.
   Its collision shape is a capsule. It walks, jogs and
-  jumps. The jump has coyote time and a jump buffer. When a new zone
-  shows, the bear goes to the flattest place near the centre. If the
+  jumps. When a new zone shows, the bear goes to the
+  flattest place near the centre. If the
   bear is below the ground, the code puts it back.
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
   each movement into the next.
@@ -61,8 +61,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.
   - **Overhang.** The paws feel for a way up on both sides. It can go
     along the rim or down.
-  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s,
-    for 4% of the stamina.
+  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s, for
+    4% of the stamina. A press just as it ends makes the next one go higher
+    for half (`hop_rhythm`).
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
     after that, the bear cannot grab a wall. It keeps most of a fast fall.
     A tired bear only hops.

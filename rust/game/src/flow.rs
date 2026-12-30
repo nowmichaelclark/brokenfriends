@@ -146,6 +146,8 @@ pub struct MoveView {
     /// The bear pushes on, but the climb can't: an overhang or an edge with no
     /// room stops it. True after 0.35 s, for a sign to the player.
     pub blocked: bool,
+    /// The hops up a wall in rhythm so far. 0 is a plain hop.
+    pub hop_row: u32,
     /// The bear goes low under a roof: 1 is all the way down.
     pub duck: f32,
     /// The place of the nearest lost limb of the bear, in the world.
@@ -187,6 +189,7 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
+            hop_row: 0,
             duck: 0.0,
             blocked: false,
             limb_near: None,

@@ -5,7 +5,7 @@ use crate::bear_model::{BfBearModel, LimbLook};
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
     find_grab, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input, Climb,
-    ClimbParams, Hit, Step, Surface,
+    ClimbParams, Hit, Rhythm, Step, Surface,
 };
 use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
@@ -335,6 +335,11 @@ pub struct BfBear {
     #[export]
     #[init(val = 0.04)]
     climb_hop_stamina: f32,
+
+    /// Hops in rhythm go higher and cost half: press jump when a hop ends.
+    #[export]
+    #[init(val = true)]
+    hop_rhythm: bool,
 
     /// On a wall, a jump with the stick this far away from the wall jumps off (0 to 1).
     #[export]
@@ -1075,6 +1080,8 @@ pub struct BfBear {
     /// A corner with no way on that the bear pushes into.
     corner: Corner,
     duck: duck_glue::Duck,
+    /// The hops up a wall, one after the other.
+    rhythm: Rhythm,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -2615,11 +2622,23 @@ impl BfBear {
         } else {
             0.0
         };
+        self.rhythm.update(delta, jump_pressed);
         if !climb.is_hopping() && self.presses.take_jump(window) {
             let way = if self.flow_climb { input } else { Vec2::Y };
-            climb.hop(way, self.climb_hop_height, self.climb_hop_time);
-            self.stamina -= self.climb_hop_stamina.max(0.0) * gait.climb.stamina_factor;
-            self.event("hop");
+            let (higher, cost) = if self.hop_rhythm {
+                self.rhythm.hop(self.climb_hop_time)
+            } else {
+                (1.0, 1.0)
+            };
+            climb.hop(way, self.climb_hop_height * higher, self.climb_hop_time);
+            let cost = cost * self.climb_hop_stamina.max(0.0);
+            self.stamina -= cost * gait.climb.stamina_factor;
+            let row = self.rhythm.row;
+            self.event(&if row > 0 {
+                format!("hop:{row}")
+            } else {
+                "hop".into()
+            });
         }
         let sliding_now = climb.slide_speed > 0.01;
         if sliding_now != self.was_sliding {

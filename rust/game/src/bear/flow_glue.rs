@@ -1268,6 +1268,7 @@ impl BfBear {
         view.limb_near = limb_near;
         view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35);
         view.duck = self.duck.part;
+        view.hop_row = self.rhythm.row;
         view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
         view.balance = balance.level;
         view.tip = balance.tip;

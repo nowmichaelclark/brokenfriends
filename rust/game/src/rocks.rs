@@ -175,6 +175,8 @@ impl INode3D for BfRocks {
         shader.set_code(OUTCROP_SHADER);
         let mut outcrop = ShaderMaterial::new_gd();
         outcrop.set_shader(&shader);
+        // Drawn before the ground, so the ground behind it costs nothing.
+        outcrop.set_render_priority(-1);
         self.outcrop = Some(outcrop);
         let tree = self.base().get_tree();
         if let Some(node) = tree.get_first_node_in_group(TERRAIN_GROUP) {

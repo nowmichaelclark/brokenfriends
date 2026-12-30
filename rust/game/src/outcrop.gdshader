@@ -35,6 +35,8 @@ varying float sun;
 varying vec3 world_pos;
 varying vec3 world_nrm;
 varying vec3 hill;
+// The height in the layers of the rock, as the terrain has it.
+varying float bed_at;
 
 vec3 to_linear(vec3 c) {
 	return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
@@ -44,6 +46,8 @@ void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	hill = to_linear(COLOR.rgb);
+	bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
+		+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
 	// Near the eye the shadow map of the renderer tells the sun, and where that
 	// map ends (100 m) the rock goes by the ground.
 	float ground_sun = textureLod(sun_map, world_pos.xz / sun_map_m + 0.5, 0.0).r;
@@ -55,17 +59,17 @@ void fragment() {
 	vec3 way = abs(nw);
 	float wall = 1.0 - smoothstep(0.52, 0.76, nw.y);
 	vec3 rock = hill;
-	if (bed_map_m > 0.0) {
-		float at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
-			+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
-		float px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
-		vec3 bed = textureLod(bed_map, vec2(0.5, at / bed_map_m), log2(max(px, 1.0))).rgb;
+	if (bed_map_m > 0.0 && wall > 0.0) {
+		float px = fwidth(bed_at) / bed_map_m * 2048.0;
+		vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(px, 1.0))).rgb;
 		rock = mix(rock, bed, 0.8 * wall);
 	}
 	bool flat_on = way.y > 0.62;
 	bool to_x = way.x > way.z;
 	vec2 on = flat_on ? world_pos.xz : (to_x ? world_pos.zy : world_pos.xy);
-	float level = 0.5 * log2(max(max(dot(dFdx(world_pos), dFdx(world_pos)), dot(dFdy(world_pos), dFdy(world_pos))), 1e-8) * 1024.0);
+	vec3 wide_x = dFdx(world_pos);
+	vec3 wide_y = dFdy(world_pos);
+	float level = 0.5 * log2(max(max(dot(wide_x, wide_x), dot(wide_y, wide_y)), 1e-8) * 1024.0);
 	float grain;
 	if (relief_on > 0.0) {
 		vec4 shape = textureLod(relief_map, on / (2.0 * ground_tile_m), max(level + 1.0, 0.0));

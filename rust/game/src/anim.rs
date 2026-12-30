@@ -672,6 +672,8 @@ pub struct BearAnim {
     yaw: f32,
     squash: SecondOrder<f32>,
     normal: SecondOrder<Vec3>,
+    /// The way up of the body in the world.
+    up: SecondOrder<Vec3>,
     head: SecondOrder<Vec3>,
     ears: [SecondOrder<Vec2>; 2],
     hump: SecondOrder<Vec3>,
@@ -740,6 +742,7 @@ impl Default for BearAnim {
             yaw: 0.0,
             squash: SecondOrder::new(p.squash_frequency, p.squash_damping, 0.0, 0.0),
             normal: SecondOrder::new(2.5, 0.9, 0.0, Vec3::Y),
+            up: SecondOrder::new(4.5, 0.9, 0.0, Vec3::Y),
             head: SecondOrder::new(p.head_frequency, p.head_damping, 0.0, Vec3::ZERO),
             ears: [SecondOrder::new(p.ear_frequency, p.ear_damping, 0.0, Vec2::ZERO); 2],
             hump: SecondOrder::new(p.hump_frequency, p.hump_damping, 0.0, Vec3::ZERO),
@@ -1212,6 +1215,13 @@ impl BearAnim {
         let swim_place = middle + swim.shift - body_turn * from_pivot - rig.hip_pivot;
         let body_place = body_place.lerp(swim_place, swim.weight);
         let body_place = self.ball_place(rig, body_place, body_turn, tip + self.roll.angle);
+        // The movement turns the whole bear onto a slope or a wall quickly.
+        // The body takes a moment to come along, so nothing jerks.
+        let up = self.up.update(dt, turn * Vec3::Y).normalize_or(Vec3::Y);
+        let late = Quat::from_rotation_arc(Vec3::Y, (to_model * up).normalize_or(Vec3::Y));
+        let from_middle = body_place + rig.hip_pivot - middle;
+        let body_place = middle + late * from_middle - rig.hip_pivot;
+        let body_turn = (late * body_turn).normalize();
         let body_place = if grounded {
             let low = self.too_high(rig, &now, homes, body_place, body_turn);
             self.height.shift(-low);
@@ -1613,6 +1623,7 @@ impl BearAnim {
         self.gait = gait;
         self.lie = if gait.lies() { 1.0 } else { 0.0 };
         self.walk = f32::from(gait == Gait::Walk);
+        self.up.reset(turn * Vec3::Y);
         self.last_origin = origin;
         self.last_plant = origin;
         self.last_heading = heading;

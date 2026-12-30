@@ -178,7 +178,9 @@ impl BearAnim {
             let foot = &mut self.feet[c];
             foot.pos = at;
             foot.heading = now.heading;
-            if c == lead && gap < 0.03 {
+            // After a slide or a roll, the feet have to come under the bear
+            // first.
+            if c == lead && gap < 0.03 && self.last_hit > 0.6 {
                 *foot = Foot {
                     pos: below.point - Vec3::Y * p.sink_depth * below.soft,
                     state: FootState::Planted,

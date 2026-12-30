@@ -134,17 +134,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
     wheel tells each leg when to stand and when to step. A foot that
     stands stays at one place. One ray finds the ground for each step.
-    A limb is stiff: it turns at its joint and becomes shorter, and the
-    model shows that as a bend. A foot turns at its end, so its sole is
-    flat on a slope. The body comes down until both legs reach. A step
-    that ends too high or too low makes the bear stumble. In sand, the
-    steps are higher. On low grip, they are short and fast.
+    A shorter limb shows as a bent one. A foot turns at its end, so its
+    sole is flat on a slope. The body comes down until both legs reach.
+    A step that ends too high or too low makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
-    back in a stop. The head leads a turn and stays level. The paws,
-    the ears and the hump stay behind and swing back (`spring.rs`).
-  - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
-    one pushes. The legs reach for the ground, and the paws for a wall.
-    A landing takes the body 4 to 8 cm down.
+    back in a stop. The head leads. The paws, the ears and the hump stay
+    behind and swing back (`spring.rs`).
+  - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
+    the ground, and the paws for a wall. A landing takes the body 4 to
+    8 cm down.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on

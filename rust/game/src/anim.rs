@@ -914,9 +914,10 @@ impl BearAnim {
             AnimMode::Swim(m) => Some(m),
             _ => None,
         };
+        let plunge = self.plunge(&input.view, mode_ground && !input.on_floor);
         let swim = self
             .swim
-            .update(&p.swim, swim_move.as_ref(), turn, input.limbs, dt);
+            .update(&p.swim, swim_move.as_ref(), plunge, turn, input.limbs, dt);
 
         // On the floor or in the air. The water stops a fall: the bear does
         // not squash when it wades out.
@@ -1253,7 +1254,7 @@ impl BearAnim {
             let rest = rig.limb_tip[i];
             let rest_length = rest.length().max(1e-4);
             let rest_dir = rest / rest_length;
-            let contact = self.contact(i, &on_wall, homes, &now, rig, joint);
+            let contact = self.contact(i, &on_wall, homes, &now, rig, p, joint);
             let (dir, length) = match contact {
                 Some((target, limits)) => {
                     let mut to = target - joint;
@@ -1546,6 +1547,7 @@ impl BearAnim {
 
     /// The place that holds a limb now, in model space, and how short and
     /// how long the limb may get to reach it. `None`: nothing holds it.
+    #[allow(clippy::too_many_arguments)]
     fn contact(
         &mut self,
         i: usize,
@@ -1553,6 +1555,7 @@ impl BearAnim {
         homes: [Option<Vec3>; 2],
         now: &Now,
         rig: &Rig,
+        p: &AnimParams,
         joint: Vec3,
     ) -> Option<(Vec3, (f32, f32))> {
         if let Some(target) = on_wall.targets[i] {
@@ -1562,7 +1565,10 @@ impl BearAnim {
         if !now.limbs.has(i) || !now.mode_ground {
             return None;
         }
-        let to = now.to_model * (self.feet[c].pos - now.origin);
+        let mut to = now.to_model * (self.feet[c].pos - now.origin);
+        if i >= 2 && self.grounded {
+            to += now.to_model * (Vec3::Y * self.foot_lift(c, p));
+        }
         if self.grounded {
             return Some((to, if i >= 2 { LEG_STRETCH } else { CRAWL_STRETCH }));
         }

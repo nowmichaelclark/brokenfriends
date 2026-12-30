@@ -895,3 +895,31 @@ fn a_bear_that_waits_moves_and_a_step_ends_it_at_once() {
     assert!(w.anim.phase() != phase);
     assert!(!(w.anim.foot(0).1 && w.anim.foot(1).1), "a foot steps");
 }
+
+#[test]
+fn a_fast_bear_dives_head_first_and_a_slow_one_feet_first() {
+    for (speed, water, dives) in [(3.2, 0.7, true), (0.6, 0.7, false), (3.2, 9.0, false)] {
+        let mut w = Walker::new(Plane::flat());
+        for _ in 0..40 {
+            w.step(speed, true);
+        }
+        w.view.state = MoveState::Air;
+        w.view.drop = 3.0;
+        let mut seen = Smooth::default();
+        for i in 0..18 {
+            let fall = 0.3 * i as f32;
+            w.view.velocity = Vec3::new(0.0, -fall, speed);
+            w.view.water = if water < 5.0 {
+                (water - 0.5 * fall * i as f32 * DT).max(0.0)
+            } else {
+                f32::INFINITY
+            };
+            w.y -= fall * DT;
+            w.step(speed, false);
+            seen.see(&w.rig, &w.pose);
+        }
+        let up = (w.pose.body.transform_vector3(Vec3::Y)).y;
+        assert_eq!(up < -0.2, dives, "{speed} {water}: {up}");
+        assert!(seen.body < 0.35, "the body turns by {}", seen.body);
+    }
+}

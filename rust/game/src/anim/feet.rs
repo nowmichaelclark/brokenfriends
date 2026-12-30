@@ -420,17 +420,31 @@ impl BearAnim {
         off * (1.0 - self.flow.flat_feet.clamp(0.0, 1.0))
     }
 
+    /// The toes hang at the start of a step and come up at its end.
+    fn foot_pitch(&self, c: usize) -> f32 {
+        match self.feet[c].state {
+            FootState::Planted => 0.0,
+            FootState::Swing { u, .. } => {
+                (0.55 * (1.0 - 1.9 * u)).clamp(-0.3, 0.55) * (PI * u).sin().max(0.0) * 1.3
+            }
+        }
+    }
+
+    /// How much higher the middle of a foot is when it hangs, so that its
+    /// toes do not go into the ground.
+    pub(super) fn foot_lift(&self, c: usize, p: &AnimParams) -> f32 {
+        let up = self.foot_pitch(c).sin().abs() * 1.15 * p.foot_half_length;
+        up * self.flow.flat_feet.clamp(0.0, 1.0)
+    }
+
     /// How far each foot turns at its end to lie on the ground, in the space
     /// of the limb. `limb` is the turn of the leg in the world.
     pub(super) fn foot_turn(&self, c: usize, leg: Quat, now: &Now) -> Quat {
         let foot = &self.feet[c];
-        let (heading, pitch) = match foot.state {
-            FootState::Planted => (foot.heading, 0.0),
-            // The toes hang at the start of a step and come up at its end.
-            FootState::Swing { u, .. } => (
-                now.heading,
-                (0.55 * (1.0 - 1.9 * u)).clamp(-0.3, 0.55) * (PI * u).sin().max(0.0) * 1.3,
-            ),
+        let pitch = self.foot_pitch(c);
+        let heading = match foot.state {
+            FootState::Planted => foot.heading,
+            FootState::Swing { .. } => now.heading,
         };
         let flat_foot = Quat::from_rotation_arc(Vec3::Y, foot.normal)
             * Quat::from_rotation_y(heading)

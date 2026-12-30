@@ -6,6 +6,9 @@ use super::arms::over_head;
 use super::*;
 use crate::flow::MoveState;
 
+/// A bear dives head first only into water of this depth, in metres.
+const DIVE_DEPTH: f32 = 0.45;
+
 /// A somersault. The turn belongs to the animation: it always ends, also when
 /// the bear jumps out of the roll or falls off an edge in the middle of it.
 #[derive(Clone, Copy, Debug)]
@@ -206,6 +209,22 @@ impl BearAnim {
         let high = round + (SWIM_MIDDLE_M + 0.02 - round).max(0.0) * self.air.weight;
         let goal = Vec3::new(0.0, high, 0.0);
         place + (goal - now) * self.roll.ball
+    }
+
+    /// The velocity of a bear in the air that goes into deep water with some
+    /// speed: it dives in head first. A slow bear goes in with its feet.
+    pub(super) fn plunge(&self, view: &MoveView, in_air: bool) -> Option<Vec3> {
+        let v = view.velocity;
+        // `drop` is known up to 3 m, so the water can only be deeper.
+        let depth = view.drop - view.water.min(2.0);
+        if !in_air || !view.water.is_finite() || depth < DIVE_DEPTH || flat(v).length() < 1.5 {
+            return None;
+        }
+        // The leap comes first, and the bear turns over near its top.
+        let g = 18.0;
+        let fall = view.water.max(0.0);
+        let time = (v.y + (v.y * v.y + 2.0 * g * fall).sqrt()) / g;
+        (v.y < 1.6 && time < 0.6).then_some(v)
     }
 
     /// What carries the bear now: its seat, its rolled up body, or nothing.

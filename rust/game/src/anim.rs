@@ -101,7 +101,7 @@ const BODY_RADIUS: f32 = 0.11;
 const CRAWL_STRETCH: (f32, f32) = (0.58, 1.2);
 
 /// How short and how long a leg may get. A short leg is a bent leg.
-const LEG_STRETCH: (f32, f32) = (0.55, 1.14);
+const LEG_STRETCH: (f32, f32) = (0.48, 1.14);
 
 /// How short and how long an arm on a wall may get.
 const WALL_STRETCH: (f32, f32) = (0.55, 1.3);
@@ -1257,7 +1257,7 @@ impl BearAnim {
                             to = target + to_model * sole - joint;
                             // A foot next to the hip has no direction: the leg
                             // stays below the body.
-                            to.y = to.y.min(-0.42 * rest_length);
+                            to.y = to.y.min(-0.40 * rest_length);
                         }
                     }
                     let dir = (body.to_local * to).normalize_or(rest_dir);
@@ -1497,16 +1497,22 @@ impl BearAnim {
         turn: Quat,
     ) -> f32 {
         let mut low = 0.0_f32;
+        let mut room = f32::MAX;
         for (c, foot) in self.feet.iter().enumerate() {
             let Some(limb) = contact_limb(self.gait, c).filter(|&l| l >= 2) else {
                 continue;
             };
-            if homes[c].is_none() || foot.state != FootState::Planted {
+            if homes[c].is_none() {
                 continue;
             }
             let pivot = rig.hip_pivot;
             let joint = place + pivot + turn * (rig.limb_joint[limb] - pivot);
             let way = now.to_model * (foot.pos - now.origin) - joint;
+            // The hips stay above the higher foot, also while it steps.
+            room = room.min(-way.y - 0.68 * rig.limb_tip[limb].length());
+            if foot.state != FootState::Planted {
+                continue;
+            }
             let reach = 0.99 * LEG_STRETCH.1 * rig.limb_tip[limb].length();
             // A foot that is too far to the side does not pull the body down.
             let down = (reach * reach - flat(way).length_squared()).max(0.0).sqrt();
@@ -1515,7 +1521,7 @@ impl BearAnim {
             }
         }
         // Not faster than a fall.
-        low.min(1.4 * now.dt)
+        low.min(room.max(0.0)).min(1.4 * now.dt)
     }
 
     /// The place that holds a limb now, in model space, and how short and

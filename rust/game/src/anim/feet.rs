@@ -251,7 +251,8 @@ impl BearAnim {
             let back = |c: usize| (self.feet[c].pos - origin).dot(dir);
             let foot = usize::from(back(1) < back(0));
             if self.feet.iter().all(|f| f.state == FootState::Planted) {
-                self.phase = (self.duty - 0.5 * foot as f32).rem_euclid(1.0);
+                // The other foot is below the hip: the middle of its stance.
+                self.phase = (0.5 + 0.4 * self.duty - 0.5 * foot as f32).rem_euclid(1.0);
             }
         }
         self.walked = walks;
@@ -409,7 +410,7 @@ impl BearAnim {
         let mut off = Vec3::ZERO;
         for (axis, half) in [
             (leg * Vec3::Z, p.foot_half_length),
-            (leg * Vec3::X, 0.45 * p.foot_half_length),
+            (leg * Vec3::X, 0.75 * p.foot_half_length),
         ] {
             let up = axis.dot(n);
             let level = (axis - n * up).normalize_or_zero();

@@ -1,0 +1,747 @@
+use super::*;
+use crate::bear_shape::{define, Recipe};
+use crate::limbs::{profile, GaitTuning};
+
+const DT: f32 = 1.0 / 60.0;
+
+/// A ground plane that rises along +Z, with one grip and softness.
+struct Plane {
+    rise: f32,
+    grip: f32,
+    soft: f32,
+    casts: usize,
+}
+
+impl Plane {
+    fn flat() -> Plane {
+        Plane {
+            rise: 0.0,
+            grip: 1.0,
+            soft: 0.0,
+            casts: 0,
+        }
+    }
+
+    fn height(&self, z: f32) -> f32 {
+        self.rise * z
+    }
+
+    fn normal(&self) -> Vec3 {
+        Vec3::new(0.0, 1.0, -self.rise).normalize()
+    }
+}
+
+impl Surface for Plane {
+    fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+        self.casts += 1;
+        let y = self.height(from.z);
+        (from.y >= y && to.y <= y).then(|| Hit {
+            point: Vec3::new(from.x, y, from.z),
+            normal: self.normal(),
+            id: 0,
+        })
+    }
+
+    fn grip(&mut self, _hit: &Hit) -> f32 {
+        self.grip
+    }
+}
+
+impl Ground for Plane {
+    fn softness(&mut self, _hit: &Hit) -> f32 {
+        self.soft
+    }
+}
+
+fn rig() -> Rig {
+    Rig::from_points(
+        define(&Recipe::default())
+            .iter()
+            .map(|d| (d.id, d.joint, d.tip)),
+    )
+    .expect("the bear has a body and four limbs")
+}
+
+/// A bear that the test moves along +Z on a plane.
+struct Walker {
+    rig: Rig,
+    p: AnimParams,
+    anim: BearAnim,
+    ground: Plane,
+    z: f32,
+    y: f32,
+    pose: Pose,
+    limbs: LimbSet,
+}
+
+impl Walker {
+    fn new(ground: Plane) -> Walker {
+        let mut w = Walker {
+            rig: rig(),
+            p: AnimParams::default(),
+            anim: BearAnim::default(),
+            ground,
+            z: 0.0,
+            y: 0.0,
+            pose: Pose {
+                body: Affine3A::IDENTITY,
+                head: Quat::IDENTITY,
+                ears: [Quat::IDENTITY; 2],
+                limbs: [Affine3A::IDENTITY; 4],
+                hump: Vec3::ZERO,
+                ends: [Quat::IDENTITY; 4],
+            },
+            limbs: LimbSet::ALL,
+        };
+        w.step(0.0, true);
+        w
+    }
+
+    fn model(&self) -> Affine3A {
+        Affine3A::from_translation(Vec3::new(0.0, self.y, self.z))
+    }
+
+    /// One step at a speed along +Z. On the floor, the bear follows
+    /// the plane.
+    fn step(&mut self, speed: f32, on_floor: bool) {
+        self.z += speed * DT;
+        if on_floor {
+            self.y = self.ground.height(self.z);
+        }
+        let input = AnimInput {
+            dt: DT,
+            model: self.model(),
+            on_floor,
+            floor_normal: self.ground.normal(),
+            mode: AnimMode::Ground,
+            limbs: self.limbs,
+            profile: profile(self.limbs, &GaitTuning::default()),
+        };
+        self.pose = self
+            .anim
+            .update(&self.rig, &self.p, &input, &mut self.ground);
+        self.check();
+    }
+
+    fn run(&mut self, speed: f32, seconds: f32) {
+        for _ in 0..(seconds / DT) as usize {
+            self.step(speed, true);
+        }
+    }
+
+    /// The speed of the gait of the limbs, at a part of the walk speed.
+    fn gait_speed(&self, walk: f32) -> f32 {
+        walk * profile(self.limbs, &GaitTuning::default()).speed_scale
+    }
+
+    /// Gives the end of a limb in the world, from the pose.
+    fn tip(&self, limb: usize) -> Vec3 {
+        (self.model() * self.pose.body * self.pose.limbs[limb])
+            .transform_point3(self.rig.limb_tip[limb])
+    }
+
+    fn check(&self) {
+        let pose = &self.pose;
+        assert!(pose.body.is_finite() && pose.head.is_finite() && pose.hump.is_finite());
+        assert!(pose.limbs.iter().all(|l| l.is_finite()));
+        assert!(pose.ears.iter().all(|e| e.is_finite()));
+    }
+}
+
+#[test]
+fn the_rig_has_the_size_of_the_bear() {
+    let rig = rig();
+    assert!((rig.hip_height() - 0.144).abs() < 0.01);
+    assert!(rig.limb_joint[0].x > 0.0 && rig.limb_joint[1].x < 0.0);
+    // The soles are on the ground, and the paws are below the hips.
+    for foot in 0..2 {
+        let sole = rig.body_joint + rig.limb_joint[2 + foot] + rig.limb_tip[2 + foot];
+        assert!(sole.y.abs() < 0.005, "sole {sole}");
+        let paw = rig.body_joint + rig.limb_joint[foot] + rig.limb_tip[foot];
+        assert!(paw.y < rig.hip_height() && paw.y > 0.03, "paw {paw}");
+    }
+}
+
+#[test]
+fn a_bear_that_stands_has_its_rest_pose() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(0.0, 3.0);
+    for foot in 0..2 {
+        let home = w.rig.foot_home(foot);
+        assert!(w.tip(2 + foot).distance(home) < 0.004, "foot {foot}");
+        let rest = w.rig.body_joint + w.rig.limb_joint[foot] + w.rig.limb_tip[foot];
+        assert!(w.tip(foot).distance(rest) < 0.02, "paw {foot}");
+    }
+    let lift = w.pose.body.translation.y - w.rig.body_joint.y;
+    assert!(lift.abs() < 0.004, "lift {lift}");
+    // A bear that stands uses no ray casts.
+    let casts = w.ground.casts;
+    w.run(0.0, 1.0);
+    assert_eq!(w.ground.casts, casts);
+}
+
+#[test]
+fn slow_is_a_walk_and_fast_is_a_run() {
+    let p = AnimParams::default();
+    let slow = duty_factor(stride_length(0.4, 0.0, &p), &p);
+    let walk = duty_factor(stride_length(1.4, 0.0, &p), &p);
+    let jog = duty_factor(stride_length(3.2, 0.0, &p), &p);
+    assert!(slow > 0.5, "slow {slow}");
+    assert!(walk < slow && jog < walk, "walk {walk}, jog {jog}");
+    assert!(stride_length(3.2, 0.0, &p) > stride_length(1.4, 0.0, &p));
+    // Slippery ground makes the strides shorter.
+    assert!(stride_length(1.4, 1.0, &p) < stride_length(1.4, 0.0, &p));
+}
+
+#[test]
+fn planted_feet_stay_at_their_place_and_the_legs_take_turns() {
+    for speed in [0.5, 1.4, 3.2] {
+        let mut w = Walker::new(Plane::flat());
+        let mut last = [w.anim.foot(0), w.anim.foot(1)];
+        let mut steps = [0; 2];
+        let mut both_in_the_air = 0;
+        let frames = (4.0 / DT) as usize;
+        for _ in 0..frames {
+            w.step(speed, true);
+            let now = [w.anim.foot(0), w.anim.foot(1)];
+            for foot in 0..2 {
+                if now[foot].1 && last[foot].1 {
+                    let moved = now[foot].0.distance(last[foot].0);
+                    assert!(moved < 1e-5, "a planted foot moved {moved} m");
+                }
+                if now[foot].1 && !last[foot].1 {
+                    steps[foot] += 1;
+                }
+            }
+            if !now[0].1 && !now[1].1 {
+                both_in_the_air += 1;
+            }
+            last = now;
+        }
+        let long = if speed > 2.5 {
+            w.anim.flow.run_stride
+        } else {
+            1.0
+        };
+        let stride = long * stride_length(speed, 0.0, &w.p);
+        let expected = (speed * 4.0 / stride) as i32;
+        for count in steps {
+            assert!(
+                (count - expected).abs() <= 2,
+                "speed {speed}: {count} steps, expected {expected}"
+            );
+        }
+        if speed < 0.6 {
+            assert_eq!(both_in_the_air, 0, "a walk has a foot on the ground");
+        } else {
+            assert!(both_in_the_air > frames / 10, "a run has a flight part");
+        }
+    }
+}
+
+#[test]
+fn the_legs_reach_their_feet() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(1.4, 1.0);
+    for _ in 0..120 {
+        w.step(1.4, true);
+        for foot in 0..2 {
+            let (pos, planted) = w.anim.foot(foot);
+            if planted {
+                // The sole is at the foot, or a little above it
+                // when the foot stands on its toes.
+                let tip = w.tip(2 + foot);
+                assert!(flat(tip - pos).length() < 0.012, "tip {tip}, foot {pos}");
+                assert!((tip.y - pos.y).abs() < 0.03, "tip {tip}, foot {pos}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_feet_follow_a_slope_and_the_body_leans() {
+    let mut w = Walker::new(Plane {
+        rise: 0.5,
+        ..Plane::flat()
+    });
+    w.run(1.0, 3.0);
+    for _ in 0..60 {
+        w.step(1.0, true);
+        for foot in 0..2 {
+            let (pos, planted) = w.anim.foot(foot);
+            if planted {
+                assert!((pos.y - w.ground.height(pos.z)).abs() < 1e-4);
+            }
+        }
+    }
+    // The top of the body leans into the hill.
+    let up = w.pose.body.matrix3 * Vec3::Y;
+    let flat_walk = {
+        let mut f = Walker::new(Plane::flat());
+        f.run(1.0, 4.0);
+        f.pose.body.matrix3 * Vec3::Y
+    };
+    assert!(up.z > flat_walk.z + 0.05, "up {up}, flat {flat_walk}");
+}
+
+#[test]
+fn the_bear_sinks_into_sand() {
+    let mut w = Walker::new(Plane {
+        soft: 1.0,
+        ..Plane::flat()
+    });
+    w.run(1.0, 2.0);
+    w.run(0.0, 2.0);
+    for foot in 0..2 {
+        let (pos, planted) = w.anim.foot(foot);
+        assert!(planted);
+        assert!((pos.y + w.p.sink_depth).abs() < 1e-4, "foot at {}", pos.y);
+    }
+    let lift = w.pose.body.translation.y - w.rig.body_joint.y;
+    assert!(lift < -0.5 * w.p.sink_depth, "lift {lift}");
+}
+
+#[test]
+fn the_feet_slip_on_low_grip() {
+    let mut w = Walker::new(Plane {
+        grip: 0.1,
+        ..Plane::flat()
+    });
+    w.run(1.4, 1.0);
+    let mut slid = 0.0;
+    let mut last = [w.anim.foot(0), w.anim.foot(1)];
+    for _ in 0..120 {
+        w.step(1.4, true);
+        for foot in 0..2 {
+            let now = w.anim.foot(foot);
+            if now.1 && last[foot].1 {
+                slid += now.0.z - last[foot].0.z;
+            }
+            last[foot] = now;
+        }
+    }
+    assert!(slid > 0.1, "the planted feet slid {slid} m");
+}
+
+#[test]
+fn the_feet_go_back_below_the_hips_after_a_stop() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(3.2, 2.0);
+    w.run(0.0, 1.5);
+    for foot in 0..2 {
+        let (pos, planted) = w.anim.foot(foot);
+        let home = w.model().transform_point3(w.rig.foot_home(foot));
+        assert!(planted, "foot {foot} is in the air");
+        let limit = w.p.idle_step_distance + 1e-3;
+        assert!(pos.distance(home) <= limit, "foot {foot} at {pos}");
+    }
+}
+
+#[test]
+fn a_landing_squashes_the_body_and_it_comes_back() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(0.0, 0.5);
+    // A fall of 0.5 s from 1 m.
+    w.y = 1.0;
+    let mut speed_y = 0.0;
+    while w.y > 0.0 {
+        speed_y -= 14.0 * DT;
+        w.y = (w.y + speed_y * DT).max(0.0);
+        w.step(0.0, false);
+    }
+    assert!(!w.anim.is_grounded());
+    let mut shortest = 1.0_f32;
+    for _ in 0..30 {
+        w.step(0.0, true);
+        shortest = shortest.min((w.pose.body.matrix3 * Vec3::Y).length());
+    }
+    assert!(
+        shortest < 0.92,
+        "the body is {shortest} tall at the landing"
+    );
+    w.run(0.0, 3.0);
+    let tall = (w.pose.body.matrix3 * Vec3::Y).length();
+    assert!((tall - 1.0).abs() < 0.01, "the body is {tall} tall at rest");
+}
+
+#[test]
+fn a_start_tilts_the_body_and_moves_the_ears_and_the_hump() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(0.0, 1.0);
+    let mut most_pitch = 0.0_f32;
+    let mut most_hump = 0.0_f32;
+    let mut most_ear = 0.0_f32;
+    for _ in 0..40 {
+        w.step(3.2, true);
+        let up = w.pose.body.matrix3 * Vec3::Y;
+        most_pitch = most_pitch.max(up.z);
+        // The hump stays behind (-Z).
+        most_hump = most_hump.max(-w.pose.hump.z);
+        most_ear = most_ear.max(w.pose.ears[0].angle_between(Quat::IDENTITY));
+    }
+    assert!(most_pitch > 0.08, "pitch {most_pitch}");
+    assert!(most_hump > 0.002, "hump {most_hump}");
+    assert!(most_ear > 0.05, "ear {most_ear}");
+}
+
+#[test]
+fn the_arms_swing_against_the_legs() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(1.4, 2.0);
+    let mut sum = 0.0;
+    let mut swing = 0.0_f32;
+    for _ in 0..240 {
+        w.step(1.4, true);
+        let to_model = w.model().inverse();
+        let left_paw = to_model.transform_point3(w.tip(0)).z;
+        let left_foot = to_model.transform_point3(w.tip(2)).z;
+        let right_foot = to_model.transform_point3(w.tip(3)).z;
+        // The left paw is in front when the right foot is in front.
+        sum += (left_paw - 0.03) * (right_foot - left_foot);
+        swing = swing.max((left_paw - 0.03).abs());
+    }
+    assert!(swing > 0.02, "the paw swings {swing} m");
+    assert!(sum > 0.0, "the left arm swings with the left leg ({sum})");
+}
+
+#[test]
+fn a_climb_gives_the_arms_the_wall_pose_and_a_restart_is_safe() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(1.4, 1.0);
+    for i in 0..90 {
+        let input = AnimInput {
+            dt: DT,
+            model: w.model(),
+            on_floor: false,
+            floor_normal: Vec3::Y,
+            mode: AnimMode::Climb {
+                travel: i as f32 * 0.01,
+            },
+            limbs: LimbSet::ALL,
+            profile: profile(LimbSet::ALL, &GaitTuning::default()),
+        };
+        w.pose = w.anim.update(&w.rig, &w.p, &input, &mut w.ground);
+        w.check();
+    }
+    // The paws are above the shoulders.
+    let shoulder = w.rig.body_joint + w.rig.limb_joint[0];
+    assert!(w.tip(0).y > shoulder.y + 0.05, "paw at {}", w.tip(0));
+    // A jump to a far place.
+    w.z += 500.0;
+    w.run(1.4, 1.0);
+    let (pos, _) = w.anim.foot(0);
+    assert!((pos.z - w.z).abs() < 0.3);
+}
+
+fn without(lost: &[usize]) -> LimbSet {
+    lost.iter().fold(LimbSet::ALL, |s, &i| s.with(i, false))
+}
+
+#[test]
+fn a_bear_on_one_leg_hops_and_bounces() {
+    let mut w = Walker::new(Plane::flat());
+    w.limbs = without(&[3]);
+    let speed = w.gait_speed(1.4);
+    w.run(speed, 1.0);
+    let (mut low, mut high) = (f32::MAX, f32::MIN);
+    let mut steps = 0;
+    let mut last = w.anim.foot(0).1;
+    for _ in 0..180 {
+        w.step(speed, true);
+        let y = w.pose.body.translation.y;
+        low = low.min(y);
+        high = high.max(y);
+        let planted = w.anim.foot(0).1;
+        if planted && !last {
+            steps += 1;
+        }
+        last = planted;
+        // The one sole stays near the middle of the body.
+        let sole = w.model().inverse().transform_point3(w.tip(2));
+        assert!(sole.x.abs() < 0.05, "sole {sole}");
+    }
+    assert!(steps >= 4, "{steps} hops in 3 s");
+    assert!(high - low > 0.6 * w.p.hop_height, "bounce {}", high - low);
+    // The body leans over the left leg: its top goes to +X.
+    let up = w.pose.body.matrix3 * Vec3::Y;
+    assert!(up.x > 0.02, "up {up}");
+}
+
+#[test]
+fn a_bear_without_legs_lies_and_pulls_with_its_arms() {
+    let mut w = Walker::new(Plane::flat());
+    w.limbs = without(&[2, 3]);
+    let speed = w.gait_speed(1.4);
+    w.run(speed, 2.0);
+    let mut steps = [0; 2];
+    let mut last = [w.anim.foot(0), w.anim.foot(1)];
+    for _ in 0..240 {
+        w.step(speed, true);
+        // The body lies on its belly, low on the ground.
+        let up = w.pose.body.matrix3 * Vec3::Y;
+        assert!(up.z > 0.85, "the body points ahead: {up}");
+        let hips = w.pose.body.transform_point3(w.rig.hip_pivot);
+        assert!(hips.y < 0.1, "hips at {hips}");
+        for arm in 0..2 {
+            let now = w.anim.foot(arm);
+            if now.1 {
+                // A planted paw stays, and the arm reaches it.
+                if last[arm].1 {
+                    assert!(now.0.distance(last[arm].0) < 1e-5);
+                }
+                let tip = w.tip(arm);
+                assert!(tip.distance(now.0) < 0.03, "paw {tip}, contact {}", now.0);
+            } else if last[arm].1 {
+                steps[arm] += 1;
+            }
+            last[arm] = now;
+        }
+    }
+    assert!(steps.iter().all(|&n| n >= 2), "steps {steps:?}");
+}
+
+#[test]
+fn a_wriggle_turns_the_body_from_side_to_side_and_uses_no_rays() {
+    let mut w = Walker::new(Plane::flat());
+    w.limbs = without(&[0, 1, 2, 3]);
+    let speed = w.gait_speed(1.4);
+    w.run(speed, 2.0);
+    let casts = w.ground.casts;
+    let (mut left, mut right) = (0.0_f32, 0.0_f32);
+    for _ in 0..240 {
+        w.step(speed, true);
+        let up = w.pose.body.matrix3 * Vec3::Y;
+        left = left.max(up.x);
+        right = right.min(up.x);
+    }
+    assert!(left > 0.05 && right < -0.05, "wriggle {right} to {left}");
+    assert_eq!(w.ground.casts, casts);
+}
+
+#[test]
+fn each_limb_set_gives_a_safe_pose() {
+    for bits in 0..16_usize {
+        let limbs = (0..4).fold(LimbSet::ALL, |s, i| s.with(i, bits & (1 << i) != 0));
+        let mut w = Walker::new(Plane {
+            rise: 0.3,
+            grip: 0.5,
+            soft: 0.5,
+            casts: 0,
+        });
+        w.limbs = limbs;
+        let speed = w.gait_speed(3.2);
+        w.run(speed, 1.0);
+        w.run(0.0, 0.5);
+        // A fall, and a change to all limbs in the middle of a walk.
+        w.y += 0.5;
+        for _ in 0..20 {
+            w.step(speed, false);
+        }
+        w.limbs = LimbSet::ALL;
+        w.run(1.4, 0.5);
+    }
+}
+
+/// A vertical wall at z = `at`. It faces -Z. Above `top`, it has no
+/// surface.
+struct Wall {
+    at: f32,
+    top: f32,
+    casts: usize,
+}
+
+impl Surface for Wall {
+    fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+        self.casts += 1;
+        if from.z > self.at || to.z < self.at {
+            return None;
+        }
+        let t = (self.at - from.z) / (to.z - from.z).max(1e-6);
+        let point = from.lerp(to, t);
+        (point.y <= self.top).then_some(Hit {
+            point,
+            normal: -Vec3::Z,
+            id: 0,
+        })
+    }
+
+    fn grip(&mut self, _hit: &Hit) -> f32 {
+        1.0
+    }
+}
+
+impl Ground for Wall {
+    fn softness(&mut self, _hit: &Hit) -> f32 {
+        0.0
+    }
+}
+
+/// A bear that climbs the wall: the model looks at the wall.
+struct Climber {
+    rig: Rig,
+    p: AnimParams,
+    anim: BearAnim,
+    wall: Wall,
+    limbs: LimbSet,
+    y: f32,
+    travel: f32,
+    pose: Pose,
+}
+
+impl Climber {
+    fn new(limbs: LimbSet) -> Climber {
+        let mut c = Climber {
+            rig: rig(),
+            p: AnimParams::default(),
+            anim: BearAnim::default(),
+            wall: Wall {
+                at: 1.0,
+                top: 100.0,
+                casts: 0,
+            },
+            limbs,
+            y: 0.0,
+            travel: 0.0,
+            pose: Pose {
+                body: Affine3A::IDENTITY,
+                head: Quat::IDENTITY,
+                ears: [Quat::IDENTITY; 2],
+                limbs: [Affine3A::IDENTITY; 4],
+                hump: Vec3::ZERO,
+                ends: [Quat::IDENTITY; 4],
+            },
+        };
+        c.step(0.0);
+        c
+    }
+
+    fn model(&self) -> Affine3A {
+        Affine3A::from_translation(Vec3::new(0.0, self.y, self.wall.at - WALL_Z))
+    }
+
+    /// One step up the wall at a speed.
+    fn step(&mut self, speed: f32) {
+        self.y += speed * DT;
+        self.travel += speed.abs() * DT;
+        let input = AnimInput {
+            dt: DT,
+            model: self.model(),
+            on_floor: false,
+            floor_normal: Vec3::Y,
+            mode: AnimMode::Climb {
+                travel: self.travel,
+            },
+            limbs: self.limbs,
+            profile: profile(self.limbs, &GaitTuning::default()),
+        };
+        self.pose = self.anim.update(&self.rig, &self.p, &input, &mut self.wall);
+        assert!(self.pose.body.is_finite());
+        assert!(self.pose.limbs.iter().all(|l| l.is_finite()));
+    }
+
+    fn tip(&self, limb: usize) -> Vec3 {
+        (self.model() * self.pose.body * self.pose.limbs[limb])
+            .transform_point3(self.rig.limb_tip[limb])
+    }
+}
+
+#[test]
+fn the_hands_hold_the_wall_and_step_in_turn() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..30 {
+        c.step(0.0);
+    }
+    let mut last = [0, 1, 2, 3].map(|i| c.anim.hold(i));
+    let mut steps = [0; 4];
+    let mut both_off = 0;
+    for _ in 0..180 {
+        c.step(0.7);
+        let now = [0, 1, 2, 3].map(|i| c.anim.hold(i));
+        // The two hands never move at the same time for long.
+        both_off = if now[0].1 || now[1].1 {
+            0
+        } else {
+            both_off + 1
+        };
+        assert!(both_off < 4, "both hands are off the wall");
+        for i in 0..4 {
+            if now[i].1 {
+                // A hold is on the wall and stays at its place.
+                assert!((now[i].0.z - (c.wall.at - 0.012)).abs() < 1e-4);
+                if last[i].1 {
+                    assert!(now[i].0.distance(last[i].0) < 1e-5);
+                }
+                if !last[i].1 {
+                    steps[i] += 1;
+                }
+            }
+            last[i] = now[i];
+        }
+        // The paws reach their holds while the bear climbs.
+        for hand in 0..2 {
+            if now[hand].1 {
+                let tip = c.tip(hand);
+                assert!(tip.distance(now[hand].0) < 0.03, "paw {tip}");
+            }
+        }
+    }
+    // 2.1 m in 3 s: each limb steps many times.
+    assert!(steps.iter().all(|&n| n >= 7), "steps {steps:?}");
+}
+
+#[test]
+fn a_bear_that_holds_still_on_a_wall_uses_no_rays() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..60 {
+        c.step(0.7);
+    }
+    for _ in 0..30 {
+        c.step(0.0);
+    }
+    let casts = c.wall.casts;
+    for _ in 0..60 {
+        c.step(0.0);
+    }
+    assert_eq!(c.wall.casts, casts);
+    // Each step of a hand uses its fan of 4 rays, and a foot 2 rays.
+    let mut c = Climber::new(LimbSet::ALL);
+    assert_eq!(c.wall.casts, 4 + 4 + 2 + 2);
+    for _ in 0..30 {
+        c.step(0.0);
+    }
+    assert_eq!(c.wall.casts, 12);
+}
+
+#[test]
+fn with_one_hand_the_body_hangs_to_its_side() {
+    let mut c = Climber::new(without(&[0]));
+    for _ in 0..90 {
+        c.step(0.0);
+    }
+    // The right side (-X) is higher: the X axis of the body goes down.
+    let x = c.pose.body.matrix3 * Vec3::X;
+    assert!(x.y < -0.03, "x axis {x}");
+    let full = {
+        let mut c = Climber::new(LimbSet::ALL);
+        for _ in 0..90 {
+            c.step(0.0);
+        }
+        c.pose.body.translation.y
+    };
+    assert!(c.pose.body.translation.y < full, "one hand hangs lower");
+}
+
+#[test]
+fn a_hand_above_the_top_of_the_wall_reaches_and_tries_again() {
+    let mut c = Climber::new(LimbSet::ALL);
+    c.wall.top = 0.5;
+    for _ in 0..120 {
+        c.step(0.5);
+    }
+    // The hands are above the top now. They cannot hold, and they try
+    // again only after a short time.
+    assert!(!c.anim.hold(0).1 && !c.anim.hold(1).1);
+    let casts = c.wall.casts;
+    c.step(0.0);
+    assert!(c.wall.casts - casts <= 8);
+}

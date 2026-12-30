@@ -22,6 +22,9 @@ const EDGE: f32 = 0.84;
 const WAIT_S: f32 = 0.2;
 /// A bear that falls faster than this shows it at once, in m/s.
 const FALLS_MS: f32 = 2.0;
+/// The look is up to 0.1 s old, and a fall gets faster. The sign warns so many
+/// m/s before the rope tears out of the paws.
+pub const EARLY_MS: f32 = 2.0;
 /// The time to fade in and to fade out, in seconds.
 const FADE_IN_S: f32 = 0.1;
 const FADE_OUT_S: f32 = 0.2;
@@ -33,6 +36,9 @@ pub enum Says {
     Holds,
     /// The spike goes in, but it comes out after a while.
     ComesLoose,
+    /// The spike holds, but the bear falls so fast that the rope tears out of
+    /// its paws.
+    TooFast,
     /// The rope does not get there.
     TooFar,
 }
@@ -98,9 +104,11 @@ impl Shown {
         self.sign.map(|sign| (sign, self.strength))
     }
 
-    /// The player had the time to see that the rock is too far away.
-    pub fn warned(&self) -> bool {
-        self.strength >= 0.5 && self.sign.is_some_and(|sign| sign.says == Says::TooFar)
+    /// What the sign said, if the player had the time to see it.
+    pub fn said(&self) -> Option<Says> {
+        self.sign
+            .filter(|_| self.strength >= 0.5)
+            .map(|sign| sign.says)
     }
 }
 
@@ -111,8 +119,9 @@ pub struct Flight {
     /// Where the bear is when the spike leaves its paw, and its velocity.
     pub from: Vec3,
     pub velocity: Vec3,
-    /// The pull down, in m/s².
+    /// The pull down, in m/s², and the fastest fall, in m/s.
     pub gravity: f32,
+    pub fastest: f32,
     /// The length of the rope, and the speed of the spike.
     pub length: f32,
     pub speed: f32,
@@ -123,21 +132,42 @@ impl Flight {
     pub fn later(self, wait: f32) -> Flight {
         Flight {
             from: self.at(wait),
-            velocity: self.velocity - Vec3::Y * (self.gravity * wait),
+            velocity: self.velocity_at(wait),
             ..self
         }
     }
 
     fn at(&self, time: f32) -> Vec3 {
-        self.from + self.velocity * time - Vec3::Y * (0.5 * self.gravity * time * time)
+        // The fall gets faster only for this time.
+        let faster = ((self.velocity.y + self.fastest) / self.gravity.max(0.1)).clamp(0.0, time);
+        let less = self.gravity * faster * (time - 0.5 * faster);
+        self.from + self.velocity * time - Vec3::Y * less
+    }
+
+    fn velocity_at(&self, time: f32) -> Vec3 {
+        let y = (self.velocity.y - self.gravity * time).max(self.velocity.y.min(-self.fastest));
+        Vec3::new(self.velocity.x, y, self.velocity.z)
+    }
+
+    /// The bear when the spike gets to this place: where it is, and its
+    /// velocity.
+    pub fn arrives(&self, place: Vec3) -> (Vec3, Vec3) {
+        let time = place.distance(self.from) / self.speed.max(1.0);
+        (self.at(time), self.velocity_at(time))
+    }
+
+    /// How fast the rope runs out of the paws when the spike holds at this
+    /// place, in m/s.
+    pub fn pull(&self, place: Vec3) -> f32 {
+        let (body, velocity) = self.arrives(place);
+        velocity.dot((body - place).normalize_or_zero()).max(0.0)
     }
 
     /// Tells if the rope still reaches this place when the spike gets there.
     pub fn reaches(&self, place: Vec3) -> bool {
         /// The bear steers a little in the air.
         const SPARE_M: f32 = 0.3;
-        let time = place.distance(self.from) / self.speed.max(1.0);
-        self.at(time).distance(place) <= self.length - SPARE_M
+        self.arrives(place).0.distance(place) <= self.length - SPARE_M
     }
 }
 
@@ -250,7 +280,7 @@ mod tests {
             let needs = shown.flies(up - 20.0 * DT * i as f32, pressed, DT);
             shown.step(needs.then_some(sign), pressed, DT);
             most = most.max(shown.now().map_or(0.0, |n| n.1));
-            if shown.warned() {
+            if shown.said().is_some() {
                 half = half.or(Some(i));
             }
         }
@@ -290,7 +320,7 @@ mod tests {
             steps += 1;
         }
         assert!((10..16).contains(&steps), "{steps}");
-        assert!(!shown.warned());
+        assert_eq!(shown.said(), None);
     }
 
     #[test]
@@ -326,6 +356,7 @@ mod tests {
             from: Vec3::ZERO,
             velocity: Vec3::ZERO,
             gravity: 20.0,
+            fastest: 25.0,
             length: 19.0,
             speed: 44.0,
         };
@@ -338,6 +369,15 @@ mod tests {
         assert!(falls.reaches(up(9.0)) && !falls.reaches(up(15.0)));
         // Rock below a bear that falls comes nearer.
         assert!(falls.reaches(Vec3::new(0.0, -14.0, 12.0)));
+        // The rope of a bear that falls fast tears out of the paws, but only if
+        // the spike is above it.
+        assert!(falls.pull(up(9.0)) > 17.0 && still.pull(up(9.0)) < 5.0);
+        let aside = falls.pull(Vec3::X * 9.0);
+        assert!(aside < 17.0 - EARLY_MS, "{aside}");
+        // It never falls faster than the fastest fall.
+        let long = falls.later(1.0);
+        assert!((long.velocity.y + 25.0).abs() < 1e-3);
+        assert!((long.from.y + 24.4).abs() < 0.1, "{}", long.from.y);
         // The wind-up costs reach, too.
         assert!(!falls.later(0.16).reaches(up(11.5)) && falls.reaches(up(11.5)));
     }

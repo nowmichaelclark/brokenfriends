@@ -662,7 +662,7 @@ impl BfRope {
         if let Some(material) = &mut self.sign_material {
             let colour = match sign.says {
                 Says::Holds => Color::from_rgba(1.0, 0.96, 0.78, 0.95),
-                Says::ComesLoose => Color::from_rgba(1.0, 0.60, 0.20, 0.95),
+                Says::ComesLoose | Says::TooFast => Color::from_rgba(1.0, 0.45, 0.05, 0.95),
                 Says::TooFar => Color::from_rgba(1.0, 0.36, 0.24, 0.95),
             };
             material.set_albedo(colour.with_alpha(colour.a * strength));

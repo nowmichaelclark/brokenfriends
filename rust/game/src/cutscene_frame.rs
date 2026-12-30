@@ -1,13 +1,13 @@
 //! The frames of a Bent Fables scene, drawn in the game (R33).
 //!
 //! This module has no Godot code. It loads a scene with Bent Fables'
-//! scene player (the `bentfables` library) and draws the frame of a time
+//! scene player (the `bentplayer` library) and draws the frame of a time
 //! as RGBA bytes. `crate::cutscene` shows the bytes. There is no video
 //! file: the scene plays from its JSON files and its PNG parts.
 
-use bentfables::grain::Grain;
-use bentfables::music::Music;
-use bentfables::stage::Stage;
+use bentplayer::grain::Grain;
+use bentplayer::music::Music;
+use bentplayer::stage::Stage;
 use std::path::Path;
 use tiny_skia::{FilterQuality, Pixmap};
 

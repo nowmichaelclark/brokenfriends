@@ -78,6 +78,12 @@ pub struct SwimParams {
     pub thick_accel_loss: f32,
     /// How fast a gliding bear loses speed in clear water, in 1/s.
     pub water_drag: f32,
+    /// How fast the speed above the speed of the strokes fades, at the surface
+    /// and under water, in 1/s. 0: the old rule, a hard brake.
+    pub glide_fade: f32,
+    pub glide_fade_under: f32,
+    /// How fast the stick turns a glide, in rad/s.
+    pub glide_turn: f32,
     /// In the thickest water, the drag is this much more, in 1/s.
     pub thick_drag: f32,
     /// A paddle in water thicker than this uses stamina.
@@ -145,6 +151,9 @@ impl Default for SwimParams {
             paddle_acceleration: 3.0,
             thick_accel_loss: 0.7,
             water_drag: 1.5,
+            glide_fade: 1.6,
+            glide_fade_under: 0.8,
+            glide_turn: 3.0,
             thick_drag: 5.0,
             thick_paddle_viscosity: 0.5,
             thick_paddle_stamina_seconds: 40.0,
@@ -373,7 +382,10 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
     if wish_len > 0.01 {
         let accel =
             p.paddle_acceleration.max(0.1) * (1.0 - p.thick_accel_loss.clamp(0.0, 0.95) * visc);
-        rel = approach(rel, target, accel * i.dt);
+        rel = match glide_turn(rel, target, i.dive.is_some(), visc, i.dt, p) {
+            Some(v) => v,
+            None => approach(rel, target, accel * i.dt),
+        };
     } else {
         // The water slows a gliding bear. Thick water does it faster.
         let keep = (-(p.water_drag + p.thick_drag * visc).max(0.0) * i.dt).exp();
@@ -419,6 +431,37 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
         became_tired,
         paddling,
     }
+}
+
+/// A bear that is faster than its strokes glides: it keeps the speed of a dive
+/// or a leap for a while, and the stick turns it. `None` for a bear that is
+/// not so fast, or that turns back.
+fn glide_turn(
+    rel: (f32, f32),
+    target: (f32, f32),
+    under: bool,
+    visc: f32,
+    dt: f32,
+    p: &SwimParams,
+) -> Option<(f32, f32)> {
+    let fade = if under {
+        p.glide_fade_under
+    } else {
+        p.glide_fade
+    };
+    let (speed, top) = (rel.0.hypot(rel.1), target.0.hypot(target.1));
+    if fade <= 0.0 || top < 0.05 || speed < top * 1.05 {
+        return None;
+    }
+    let cos = (rel.0 * target.0 + rel.1 * target.1) / (speed * top);
+    if cos < 0.2 {
+        return None;
+    }
+    let turn = crate::motion::angle_difference(rel.0.atan2(rel.1), target.0.atan2(target.1));
+    let most = p.glide_turn.max(0.0) * dt;
+    let way = rel.0.atan2(rel.1) + turn.clamp(-most, most);
+    let speed = top + (speed - top) * (-(fade + p.thick_drag * visc) * dt).exp();
+    Some((way.sin() * speed, way.cos() * speed))
 }
 
 /// The water on one loose part of the bear: a part of the ragdoll or a lost
@@ -554,6 +597,9 @@ mod tests {
         paddle_acceleration: 3.0,
         thick_accel_loss: 0.7,
         water_drag: 1.5,
+        glide_fade: 1.6,
+        glide_fade_under: 0.8,
+        glide_turn: 3.0,
         thick_drag: 5.0,
         thick_paddle_viscosity: 0.5,
         thick_paddle_stamina_seconds: 40.0,
@@ -720,6 +766,30 @@ mod tests {
             speed(1.0, false)
         );
         assert!(speed(0.5, false) < speed(0.0, false));
+    }
+
+    #[test]
+    fn a_fast_dive_glides_on_and_the_stick_turns_it() {
+        let glide = |wish: [f32; 2], seconds: f32| {
+            let mut v = [0.0, 0.0, 3.6];
+            for _ in 0..(seconds * 60.0) as usize {
+                let i = SwimInput {
+                    velocity: v,
+                    wish,
+                    dive: Some(0.0),
+                    ..input()
+                };
+                v = swim_step(&i, &P).velocity;
+            }
+            v
+        };
+        // After 1 s it still has more than half of the speed.
+        assert!((1.9..3.0).contains(&glide([0.0, 1.0], 1.0)[2]));
+        // The stick to the side turns the speed and does not stop it.
+        let side = glide([1.0, 0.4], 0.7);
+        assert!(side[0] > 1.5, "{side:?}");
+        // The stick back is a brake.
+        assert!(glide([0.0, -1.0], 1.3)[2] < 0.0);
     }
 
     #[test]

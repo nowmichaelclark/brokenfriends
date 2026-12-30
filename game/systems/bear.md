@@ -65,11 +65,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
   - **Cost.** About 10 000 triangles and 8 draw calls (plus the
     shadow passes). The build takes about 9 ms at the start.
-- **The animation** (R18, `rust/game/src/anim.rs` and `anim/`). The bear has no
+- **The animation** (R18, `rust/game/src/anim.rs`). The bear has no
   skeleton and no animation clips. In each physics step, Rust gives
   each part a new transform. The movement code stays in control; the
   animation only follows it.
-  - **Contacts and springs** (`anim/limb.rs`). A limb either holds a
+  - **Contacts and springs** (`anim/limb.rs`; all parts are in `anim/`). A limb either holds a
     place in the world (a foot, a paw on a wall), or springs move it.
     Each one starts where the other one ends, with its speed. So no
     change from one movement to another jumps, and no pose makes the

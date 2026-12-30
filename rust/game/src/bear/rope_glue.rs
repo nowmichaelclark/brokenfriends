@@ -257,10 +257,9 @@ impl BfBear {
         // wall, it goes on up the rope. From the ground, it leaps into it.
         let in_air = place == Place::Air && self.air_time > self.coyote_time;
         let pulls = self.rope.wants > 0.0 && can.up_part > 0.0;
-        if (pulls || (jump && in_air)) && !matches!(self.mode, Mode::Mantle { .. }) {
-            if self.take_rope(place) {
-                return false;
-            }
+        let free = !matches!(self.mode, Mode::Mantle { .. });
+        if (pulls || (jump && in_air)) && free && self.take_rope(place) {
+            return false;
         }
         jump
     }
@@ -756,7 +755,8 @@ impl BfBear {
                 }
                 if !planted.on_bear {
                     if since > TAKE_AGAIN_S && planted.take_again(body, &p) {
-                        caught = Some(RopeEvent::Caught).filter(|_| planted.grab(body) && !firm);
+                        let hangs = planted.grab(body) && !firm;
+                        caught = hangs.then_some(RopeEvent::Caught);
                     }
                 } else if !planted.hanging {
                     planted.line.wrap(&mut surface, last, body, &p);

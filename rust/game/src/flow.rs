@@ -131,6 +131,9 @@ pub struct MoveView {
     pub stumble: bool,
     /// A bonk that goes on: 1 at the hit, 0 when the bear is fine again.
     pub bonk: f32,
+    /// After a slam, the bear is flat on the wall for 0.1 s before it comes
+    /// off (`hit_normal`).
+    pub flat: bool,
     /// The time since the last hit, in seconds, and how hard it was: 0 to 1 is
     /// a bonk, 1 to 2 a slam, 2 a wreck.
     pub hit_age: f32,
@@ -174,6 +177,7 @@ impl Default for MoveView {
             ashore: 0.0,
             stumble: false,
             bonk: 0.0,
+            flat: false,
             hit_age: 100.0,
             hit_power: 0.0,
             hit_normal: Vec3::Y,

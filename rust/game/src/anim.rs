@@ -525,7 +525,7 @@ impl Default for Flow {
             reach_time: 0.16,
             brace_time: 0.26,
             land_give: 0.24,
-            land_deepest: 0.072,
+            land_deepest: 0.086,
             give_frequency: 2.9,
             give_slow: 1.5,
             give_damping: 0.55,
@@ -1416,7 +1416,9 @@ impl BearAnim {
 
         self.get_up(dt, &now);
         let look = self.head_goal(p, &now, &body, &life, on_wall.look);
-        let look = look.lerp(swim.head, swim.weight);
+        // In water, the head looks at once where the stick points.
+        let ahead = Vec3::new(0.0, 0.45 * now.view.side, 0.0);
+        let look = look.lerp(swim.head + ahead, swim.weight);
         let h = self.head.update(dt, look).clamp_length_max(1.5);
         let head =
             Quat::from_rotation_y(h.y) * Quat::from_rotation_x(h.x) * Quat::from_rotation_z(h.z);

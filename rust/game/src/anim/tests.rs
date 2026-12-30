@@ -898,12 +898,20 @@ fn a_bear_that_waits_moves_and_a_step_ends_it_at_once() {
 
 #[test]
 fn a_fast_bear_dives_head_first_and_a_slow_one_feet_first() {
-    for (speed, water, dives) in [(3.2, 0.7, true), (0.6, 0.7, false), (3.2, 9.0, false)] {
+    // The speed, the way down to the water, and if there is a deck in it.
+    for (speed, water, deck, dives) in [
+        (3.2, 0.7, false, true),
+        (0.6, 0.7, false, false),
+        (3.2, 9.0, false, false),
+        (3.2, 0.7, true, false),
+    ] {
         let mut w = Walker::new(Plane::flat());
         for _ in 0..40 {
             w.step(speed, true);
         }
         w.view.state = MoveState::Air;
+        // The ground is far below, or the bear comes back to it.
+        w.ground.rise = if deck { 0.0 } else { -5.0 };
         w.view.drop = 3.0;
         let mut seen = Smooth::default();
         for i in 0..18 {
@@ -914,12 +922,14 @@ fn a_fast_bear_dives_head_first_and_a_slow_one_feet_first() {
             } else {
                 f32::INFINITY
             };
-            w.y -= fall * DT;
+            if !deck {
+                w.y -= fall * DT;
+            }
             w.step(speed, false);
             seen.see(&w.rig, &w.pose);
         }
         let up = (w.pose.body.transform_vector3(Vec3::Y)).y;
-        assert_eq!(up < -0.2, dives, "{speed} {water}: {up}");
+        assert_eq!(up < -0.2, dives, "{speed} {water} {deck}: {up}");
         assert!(seen.body < 0.35, "the body turns by {}", seen.body);
     }
 }

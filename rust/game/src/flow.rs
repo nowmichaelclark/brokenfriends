@@ -126,6 +126,15 @@ pub struct MoveView {
     pub ashore: f32,
     /// The bear stumbles now: quick small steps after its own weight.
     pub stumble: bool,
+    /// A bonk that goes on: 1 at the hit, 0 when the bear is fine again.
+    pub bonk: f32,
+    /// The time since the last hit, in seconds, and how hard it was: 0 to 1 is
+    /// a bonk, 1 to 2 a slam, 2 a wreck.
+    pub hit_age: f32,
+    pub hit_power: f32,
+    /// The normal of what the bear hit: it points away from the wall, up from
+    /// the ground, and down from a roof.
+    pub hit_normal: Vec3,
 }
 
 impl Default for MoveView {
@@ -157,6 +166,10 @@ impl Default for MoveView {
             side: 0.0,
             ashore: 0.0,
             stumble: false,
+            bonk: 0.0,
+            hit_age: 100.0,
+            hit_power: 0.0,
+            hit_normal: Vec3::Y,
         }
     }
 }
@@ -819,6 +832,11 @@ impl Presses {
     /// Tells if the tuck button was pressed in the last `window` seconds.
     pub fn tucked(&self, window: f32) -> bool {
         self.tuck <= window
+    }
+
+    /// Tells if jump was pressed in the last `window` seconds.
+    pub fn jumped(&self, window: f32) -> bool {
+        self.jump <= window
     }
 
     /// The jump press is used: another change must not use it again.

@@ -942,6 +942,22 @@ pub fn quick_target(
         })
 }
 
+/// Finds a low place on the shore for a bear that floats: it is out of the
+/// water, ahead on the way of the bear.
+pub fn shore_target(
+    surface: &mut impl Surface,
+    from: Vec3,
+    way: Vec2,
+    range: f32,
+    p: &RopeParams,
+) -> Option<Hit> {
+    let way = way.normalize_or_zero();
+    [0.08f32, 0.2, 0.4].into_iter().find_map(|up| {
+        let aim = Vec3::new(way.x, up, way.y);
+        find_target(surface, from, aim, range, p).filter(|hit| hit.point.y > from.y + 0.1)
+    })
+}
+
 /// Gives the place where the bear plants the spike by hand on the ground: a
 /// little ahead of its feet, or straight below. `low` is the distance from
 /// its middle to its feet.
@@ -1392,6 +1408,16 @@ pub(crate) mod tests {
         let (mut line, body) = hanging(8.0, 20.0, &p);
         line.wrap(&mut rock, body, body + Vec3::X * 0.1, &p);
         assert_eq!(rock.casts, 1);
+    }
+
+    #[test]
+    fn a_floating_bear_throws_at_the_shore() {
+        // The ground goes up slowly: under water at first, dry from x = 7.
+        let mut lake = Rock::new(|v: Vec3| 0.3 * v.x - 2.1 - v.y);
+        let p = RopeParams::default();
+        let hit = shore_target(&mut lake, Vec3::ZERO, Vec2::X, 12.0, &p).unwrap();
+        assert!(hit.point.y > 0.1 && hit.point.x > 7.0, "{hit:?}");
+        assert!(shore_target(&mut lake, Vec3::ZERO, Vec2::NEG_X, 12.0, &p).is_none());
     }
 
     #[test]

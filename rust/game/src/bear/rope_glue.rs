@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::rope::{
-    button, find_target, ground_place, hold_of, quick_target, rope_profile, stamina_on_rope,
-    throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
+    button, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
+    stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
 use crate::rope_lie::Laid;
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
@@ -436,7 +436,14 @@ impl BfBear {
         } else {
             Vec2::new(look.x, look.z)
         };
-        quick_target(&mut surface, body, way, range, &p).or(seen)
+        quick_target(&mut surface, body, way, range, &p)
+            .or_else(|| {
+                // A bear that floats means the shore, not the ground below.
+                (place == Place::Water)
+                    .then(|| shore_target(&mut surface, body, way, range, &p))
+                    .flatten()
+            })
+            .or(seen)
     }
 
     /// Tells the recorder and the look what the rope did.

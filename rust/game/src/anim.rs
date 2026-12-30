@@ -935,7 +935,8 @@ impl BearAnim {
         // Out of the water onto a beach: the bear lies in it, so the paws go
         // down first and push, and the hips come up over the feet.
         if swim_move.is_some() {
-            self.swam = 0.3;
+            // A bear that only wades through deep places does not lie down.
+            self.swam = if self.swim.weight() > 0.75 { 0.3 } else { 0.0 };
         } else if self.swam > 0.0 {
             self.swam -= dt;
             if mode_ground && input.on_floor && gait == Gait::Walk {
@@ -1382,7 +1383,9 @@ impl BearAnim {
             );
             let rolls = carried && self.roll.ball > 0.0;
             if (i < 2 && grounded || rolls) && contact.is_none() {
-                self.keep_above(&mut in_model, rest, normal, 0.0, rolls);
+                // At the end of a roll, the feet go ahead to the ground.
+                let folds = rolls && now.view.part < 0.8;
+                self.keep_above(&mut in_model, rest, normal, 0.0, folds);
             } else if slides {
                 // The limbs come up from the slope softly when it sits down.
                 let floor = Self::seat_ground(&now) - 0.12 * (1.0 - smooth(now.view.time / 0.25));

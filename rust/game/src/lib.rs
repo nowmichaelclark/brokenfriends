@@ -35,6 +35,7 @@ mod giants;
 mod ground_tile;
 mod hill_camera_check;
 mod keep_loaded;
+mod knock;
 mod limbs;
 mod look_tour;
 mod lost_limb;

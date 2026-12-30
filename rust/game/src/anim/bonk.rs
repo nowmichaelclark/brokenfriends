@@ -1,11 +1,11 @@
 //! The bear hits a wall. It is a stuffed toy, so this is funny and does not
 //! look like pain: the part that hits is squashed, the head snaps back and
 //! wobbles, the arms fly up, the feet stagger, and the bear shakes its head.
-//! A slam is flat on the wall for a moment. A bear that lost a limb looks at
+//! After a slam it is a ragdoll (`tumble.rs`). A bear that lost a limb looks at
 //! the place where the limb was.
 //!
 //! Nothing here holds the bear. The movement gives the control back with
-//! `MoveView::dazed`, and then the arms and the feet are free; only the head
+//! `MoveView::bonk`, and then the arms and the feet are free; only the head
 //! wobbles on for a moment.
 
 use super::*;
@@ -21,8 +21,10 @@ pub(super) enum Hit {
     Back,
     /// The top of the head: a roof.
     Top,
-    /// The shins: something low, and the bear goes over it.
+    /// The shins: something low, and the chest goes on over it.
     Low,
+    /// The feet and the seat: a landing that was too hard.
+    Ground,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,11 +40,7 @@ pub(super) struct Bonk {
     press: SecondOrder<f32>,
     /// 1 while the arms and the feet do what the hit makes them do.
     pub loose: f32,
-    /// 1 when the bear is flat on the wall in a slam, and how much of it
-    /// peels off again.
-    flat: f32,
-    peel: f32,
-    /// Which cheek is on the wall, or which way the head goes first.
+    /// Which way the head goes first.
     cheek: f32,
     count: u32,
     /// The limbs of the last step, and the one that is just gone.
@@ -62,8 +60,6 @@ impl Default for Bonk {
             out: -Vec3::Z,
             press: SecondOrder::new(5.5, 0.38, 0.0, 0.0),
             loose: 0.0,
-            flat: 0.0,
-            peel: 0.0,
             cheek: 1.0,
             count: 0,
             had: None,
@@ -83,10 +79,12 @@ fn between(t: f32, from: f32, to: f32, soft: f32) -> f32 {
 }
 
 impl Bonk {
-    fn hit_of(out: Vec3, high: f32) -> Hit {
+    fn hit_of(out: Vec3, low: bool) -> Hit {
         if out.y < -0.6 {
             Hit::Top
-        } else if out.z < -0.72 && high < 0.13 {
+        } else if out.y > 0.7 {
+            Hit::Ground
+        } else if out.z < -0.72 && low {
             Hit::Low
         } else if out.x.abs() > out.z.abs() {
             Hit::Side
@@ -104,9 +102,8 @@ impl Bonk {
         let n = self.out;
         let along = Mat3::from_cols(n * n.x, n * n.y, n * n.z);
         let scale = Mat3::IDENTITY * (1.0 + 0.4 * k) + along * (-1.4 * k);
-        // On its feet, the belly is a little away from the wall.
-        let to_wall = 0.055 * k.max(0.0) + 0.045 * self.flat * (1.0 - self.peel);
-        (scale, n * -to_wall)
+        // The belly goes to the wall, or down to the ground.
+        (scale, n * (-0.055 * k.max(0.0)))
     }
 
     /// The turn of the head that comes on top of its spring: it wobbles, and
@@ -114,19 +111,19 @@ impl Bonk {
     pub fn head(&self) -> Quat {
         let t = self.age;
         let long = 0.5 + 0.6 * self.hard;
-        if t > 1.5 * long || self.flat > 0.9 {
+        if t > 1.5 * long {
             return Quat::IDENTITY;
         }
-        let dizzy = self.hard * between(t, 0.06, long, 0.22) * (1.0 - self.flat);
+        let dizzy = self.hard * between(t, 0.06, long, 0.22);
         let round = TAU * 1.9 * t;
         let shake = (0.35 + 0.65 * self.hard) * between(t, 0.55 * long, 1.4 * long, 0.12);
         let shakes = self.cheek * (TAU * 6.2 * t).sin();
         // The snap back: quick, and far.
-        let snap = (0.35 + 0.65 * self.hard) * (1.0 - self.flat);
+        let snap = 0.35 + 0.65 * self.hard;
         let snap = snap * smooth((t - 0.03) / 0.07) * (-(t - 0.10).max(0.0) / 0.13).exp();
         let snap = match self.hit {
             Hit::Top => Vec2::ZERO,
-            Hit::Low => Vec2::new(0.35, 0.0) * snap,
+            Hit::Low | Hit::Ground => Vec2::new(0.35, 0.0) * snap,
             _ => Vec2::new(self.out.z, -self.out.x) * (0.75 * snap),
         };
         Quat::from_rotation_y(0.42 * shake * shakes)
@@ -136,28 +133,34 @@ impl Bonk {
             )
     }
 
-    /// How much the arms are busy with the hit: they do not reach for the
-    /// wall (0 to 1).
-    pub fn busy(&self) -> f32 {
-        self.loose.max(self.flat)
-    }
-
     /// How wide the feet stand, and how much they stagger (0 to 1).
     pub fn staggers(&self) -> f32 {
-        self.loose * (0.35 + 0.65 * self.hard) * (1.0 - self.flat)
+        self.loose * (0.35 + 0.65 * self.hard)
+    }
+
+    /// Over something low, the bear goes on with its chest first.
+    pub fn trip_lean(&self) -> Vec2 {
+        let low = f32::from(self.hit == Hit::Low) * self.loose;
+        Vec2::new(0.85 * low * (0.4 + 0.6 * self.hard), 0.0)
     }
 }
 
 impl BearAnim {
-    /// Looks for a hit, a slam or a lost limb in this step.
-    pub(super) fn bonk(&mut self, now: &Now) {
+    /// Looks for a hit or a lost limb in this step.
+    pub(super) fn bonk(&mut self, now: &Now, ground: &mut dyn Ground) {
         let dt = now.dt;
         let v = &now.view;
-        let out = (now.to_model * v.bonk_normal).normalize_or(-Vec3::Z);
-        let new = v.bonk_age < self.bonk.age && v.bonk_age < 0.1 && v.bonk_speed > 0.3;
-        self.bonk.age = v.bonk_age;
+        let out = (now.to_model * v.hit_normal).normalize_or(-Vec3::Z);
+        let new = v.hit_age < self.bonk.age && v.hit_age < 0.1 && v.bonk > 0.0;
+        self.bonk.age = v.hit_age;
         if new {
-            self.hit_a_wall(out, v.bonk_speed, v.bonk_high, now);
+            // Nothing at the height of the chest: the wall is low.
+            let chest = now.origin + now.turn * (0.24 * Vec3::Y);
+            let low = out.z < -0.7
+                && ground
+                    .cast(chest, chest - v.hit_normal * (2.0 * BODY_RADIUS))
+                    .is_none();
+            self.hit_a_wall(out, v.hit_power, low);
         }
         let b = &mut self.bonk;
         // The arms and the feet are free as soon as the player has control.
@@ -166,19 +169,12 @@ impl BearAnim {
         let loose = if b.age < 0.05 {
             1.0
         } else {
-            v.dazed.clamp(0.0, 1.0).sqrt().max(waits)
+            v.bonk.clamp(0.0, 1.0).sqrt().max(waits)
         };
         let rate = if loose > b.loose { 40.0 } else { 13.0 };
         b.loose += (loose - b.loose) * blend(rate, dt);
 
-        let slams = v.state == MoveState::Slam;
-        b.flat += (f32::from(slams) - b.flat) * blend(if slams { 38.0 } else { 9.0 }, dt);
-        if slams {
-            b.peel = smooth((v.part - 0.6) / 0.4);
-            b.out = (now.to_model * v.normal).normalize_or(b.out);
-        }
-        b.press
-            .update(dt, 0.55 * f32::from(slams) * (1.0 - 0.6 * b.peel));
+        b.press.update(dt, 0.0);
 
         // The bear sees that a limb is gone when it is on its feet again.
         if let Some(had) = b.had {
@@ -212,13 +208,14 @@ impl BearAnim {
     }
 
     /// The push of a hit goes into the springs of the whole bear.
-    fn hit_a_wall(&mut self, out: Vec3, speed: f32, high: f32, now: &Now) {
-        let hard = smooth((speed - 0.3) / 3.6);
+    fn hit_a_wall(&mut self, out: Vec3, power: f32, low: bool) {
+        // A light bonk shows too.
+        let hard = 0.5 + 0.5 * power.clamp(0.0, 1.0);
         let b = &mut self.bonk;
         b.count += 1;
         b.hard = hard;
         b.out = out;
-        b.hit = Bonk::hit_of(out, high);
+        b.hit = Bonk::hit_of(out, low);
         b.cheek = if out.x.abs() > 0.15 {
             -out.x.signum()
         } else if b.count.is_multiple_of(2) {
@@ -233,7 +230,7 @@ impl BearAnim {
         self.hang.kick(out * (-0.45 * k));
         let back = match hit {
             Hit::Low => 6.5,
-            Hit::Top => 0.0,
+            Hit::Top | Hit::Ground => 0.0,
             _ => 9.0,
         };
         let back = if hit == Hit::Low { -back } else { back };
@@ -253,16 +250,20 @@ impl BearAnim {
                 self.give.kick(1.1 * k);
                 self.head.kick(Vec3::new(7.0 * k, 0.0, 0.0));
             }
+            Hit::Ground => {
+                self.give.kick(0.9 * k);
+                self.head.kick(Vec3::new(9.0 * k, 0.0, 0.0));
+            }
             _ => self.give.kick(0.35 * k),
         }
         for arm in 0..2 {
             // The arms fly up, or behind the bear when its back hits.
             let up = match hit {
-                // Out along the wall at once.
-                _ if now.view.state == MoveState::Slam => Vec2::new(-14.0, 26.0),
                 Hit::Back => Vec2::new(13.0, 8.0),
                 Hit::Low => Vec2::new(15.0, 3.0),
                 Hit::Top => Vec2::new(4.0, 14.0),
+                // The arms go on down, and then up.
+                Hit::Ground => Vec2::new(4.0, -6.0),
                 _ => Vec2::new(9.0, 12.0),
             };
             self.limbs[arm].kick(up * k);
@@ -282,7 +283,7 @@ impl BearAnim {
                 life.arms[arm] = (old.lerp(pose, k / all.max(k)), all);
             }
         };
-        let loose = b.loose * (0.3 + 0.7 * b.hard) * (1.0 - b.flat);
+        let loose = b.loose * (0.3 + 0.7 * b.hard);
         if loose > 0.01 {
             let side = if b.out.x > 0.0 { 1 } else { 0 };
             for arm in 0..2 {
@@ -303,23 +304,14 @@ impl BearAnim {
                     ),
                     // Both paws go to the sore head.
                     Hit::Top => Vec3::new(0.45, 2.45 + 0.08 * (TAU * 5.0 * t).sin(), 0.88),
+                    // The arms fly out to the sides for the balance.
+                    Hit::Ground => {
+                        Vec3::new(0.35 + 0.5 * round.sin(), 1.45 + 0.3 * round.cos(), 1.05)
+                    }
                     Hit::Low => Vec3::new(1.75 + 0.35 * round.sin(), 0.45, 1.1),
                 };
                 arm_to(arm, pose, 1.15 * loose);
             }
-        }
-        if b.flat > 0.01 {
-            for arm in 0..2 {
-                // A star on the wall. One arm is a little higher.
-                let high = if SIDE[arm] == b.cheek { 2.15 } else { 1.75 };
-                let on_wall = Vec3::new(0.35 * -b.out.z, high, 1.12);
-                let off = Vec3::new(1.2, 1.3, 1.05);
-                arm_to(arm, on_wall.lerp(off, b.peel), b.flat);
-            }
-            life.head = life.head.lerp(
-                Vec3::new(-0.08, 0.95 * b.cheek * -b.out.z.signum(), 0.16 * b.cheek),
-                b.flat * (1.0 - b.peel),
-            );
         }
         let Some(lost) = b.lost.filter(|_| b.looks > 0.01) else {
             return;
@@ -360,31 +352,5 @@ impl BearAnim {
             // "Where is it?"
             arm_to(arm, Vec3::new(0.75, 1.15, 1.0), 0.8 * around);
         }
-    }
-
-    /// The legs of a bear that is flat on a wall.
-    pub(super) fn slam_leg(&self, leg: usize, goal: (Vec2, f32)) -> (Vec2, f32) {
-        let b = &self.bonk;
-        let k = b.flat;
-        let high = if SIDE[leg] == b.cheek { 0.60 } else { 0.95 };
-        let wide = Vec2::new(0.15 * -b.out.z, high).lerp(Vec2::new(0.55, 0.35), b.peel);
-        (goal.0.lerp(wide, k), goal.1 + (1.08 - goal.1) * k)
-    }
-
-    /// The lean of the body on the wall and off it: (pitch, roll).
-    pub(super) fn slam_lean(&self, lean: Vec2) -> Vec2 {
-        let b = &self.bonk;
-        let off = Vec2::new(b.out.z, -b.out.x) * (0.55 * b.peel);
-        // Over something low, the bear goes on with its chest first.
-        let low = if b.hit == Hit::Low {
-            0.85 * b.loose * (0.4 + 0.6 * b.hard)
-        } else {
-            0.0
-        };
-        let lean = lean + Vec2::new(low, 0.0);
-        lean.lerp(
-            off + Vec2::new(0.0, 0.10 * b.cheek * (1.0 - b.peel)),
-            b.flat,
-        )
     }
 }

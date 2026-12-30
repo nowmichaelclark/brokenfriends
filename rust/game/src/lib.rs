@@ -48,6 +48,10 @@ mod recorder;
 mod replay;
 mod rock_check;
 mod rocks;
+// The rules of the rope (`plan/rope.md`). The bear does not use them yet,
+// so only the tests build this module.
+#[cfg(test)]
+mod rope;
 mod scatter;
 mod smoke_cave_check;
 mod smoke_dose;

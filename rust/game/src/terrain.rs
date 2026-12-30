@@ -12,6 +12,7 @@ use crate::zone_colours::zone_colours;
 use bf_worldgen::cave_mesh::mesh_floor;
 use bf_worldgen::caves::{Caves, MouthFront};
 use bf_worldgen::geology::Rock;
+use bf_worldgen::ground_relief::{self, Relief};
 use bf_worldgen::ground_shade::{ground_shade, ShadePiece};
 use bf_worldgen::highlands::{generate, HighlandsParams};
 use bf_worldgen::looks::GroundPalette;
@@ -131,6 +132,9 @@ struct Generated {
     sun: (Vec<u8>, usize),
     /// The simple copy of the ground that throws shadows on other things.
     shade: Vec<ShadePiece>,
+    /// Where the ground has the shape of its rock near the eye.
+    /// The bytes are its tile.
+    relief: (Relief, Vec<u8>),
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -255,6 +259,18 @@ pub struct BfTerrain {
     #[export]
     #[init(val = 48)]
     mesh_size: i32,
+
+    /// If this is on, the ground near the eye has the shape of its rock: plates,
+    /// steps, clefts (`ground_relief.rs`).
+    #[export]
+    #[init(val = true)]
+    relief_on: bool,
+
+    /// How many times the mesh near the eye is halved for it: 2 gives a point
+    /// for each 0.25 m, up to 24 m away.
+    #[export]
+    #[init(val = 2)]
+    relief_rings: i32,
 
     /// If this is on, the ground casts sun shadows on the bear and on other
     /// things. A simple copy of the ground does it (`set_shade`): to draw the
@@ -405,6 +421,8 @@ pub struct BfTerrain {
 
     /// See `set_shade`.
     shade: Option<Gd<Node3D>>,
+    /// See `set_relief`.
+    relief: Relief,
     /// See `sun_texture`.
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// See `bed_texture`.
@@ -547,6 +565,8 @@ impl BfTerrain {
             cave_seconds += cave_start.elapsed().as_secs_f32();
             let edge = caves.as_ref().map(|w| w.edge.bytes.as_slice());
             let shade = ground_shade(&zone.heights, edge);
+            let relief = Relief::new(&zone, ground_relief::mask(&zone, edge));
+            let relief_tile = ground_relief::tile(relief.rock());
             // Alpha is the edge value of the cave mouths
             // (`bf_worldgen::caves::mouths`): the light shader cuts the ground
             // where it is under one half. The sand of the dunes takes up to 90
@@ -574,6 +594,7 @@ impl BfTerrain {
                 rocks,
                 sun,
                 shade,
+                relief: (relief, relief_tile),
             });
         });
         self.pending = Some(receiver);
@@ -638,6 +659,14 @@ impl BfTerrain {
             node.set("mesh_size", &mesh_size.to_variant());
             // The number of rings for the draw distance depends on it.
             self.apply_draw_distance(node.clone());
+        }
+        let rings = if self.relief_on {
+            self.relief_rings.clamp(0, 3)
+        } else {
+            0
+        };
+        if node.get("tessellation_level").try_to::<i32>().ok() != Some(rings) {
+            node.set("tessellation_level", &rings.to_variant());
         }
         // GeometryInstance3D.ShadowCastingSetting: 0 is off.
         let cast = 0;
@@ -812,6 +841,26 @@ impl BfTerrain {
             };
         }
         (bilinear - zone.heights.cell_low_world(x, z)).max(0.0)
+    }
+
+    /// How far the drawn ground is under the collision at the feet of the bear, in
+    /// metres (0 and less, `ground_relief.rs`). 0 where the feet are not on the
+    /// ground of the terrain.
+    pub fn relief_under(&self, x: f32, y: f32, z: f32) -> f32 {
+        let Some(zone) = &self.zone else {
+            return 0.0;
+        };
+        if (y - zone.heights.sample_world(x, z)).abs() > 0.2 {
+            return 0.0;
+        }
+        // The shader has none of it on a steep slope.
+        let high = |dx: f32, dz: f32| zone.heights.sample_world(x + dx, z + dz);
+        let up = 1.0 / (high(1.0, 0.0) - high(0.0, 0.0)).hypot(high(0.0, 1.0) - high(0.0, 0.0)).hypot(1.0);
+        let t = ((up - 0.5) / 0.36).clamp(0.0, 1.0);
+        let part = t * t * (3.0 - 2.0 * t);
+        const FOOT_M: f32 = 0.08;
+        let at = |dx: f32, dz: f32| self.relief.at(x + dx, z + dz);
+        0.25 * part * (at(FOOT_M, 0.0) + at(-FOOT_M, 0.0) + at(0.0, FOOT_M) + at(0.0, -FOOT_M))
     }
 
     /// Tells if a point is in the air of a cave, under the ground (S-164).
@@ -1143,6 +1192,41 @@ impl BfTerrain {
             let map = ImageTexture::create_from_image(&image);
             give("wall_map", map.to_variant());
             give("wall_map_m", LAYERS_M.to_variant());
+        }
+    }
+
+    /// Gives the shape of the ground near the eye to the light terrain shader.
+    fn set_relief(&mut self, terrain: &Gd<Node3D>, (relief, tile): (Relief, Vec<u8>)) {
+        use ground_relief::{RELIEF_DEEP_M, RELIEF_M, RELIEF_PX, RELIEF_SLOPE};
+        let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
+            return;
+        };
+        let mut give = |name: &str, value: Variant| {
+            material.call("set_shader_param", &[name.to_variant(), value]);
+        };
+        // `relief_m` is 0 in a world with no geology.
+        give("relief_m", 0.0.to_variant());
+        self.relief = Relief::default();
+        if !relief.shows() || !self.relief_on {
+            return;
+        }
+        let picture = |n: usize, format: Format, bytes: &[u8]| {
+            let bytes = PackedByteArray::from(bytes);
+            Image::create_from_data(n as i32, n as i32, false, format, &bytes)
+        };
+        let maps = (
+            picture(RELIEF_PX, Format::RGBA8, &tile),
+            picture(relief.side(), Format::R8, relief.mask()),
+        );
+        if let (Some(mut tile), Some(mask)) = maps {
+            tile.generate_mipmaps();
+            let of = |i: &Gd<Image>| ImageTexture::create_from_image(i).to_variant();
+            give("relief_map", of(&tile));
+            give("relief_mask", of(&mask));
+            give("relief_deep_m", RELIEF_DEEP_M.to_variant());
+            give("relief_slope", RELIEF_SLOPE.to_variant());
+            give("relief_m", RELIEF_M.to_variant());
+            self.relief = relief;
         }
     }
 
@@ -1494,6 +1578,7 @@ impl BfTerrain {
             rocks,
             sun,
             shade,
+            relief,
         } = generated;
         self.rocks = Some(rocks);
         let colours = Arc::new(colours);
@@ -1595,6 +1680,7 @@ impl BfTerrain {
         Self::set_wall_layers(&terrain, zone.seed, !zone.slots.is_empty());
         self.set_strata(&terrain, &zone, &recipe.looks.ground);
         self.set_shade(&shade);
+        self.set_relief(&terrain, relief);
 
         let show_ms = start.elapsed().as_secs_f64() * 1000.0;
         godot_print!(

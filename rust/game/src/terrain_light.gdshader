@@ -14,8 +14,9 @@
 //   opening then has one smooth outline on all rings. The vertex shader
 //   reads no hole bit: a hole vertex took whole triangles of 8 m away.
 // - Lambert light and no specular. The ground is dry dust and rock.
-// No texture blend, no control map in the fragment, no displacement.
-// Mesh tessellation must be 0.
+// No texture blend, no control map in the fragment.
+// - Near the eye the mesh is finer than the height map, and the vertex shader
+//   moves it down by the shape of the ground of this rock (`ground_relief.rs`).
 
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled, skip_vertex_transform;
@@ -97,11 +98,21 @@ uniform float grain_flat = 0.72;
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
 uniform float grain_px = 28.4;
+// The shape of the ground between the samples (`ground_relief.rs`): the tile and
+// its side in metres (0: none), its deepest place, its steepest slope, and the
+// map of how much of it shows, as wide as the zone.
+uniform float relief_m = 0.0;
+uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
+uniform sampler2D relief_mask : hint_default_black, filter_linear, repeat_disable;
+uniform float relief_deep_m = 0.36;
+uniform float relief_slope = 2.0;
 group_uniforms;
 
 varying vec3 v_vertex;
 // The height in the beds of the rock: they lean, and the lean changes.
 varying float v_bed;
+// How much of the relief shows, and how far the ground went down for it.
+varying vec2 v_relief;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -215,6 +226,17 @@ void vertex() {
 		w_normal = normalize(vec3(h - u, _vertex_spacing, h - v));
 	}
 
+	v_relief = vec2(0.0);
+	if (relief_m > 0.0 && scale <= 2.0) {
+		// On a steep slope the tile is drawn out, so it goes away there.
+		float part = textureLod(relief_mask, UV2, 0.0).r * smoothstep(0.5, 0.86, w_normal.y);
+		vec2 to_eye = v_vertex.xz - CAMERA_POSITION_WORLD.xz;
+		float near = 1.0 - smoothstep(24.0 * 24.0, 44.0 * 44.0, dot(to_eye, to_eye));
+		float low = 1.0 - textureLod(relief_map, v_vertex.xz / relief_m, 2.0).r;
+		v_relief = vec2(part, low * relief_deep_m * part * near);
+		v_vertex.y -= v_relief.y;
+	}
+
 	v_bed = 0.0;
 	if (wall_map_m > 0.0 || strata_m > 0.0) {
 		vec3 p = v_vertex;
@@ -243,7 +265,8 @@ void fragment() {
 	// large lift shows as lit triangles in a shadow: it has a cap.
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
-	LIGHT_VERTEX = VERTEX + face * lift_m;
+	// The simple ground that throws the shadows has no relief.
+	LIGHT_VERTEX = VERTEX + face * lift_m + VIEW_MATRIX[1].xyz * v_relief.y;
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
 	if (ripple_wind != vec2(0.0)) {
@@ -288,6 +311,12 @@ void fragment() {
 				grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-2.8, -1.6, level)));
 			}
 		}
+	}
+	if (v_relief.x > 0.02 && level < 5.0) {
+		vec4 shape = textureLod(relief_map, v_vertex.xz / relief_m, max(level, 0.0));
+		vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * v_relief.x;
+		NORMAL = normalize(NORMAL - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
+		colour.rgb *= mix(1.0, shape.a, v_relief.x);
 	}
 	// A wall has less of it.
 	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);

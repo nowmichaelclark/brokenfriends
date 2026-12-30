@@ -7,13 +7,14 @@ use super::*;
 use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
     button, catch, find_target, ground_place, hold_of, quick_target, rest_until, rope_profile,
-    shore_target, stamina_on_rope, strain, takes_hit, throw_range, Act, Hold, Place, Rope,
-    RopeEvent, RopeParams, RopeProfile, NOTHING,
+    shore_target, stamina_on_rope, strain, swing_aim, takes_hit, throw_range, Act, Hold, Place,
+    Rope, RopeEvent, RopeParams, RopeProfile, NOTHING,
 };
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
-use crate::rope_throw::{reach, slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
+use crate::rope_sign::{Flight, InReach, Says, Sign, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M};
+use crate::rope_throw::{slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
 use godot::classes::Node3D as GdNode3D;
 
 /// A bear that moves more than this in one step was put at a new place (a
@@ -78,8 +79,10 @@ pub(super) struct RopeKit {
     low: bool,
     /// The bear threw the spike in the air: it takes the rope at once.
     from_air: bool,
-    /// The place that a throw goes to, while the player aims.
-    mark: Option<Hit>,
+    /// What a throw does now: while the player aims, and in the air.
+    sign: Option<Sign>,
+    /// The time to the next look for the sign in the air.
+    look_in: f32,
     /// The bear flew off a swing, and the time since then.
     leapt: Option<f32>,
     /// The rope pulls in this step.
@@ -338,7 +341,7 @@ impl BfBear {
         }
         if self.mode == Mode::Tumble {
             self.rope.pressed = false;
-            self.rope.mark = None;
+            self.rope.sign = None;
             self.rope.hands.stop();
             return jump;
         }
@@ -357,6 +360,7 @@ impl BfBear {
         }
 
         let place = self.rope_place();
+        let mut aiming = false;
         if input.button && !was_down {
             self.rope.held = 0.0;
             self.rope.pressed = true;
@@ -383,14 +387,18 @@ impl BfBear {
             self.rope.held += delta;
             let aims = self.rope.held >= p.hold_to_aim;
             if aims && self.rope.can_throw {
-                self.rope.mark = self.rope_target(place, true, &can);
+                aiming = true;
+                self.rope.sign = Some(self.sign_of_throw(place, true, &can));
             }
             if !input.button {
                 self.rope.pressed = false;
                 let act = button(&self.rope.rope, place, aims, &can);
                 self.rope_act(act, place, true, &can);
-                self.rope.mark = None;
+                aiming = false;
             }
+        }
+        if !aiming {
+            self.sign_in_the_air(delta, place, &can);
         }
 
         self.hands_step(delta, place, &can);
@@ -479,13 +487,14 @@ impl BfBear {
                 if let Some(real) = self.rope.real {
                     let slow = slow_part(self.limbs.arms());
                     if self.rope.hands.throw(aimed, &real, slow) {
-                        let at = self.rope_target(place, aimed, can).map(|hit| hit.point);
-                        self.rope.throws_at = at;
+                        let wait = self.time_to_throw();
+                        let at = self.rope_target(place, aimed, can, wait);
+                        self.rope.throws_at = at.map(|hit| hit.point);
                         self.choose_arm();
                     }
                     return;
                 }
-                let Some(hit) = self.rope_target(place, aimed, can) else {
+                let Some(hit) = self.rope_target(place, aimed, can, 0.0) else {
                     self.event("rope_no_target");
                     return;
                 };
@@ -536,25 +545,71 @@ impl BfBear {
         self.event("rope_pull_back");
     }
 
-    /// Finds the place that a throw goes to. A player who aims decides. A
-    /// quick throw in the air goes up over the way of the bear, if the look
-    /// finds no place that is above it.
-    fn rope_target(&mut self, place: Place, aimed: bool, can: &RopeProfile) -> Option<Hit> {
-        let p = self.rope.p;
-        let mut range = throw_range(place, can, &p);
-        if let (Some(real), Place::Air | Place::Rope) = (&self.rope.real, place) {
-            let wait = match self.rope.hands.now() {
-                Some((Winds, part, time, _)) => (1.0 - part) * time,
-                _ => 0.0,
-            };
-            let gravity = self.fall_acceleration * self.fall_gravity_factor.max(1.0);
-            let up = self.base().get_velocity().y;
-            range = reach(p.length + real.spare, up, gravity, wait, real) * can.throw_part;
+    /// The time from a press now to the moment that the spike leaves the paw.
+    fn time_to_throw(&self) -> f32 {
+        let Some(real) = &self.rope.real else {
+            return 0.0;
+        };
+        let slow = slow_part(self.limbs.arms());
+        let chain = real.chain_wind_up * slow;
+        match (&self.rope.rope, self.rope.hands.now()) {
+            (Rope::Returning { left }, _) => left + real.catch * slow + chain,
+            (_, Some((Winds, part, time, _))) => (1.0 - part) * time,
+            (_, Some((_, part, time, _))) => (1.0 - part) * time + chain,
+            _ => real.wind_up * slow,
         }
-        if range <= p.shortest {
+    }
+
+    /// The way of a bear in the air from the moment that the spike leaves its
+    /// paw, in `wait` seconds.
+    fn throw_flight(&mut self, place: Place, wait: f32) -> Option<Flight> {
+        let real = self.rope.real?;
+        if place != Place::Air {
             return None;
         }
         let body = self.middle();
+        let now = Flight {
+            from: body,
+            velocity: to_glam(self.base().get_velocity()),
+            gravity: self.fall_acceleration * self.fall_gravity_factor.max(1.0),
+            length: self.rope.p.length + real.spare,
+            speed: real.throw_speed,
+        };
+        let then = now.later(wait);
+        let free = self.surface()?.cast(body, then.from).is_none();
+        Some(if free { then } else { now })
+    }
+
+    /// Finds the place that a throw goes to that leaves the paw in `wait`
+    /// seconds. A player who aims decides. A quick throw in the air goes up
+    /// over the way of the bear, if the look finds no place that is above it.
+    fn rope_target(
+        &mut self,
+        place: Place,
+        aimed: bool,
+        can: &RopeProfile,
+        wait: f32,
+    ) -> Option<Hit> {
+        let flight = self.throw_flight(place, wait);
+        let mut surface = self.surface()?;
+        match flight {
+            Some(flight) => {
+                let range = flight.length * can.throw_part;
+                let mut rock = InReach {
+                    rock: &mut surface,
+                    flight,
+                };
+                self.find_rock(&mut rock, place, aimed, flight.from, range)
+            }
+            None => {
+                let range = throw_range(place, can, &self.rope.p);
+                self.find_rock(&mut surface, place, aimed, self.middle(), range)
+            }
+        }
+    }
+
+    /// The way that the player looks: from the camera to the bear.
+    fn look_way(&self) -> Vec3 {
         let (yaw, pitch) = self
             .base()
             .get_tree()
@@ -562,34 +617,108 @@ impl BfBear {
             .and_then(|n| n.try_cast::<crate::follow_camera::BfFollowCamera>().ok())
             .map(|c| c.bind().aim())
             .unwrap_or((self.yaw + std::f32::consts::PI, 0.0));
-        // The look goes from the camera to the bear.
-        let look = -Vec3::new(
+        -Vec3::new(
             yaw.sin() * pitch.cos(),
             pitch.sin(),
             yaw.cos() * pitch.cos(),
-        );
-        let mut surface = self.surface()?;
-        let seen = find_target(&mut surface, body, look, range, &p);
-        // A player who looks well up means that place.
-        if aimed || (look.y > 0.35 && seen.is_some_and(|hit| hit.point.y > body.y + 1.0)) {
-            return seen;
-        }
+        )
+    }
+
+    /// The way of a quick throw over the ground.
+    fn throw_way(&self, look: Vec3) -> Vec2 {
         let v = self.base().get_velocity();
-        let way = if v.x.hypot(v.z) > 1.0 {
+        if v.x.hypot(v.z) > 1.0 {
             Vec2::new(v.x, v.z)
         } else if self.last_wish != Vector2::ZERO {
             Vec2::new(self.last_wish.x, self.last_wish.y)
         } else {
             Vec2::new(look.x, look.z)
-        };
-        quick_target(&mut surface, body, way, range, &p)
+        }
+    }
+
+    fn find_rock(
+        &self,
+        surface: &mut impl Surface,
+        place: Place,
+        aimed: bool,
+        body: Vec3,
+        range: f32,
+    ) -> Option<Hit> {
+        let p = self.rope.p;
+        if range <= p.shortest {
+            return None;
+        }
+        let look = self.look_way();
+        let seen = find_target(surface, body, look, range, &p);
+        // A player who looks well up means that place.
+        if aimed || (look.y > 0.35 && seen.is_some_and(|hit| hit.point.y > body.y + 1.0)) {
+            return seen;
+        }
+        let way = self.throw_way(look);
+        quick_target(surface, body, way, range, &p)
             .or_else(|| {
                 // A bear that floats means the shore, not the ground below.
                 (place == Place::Water)
-                    .then(|| shore_target(&mut surface, body, way, range, &p))
+                    .then(|| shore_target(surface, body, way, range, &p))
                     .flatten()
             })
             .or(seen)
+    }
+
+    /// What a throw does that the player starts now.
+    fn sign_of_throw(&mut self, place: Place, aimed: bool, can: &RopeProfile) -> Sign {
+        let wait = self.time_to_throw();
+        if let Some(hit) = self.rope_target(place, aimed, can, wait) {
+            let grip = self.surface().map_or(1.0, |mut s| s.grip(&hit));
+            return Sign {
+                at: hit.point,
+                normal: hit.normal,
+                says: match hold_of(grip, &self.rope.p) {
+                    Hold::Firm => Says::Holds,
+                    _ => Says::ComesLoose,
+                },
+                lies: aimed,
+            };
+        }
+        // The rock behind the reach, or the sky.
+        let look = self.look_way();
+        let way = if aimed || look.y > 0.35 {
+            look
+        } else {
+            swing_aim(self.throw_way(look), &self.rope.p)
+        };
+        let body = self.middle();
+        let to = body + way * TOO_FAR_M;
+        let rock = self.surface().and_then(|mut s| s.cast(body, to));
+        Sign {
+            at: rock.map_or(to, |hit| hit.point),
+            normal: -way,
+            says: Says::TooFar,
+            lies: false,
+        }
+    }
+
+    /// A bear in the air that can throw shows what a press does. In a hop over
+    /// the ground, where it lands at once, it shows only a place in reach.
+    fn sign_in_the_air(&mut self, delta: f32, place: Place, can: &RopeProfile) {
+        let free = matches!(self.rope.rope, Rope::Coiled | Rope::Returning { .. });
+        let flies = place == Place::Air && self.mode == Mode::Walk && self.rope.swam_at.is_none();
+        if !(free && flies && self.rope.can_throw && can.can_plant) {
+            self.rope.sign = None;
+            self.rope.look_in = 0.0;
+            return;
+        }
+        self.rope.look_in -= delta;
+        if self.rope.look_in > 0.0 {
+            return;
+        }
+        self.rope.look_in = LOOK_AGAIN_S;
+        let body = self.middle();
+        let lands = self
+            .surface()
+            .is_some_and(|mut s| s.cast(body, body - Vec3::Y * LANDS_M).is_some());
+        let sign = self.sign_of_throw(place, false, can);
+        self.rope.sign = (!lands || sign.says != Says::TooFar).then_some(sign);
     }
 
     /// Tells the recorder and the look what the rope did.
@@ -967,6 +1096,9 @@ impl BfBear {
         // A positive angle is on the left.
         self.rope.arm = usize::from(side < 100f32.to_radians());
         self.event("rope_wind");
+        if self.rope.sign.is_some_and(|sign| sign.says == Says::TooFar) {
+            self.event("rope_too_far");
+        }
     }
 
     /// An arm of the visible bear in this frame.
@@ -992,7 +1124,9 @@ impl BfBear {
         if before != self.rope.hands.now().map(|n| n.0)
             && matches!(self.rope.hands.now(), Some((Winds, ..)))
         {
-            self.rope.throws_at = self.rope_target(place, false, can).map(|hit| hit.point);
+            let wait = self.time_to_throw();
+            let at = self.rope_target(place, false, can, wait);
+            self.rope.throws_at = at.map(|hit| hit.point);
             self.choose_arm();
         }
         if now == Now::Press && self.rope.rope == Rope::Coiled {
@@ -1006,7 +1140,7 @@ impl BfBear {
         }
         let p = self.rope.p;
         let body = self.middle();
-        let hit = self.rope_target(place, aimed, can);
+        let hit = self.rope_target(place, aimed, can, 0.0);
         let (hit, grip) = match (hit, self.surface()) {
             (Some(hit), Some(mut surface)) => {
                 let grip = surface.grip(&hit);
@@ -1337,10 +1471,7 @@ impl BfBear {
         let p = self.rope.p;
         let body = self.middle();
         let mut show = RopeShow {
-            mark: self.rope.mark.map(|hit| {
-                let grip = self.surface().map_or(1.0, |mut s| s.grip(&hit));
-                (hit.point, hit.normal, hold_of(grip, &p) == Hold::Firm)
-            }),
+            sign: self.rope.sign,
             ..RopeShow::default()
         };
         let mut surface = match self.rope.rope {

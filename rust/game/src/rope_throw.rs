@@ -182,24 +182,6 @@ impl Hands {
     }
 }
 
-/// How far away a place can be, so that the rope still reaches it when the
-/// spike gets there. The bear falls while it winds up (`wait`) and while the
-/// spike flies. `up` is its speed up now, and `gravity` pulls it down.
-pub fn reach(length: f32, up: f32, gravity: f32, wait: f32, p: &ThrowParams) -> f32 {
-    let falls = |t: f32| (0.5 * gravity * t * t - up * t).max(0.0);
-    // The sum grows with the distance: halve the way to the answer.
-    let (mut near, mut far) = (0.0, length);
-    for _ in 0..12 {
-        let mid = 0.5 * (near + far);
-        if mid + falls(wait + mid / p.throw_speed) <= length {
-            near = mid;
-        } else {
-            far = mid;
-        }
-    }
-    near
-}
-
 /// How much longer the hands take with these arms.
 pub fn slow_part(arms: usize) -> f32 {
     if arms >= 2 {
@@ -296,17 +278,6 @@ mod tests {
         assert!((steps as f32 * DT - p.wind_up).abs() < 0.02, "{steps}");
         assert!(hands.aimed);
         assert_eq!(hands.now(), None);
-    }
-
-    #[test]
-    fn a_bear_that_falls_fast_reaches_less_far() {
-        let p = ThrowParams::default();
-        let still = reach(15.0, 0.0, 20.0, 0.0, &p);
-        let fast = reach(15.0, -10.0, 20.0, 0.0, &p);
-        assert!(still > 12.0 && still < 14.0, "{still}");
-        assert!(fast < still - 1.5 && fast > 6.0, "{fast}");
-        assert!(reach(15.0, 5.0, 20.0, 0.0, &p) > still);
-        assert!(reach(15.0, -10.0, 20.0, 0.2, &p) < fast);
     }
 
     #[test]

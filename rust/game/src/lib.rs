@@ -61,6 +61,7 @@ mod rope_film;
 mod rope_lie;
 mod rope_look;
 mod rope_pose;
+mod rope_sign;
 mod rope_throw;
 mod scatter;
 mod smoke_cave_check;

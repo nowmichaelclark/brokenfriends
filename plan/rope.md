@@ -69,6 +69,12 @@ stays as a setting, because we may go back to it.
 
 - **Two presses, as before.** One lets go and yanks. One throws. The second
   press can come early: the bear throws as soon as the spike is in its paw.
+- **The sign.** A bear in the air that can throw, and a player who aims, always
+  see what a press does now. A whole ring with a dot is on the rock where the
+  spike will hold (orange: it comes out after a while). A broken red ring means
+  that the rock is too far away. If the place is out of view, the ring stays at
+  the edge of the screen on that side. It counts the wind-up, the flight and
+  the fall, so a miss is a mistake of the player.
 - **The fall is the price.** From one swing to the next, about 0.5 to 0.9 s
   go by. A bear that lets go on the way up drops up to 4 m. One that lets go
   late, or low over the ground, hits the ground.

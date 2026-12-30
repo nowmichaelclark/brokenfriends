@@ -646,6 +646,10 @@ impl ZoneRecipe {
         }
         if highlands.land.map(|l| l.kind) == Some(crate::landform::Kind::Pools) {
             looks.ground.of_lime(draw.unit("looks.lime"));
+            // The spring runs over each dam, so most of the pools are full.
+            let water = &mut highlands.water;
+            water.pond_part = water.pond_part.max(0.9);
+            water.full_lake_chance = water.full_lake_chance.max(0.8);
         }
         looks.ground.not_black();
         // Loose rock has the colours of the cliff that it fell from.

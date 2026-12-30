@@ -831,6 +831,19 @@ void fragment() {
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 		}
+		// The same rock as on the land: its tile lies on the walls too. Noise
+		// alone was a soft blur close by, and a mouth was a patch of other rock.
+		float tiled = own < 0.5 ? 1.0 - smoothstep(14.0, 30.0, dist) : 0.0;
+		if (tiled > 0.0) {
+			vec3 way = abs(nw);
+			vec2 at = (way.y > max(way.x, way.z) ? world_pos.xz : (way.x > way.z ? world_pos.zy : world_pos.xy)) / ground_tile_m;
+			float lv = log2(max(dist, 0.3) * 0.05);
+			float part = textureLod(ground_tile, at, max(lv, 0.0)).r / ground_flat;
+			if (lv < 0.6) {
+				part *= mix(1.0, textureLod(ground_tile, at.yx * 5.3, max(lv + 2.4, 0.0)).r / ground_flat, 0.7 * (1.0 - smoothstep(-0.6, 0.6, lv)));
+			}
+			stone *= mix(1.0, clamp(part, 0.45, 1.5), 0.75 * tiled);
+		}
 		// The colour of a crust or a sinter runs over into the last triangle of
 		// the rock. As a tone it made a bright fringe there.
 		float plain_tone = side == 1 ? tone : mix(tone, min(tone, 1.0), smoothstep(0.02, 0.2, baked.a));

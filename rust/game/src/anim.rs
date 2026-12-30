@@ -655,6 +655,8 @@ pub struct BearAnim {
     was_carried: bool,
     /// 1 when the bear just lost its balance.
     balance: f32,
+    /// 1 while the bear stumbles after its own weight, 0 when it is steady.
+    trips: f32,
     /// 1 on ground that is not even.
     rough: f32,
     /// How far ahead of the hips the feet go now, in model space.
@@ -731,6 +733,7 @@ impl Default for BearAnim {
             rise: 0.0,
             was_carried: false,
             balance: 0.0,
+            trips: 0.0,
             rough: 0.0,
             brace_shift: Vec3::ZERO,
             rest: Rest::default(),
@@ -1011,6 +1014,11 @@ impl BearAnim {
         let rise = (rise_along(normal, now.velocity_m)).abs();
         let steep = smooth(rise / 0.85);
         let long = long * (1.0 - self.flow.steep_steps * steep);
+        // A stumble is a row of quick small steps, with the feet apart.
+        let trips = f32::from(input.view.stumble && grounded);
+        let rate = if trips > self.trips { 25.0 } else { 5.0 };
+        self.trips += (trips - self.trips) * blend(rate, dt);
+        let long = long * (1.0 - 0.34 * self.trips);
         let stride =
             long * stride_length(speed, self.slip, p) * input.profile.stride_scale.max(0.1);
         self.duty = match gait {
@@ -1060,7 +1068,7 @@ impl BearAnim {
         self.brace_shift = self.brace_shift.lerp(brake, blend(rate, dt));
         self.balance *= (-1.9 * dt).exp();
         let unsteady = 1.0 - input.view.balance.clamp(0.0, 1.0);
-        self.balance = self.balance.max(unsteady);
+        self.balance = self.balance.max(unsteady).max(self.trips);
         self.rough *= (-0.9 * dt).exp();
         if grounded {
             self.step_feet(p, homes, &now, slow, stride, phase_step, ground);

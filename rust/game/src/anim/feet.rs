@@ -220,8 +220,12 @@ impl BearAnim {
             }
         }
         if runs {
-            // The leading foot starts its stance now.
-            self.phase = if lead == 0 { 0.02 } else { 0.52 };
+            // The leading foot starts its stance when it is on the ground.
+            let soon = match self.feet[lead].state {
+                FootState::Swing { u, .. } => (1.0 - u) * (1.0 - self.duty),
+                FootState::Planted => 0.0,
+            };
+            self.phase = (1.02 - soon + 0.5 * lead as f32).fract();
         }
     }
 

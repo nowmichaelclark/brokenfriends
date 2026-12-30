@@ -384,7 +384,11 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
             p.paddle_acceleration.max(0.1) * (1.0 - p.thick_accel_loss.clamp(0.0, 0.95) * visc);
         rel = match glide_turn(rel, target, i.dive.is_some(), visc, i.dt, p) {
             Some(v) => v,
-            None => approach(rel, target, accel * i.dt),
+            None => {
+                // The limbs push hard against a way that the bear turns from.
+                let back = p.glide_fade > 0.0 && rel.0 * target.0 + rel.1 * target.1 < 0.0;
+                approach(rel, target, accel * if back { 2.0 } else { 1.0 } * i.dt)
+            }
         };
     } else {
         // The water slows a gliding bear. Thick water does it faster.

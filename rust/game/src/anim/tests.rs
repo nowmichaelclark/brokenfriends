@@ -935,3 +935,109 @@ fn a_fast_bear_dives_head_first_and_a_slow_one_feet_first() {
         assert!(seen.body < 0.35, "the body turns by {}", seen.body);
     }
 }
+
+#[test]
+fn a_hit_from_each_side_shows_and_the_bear_runs_on() {
+    let ways = [-Vec3::Z, Vec3::Z, Vec3::X, -Vec3::X, -Vec3::Y];
+    for (i, way) in ways.into_iter().enumerate() {
+        for lost in [&[][..], &[0], &[3], &[2, 3], &[0, 1, 2, 3]] {
+            let limbs = without(lost);
+            let mut hit = Walker::new(Plane::flat());
+            hit.limbs = limbs;
+            hit.view.wish = Vec2::Y;
+            hit.run(hit.gait_speed(1.4), 1.0);
+            let mut free = Walker::new(Plane::flat());
+            free.limbs = limbs;
+            free.view.wish = Vec2::Y;
+            free.run(free.gait_speed(1.4), 1.0);
+            let far = |a: &Walker, b: &Walker| {
+                let heads = a.pose.head.angle_between(b.pose.head);
+                let bodies = a.pose.body.translation - b.pose.body.translation;
+                heads + bodies.length()
+            };
+            hit.view.bonk_speed = 3.0;
+            hit.view.bonk_normal = way;
+            let mut most = 0.0f32;
+            for step in 0..150 {
+                let t = step as f32 * DT;
+                hit.view.bonk_age = t;
+                hit.view.dazed = (1.0 - t / 0.3).max(0.0);
+                let before = [0, 1].map(|arm| hit.tip(arm));
+                let speed = hit.gait_speed(1.4);
+                hit.step(speed, true);
+                free.step(speed, true);
+                for arm in 0..2 {
+                    let moved = hit.tip(arm).distance(before[arm]);
+                    assert!(moved < 0.13, "way {i}, arm {arm}, step {step}: {moved} m");
+                }
+                if step < 20 {
+                    most = most.max(far(&hit, &free));
+                }
+            }
+            assert!(most > 0.15, "way {i}, {lost:?}: {most}");
+            assert!(
+                far(&hit, &free) < 0.08,
+                "way {i}, {lost:?}: it does not end"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_slam_is_flat_on_the_wall() {
+    let mut w = Walker::new(Plane::flat());
+    let deep = |w: &Walker| w.pose.body.transform_vector3(Vec3::Z).length();
+    let before = deep(&w);
+    w.view.state = MoveState::Slam;
+    w.view.normal = -Vec3::Z;
+    w.view.bonk_normal = -Vec3::Z;
+    w.view.bonk_speed = 9.0;
+    for step in 0..12 {
+        w.view.bonk_age = step as f32 * DT;
+        w.view.part = step as f32 / 12.0;
+        w.view.dazed = 1.0;
+        w.step(0.0, true);
+    }
+    assert!(deep(&w) < 0.8 * before, "{} of {before}", deep(&w));
+}
+
+#[test]
+fn a_bear_looks_at_the_place_of_a_lost_arm() {
+    let mut w = Walker::new(Plane::flat());
+    w.run(0.0, 0.5);
+    // It comes back from a tumble without the arm.
+    w.limbs = without(&[0]);
+    w.anim.reset();
+    w.run(0.0, 0.5);
+    // The left side is +X.
+    let nose = w.pose.head * Vec3::Z;
+    assert!(nose.x > 0.35, "it looks to {nose}");
+    w.run(0.0, 3.0);
+    let nose = w.pose.head * Vec3::Z;
+    assert!(nose.x.abs() < 0.8, "it still looks to {nose}");
+}
+
+#[test]
+fn a_fall_that_stopped_before_the_ground_is_no_hard_landing() {
+    let mut w = Walker::new(Plane::flat());
+    w.y = 3.0;
+    // The bear falls fast, and then a rope lets it down slowly.
+    while w.y > 1.0 {
+        w.y -= 9.0 * DT;
+        w.step(0.0, false);
+    }
+    while w.y > 0.0 {
+        w.y = (w.y - 1.0 * DT).max(0.0);
+        w.step(0.0, false);
+    }
+    let hips = |w: &Walker| w.pose.body.transform_point3(w.rig.hip_pivot).y;
+    let mut lowest = 1.0_f32;
+    for _ in 0..40 {
+        w.step(0.0, true);
+        lowest = lowest.min(hips(&w));
+    }
+    assert!(
+        lowest > 0.6 * w.rig.hip_height(),
+        "the hips are at {lowest}"
+    );
+}

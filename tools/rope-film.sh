@@ -22,6 +22,8 @@ while [ $# -gt 0 ]; do
     --size) size="$2"; shift 2 ;;
     --fps) fps="$2"; shift 2 ;;
     --keep) keep="$2"; shift 2 ;;
+    # Saves each Nth frame: the same script gives the same run as in a check.
+    --every) every="$2"; args+=("--bf-rope-every=$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -45,7 +47,7 @@ mkdir -p "$frames" "$(dirname "$out")"
   --disable-vsync -- --bf-test=rope "--bf-rope-out=$frames" "${args[@]}" \
   >"$frames/log.txt" 2>&1 || { grep BfRopeFilm "$frames/log.txt" >&2 || tail -5 "$frames/log.txt" >&2; }
 grep "BfRopeFilm" "$frames/log.txt" || true
-ffmpeg -loglevel error -y -framerate "$fps" -i "$frames/%04d.jpg" \
+ffmpeg -loglevel error -y -framerate "$((fps / ${every:-1}))" -i "$frames/%04d.jpg" \
   -c:v libx264 -pix_fmt yuv420p -crf 21 -movflags +faststart "$out"
 [ -n "$keep" ] || rm -rf -- "$frames"
 echo "$out"

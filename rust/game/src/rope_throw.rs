@@ -31,12 +31,12 @@ impl Default for ThrowParams {
         ThrowParams {
             wind_up: 0.16,
             chain_wind_up: 0.13,
-            throw_speed: 36.0,
+            throw_speed: 44.0,
             yank: 0.12,
             back_speed: 50.0,
             catch: 0.05,
             keep_press: 0.45,
-            spare: 3.0,
+            spare: 4.0,
         }
     }
 }
@@ -87,6 +87,9 @@ pub enum Now {
     Nothing,
     /// The spike leaves the paw.
     Release,
+    /// The spike is back, and a press waited for it, but the bear is not in
+    /// the air: the press does what it does there.
+    Press,
 }
 
 /// The hands of the bear between two throws.
@@ -152,10 +155,14 @@ impl Hands {
         match act {
             Act::Wind => Now::Release,
             _ => {
-                if waited > 0.0 && ready {
-                    self.waits = 0.0;
-                    self.wind(p.chain_wind_up * slow, true, false);
+                if waited <= 0.0 {
+                    return Now::Nothing;
                 }
+                self.waits = 0.0;
+                if !ready {
+                    return Now::Press;
+                }
+                self.wind(p.chain_wind_up * slow, true, false);
                 Now::Nothing
             }
         }
@@ -253,6 +260,17 @@ mod tests {
         assert!((one - least).abs() < 0.07, "{one}, {least}");
         // A press that came much too early does not count.
         assert_eq!(chain(1.0, |i| i == 2), None);
+    }
+
+    #[test]
+    fn a_press_that_waits_is_not_lost_on_the_ground() {
+        let p = ThrowParams::default();
+        let mut hands = Hands::default();
+        hands.press(&p);
+        hands.caught(&p, 1.0);
+        let got: Vec<Now> = (0..10).map(|_| hands.step(DT, false, &p, 1.0)).collect();
+        assert_eq!(got.iter().filter(|n| **n == Now::Press).count(), 1);
+        assert_eq!(hands.now(), None);
     }
 
     #[test]

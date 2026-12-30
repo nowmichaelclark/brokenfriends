@@ -886,6 +886,11 @@ impl BfBear {
             self.rope.throws_at = self.rope_target(place, false, can).map(|hit| hit.point);
             self.choose_arm();
         }
+        if now == Now::Press && self.rope.rope == Rope::Coiled {
+            let act = button(&self.rope.rope, place, false, can);
+            self.rope_act(act, place, false, can);
+            return;
+        }
         // A bear that got to a wall in the meantime needs its paws there.
         if now != Now::Release || self.rope.rope != Rope::Coiled || !(free || aimed) {
             return;

@@ -77,6 +77,8 @@ mouse_filter = 2
 
 [node name="BearStudio" type="BfBearStudio" parent="."]
 
+[node name="BearSight" type="BfBearSight" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="Replay" type="BfReplay" parent="."]

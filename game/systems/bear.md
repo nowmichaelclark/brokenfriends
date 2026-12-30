@@ -59,9 +59,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     no ring that shows.
   - **Fur.** One shader for all parts. Rust makes a small fur texture
     (short fibres, tufts, worn places). The light sees the fibres
-    (`fibre_relief_m`), the edges are a little paler (`sheen`), and a
-    little noise makes the outline fuzzy. The folds are darker: the
-    mesh holds that, so it costs nothing.
+    (`fibre_relief_m`), and a little noise makes the outline fuzzy. The
+    folds are darker: the mesh holds that, so it costs nothing.
+  - **It shows on each ground.** In the sun, the edges of the bear are
+    softly darker (`sheen`), so it shows on pale ground. Where the sun
+    does not come, the bear has a little light of its own (`own_light`,
+    and a part of it on its dark side, `own_back`), so it shows on dark
+    ground, in caves and in the smog. There is no line of light at the
+    edges: it would show where two parts meet. `--bf-test=bear-sight`
+    measures it (`check-tools.md`).
   - **Shadows.** The cells of the shadow map are large for a small bear,
     so its own shadow was only dark marks at the chin and the shoulders.
     Things nearer than `shadow_out_m` (0.3 m) toward the sun make no

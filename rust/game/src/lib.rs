@@ -14,6 +14,7 @@ mod bear;
 mod bear_looks;
 mod bear_model;
 mod bear_shape;
+mod bear_sight;
 mod bear_studio;
 mod camera_probe;
 mod cave_camera_check;

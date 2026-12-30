@@ -74,7 +74,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   (`climb.rs`) does not read the holds. The hands can show a hold that
   the climb did not use.
 - **The look of the bear** (R17, R35). Mikey picked the round body. The
-  honey tan of the fur, the seam on the belly and the wet look are
+  honey tan of the fur (light enough to show on brown ground), the seam on the belly and the wet look are
   first guesses.
 - **How much the limbs bend.** Up to about 50 degrees (`limb_bend_deg`
   on `Model`), and only when a limb becomes shorter. A mock-up with a

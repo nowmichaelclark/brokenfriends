@@ -56,6 +56,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Jump off.** Jump with the stick away from the wall pushes the
     bear away from the wall. For 0.4 s after that, the bear cannot
     grab a wall.
+  - **Fast catch.** With the stick to the wall, a bear in the air catches
+    a wall at up to 12 m/s (`tuck_save_speed`). Else it tumbles from 8.
   - **Let go (R21).** The let-go button drops the bear. It gets a
     small push away from the wall.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
@@ -207,7 +209,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     `seam_health("LeftArm")`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,
     `seam:<limb>:<stage>`, `limb_lost` and `limb_sewn`. A ragdoll that
-    falls 1 m through the ground gives `back_on_ground` and gets up.
+    falls 1 m through the ground gives `back_on_ground` and gets up. A
+    bear deep in the rock of a cave goes back to its last open place.
     The report has a section "Tumbles and limbs". Each sample has
     `seam_min`, the lowest seam health.
   - **Cost.** The ragdoll exists only during a tumble: 6 bodies, 5

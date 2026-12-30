@@ -55,7 +55,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Start.** Push into the surface. On the ground, the climb starts
     after 0.15 s, or after 0.03 s in a run. In the air, it starts at once.
     Its speed carries it on up or along the wall for a moment.
-  - **Move.** "Into the wall" is up, "away from the wall" is down. Left and
+  - **Move.** "Into the wall" is up, "away from it" is down. Left and
     right are to the side.
   - **Stop.** The climb stops on ground flatter than 45 degrees. At
     the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.

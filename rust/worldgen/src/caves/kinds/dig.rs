@@ -10,7 +10,7 @@ use super::super::build::{dist2, Land, Rng};
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
 use super::super::field::grain_depth;
 use super::super::forms::{PoolPlan, Sponge};
-use super::super::grain::GrainWorld;
+use super::super::grain::{Grain, GrainWorld};
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
 };
@@ -412,6 +412,7 @@ impl<'a> Dig<'a> {
                 prof: s.prof,
                 lean: s.lean,
                 round: s.round,
+                facet: [0.0; 2],
             },
             owner: AirOwner::Room(node),
             skin,
@@ -811,6 +812,7 @@ impl<'a> Dig<'a> {
                 prof: s.prof,
                 lean: s.lean,
                 round: s.round.min(t.round),
+                facet: [0.0; 2],
             },
             owner: AirOwner::Way(e, from, from + 1.0 / along),
             skin: self.skin(a, s.half.min(t.half), s.high.min(t.high)),
@@ -848,6 +850,7 @@ impl<'a> Dig<'a> {
                     prof: s.prof,
                     lean: s.lean,
                     round: s.round.min(t.round),
+                    facet: [0.0; 2],
                 },
                 owner: AirOwner::Way(e, i as f32 / n, (i + 1) as f32 / n),
                 skin,
@@ -899,12 +902,28 @@ impl<'a> Dig<'a> {
                 prof: s.prof,
                 lean: s.lean,
                 round: s.round,
+                facet: self.block_way(floor, s.half),
             },
             owner: AirOwner::Way(e, 1.0, 0.0),
             skin,
             relief_m: 0.0,
         });
         n
+    }
+
+    /// The outline of a shaft: hard rock falls out between its cracks, so the
+    /// hole is a block. Water and lava leave a round one.
+    fn block_way(&self, at: V3, half: f32) -> [f32; 2] {
+        let g = &self.on.geology;
+        let hard = matches!(
+            GrainWorld::of(g.rock_at(at[0], at[2])),
+            Grain::Slabs | Grain::Blocks | Grain::Columns | Grain::Beds
+        );
+        if self.one_rock || !hard || half < 1.4 {
+            return [0.0; 2];
+        }
+        let v = (at[0] * 0.37 + at[2] * 0.61).rem_euclid(1.0);
+        g.joints[usize::from(v < 0.4)].map(|j| j * (1.0 + 0.5 * v))
     }
 
     // ---- the day ----
@@ -1065,6 +1084,7 @@ impl<'a> Dig<'a> {
                     prof: s.prof,
                     lean: s.lean,
                     round: s.round,
+                    facet: [0.0; 2],
                 },
                 owner: AirOwner::Way(e, ((ground - floor) / deep).min(1.0), 0.0),
                 skin,
@@ -1143,6 +1163,7 @@ impl<'a> Dig<'a> {
                 prof: [0.8, 0.95, 1.0, 1.15],
                 lean: [0.0; 2],
                 round: 0.4,
+                facet: [0.0; 2],
             },
             owner: AirOwner::Way(e, t, 0.0),
             skin,
@@ -1669,6 +1690,7 @@ impl<'a> Dig<'a> {
                 prof: s.prof,
                 lean: s.lean,
                 round: s.round,
+                facet: [0.0; 2],
             }),
             skin,
         });

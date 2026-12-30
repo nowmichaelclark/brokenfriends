@@ -217,6 +217,10 @@ impl BfSwimFilm {
                 return true;
             }
             f.started = true;
+            // Not before: a bear that floats beside its limb sews it on.
+            for limb in &f.limbs {
+                bear.bind_mut().set_limb(GString::from(limb), false);
+            }
             let _ = std::fs::create_dir_all(&f.out);
         }
 
@@ -329,9 +333,6 @@ fn place_bear(f: &mut Film, terrain: &Gd<BfTerrain>, bear: &mut Gd<BfBear>) -> b
     let place = Vector3::new(at.x, level + 0.05, at.y);
     bear.bind_mut().restore_limbs();
     bear.bind_mut().go_to_facing(place, f.way);
-    for limb in &f.limbs {
-        bear.bind_mut().set_limb(GString::from(limb), false);
-    }
     bear.clone()
         .upcast::<Node3D>()
         .reset_physics_interpolation();

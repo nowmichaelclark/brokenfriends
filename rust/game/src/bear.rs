@@ -2195,9 +2195,12 @@ impl BfBear {
             }
         }
         let lost = (0..4).any(|i| self.seams.stage(i) == Stage::Detached);
-        // A bear that floats beside its limb can sew it on too.
+        // A bear that floats beside its limb can sew it on too, but not one
+        // that dives.
+        let dives = self.diving || (self.swimming && self.dive_down);
         let still = self.mode == Mode::Walk
             && self.last_wish == Vector2::ZERO
+            && !dives
             && (self.base().is_on_floor() || self.swimming);
         if !(lost && still) {
             self.sew_hold = 0.0;

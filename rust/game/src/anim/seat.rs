@@ -192,7 +192,9 @@ impl BearAnim {
         let hug = Vec2::new(1.0, -0.05);
         let open = Vec2::new(0.9, 0.75);
         let a = reach.lerp(hug, smooth((t - 0.10) / 0.18));
-        (a.lerp(open, smooth((t - 0.72) / 0.2)), 0.92)
+        // The elbows bend while the bear lies on its arms.
+        let bent = smooth(t / 0.15) * smooth((0.75 - t) / 0.3);
+        (a.lerp(open, smooth((t - 0.72) / 0.2)), 0.95 - 0.28 * bent)
     }
 
     pub(super) fn ball_leg(&self, leg: usize) -> (Vec2, f32) {

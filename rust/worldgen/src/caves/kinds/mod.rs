@@ -650,8 +650,13 @@ pub(super) fn build(
                 if last.iter().rev().take(3).any(|k| *k == w.0) {
                     w.1 *= 0.05;
                 }
+                // And no kind fills a land where few others fit (seeded 6: half
+                // of the caves between its spires were dens).
+                if 3 * last.iter().filter(|k| **k == w.0).count() > NEAR_CAVES + count {
+                    w.1 = 0.0;
+                }
             }
-            if list.is_empty() {
+            if list.iter().all(|w| w.1 <= 0.0) {
                 continue;
             }
             let w: Vec<f32> = list.iter().map(|w| w.1).collect();

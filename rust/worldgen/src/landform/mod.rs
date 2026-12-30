@@ -536,6 +536,11 @@ impl LandParams {
         if let Some(geo) = p.geology.clone() {
             self.kind.knobs(p, &geo);
         }
+        if self.kind == Kind::Pools {
+            // The spring runs over each dam, so most of the pools are full.
+            p.water.pond_part = p.water.pond_part.max(0.9);
+            p.water.full_lake_chance = p.water.full_lake_chance.max(0.8);
+        }
     }
 
     /// The share of the mountains with the ledges of `crags.rs`. The walls of

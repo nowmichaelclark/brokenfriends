@@ -6,7 +6,7 @@ use crate::climb::{
     find_grab, slope_angle, stamina_drain, wall_axes, wall_input, Climb, ClimbParams, Hit, Step,
     Surface,
 };
-use crate::flow::{FlowParams, MoveView, Path, Presses, Roll};
+use crate::flow::{Balance, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
 use crate::lost_limb::{self, BfLostLimb, LostLimbSpec, BEAR_PARTS_LAYER, LOST_LIMB_GROUP};
@@ -556,6 +556,39 @@ pub struct BfBear {
     #[init(val = true)]
     flow_water: bool,
 
+    /// A run down a steep hill or over rough ground can lose its balance.
+    #[export]
+    #[init(val = true)]
+    flow_balance: bool,
+
+    /// The bear runs a little faster down a slope and slower up it.
+    #[export]
+    #[init(val = true)]
+    flow_slopes: bool,
+
+    /// A run down a slope less steep than this is always steady, in degrees.
+    #[export]
+    #[init(val = 24.0)]
+    steady_fall_degrees: f32,
+
+    /// The balance that a bend of the ground costs a running bear, for each
+    /// radian (0 to 1).
+    #[export]
+    #[init(val = FlowParams::default().rough_cost)]
+    rough_cost: f32,
+
+    /// The part of the speed that a slope gives on the way down (for a sine
+    /// of 1).
+    #[export]
+    #[init(val = FlowParams::default().slope_gain_down)]
+    slope_gain_down: f32,
+
+    /// The part of the speed that a slope takes on the way up (for a sine
+    /// of 1).
+    #[export]
+    #[init(val = FlowParams::default().slope_loss_up)]
+    slope_loss_up: f32,
+
     /// Speed above a run fades this fast on the ground, in m/s each second.
     #[export]
     #[init(val = FlowParams::default().carry_fade)]
@@ -718,6 +751,11 @@ pub struct BfBear {
     #[init(val = 0.03)]
     run_grab_delay: f32,
 
+    /// After a grab, the body swings to the wall at this rate, in 1/s.
+    #[export]
+    #[init(val = 18.0)]
+    grab_settle_rate: f32,
+
     /// A bear that loses a wall can still jump off it for this time, in
     /// seconds.
     #[export]
@@ -740,6 +778,10 @@ pub struct BfBear {
     #[init(val = 0.04)]
     water_leap_stamina: f32,
 
+    /// The balance of the bear on its feet.
+    balance: Balance,
+    /// The way from the place on the wall to the body, just after a grab.
+    grab_gap: Vec3,
     /// The buttons of the last moment.
     presses: Presses,
     /// The player holds the jog button.
@@ -1796,6 +1838,7 @@ impl BfBear {
             &self.swim_params(),
         );
         let speed = gait.speed_scale
+            * self.slope_part(wish)
             * slow
             * water_slow
             * if jogging {
@@ -1899,6 +1942,9 @@ impl BfBear {
             return;
         }
         self.stay_above_ground();
+        if self.keep_balance(delta) {
+            return;
+        }
         if on_floor && !self.base().is_on_floor() && self.try_lip() {
             return;
         }
@@ -2020,7 +2066,14 @@ impl BfBear {
         self.stamina = (self.stamina - hard).max(0.02);
         let climb = Climb::start(&mut surface, hit, speed, &p);
         self.base_mut().set_velocity(Vector3::ZERO);
-        self.set_centre(climb.centre);
+        // The body is still a little away from the place on the wall. It
+        // swings there in the next steps, and does not jump.
+        self.grab_gap = if self.flow_climb {
+            centre - climb.centre
+        } else {
+            Vec3::ZERO
+        };
+        self.set_centre(climb.centre + self.grab_gap);
         self.mode = Mode::Climb(climb);
         self.was_sliding = false;
         self.event("grab");
@@ -2100,7 +2153,9 @@ impl BfBear {
 
         match climb.step(&mut surface, input, delta, &p) {
             Step::Hold => {
-                self.set_centre(climb.centre);
+                let settle = (-self.grab_settle_rate.max(1.0) * delta).exp();
+                self.grab_gap *= settle;
+                self.set_centre(climb.centre + self.grab_gap);
                 self.mode = Mode::Climb(climb);
             }
             Step::Ground { feet } => {

@@ -24,10 +24,12 @@ use super::portal::{turned, Outline, Portal, PortalKind};
 use super::sdf::{normalize, Part, V3};
 use super::{Fabric, Form, Kind, Rng, RockStyle};
 use crate::caves::{Caves, Mouth, MouthFront, MouthKind};
+use crate::detmath::sin_cos;
 use crate::geology::Rock;
 use crate::highlands::Zone;
 use crate::noise::{gradient_noise, hash01};
 use crate::scatter::Exclusion;
+use crate::water::WaterKind;
 
 /// The smallest and the largest way in that gets a lintel: half its width, and its
 /// height.
@@ -438,8 +440,44 @@ fn breaks(rock: Rock, r: &mut Rng, big: f32) -> (Broken, (f32, f32), V3, f32) {
     }
 }
 
+/// Finds the foot of a cliff in a lake or the sea near a place, and gives the point
+/// on it about a metre over the water.
+///
+/// Waves cut a cliff at the height of the water, so a real one has a notch there
+/// with the rock over it hanging out.
+pub(super) fn notch(zone: &Zone, p: [f32; 2]) -> Option<[f32; 2]> {
+    let h = |x: f32, z: f32| zone.heights.sample_world(x, z);
+    for k in 0..16 {
+        let (s, c) = sin_cos(std::f32::consts::TAU * (k % 8) as f32 / 8.0);
+        let far = 7.0 + 7.0 * (k / 8) as f32;
+        let Some(water) = zone.water.at(&zone.heights, p[0] + c * far, p[1] + s * far) else {
+            continue;
+        };
+        if water.body.kind == WaterKind::River || water.depth < 0.5 {
+            continue;
+        }
+        let up = water.level + 1.1;
+        // From the water back to the place.
+        for i in 0..=2 * far as i32 {
+            let t = far - 0.5 * i as f32;
+            let q = [p[0] + c * t, p[1] + s * t];
+            if h(q[0], q[1]) >= up {
+                return Some(q);
+            }
+        }
+    }
+    None
+}
+
 /// A shelf of hard rock on a steep face at a place, if the face is high enough.
-pub(super) fn shelf(zone: &Zone, at: [f32; 2], style: &RockStyle, seed: u32) -> Option<Portal> {
+/// `wet`: it is the roof of a notch over the water.
+pub(super) fn shelf(
+    zone: &Zone,
+    at: [f32; 2],
+    wet: bool,
+    style: &RockStyle,
+    seed: u32,
+) -> Option<Portal> {
     let h = |x: f32, z: f32| zone.heights.sample_world(x, z);
     let slope = |e: f32| {
         [
@@ -456,7 +494,7 @@ pub(super) fn shelf(zone: &Zone, at: [f32; 2], style: &RockStyle, seed: u32) -> 
     let along = |t: f32| h(at[0] + way[0] * t, at[1] + way[1] * t);
     let face = along(-7.0) - along(7.0);
     let y = h(at[0], at[1]);
-    if face < 8.0 || along(-3.0) - y < 2.0 {
+    if face < if wet { 5.0 } else { 8.0 } || along(-3.0) - y < 2.0 {
         return None;
     }
     let rock = zone.geology.as_ref()?.rock_at(at[0], at[1]);
@@ -474,7 +512,14 @@ pub(super) fn shelf(zone: &Zone, at: [f32; 2], style: &RockStyle, seed: u32) -> 
         _ => Broken::Beds(r.range(1.1, 2.0)),
     };
     let far = r.range(far.0, far.1);
-    let shelf = Outcrop::shelf(&mut r, broken, far, size, seed, way);
+    let mut shelf = Outcrop::shelf(&mut r, broken, far, size, seed, way);
+    if wet {
+        // Nothing hangs in the water, so the bear can swim in under it.
+        shelf.down = 0.9;
+        shelf.lean = 0.0;
+        shelf.over = 1.2 * shelf.over + 0.6;
+        shelf.thick += 0.5;
+    }
     let turn = [way[1], -way[0]];
     let ground = |x: f32, z: f32| {
         h(

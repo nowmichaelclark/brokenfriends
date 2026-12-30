@@ -40,6 +40,22 @@ A cliff near the eye has it too. Cave walls and far ground have it as light only
 Hard rock splits along long straight joints with short ones between them, and in
 parts it is whole. Only mud, salt and lava have cells. Turf hides most of it.
 
+## Rock that stands out
+
+A height map has one height for each place, so it has no overhang.
+`rust/worldgen/src/rocks/lintel.rs` adds the rock that hangs out:
+
+- **Outcrops:** the bare rock round each cave mouth, with a hard part over the way
+  in and more rock at one side than at the other.
+- **Shelves:** up to 110 in a world, on faces of 48 degrees and more, 8 m high. A
+  hard bed stands out, and the bear can stand on it. Where the cliff stands in a
+  lake or the sea, the shelf is the roof of a notch about 1 m over the water, and
+  the bear can swim in under it.
+
+An outcrop is the face of the hill itself, moved out, so it has the form of its
+slope. `outcrop.gdshader` gives it the layers and the cracks of that hill. (Rock
+forms put on a slope looked like a wall that somebody had built.)
+
 ## Scale
 
 - Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and

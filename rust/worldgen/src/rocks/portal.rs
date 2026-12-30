@@ -411,28 +411,36 @@ fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) ->
     const CELL_M: f32 = 26.0;
     /// The most shelves of a world.
     const MOST: usize = 110;
-    let half = 0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0;
+    // The bear goes about 600 m from the middle of a zone.
+    let half = (0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0).min(740.0);
     let n = (2.0 * half / CELL_M) as i32;
     let seed = zone.seed ^ 0x5E1F;
-    let mut sites: Vec<(u32, [f32; 2])> = (0..n * n)
+    let mut sites: Vec<(u32, [f32; 2], bool)> = (0..n * n)
         .into_par_iter()
         .filter_map(|c| {
             let (i, k) = (c % n, c / n);
             let at = |a: i32, salt: u32| (a as f32 + hash01(i, k, seed ^ salt)) * CELL_M - half;
             let p = [at(i, 1), at(k, 2)];
             let near = |x: f32, z: f32, r: f32| (x - p[0]).hypot(z - p[1]) < r;
-            let free = !crate::caves::wet_near(zone, p[0], p[1], 6.0)
-                && !busy.iter().any(|b| near(b.x, b.z, b.radius + 6.0))
+            let free = !busy.iter().any(|b| near(b.x, b.z, b.radius + 6.0))
                 && !caves
                     .mouths()
                     .any(|m| near(m.pos[0], m.pos[2], m.radius_m + 16.0));
-            free.then(|| (hash2(i, k, seed ^ 3), p))
+            if !free {
+                return None;
+            }
+            let hash = hash2(i, k, seed ^ 3);
+            if let Some(q) = super::lintel::notch(zone, p) {
+                return Some((hash, q, true));
+            }
+            (!crate::caves::wet_near(zone, p[0], p[1], 6.0)).then_some((hash, p, false))
         })
         .collect();
-    sites.sort_unstable_by_key(|s| s.0);
+    // The notches first: there are few of them.
+    sites.sort_unstable_by_key(|s| (!s.2, s.0));
     let mut made: Vec<Portal> = sites
         .par_iter()
-        .filter_map(|(hash, p)| super::lintel::shelf(zone, *p, style, *hash))
+        .filter_map(|(hash, p, wet)| super::lintel::shelf(zone, *p, *wet, style, *hash))
         .collect();
     made.truncate(MOST);
     for (i, p) in made.iter_mut().enumerate() {

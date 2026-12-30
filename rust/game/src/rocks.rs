@@ -59,7 +59,7 @@ const BODY_SECONDS: f64 = 0.25;
 
 /// The far mesh of the rock at a cave mouth has voxels this many times
 /// bigger. Smaller than `FAR_VOXEL`: the brow must not lose its opening.
-const PORTAL_FAR_VOXEL: f32 = 2.0;
+const PORTAL_FAR_VOXEL: f32 = 2.4;
 
 /// The meshes of one form.
 struct Built {
@@ -93,6 +93,11 @@ pub struct BfRocks {
     #[export]
     #[init(val = 220.0)]
     near_range_m: f32,
+
+    /// The same for the bare rock on the slopes and round the cave mouths.
+    #[export]
+    #[init(val = 60.0)]
+    outcrop_range_m: f32,
 
     /// A form gets its collision body when the bear is this near to its
     /// edge, in metres.
@@ -545,7 +550,14 @@ impl BfRocks {
         };
         let (centre, reach) = ([form.origin[0], form.origin[2]], form.reach_m);
         let name = format!("Rock_{}_{}", kind.replace(' ', "_"), form.number);
-        let near_m = self.near_range_m.max(10.0);
+        // The outcrops are many and lie on their hill: from some way off the
+        // simple mesh is enough.
+        let near_m = if b.index < rocks.forms.len() {
+            self.near_range_m
+        } else {
+            self.outcrop_range_m
+        }
+        .max(10.0);
         let view = self.view_distance();
         let margin = reach;
         // One box for both meshes: Godot measures the range from the middle

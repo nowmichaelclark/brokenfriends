@@ -56,10 +56,12 @@ pub enum PortalKind {
     Ribs,
     Pores,
     Chimney,
+    /// The rock over the mouth of a cave with a shape of its own (`lintel.rs`).
+    Lintel,
 }
 
 impl PortalKind {
-    pub const ALL: [PortalKind; 11] = [
+    pub const ALL: [PortalKind; 12] = [
         PortalKind::Crag,
         PortalKind::Shelter,
         PortalKind::Slot,
@@ -71,6 +73,7 @@ impl PortalKind {
         PortalKind::Ribs,
         PortalKind::Pores,
         PortalKind::Chimney,
+        PortalKind::Lintel,
     ];
 
     pub fn name(self) -> &'static str {
@@ -86,6 +89,7 @@ impl PortalKind {
             PortalKind::Ribs => "ribbed throat",
             PortalKind::Pores => "pore mouth",
             PortalKind::Chimney => "vent",
+            PortalKind::Lintel => "lintel",
         }
     }
 }
@@ -93,7 +97,7 @@ impl PortalKind {
 /// The outline of the opening, in the local X-Y plane (for a shaft: the
 /// X-Z plane). `w` is the half width, `h` the height.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Outline {
+pub(super) enum Outline {
     /// Straight sides and a round top.
     Round { w: f32, h: f32 },
     /// A flat half ellipse.
@@ -102,6 +106,8 @@ enum Outline {
     Cleft { w: f32, h: f32, lean: f32 },
     /// The superformula with `m` lobes of the part `deep`: a flower.
     Flower { w: f32, h: f32, m: f32, deep: f32 },
+    /// The roof of a cave as it is, and a free lane before it (`lintel.rs`).
+    Door { w: f32, h: f32, lane: f32 },
 }
 
 impl Outline {
@@ -134,6 +140,7 @@ impl Outline {
                 let l = (cx * cx + cy * cy).sqrt();
                 l - w * flower(cx, cy, l, m, deep)
             }
+            Outline::Door { w, h, .. } => (x.abs() - w).max(y - 0.94 * h),
         }
     }
 }
@@ -191,16 +198,51 @@ pub struct Portal {
     /// Behind this local Z, the passage is the tunnel itself.
     throat_m: f32,
     way: Vec<(V3, f32)>,
+    /// The rock that stands out of the hill round the way in (`lintel.rs`).
+    outcrop: Option<super::lintel::Outcrop>,
 }
 
 /// The rock of a portal stays this far out of the tunnel of the way in.
 const WALL_M: f32 = 0.1;
 
 impl Portal {
+    /// A portal over the door of a cave that has its own walls.
+    pub(super) fn over_a_door(
+        kind: PortalKind,
+        mouth: V3,
+        (system, index): (usize, usize),
+        form: Form,
+        look: &Look,
+        outline: Outline,
+        outcrop: super::lintel::Outcrop,
+    ) -> Self {
+        Self {
+            kind,
+            mouth,
+            system,
+            index,
+            look: fit(look, 1.0),
+            form,
+            outline,
+            shaft: false,
+            flare: 0.0,
+            throat_m: 0.0,
+            way: Vec::new(),
+            outcrop: Some(outcrop),
+        }
+    }
+
     /// The passage at a world point: negative where no rock may be. `cave`
     /// is the cave value there and `above` the height over the ground.
     fn passage(&self, w: V3, cave: f32, above: f32) -> f32 {
         let l = self.form.to_local(w);
+        if let Outline::Door { w, h, lane } = self.outline {
+            // In the hill the cave has its own walls. Before it the lane is as
+            // high as the bear needs, and the overhang starts over the roof.
+            let near = self.outline.distance(l[0], l[1]).max(l[2] - 0.6 * w - 1.0);
+            let far = (l[0].abs() - lane.min(w + 0.3)).max(l[1] - 0.94 * h.min(2.6));
+            return (cave - 0.2).max(above + 0.2).min(near).min(far);
+        }
         if self.shaft {
             // The hole gets wider upward.
             let k = 1.0 + self.flare * l[1].max(0.0);
@@ -209,9 +251,10 @@ impl Portal {
                     let r = (l[0] * l[0] + l[2] * l[2]).sqrt();
                     r - w * k * flower(l[0], l[2], r, m, deep)
                 }
-                Outline::Round { w, .. } | Outline::Low { w, .. } | Outline::Cleft { w, .. } => {
-                    (l[0] * l[0] + l[2] * l[2]).sqrt() - w * k
-                }
+                Outline::Round { w, .. }
+                | Outline::Low { w, .. }
+                | Outline::Cleft { w, .. }
+                | Outline::Door { w, .. } => (l[0] * l[0] + l[2] * l[2]).sqrt() - w * k,
             };
             return q;
         }
@@ -247,10 +290,17 @@ impl Portal {
     pub fn field(&self, caves: &Caves, ground: &HeightMap, w: V3, voxel_m: f32) -> f32 {
         let k = self.form.fillet_m;
         let mut d = self.form.shape(&self.look, w, voxel_m);
+        let above = w[1] - ground.sample_world(w[0], w[2]);
+        if let Some(outcrop) = &self.outcrop {
+            let at = |x: f32, z: f32| ground.sample_world(w[0] + x, w[2] + z);
+            let gx = 0.5 * (at(1.0, 0.0) - at(-1.0, 0.0));
+            let gz = 0.5 * (at(0.0, 1.0) - at(0.0, -1.0));
+            let off = above / (1.0 + gx * gx + gz * gz).sqrt();
+            d = sdf::smin(d, outcrop.distance(self.form.to_local(w), off), 0.2);
+        }
         if d > k {
             return d;
         }
-        let above = w[1] - ground.sample_world(w[0], w[2]);
         let cave = caves.cave_value(w);
         let free = self.passage(w, cave, above);
         d = smax(d, -free, 0.5);
@@ -302,8 +352,15 @@ pub fn place(
     let busy = exclusions(zone, obstacles, &ScatterParams::default());
     let mut out: Vec<Portal> = Vec::new();
     for (si, sys) in caves.systems.iter().enumerate() {
-        // The mouths of the other kinds have the shape of their own cave.
+        // The mouths of the other kinds have the shape of their own cave, and
+        // rock over it.
         if sys.kind != crate::caves::CaveKind::Halls {
+            if zone.land.is_some() {
+                out.extend(sys.mouths.iter().enumerate().filter_map(|(mi, m)| {
+                    let seed = hash2(si as i32 * 97 + mi as i32, 0x0907, zone.seed ^ 0x11E1);
+                    super::lintel::make(zone, caves, &busy, (si, mi), m, &style, seed)
+                }));
+            }
             continue;
         }
         for (mi, m) in sys.mouths.iter().enumerate() {
@@ -694,6 +751,8 @@ fn make(
             flare = 0.06;
             Outline::Round { w, h }
         }
+        // It has a door, not a mouth: `lintel.rs` makes it.
+        PortalKind::Lintel => return None,
         PortalKind::Pores => {
             let w = rad * 0.95;
             blend = 0.9;
@@ -882,6 +941,7 @@ fn make(
         flare,
         throat_m: throat,
         way,
+        outcrop: None,
     })
 }
 
@@ -1094,7 +1154,7 @@ impl Builder<'_> {
 }
 
 /// A box that is turned about X (it tips to the front), Y and Z.
-fn turned(c: V3, h: V3, a: V3, round: f32) -> Part {
+pub(super) fn turned(c: V3, h: V3, a: V3, round: f32) -> Part {
     let (sx, cx) = sin_cos(a[0]);
     let (sy, cy) = sin_cos(a[1]);
     let (sz, cz) = sin_cos(a[2]);

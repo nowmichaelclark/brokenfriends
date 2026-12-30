@@ -1067,6 +1067,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
         crate::rims::thicken(&water, &mut heights);
         crate::rims::ease_slabs(&water, &mut heights);
+        crate::fall_site::deepen_mouths(&water, &mut heights, &riverbed);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
             crate::landform::cliffs::flights(&mut heights, &water, g);

@@ -816,7 +816,6 @@ pub struct BfBearModel {
     /// The pose on the rope, over the pose of `anim`.
     rope: RopePose,
     rope_move: Option<RopeMove>,
-    rope_throws: bool,
     /// The wet value of each part, in the order of `PartId::ALL`.
     wet: Vec<f32>,
     triangles: usize,
@@ -922,10 +921,8 @@ impl BfBearModel {
     }
 
     /// Tells the pose what the bear does on its rope. `None`: it is off it.
-    /// `throws`: the spike is on its way to a place that the bear swings from.
-    pub fn set_rope(&mut self, rope: Option<RopeMove>, throws: bool) {
+    pub fn set_rope(&mut self, rope: Option<RopeMove>) {
         self.rope_move = rope;
-        self.rope_throws = throws;
     }
 
     /// The places of the paws on the rope in this frame, in the world, from
@@ -955,7 +952,7 @@ impl BfBearModel {
         let params = self.anim_params();
         // The feet turn in the shader, together with the bend of the limbs.
         self.anim.flow.flat_feet = f32::from(self.limb_bend_deg > 0.0);
-        let input = &input_on_rope(*input, self.rope_move.is_some() || self.rope_throws);
+        let input = &input_on_rope(*input, self.rope_move.is_some());
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         let air = input.view.state == crate::flow::MoveState::Air;

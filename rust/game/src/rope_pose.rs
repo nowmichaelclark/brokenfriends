@@ -22,7 +22,7 @@ const RUNS_THROUGH: f32 = 2.2;
 /// The time that the pose takes to come and to go, in seconds.
 const FADE_IN_S: f32 = 0.32;
 /// The paws are on the rope before the body and the legs have their swing.
-const PAWS_IN_S: f32 = 0.2;
+const PAWS_IN_S: f32 = 0.24;
 const FADE_OUT_S: f32 = 0.3;
 
 /// The gravity that a load of 1 stands for, in m/s each second.

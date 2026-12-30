@@ -210,12 +210,15 @@ impl BfBear {
 
     /// What the pose of a bear on the rope needs. `None` off the rope.
     fn rope_move(&self) -> Option<RopeMove> {
-        let Rope::Planted(planted) = &self.rope.rope else {
-            return None;
+        let (top, reel) = match &self.rope.rope {
+            Rope::Planted(planted) if planted.hanging => (planted.line.pin(), self.rope.reel),
+            // The paws go up the rope while the spike still flies.
+            Rope::Flying { to, .. } if self.rope.from_air => (to.point, 0.0),
+            _ => return None,
         };
-        planted.hanging.then(|| RopeMove {
-            along: (planted.line.pin() - self.middle()).normalize_or(Vec3::Y),
-            reel: self.rope.reel,
+        Some(RopeMove {
+            along: (top - self.middle()).normalize_or(Vec3::Y),
+            reel,
             velocity: to_glam(self.base().get_velocity()),
             wall: self.rope.wall,
             arms: [self.limbs.has(0), self.limbs.has(1)],
@@ -853,8 +856,7 @@ impl BfBear {
         }
         let hold = self.rope_move();
         if let Some(model) = &mut self.model {
-            let throws = self.rope.from_air && matches!(self.rope.rope, Rope::Flying { .. });
-            model.bind_mut().set_rope(hold, throws);
+            model.bind_mut().set_rope(hold);
         }
         self.show_rope();
     }

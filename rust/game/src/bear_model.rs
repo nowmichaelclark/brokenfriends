@@ -31,10 +31,10 @@ global uniform float bf_cave_sky;
 // The light of a cave with no sky (AO).
 uniform float cave_dark : hint_range(0.0, 1.0) = 0.35;
 
-uniform vec3 fur_colour : source_color = vec3(0.6, 0.36, 0.19);
+uniform vec3 fur_colour : source_color = vec3(0.6, 0.285, 0.065);
 uniform vec3 pale_colour : source_color = vec3(0.74, 0.66, 0.52);
 uniform vec3 dark_colour : source_color = vec3(0.022, 0.018, 0.016);
-uniform vec3 worn_colour : source_color = vec3(0.65, 0.45, 0.27);
+uniform vec3 worn_colour : source_color = vec3(0.65, 0.385, 0.137);
 uniform sampler2D fur_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float tiles_per_metre = 26.0;
 uniform float fibre_contrast = 0.75;
@@ -48,7 +48,7 @@ uniform float sheen = -0.45;
 uniform float own_light = 0.3;
 uniform float own_back = 0.3;
 uniform float own_shape = 0.75;
-uniform float underside = 0.55;
+uniform float underside = 0.65;
 uniform float light_wrap = 0.2;
 uniform float wet_dark = 0.6;
 uniform vec3 own_colour = vec3(1.0, 0.78, 0.54);
@@ -389,9 +389,11 @@ const FUR_TEXTURE_SIZE: usize = 128;
 #[derive(GodotClass)]
 #[class(base = Node3D, init)]
 pub struct BfBearModel {
-    /// The colour of the mohair fur.
+    /// The colour of the mohair fur. It is a much deeper honey than you see:
+    /// the tone curve and the grading of the picture bleach it, most of all
+    /// in the sun of a bright world. With 0.36 and 0.19 the bear was cream.
     #[export]
-    #[init(val = Color::from_rgb(0.6, 0.36, 0.19))]
+    #[init(val = Color::from_rgb(0.6, 0.285, 0.065))]
     fur_colour: Color,
 
     /// The colour of the felt pads on the paws and the feet.
@@ -406,7 +408,7 @@ pub struct BfBearModel {
 
     /// The colour of the backing cloth where the fur is worn away.
     #[export]
-    #[init(val = Color::from_rgb(0.65, 0.45, 0.27))]
+    #[init(val = Color::from_rgb(0.65, 0.385, 0.137))]
     worn_colour: Color,
 
     /// How much of the fur is worn away (0 to 1).
@@ -459,7 +461,7 @@ pub struct BfBearModel {
 
     /// How much darker the underside of the bear is in the sun.
     #[export]
-    #[init(val = 0.55)]
+    #[init(val = 0.65)]
     underside: f32,
 
     /// How far the sun goes around the bear. 0 gives a hard dark side, and 1

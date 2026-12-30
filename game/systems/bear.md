@@ -107,9 +107,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     (`sheen`), more so far from the camera. So the bear is round on yellow
     ground. Where the sun does not come, it has a little warm light of its
     own, from above (`own_light`, `own_shape`). So it shows on dark ground,
-    in caves and in the smog. Keep that light low: at 0.7 the bear is
-    nearly white on a dark cliff. There is no line of light at the edges,
-    because it would show where two parts meet. `--bf-test=bear-sight`
+    in caves and in the smog (keep it low). There is no line of light at
+    the edges. `fur_colour` is a deeper honey than you see: the picture
+    bleaches it, and with a paler one the bear is cream. `--bf-test=bear-sight`
     measures it (`check-tools.md`).
   - **Shadows.** The cells of the shadow map are large for a small bear,
     so its own shadow was only dark marks at the chin and the shoulders.

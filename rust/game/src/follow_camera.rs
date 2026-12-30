@@ -354,11 +354,12 @@ impl ICamera3D for BfFollowCamera {
         // Behind a bear that slides down a steep face is only the face. The
         // camera goes up over it and looks down the way, until the player
         // turns the look: the look belongs to the player.
-        let slide = bear
-            .clone()
-            .try_cast::<BfBear>()
-            .ok()
-            .and_then(|b| b.bind().slide_normal());
+        let slide = bear.clone().try_cast::<BfBear>().ok().and_then(|b| {
+            let b = b.bind();
+            // The paws that catch the face do not end the view.
+            let held = b.wall_normal().filter(|_| self.slide_lift > 0.02);
+            b.slide_normal().or(held)
+        });
         if slide.is_none() {
             self.slide_hands_off = false;
         }

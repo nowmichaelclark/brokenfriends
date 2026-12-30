@@ -1712,6 +1712,14 @@ impl BfBear {
         }
     }
 
+    /// The normal of the wall that the bear holds.
+    pub fn wall_normal(&self) -> Option<Vec3> {
+        match self.mode {
+            Mode::Climb(climb) => Some(climb.normal),
+            _ => None,
+        }
+    }
+
     /// Tells if the bear is on a wall now.
     #[func]
     pub fn is_climbing(&self) -> bool {

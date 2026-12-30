@@ -94,9 +94,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     no ring that shows.
   - **Fur.** One shader for all parts. Rust makes a small fur texture
     (short fibres, tufts, worn places). The light sees the fibres
-    (`fibre_relief_m`), the edges are a little paler (`sheen`), and a
-    little noise makes the outline fuzzy. The folds are darker: the
-    mesh holds that, so it costs nothing.
+    (`fibre_relief_m`), and a little noise makes the outline fuzzy. The
+    folds are darker: the mesh holds that, so it costs nothing.
+  - **It shows on each ground.** In the sun, the edges of the bear are
+    softly darker (`sheen`), so it shows on pale ground. Where the sun
+    does not come, the bear has a little light of its own (`own_light`,
+    and a part of it on its dark side, `own_back`), so it shows on dark
+    ground, in caves and in the smog. There is no line of light at the
+    edges: it would show where two parts meet. `--bf-test=bear-sight`
+    measures it (`check-tools.md`).
   - **Shadows.** The cells of the shadow map are large for a small bear,
     so its own shadow was only dark marks at the chin and the shoulders.
     Things nearer than `shadow_out_m` (0.3 m) toward the sun make no
@@ -131,29 +137,27 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     A limb is stiff: it turns at its joint and becomes shorter, and the
     model shows that as a bend. A foot turns at its end, so its sole is
     flat on a slope. The body comes down until both legs reach. A step
-    that ends higher or lower than expected makes the bear stumble. On
-    sand, the feet sink and the steps are higher. On low grip, the feet
-    slide and the steps are shorter and faster.
+    that ends too high or too low makes the bear stumble. In sand, the
+    steps are higher. On low grip, they are short and fast.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads a turn and stays level. The paws,
     the ears and the hump stay behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
     one pushes. The legs reach for the ground, and the paws for a wall.
-    The body goes down by the speed of the landing: 4 to 8 cm.
+    A landing takes the body 4 to 8 cm down.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
-  - **Slide and roll** (`seat.rs`). The bear sits, leans back and steers
-    with a paw. A bear without legs slides on its belly. A roll is one
-    turn over a shoulder. It always ends, also in the air.
-  - **A bear that waits** (`life.rs`) breathes, moves its weight, looks
-    around and does small things. The first step of a walk ends them.
+  - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on
+    a steep face. Without legs it slides on its belly. A roll is one turn
+    over a shoulder and always ends.
+  - **A bear that waits** (`life.rs`) breathes, looks around and does
+    small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
-    When the body is 8 cm away from it, the limb steps. A fan of rays
-    looks for a new hold and gives each one a score. The hands step in
-    turn, each with the foot of the other side. Over an edge, the hands
-    push and one knee goes first. A low step takes one foot.
-  - **Cost.** One step takes about 7 microseconds in the cloud
-    container and 2 ray casts at most on the ground (`anim_us`).
+    8 cm further, the limb steps: a fan of rays looks for the best new
+    hold. The hands step in turn, each with the foot of the other side.
+    Over an edge, the hands push and one knee goes first.
+  - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
+    and at most 2 ray casts on the ground.
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:

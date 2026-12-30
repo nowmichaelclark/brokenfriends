@@ -17,7 +17,7 @@ check="${1:-}"
 # name  repo
 deps=(
   "dlcore nowmichaelclark/balladfalls"
-  "bentfables nowmichaelclark/bentfables"
+  "bentplayer nowmichaelclark/bentplayer"
 )
 
 for dep in "${deps[@]}"; do

@@ -65,7 +65,7 @@ use self::life::{Life, Rest};
 use self::limb::{angles_near, Limb};
 use self::seat::Somersault;
 use self::wall::{Hold, HoldState, OnWall};
-use crate::anim_swim::{SwimAnim, SwimAnimParams, SwimMove};
+use crate::anim_swim::{between_arms, SwimAnim, SwimAnimParams, SwimMove};
 use crate::bear_shape::PartId;
 use crate::climb::{Hit, Surface};
 use crate::flow::{MoveState, MoveView};
@@ -1329,7 +1329,12 @@ impl BearAnim {
             };
             let mut local = self.limbs[i].aim(SIDE[i], rest_dir, dir, dt);
             if swim.weight > 0.0 {
-                local = local.slerp(swim.limbs[i].0, swim.weight).normalize();
+                let stroke = swim.limbs[i].0;
+                local = if i < 2 {
+                    between_arms(SIDE[i], local, stroke, swim.weight)
+                } else {
+                    local.slerp(stroke, swim.weight).normalize()
+                };
                 if swim.weight > 0.98 {
                     self.limbs[i].turned(local);
                 }

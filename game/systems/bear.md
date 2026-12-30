@@ -94,12 +94,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     (short fibres, tufts, worn places). The light sees the fibres
     (`fibre_relief_m`), and a little noise makes the outline fuzzy. The
     folds are darker: the mesh holds that, so it costs nothing.
-  - **It shows on each ground.** In the sun, the edges of the bear are
-    softly darker (`sheen`), so it shows on pale ground. Where the sun
-    does not come, the bear has a little light of its own (`own_light`,
-    and a part of it on its dark side, `own_back`), so it shows on dark
-    ground, in caves and in the smog. There is no line of light at the
-    edges: it would show where two parts meet. `--bf-test=bear-sight`
+  - **It shows on each ground.** The sun gives the bear a light side and a
+    dark side (`light_wrap`, `underside`). The edges are softly darker
+    (`sheen`), more so far from the camera. So the bear is round on yellow
+    ground. Where the sun does not come, it has a little warm light of its
+    own, from above (`own_light`, `own_shape`). So it shows on dark ground,
+    in caves and in the smog. Keep that light low: at 0.7 the bear is
+    nearly white on a dark cliff. There is no line of light at the edges,
+    because it would show where two parts meet. `--bf-test=bear-sight`
     measures it (`check-tools.md`).
   - **Shadows.** The cells of the shadow map are large for a small bear,
     so its own shadow was only dark marks at the chin and the shoulders.
@@ -132,17 +134,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
     wheel tells each leg when to stand and when to step. A foot that
     stands stays at one place. One ray finds the ground for each step.
-    A limb is stiff: it turns at its joint and becomes shorter, and the
-    model shows that as a bend. A foot turns at its end, so its sole is
-    flat on a slope. The body comes down until both legs reach. A step
-    that ends too high or too low makes the bear stumble. In sand, the
-    steps are higher. On low grip, they are short and fast.
+    A shorter limb shows as a bent one. A foot turns at its end, so its
+    sole is flat on a slope. The body comes down until both legs reach.
+    A step that ends too high or too low makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
-    back in a stop. The head leads a turn and stays level. The paws,
-    the ears and the hump stay behind and swing back (`spring.rs`).
-  - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
-    one pushes. The legs reach for the ground, and the paws for a wall.
-    A landing takes the body 4 to 8 cm down.
+    back in a stop. The head leads. The paws, the ears and the hump stay
+    behind and swing back (`spring.rs`).
+  - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
+    the ground, and the paws for a wall. A landing takes the body 4 to
+    8 cm down.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on

@@ -1298,16 +1298,22 @@ impl BearAnim {
         let over = self.roll.side * ball * 0.38 * (0.5 * self.roll.angle).sin();
         let pitch = pitch + pull.pitch;
         let tip = pitch + self.lie * p.lie_angle;
+        let ends = Quat::from_rotation_z(roll) * Quat::from_rotation_y(spin);
+        // The way around of a roll stays out of the change into the water:
+        // that change takes the shorter side, and the shorter side flips in
+        // the middle of a roll.
+        let around =
+            ends.inverse() * Quat::from_rotation_x(self.roll.angle + self.ball.angle) * ends;
         let body_turn = (lean
             * Quat::from_rotation_y(twist + self.yaw + life.turn - over)
             * Quat::from_rotation_z(-0.6 * over)
             * Quat::from_rotation_z(-0.8 * self.ball.sway)
-            * Quat::from_rotation_x(tip + self.roll.angle + self.ball.angle)
-            * Quat::from_rotation_z(roll)
-            * Quat::from_rotation_y(spin))
-        .normalize()
-        .slerp(swim.body, swim.weight)
-        .normalize();
+            * Quat::from_rotation_x(tip)
+            * ends)
+            .normalize()
+            .slerp(swim.body, swim.weight)
+            * around;
+        let body_turn = body_turn.normalize();
         // A squash makes the body shorter and wider. The hips come down
         // by the same part, so the feet stay on the ground.
         let scale = Vec3::new(1.0 + 0.5 * squash, 1.0 - squash, 1.0 + 0.5 * squash);

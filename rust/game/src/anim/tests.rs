@@ -106,6 +106,21 @@ impl Walker {
     /// One step at a speed along +Z. On the floor, the bear follows
     /// the plane.
     fn step(&mut self, speed: f32, on_floor: bool) {
+        self.step_in(AnimMode::Ground, speed, on_floor);
+    }
+
+    /// One step of a bear that swims at the surface.
+    fn swim(&mut self, speed: f32) {
+        let swim = SwimMove {
+            paddling: true,
+            velocity: Vec3::new(0.0, 0.0, speed),
+            full_speed: speed,
+            ..SwimMove::default()
+        };
+        self.step_in(AnimMode::Swim(swim), speed, false);
+    }
+
+    fn step_in(&mut self, mode: AnimMode, speed: f32, on_floor: bool) {
         self.z += speed * DT;
         if on_floor {
             self.y = self.ground.height(self.z);
@@ -115,7 +130,7 @@ impl Walker {
             model: self.model(),
             on_floor,
             floor_normal: self.ground.normal(),
-            mode: AnimMode::Ground,
+            mode,
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
             view: self.view,
@@ -1056,6 +1071,39 @@ fn a_gallop_up_a_slope_holds_it_and_never_jumps() {
             // A limb that has hold does not slide.
             let part = held as f32 / (240 * limbs.count()) as f32;
             assert!(part > 0.1, "{lost:?}, {speed} m/s: {part}");
+        }
+    }
+}
+
+#[test]
+fn a_roll_goes_on_into_the_water_with_no_flip() {
+    // Into the water at each part of a roll, with all limbs and as a ball.
+    for limbs in [LimbSet::ALL, without(&[0, 1, 2, 3])] {
+        let ball = limbs.count() == 0;
+        for at in 1..18 {
+            let mut w = Walker::new(Plane::flat());
+            w.limbs = limbs;
+            w.run(0.5, 0.5);
+            w.view.wish = Vec2::Y;
+            let mut seen = Smooth::default();
+            let steps = if ball { 20 + 2 * at } else { at + 4 };
+            for step in 1..=steps {
+                w.view.state = if ball {
+                    MoveState::Ball
+                } else {
+                    MoveState::Roll
+                };
+                w.view.part = step as f32 / 24.0;
+                w.step(2.0, true);
+            }
+            w.view.state = MoveState::Swim;
+            for _ in 0..90 {
+                w.swim(0.8);
+                seen.see(&w.rig, &w.pose);
+            }
+            assert!(seen.body < 0.6, "ball {ball}, at {at}: {}", seen.body);
+            let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+            assert!(up.y > 0.3 && up.z > 0.0, "ball {ball}, at {at}: up is {up}");
         }
     }
 }

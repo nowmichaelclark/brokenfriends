@@ -22,6 +22,8 @@ pub(super) struct Ball {
     looks_for: f32,
     speed: f32,
     rolled: bool,
+    /// The bear is in the water.
+    wet: bool,
     settle: SecondOrder<f32>,
 }
 
@@ -35,6 +37,7 @@ impl Default for Ball {
             looks_for: 100.0,
             speed: 0.0,
             rolled: false,
+            wet: false,
             settle: SecondOrder::new(0.95, 0.30, 0.0, 0.0),
         }
     }
@@ -42,13 +45,14 @@ impl Default for Ball {
 
 impl Ball {
     /// One step. `rolls` tells that the movement rolls the bear, `way` is how
-    /// far it came ahead, in metres, and `lie` how far the body tips forward
-    /// when the bear lies on its belly. A bear that `creeps` does not sit.
-    fn step(&mut self, dt: f32, rolls: bool, creeps: bool, way: f32, lie: f32, f: &Flow) {
+    /// far it came ahead on the ground, in metres, and `lie` how far the body
+    /// tips forward when the bear lies on its belly. A bear that `creeps`
+    /// does not sit.
+    fn step(&mut self, dt: f32, rolls: bool, creeps: bool, way: Option<f32>, lie: f32, f: &Flow) {
         if rolls {
             // The long side comes over slowly, and the short one quickly.
             let round = f.ball_radius + f.ball_length * (lie + self.angle).cos().abs();
-            let turn = way / round.max(0.02);
+            let turn = way.map_or(self.speed * dt, |way| way / round.max(0.02));
             self.angle += turn * self.weight.max(0.1);
             self.speed = turn / dt;
             if self.angle.abs() > TAU {
@@ -70,11 +74,13 @@ impl Ball {
             // It sits like a toy that can't fall over, and then it goes down
             // on its belly.
             let sits = self.looks_for < SITS_S;
-            self.settle.tune(
-                if sits { 1.15 } else { 1.5 },
-                if sits { 0.20 } else { 0.62 },
-                0.0,
-            );
+            // Water slows it down and never turns it faster.
+            let (often, damping) = match (self.wet, sits) {
+                (true, _) => (0.75, 0.6),
+                (_, true) => (1.15, 0.20),
+                _ => (1.5, 0.62),
+            };
+            self.settle.tune(often, damping, 0.0);
             self.angle = self.settle.update(dt, if sits { -lie } else { 0.0 });
             self.speed = self.settle.speed();
         }
@@ -107,11 +113,19 @@ impl BearAnim {
     pub(super) fn roll_ball(&mut self, now: &Now, lie: f32) {
         let v = &now.view;
         let rolls = v.state == MoveState::Ball && now.mode_ground;
-        let way = now.velocity_m.z * now.dt;
+        // The way along the ground, up and down too. In the air there is no
+        // ground, so the ball keeps its turn.
+        let v_m = now.velocity_m;
+        let way = if self.air_time == 0.0 {
+            Some(Vec2::new(v_m.z, v_m.y).length().copysign(v_m.z) * now.dt)
+        } else {
+            None
+        };
         // A bear that moves on, swims or has a limb again does not sit.
         let creeps = now.speed > 0.08 && v.wish.length() > 0.1
             || !now.mode_ground
             || self.gait != Gait::Wriggle;
+        self.ball.wet = self.swim.weight() > 0.0;
         self.ball.step(now.dt, rolls, creeps, way, lie, &self.flow);
         // It looks as soon as it is slow, and for a while after it stopped.
         let slow = 1.0 - smooth((now.speed - 0.7) / 0.5);

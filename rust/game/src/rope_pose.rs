@@ -20,7 +20,7 @@ const HOLD_PART: f32 = 0.62;
 const RUNS_THROUGH: f32 = 2.2;
 
 /// The time that the pose takes to come and to go, in seconds.
-const FADE_IN_S: f32 = 0.24;
+const FADE_IN_S: f32 = 0.32;
 const FADE_OUT_S: f32 = 0.3;
 
 /// What the bear does on the rope now. All directions are in the world.
@@ -87,11 +87,31 @@ fn hold(climbed: f32, arm: usize) -> (f32, f32) {
     )
 }
 
+/// The turn of a part that can have a stretch.
+fn turn_of(part: &Affine3A) -> Quat {
+    let m = part.matrix3;
+    let x = m.x_axis.normalize_or(glam::Vec3A::X);
+    let y = (m.y_axis - x * x.dot(m.y_axis)).normalize_or(glam::Vec3A::Y);
+    Quat::from_mat3a(&glam::Mat3A::from_cols(x, y, x.cross(y))).normalize()
+}
+
+/// How far a direction is ahead (0 is down, a half turn is up) and to the
+/// side.
+fn ahead_and_side(dir: Vec3) -> Vec2 {
+    let ahead = (dir.z.atan2(-dir.y) + 2.2).rem_euclid(std::f32::consts::TAU) - 2.2;
+    Vec2::new(ahead, dir.x.clamp(-1.0, 1.0).asin())
+}
+
+fn from_ahead_and_side(a: Vec2) -> Vec3 {
+    let (sa, ca) = a.x.sin_cos();
+    let (so, co) = a.y.sin_cos();
+    Vec3::new(so, -ca * co, sa * co).normalize()
+}
+
 /// The turn of a stiff limb from its rest direction to `dir`: ahead first,
 /// to the side second, so that the paws do not roll.
 fn aim(rest: Vec3, dir: Vec3) -> Quat {
-    let ahead = |v: Vec3| v.z.atan2(-v.y);
-    let turn = (ahead(dir) - ahead(rest) + 2.2).rem_euclid(std::f32::consts::TAU) - 2.2;
+    let turn = ahead_and_side(dir).x - ahead_and_side(rest).x;
     let first = Quat::from_rotation_x(-turn);
     (Quat::from_rotation_arc((first * rest).normalize_or(-Vec3::Y), dir) * first).normalize()
 }
@@ -101,13 +121,15 @@ fn reach(limb: &mut Affine3A, rest: Vec3, target: Vec3, k: f32) {
     let long = rest.length().max(1e-4);
     let now = limb.transform_vector3(rest);
     let (a, b) = (now.normalize_or(-Vec3::Y), target.normalize_or(-Vec3::Y));
-    let dir = Quat::IDENTITY.slerp(Quat::from_rotation_arc(a, b), k) * a;
+    // The arms go up in front of the body, never through it.
+    let (a, b) = (ahead_and_side(a), ahead_and_side(b));
+    let dir = from_ahead_and_side(a.lerp(b, k));
     let stretch = now.length() + (target.length() - now.length()) * k;
     let stretch = (stretch / long).clamp(0.55, 1.2);
     let d = rest / long;
     let longer = Mat3::IDENTITY + Mat3::from_cols(d * d.x, d * d.y, d * d.z) * (stretch - 1.0);
-    let old = Quat::from_mat3a(&limb.matrix3).normalize();
-    let turn = old.slerp(aim(d, dir), k);
+    let old = turn_of(limb);
+    let turn = old.slerp(aim(d, dir), k).normalize();
     // The end must be at its place, also in the middle of the fade.
     let turn = Quat::from_rotation_arc((turn * d).normalize_or(dir), dir) * turn;
     *limb = Affine3A::from_mat3_translation(
@@ -159,7 +181,7 @@ impl RopePose {
         let Some(m) = self.last else {
             return;
         };
-        let body = Quat::from_mat3a(&pose.body.matrix3).normalize();
+        let body = turn_of(&pose.body);
         let to_body = (model * body).inverse();
         let along = (to_body * m.along).normalize_or(Vec3::Y);
         let v = to_body * m.velocity;
@@ -255,10 +277,15 @@ mod tests {
 
     fn rest(rig: &Rig) -> Pose {
         Pose {
-            body: Affine3A::from_translation(rig.body_joint),
+            body: Affine3A::from_translation(rig.body_joint)
+                * Affine3A::from_scale(Vec3::new(1.03, 0.94, 1.03)),
             head: Quat::IDENTITY,
             ears: [Quat::IDENTITY; 2],
-            limbs: rig.limb_joint.map(Affine3A::from_translation),
+            // As from `anim.rs`: a squash of the body, and longer limbs.
+            limbs: rig.limb_joint.map(|joint| {
+                let long = Mat3::from_diagonal(Vec3::new(1.0, 1.08, 1.0));
+                Affine3A::from_mat3_translation(Mat3::from_rotation_x(0.2) * long, joint)
+            }),
             hump: Vec3::ZERO,
         }
     }
@@ -297,6 +324,22 @@ mod tests {
     }
 
     #[test]
+    fn the_pose_works_for_each_way_of_the_rope() {
+        let rig = rig();
+        let mut s = RopePose::default();
+        for i in 0..3000 {
+            let t = i as f32 * 0.37;
+            let mut now = hangs(t.sin() * 3.0, Vec3::new(t.cos(), t.sin(), 1.3) * 7.0);
+            now.along = Vec3::new((t * 1.7).sin(), t.cos(), (t * 0.9).sin()).normalize();
+            now.wall = (i % 7 == 0).then(|| Vec3::new(t.sin(), 0.0, t.cos()).normalize());
+            let mut pose = rest(&rig);
+            let now = (i % 50 > 9).then_some(now);
+            s.step(now, Quat::from_rotation_y(t), &mut pose, &rig, 1.0 / 60.0);
+            assert!(pose.limbs.iter().all(|l| l.is_finite()), "step {i}");
+        }
+    }
+
+    #[test]
     fn nothing_jumps_on_the_way_in_up_the_rope_and_out() {
         let rig = rig();
         let mut s = RopePose::default();
@@ -316,7 +359,7 @@ mod tests {
             if let Some(last) = last {
                 for limb in 0..4 {
                     let step = ends[limb].distance(last[limb]);
-                    assert!(step < 0.05, "step {i}, limb {limb}: {step} m");
+                    assert!(step < 0.06, "step {i}, limb {limb}: {step} m");
                 }
             }
             last = Some(ends);

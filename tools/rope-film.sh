@@ -32,7 +32,10 @@ if [ "$out" = check ]; then
   code=0
   "$godot" --headless --path "$here/game" --fixed-fps 60 -- --bf-test=rope "${args[@]}" \
     >"$log" 2>&1 || code=$?
-  grep -E "BfRopeFilm|^  [0-9.]+ s |panicked|^(SCRIPT )?ERROR" "$log" || true
+  grep -E "BfRopeFilm|^  [0-9.]+ s " "$log" || true
+  # Each error once, with its count. A panic fails the check.
+  grep -E "panic|^(SCRIPT )?ERROR" "$log" | sort | uniq -c | head -10 || true
+  if grep -q "\[panic" "$log"; then code=1; fi
   rm -f -- "$log"
   exit "$code"
 fi

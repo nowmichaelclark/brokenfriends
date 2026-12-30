@@ -191,7 +191,9 @@ impl BearAnim {
                 };
             } else {
                 let u = match (c == lead, runs) {
-                    (true, _) => 0.35,
+                    // Out of a roll, one foot takes the bear at once.
+                    (true, true) => 0.7,
+                    (true, false) => 0.35,
                     (false, true) => 0.0,
                     (false, false) => 0.2,
                 };

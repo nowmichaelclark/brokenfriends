@@ -13,9 +13,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Turns and air.** A turn at a run takes the speed around. The air
     keeps the speed of the jump. The stick bends it, and can brake it.
   - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
-    hard landing (8 m/s) is a tumble, but two things save it: a run up to a
-    fall of 2.3 m, and a tuck up to 3.6 m. A bear that stands lands on its
-    feet and loses a part of its speed.
+    bear that stands loses a part of its speed.
+  - **Hits** (`knock.rs`, `knock_*` on `Bear`). A wall costs a fast bear: a
+    bonk (from 2.7 m/s: a recoil, 0.45 s), a slam (7: it tumbles and a seam
+    tears) or a wreck (11: a limb comes off). A landing does the same after
+    1.5, 2.4 and 5 m, and a steep face from 10.5 m/s. A run up a wall and a
+    glancing hit cost nothing.
+  - **Saves.** The let-go button just before the ground rolls the bear out
+    of a fall of up to 4.3 m. Jump 0.25 s before a wall catches it at up to
+    12 m/s; the stick alone holds 5.
   - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
     bear. It uses 3% of the stamina.
   - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
@@ -24,9 +30,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the slide slowly gets faster. Jump leaves it with its speed. The let-go
     button starts a slide on 16 degrees or more, and makes the bear small and
     fast in it. A slow slide on flatter ground ends in a run.
-  - **Out of a tumble.** After the first hit, the stick ends a tumble: the
-    bear rolls onto its feet in 0.3 s and keeps most of its speed. On a
-    steep face, the stick turns the tumble into a slide.
+  - **Out of a tumble.** After the first hit, the let-go button or the stick
+    (slower) puts the bear on its feet, or in a slide on a steep face.
   - **Steps.** The bear walks up a step of 10 cm without a stop. It
     scrambles onto a step of 21 cm. A higher step is a wall to climb. A
     bear with fewer limbs steps less high.
@@ -38,7 +43,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
     are.
-  - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps`
+  - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps,fails`
     (or `all`) turns parts off. Each part also has a switch on `Bear`.
 - **Climbing** (`rust/game/src/climb.rs`, R11). The bear climbs each
   surface that is too steep to walk (more than 50 degrees).
@@ -54,12 +59,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     One hop uses 4% of the stamina.
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
     after that, the bear cannot grab a wall.
-  - **Fast catch.** With the stick to the wall, a bear in the air catches
-    a wall at up to 12 m/s (`tuck_save_speed`). Else it tumbles from 8.
   - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
-    empty. The stamina does not come back during a jog. When it is
-    gone, the bear is tired and walks until 30% is back.
+    empty. At zero, the bear is tired and walks until 30% is back.
   - **Stamina.** A ring near the bear shows it (`BfStaminaRing`). The
     stamina goes down only while the bear moves or slides. A steep
     wall uses more. At zero, the bear lets go, and the ring is red
@@ -129,30 +131,31 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   part a new transform. The animation only follows the movement code.
   - **Contacts and springs** (`limb.rs`). A limb either holds a place in
     the world (a foot, a paw on a wall), or springs move it. Each one
-    starts where the other one ends, with its speed. So no change of
-    movement jumps, and the player never waits for a pose.
+    starts where the other one ends, with its speed. So nothing jumps,
+    and the player never waits for a pose.
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
-    wheel tells each leg when to stand and when to step. A foot that
-    stands stays at one place. One ray finds the ground for each step.
+    wheel tells each leg when to stand and when to step. One ray finds
+    the ground for each step.
     A shorter limb shows as a bent one. A foot turns at its end, so its
     sole is flat on a slope. The body comes down until both legs reach.
-    A step that ends too high or too low makes the bear stumble.
+    A bad step makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
     the ground, and the paws for a wall. A landing takes the body 4 to
     8 cm down.
+  - **Hit** (`bonk.rs`). The side that hits is flat for a moment, and the
+    head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
-  - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on
-    a steep face. Without legs it slides on its belly. A roll is one turn
-    over a shoulder and always ends.
+  - **Slide and roll** (`seat.rs`). The bear sits and leans back. Without
+    legs it slides on its belly. A roll is one turn over a shoulder.
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
-    8 cm further, the limb steps: a fan of rays looks for the best new
-    hold. The hands step in turn, each with the foot of the other side.
+    8 cm further, it steps: a fan of rays looks for the best new hold. A
+    hand steps with the foot of the other side.
     Over an edge, the hands push and one knee goes first.
   - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
     and at most 2 ray casts on the ground.
@@ -184,21 +187,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     Each change is an event (`limb_off:LeftArm`, `gait:hop`).
 - **Tumbles and torn seams** (R11, R12, `tumble.rs`, `ragdoll.rs`,
   `tear.rs`, `verlet.rs`, `lost_limb.rs`).
-  - **Tumble.** A hit at 8 m/s or more makes the bear tumble. This is a
-    landing after a fall of about 1.6 m, or a wall in the air. A roll or a
-    slide can save it (see Flow). A slide
-    off a wall at 3 m/s or more also makes a tumble. The bear becomes a
+  - **Tumble.** A slam (see Hits) makes the bear tumble. So does a slide
+    off a wall at 3 m/s or more. The bear becomes a
     ragdoll: 6 Jolt rigid bodies (the body, the head and four limbs)
     with cone-twist joints. The ears stay on the head. The ragdoll
     starts with the speed of the bear and turns over its motion.
-  - **Get up.** When the body is at rest for 0.4 s (0.8 s at least, 6 s
-    at most), the bear stands up where the body lies. It looks along
+  - **Get up.** When the body is at rest for 0.2 s (0.7 s at least,
+    3.2 s at most), the bear stands up where the body lies. It looks along
     its belly. In 0.35 s, the parts move from the ragdoll pose back to
     the animation.
-  - **Seams.** Each limb has a seam health from 0 to 1. In a tumble, a
-    hit on a limb faster than 7 m/s takes 0.09 for each m/s more. A
-    fall of 6 m tears the legs. A frayed or torn seam droops, and its
-    ragdoll joint is looser. `bear-fails.md` has the look. Below 0.1, the limb dangles on a thread (Verlet points)
+  - **Seams.** Each limb has a seam health from 0 to 1. A slam takes
+    0.35 to 0.85 from the limb that it hits. In a tumble, a hit faster than
+    11 m/s takes 0.05 for each m/s more. A frayed or torn seam droops, and its
+    ragdoll joint is looser. `bear-fails.md` has the look.
+    Below 0.1, the limb dangles on a thread (Verlet points)
     and counts as missing for the gait. The thread wears while the
     bear moves, and the limb falls off after 8 m at most.
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that
@@ -226,16 +228,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     not collide with the parts (physics layer 5). A frozen lost limb is
     one static body and one draw call. A dangling thread is one line
     mesh.
-- **`BfFollowCamera`** is the third-person camera. The mouse or the
-  right stick turns it around the bear. It reads the heightmap and
-  comes nearer when the ground is in the way. It stops above each
-  triangle of the ground mesh near it. (The top of the 1 m cell is metres
-  too high on a steep wall.) If the look point is in the
-  ground on such a wall, the camera moves the point out of it
-  (`look_clearance_m`).
+- **`BfFollowCamera`** is the third-person camera. It reads the heightmap and
+  comes nearer when the ground is in the way. It stops above
+  each triangle of the ground mesh. If the look point is in the
+  ground on a steep wall, the camera moves it out (`look_clearance_m`).
   - **The look belongs to the player** (Mikey, 2026-12-23). The camera
     never turns the look away because a hill, a wall, a rock or a roof is
-    in the way. Before, it went up over the bear and looked down.
+    in the way. Two exceptions wait for his word: `slide_camera` and
+    `open_camera`.
   - **The way to the bear** (`motion::Boom`). From 1.8 m to 0.9 m, the
     camera is on a line from the look point. Nearer than that, the way
     bends up to a point over the head (`close_rise_m`). The camera takes
@@ -243,14 +243,16 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Looking up.** Down to 10 degrees, the camera goes down as the look
     goes up. After that it stays near the ground behind the bear (25
     degrees at most) and tilts up, to 70 degrees.
-  - **The fade.** The bear fades with a dither from 0.38 m to 0.2 m
-    (`BfBear::set_shown`). Its shadow stays. A lost limb does not fade.
-  - **Speed.** On open ground it comes nearer in some frames
-    (`ease_in_rate`), for a body or in a cave at once. It goes back at
-    4 m/s.
+  - **The fade.** The bear fades from 0.38 m to 0.2 m
+    (`BfBear::set_shown`). Its shadow stays.
+  - **Speed.** It comes nearer in some frames on open ground, else at
+    once. It goes back at 4 m/s.
   - **A long slide.** Behind a bear that slides down a steep face is only
     the face. There the camera goes up and looks down the way
-    (`slide_camera`). It stops as soon as the player turns the look.
+    (`slide_camera`), until the player turns the look.
+  - **Below an edge.** If a bear that hangs or climbs has rock behind it,
+    the camera goes over the edge to the open side (`open_camera`), until
+    the player turns the look. A held stick keeps its way in the world.
   - **No free place at all** (between stepping stones): only then it goes
     up or turns around the bear (S-247).
   - **Check:** `--bf-test=hill-camera` (`check-tools.md`).

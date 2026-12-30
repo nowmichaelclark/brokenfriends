@@ -1,0 +1,52 @@
+# The rope with a spike
+
+The spec is `plan/rope.md`. Tuning values: the node `Rope` (`BfRope`) in
+`main.tscn`, group `bf_rope`.
+
+**Assumed, for Mikey to sign:** a thrown spike as well as a planted one, 15 m
+of rope, and 8 s for a full rest on the rope. All other numbers and the
+materials are guesses.
+
+| File (`rust/game/src/`) | Has |
+|---|---|
+| `rope.rs` | The rules, plain Rust with tests: throw, hold, bends, swing, catch, top. |
+| `bear/rope_glue.rs` | The buttons, the rays, the moves of the body, the events. |
+| `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and mark. |
+| `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
+| `rope_lie.rs` | How the drawn rope lies on rock and ground. |
+| `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
+| `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
+| `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
+
+- **One distance, no chain.** The body hangs on its last bend. The height of
+  the swing sets its speed. A bend comes where the line meets rock.
+- **States:** `Coiled`, `Flying`, `Planted` (`hanging` or not, `on_bear` or
+  not), `Returning`. The bear hangs in `Mode::Walk` with `hangs_on_rope()`.
+- **Hooks in `bear.rs`:** `rope_buttons` before the mode, `hang` in place of
+  `walk`, `rope_after` after the mode, `rope_tether` before a move. The air
+  after a swing is the normal air of `flow.rs`.
+- **Easy to see:** the drawn rope is never thinner than `least_width` of its
+  distance to the camera. A wide rope is lighter, with a dark edge.
+- **Cost** (debug build, cloud computer): 0.14 ms for each step on the rope
+  and 0.14 ms for each frame that draws it.
+- **A hit hurts,** by the ladder of `knock.rs`: a bonk (the bear recoils and
+  holds on), a slam or a wreck (the rope holds the ragdoll). If the player
+  pushes the stick to the wall, the feet take up to `wall_speed` (12 m/s).
+  With `flow_fails` off, `slack_speed` (8 m/s) starts a tumble. A jerk of the
+  rope over the `damage_speed` of the seams tears at the arms that hold it
+  (`rope_jerk`), but never in the same step as a slam.
+- **A fast catch costs.** Over `soft_catch_speed` (5 m/s), the rope turns a
+  part of the fall into a swing and takes stamina (`rope_fast_catch`). At
+  `grip_speed` (17 m/s) the rope pulls out of the paws, and the bear falls on
+  with half of its speed (`rope_lost`).
+- **A roof** right over the bear stops the pull up the rope.
+- **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
+  It is a child of the body part. The ragdoll gets a copy.
+- **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,
+  `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,
+  `rope_kick`, `rope_leap`, `rope_let_go`, `rope_pull_back`, `rope_home`,
+  `rope_loose`, `rope_from_tumble`, `tired:rope`, `tumble:rope_wall`, `bonk:rope`, `slam:rope`,
+  `wreck:rope`.
+- **Replays** have the rope buttons (`r`, `u`, `d` on the tape).
+- **Check:** `tools/rope-film.sh check --seed 1 --place 52.0,363.9,68.0
+  --heading -45 --script "jog 0.8;jog+leap 0.3;jog+plant 1!rope_take;up 12!rope_top"`.

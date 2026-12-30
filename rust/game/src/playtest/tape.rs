@@ -51,12 +51,23 @@ pub struct TapeInput {
     pub jog: bool,
     pub jump: bool,
     pub let_go: bool,
+    /// The rope button (`rope.rs`), and the push up and down the rope.
+    pub rope: bool,
+    pub rope_up: bool,
+    pub rope_down: bool,
 }
 
 impl TapeInput {
     fn flags(&self) -> String {
         let mut s = String::new();
-        for (on, c) in [(self.jog, 'g'), (self.jump, 'j'), (self.let_go, 'l')] {
+        for (on, c) in [
+            (self.jog, 'g'),
+            (self.jump, 'j'),
+            (self.let_go, 'l'),
+            (self.rope, 'r'),
+            (self.rope_up, 'u'),
+            (self.rope_down, 'd'),
+        ] {
             if on {
                 s.push(c);
             }
@@ -326,6 +337,9 @@ pub fn parse(text: &str) -> Result<Tape, String> {
                     jog: flags.contains('g'),
                     jump: flags.contains('j'),
                     let_go: flags.contains('l'),
+                    rope: flags.contains('r'),
+                    rope_up: flags.contains('u'),
+                    rope_down: flags.contains('d'),
                 };
                 let segment = &mut tape.segments[s];
                 segment.ticks = segment.ticks.max(t + 1);
@@ -680,7 +694,7 @@ mod tests {
             wish: [x, -0.25],
             jog: true,
             jump,
-            let_go: false,
+            ..TapeInput::default()
         }
     }
 

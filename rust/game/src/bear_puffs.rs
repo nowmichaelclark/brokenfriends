@@ -7,7 +7,7 @@
 //! top of the file has no Godot types, and unit tests cover it.
 
 use crate::bear::BfBear;
-use crate::flow::MoveState;
+use crate::flow::{MoveState, MoveView};
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use glam::Vec3;
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
@@ -224,9 +224,28 @@ struct Hits {
     was: MoveState,
     /// No new hit for this time: one hit takes some steps.
     quiet: f32,
+    /// `MoveView::hit_age` of the step before.
+    age: f32,
 }
 
 impl Hits {
+    /// A bonk, a slam or a wreck that the rules of the bear just gave
+    /// (`knock.rs`). `bonk` and `slam` are the speeds of the small and the
+    /// full puff.
+    fn told(&mut self, view: &MoveView, bonk: f32, slam: f32) -> Option<HitNow> {
+        let new = view.hit_age < self.age;
+        self.age = view.hit_age;
+        if !new || view.hit_power <= 0.0 {
+            return None;
+        }
+        // The change of the speed in this step is the same hit.
+        self.quiet = 0.12;
+        Some(HitNow {
+            out: view.hit_normal.normalize_or(Vec3::Y),
+            speed: bonk + (slam - bonk) * view.hit_power.min(2.0),
+        })
+    }
+
     /// `least` is the speed of the softest hit that shows, in m/s.
     fn step(&mut self, velocity: Vec3, state: MoveState, dt: f32, least: f32) -> Option<HitNow> {
         let change = velocity - self.before;
@@ -263,7 +282,7 @@ impl Hits {
 /// The shader of the bits: soft dust and lumpy cotton on one card.
 const PUFF_SHADER: &str = r"
 shader_type spatial;
-render_mode blend_mix, cull_disabled, depth_draw_never, shadows_disabled, specular_disabled;
+render_mode blend_mix, cull_disabled, depth_draw_never, specular_disabled;
 
 varying flat vec4 extra;
 varying float up_side;
@@ -309,7 +328,9 @@ void fragment() {
 }
 
 void light() {
-    DIFFUSE_LIGHT += (0.35 + 0.65 * max(dot(NORMAL, LIGHT), 0.0)) * LIGHT_COLOR / PI * ATTENUATION;
+    // Cotton keeps some of its light in a shadow, as the tuft of a seam does.
+    float lit = extra.x > 0.5 ? mix(0.35, 1.0, ATTENUATION) : ATTENUATION;
+    DIFFUSE_LIGHT += (0.35 + 0.65 * max(dot(NORMAL, LIGHT), 0.0)) * LIGHT_COLOR / PI * lit;
 }
 ";
 
@@ -435,13 +456,15 @@ impl BfBearPuffs {
             return;
         };
         let velocity = to_glam(bear.get_velocity());
-        let state = bear.bind().move_view().state;
+        let view = *bear.bind().move_view();
         let least = self.bonk_speed.max(0.5);
-        let Some(hit) = self.hits.step(velocity, state, dt, least) else {
+        let told = self.hits.told(&view, least, self.slam_speed);
+        let seen = self.hits.step(velocity, view.state, dt, least);
+        let Some(hit) = told.or(seen) else {
             return;
         };
-        let on_feet = state != MoveState::Tumble && hit.out.y > 0.7;
-        if on_feet && hit.speed < self.land_speed {
+        let on_feet = view.state != MoveState::Tumble && hit.out.y > 0.7;
+        if told.is_none() && on_feet && hit.speed < self.land_speed {
             return;
         }
         let feet = bear.get_global_position();
@@ -583,6 +606,24 @@ mod tests {
         assert!(hit.out.x < -0.99 && hit.speed > 5.5);
         // The next steps of the same hit are quiet.
         assert_eq!(h.step(run, MoveState::Run, DT, 3.0), None);
+    }
+
+    #[test]
+    fn a_bonk_of_the_rules_shows_once() {
+        let mut hits = Hits::default();
+        let mut view = MoveView::default();
+        assert_eq!(hits.told(&view, 3.0, 9.0), None);
+        view.hit_age = 0.0;
+        view.hit_power = 0.5;
+        view.hit_normal = Vec3::X;
+        let hit = hits.told(&view, 3.0, 9.0).expect("a bonk");
+        assert_eq!(hit.out, Vec3::X);
+        assert_eq!(hit.speed, 6.0);
+        // The speed that goes in the same step is not a second hit.
+        hits.before = Vec3::X * -5.0;
+        assert_eq!(hits.step(Vec3::X, MoveState::Run, 0.016, 3.0), None);
+        view.hit_age = 0.016;
+        assert_eq!(hits.told(&view, 3.0, 9.0), None);
     }
 
     #[test]

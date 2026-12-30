@@ -50,9 +50,10 @@
 
 mod arms;
 mod body;
+mod bonk;
 mod feet;
 mod life;
-mod limb;
+pub(crate) mod limb;
 mod seat;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,7 @@ mod wall;
 
 use self::arms::{Air, WallAhead};
 use self::body::{slope_height, smooth_noise, BodyNow};
+use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
 use self::life::{Life, Rest};
 use self::limb::{angles_near, Limb};
@@ -534,7 +536,7 @@ impl Default for Flow {
             brake_step: 0.0022,
             turn_lag: 0.5,
             head_lead: 1.6,
-            weight_shift: 0.024,
+            weight_shift: 0.031,
             hug: 0.022,
             run_bounce: 2.0,
             run_twist: 2.6,
@@ -650,6 +652,8 @@ pub struct BearAnim {
     grounded: bool,
     /// The largest fall speed since the bear left the floor.
     fall_speed: f32,
+    /// The time since the bear fell that fast.
+    fall_age: f32,
     /// The speed of the last landing.
     last_hit: f32,
     air: Air,
@@ -673,6 +677,8 @@ pub struct BearAnim {
     rough: f32,
     /// How far ahead of the hips the feet go now, in model space.
     brace_shift: Vec3,
+    /// A hit on a wall, and a limb that is gone.
+    bonk: Bonk,
     /// The life in a bear that does nothing.
     rest: Rest,
     /// The smoothed slip of the feet (0 to 1).
@@ -741,6 +747,7 @@ impl Default for BearAnim {
             air_time: 0.0,
             grounded: false,
             fall_speed: 0.0,
+            fall_age: 0.0,
             last_hit: 0.0,
             air: Air::default(),
             wall: WallAhead::default(),
@@ -754,6 +761,7 @@ impl Default for BearAnim {
             trips: 0.0,
             rough: 0.0,
             brace_shift: Vec3::ZERO,
+            bonk: Bonk::default(),
             rest: Rest::default(),
             slip: 0.0,
             tilt: SecondOrder::new(p.tilt_frequency, p.tilt_damping, 0.0, Vec2::ZERO),
@@ -990,7 +998,18 @@ impl BearAnim {
             self.air_time = 0.0;
         } else {
             self.air_time += dt;
-            self.fall_speed = self.fall_speed.max(-velocity.y);
+            // The speed just before the ground counts. A rope can stop a fast
+            // fall long before the bear lands.
+            let falls = (-velocity.y).max(0.0);
+            if falls > 0.8 * self.fall_speed {
+                self.fall_age = 0.0;
+                self.fall_speed = self.fall_speed.max(falls);
+            } else {
+                self.fall_age += dt;
+                if self.fall_age > 0.1 {
+                    self.fall_speed += (falls - self.fall_speed) * blend(14.0, dt);
+                }
+            }
         }
         // A jump is in the air at once. A bump in the ground is not.
         let jumps = !input.on_floor && velocity.y > 1.0;
@@ -1056,6 +1075,7 @@ impl BearAnim {
             }
         }
         self.changes(p, &now, grounded, before, new_gait, homes, ground);
+        self.bonk(&now, ground);
 
         // The stride wheel turns with the distance on the ground.
         let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
@@ -1068,6 +1088,9 @@ impl BearAnim {
         let trips = f32::from(input.view.stumble && grounded);
         let rate = if trips > self.trips { 25.0 } else { 5.0 };
         self.trips += (trips - self.trips) * blend(rate, dt);
+        if grounded {
+            self.trips = self.trips.max(self.bonk.staggers());
+        }
         let long = long * (1.0 - 0.34 * self.trips);
         let stride =
             long * stride_length(speed, self.slip, p) * input.profile.stride_scale.max(0.1);
@@ -1125,6 +1148,8 @@ impl BearAnim {
         }
         self.look_down(&now, ground);
         self.look_ahead(rig, &now, ground);
+        // Paws that a hit throws around do not reach for the wall.
+        self.wall.near *= 1.0 - self.bonk.loose;
         let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * blend(rate, dt);
         let lies = f32::from(gait.lies() && mode_ground);
         ease(&mut self.lie, lies, 5.0);
@@ -1150,7 +1175,8 @@ impl BearAnim {
         let on = self.on_feet;
         let gait_weight = self.moving * on;
         let walk_weight = gait_weight * self.walk;
-        let life = self.live(dt, &now);
+        let mut life = self.live(dt, &now);
+        self.bonk_life(&mut life);
         let running = ((0.5 - self.duty) / 0.25).clamp(0.0, 1.0);
         let mid_stance = self.phase - 0.5 * self.duty;
         let speed_part = (speed / 2.0).min(1.0);
@@ -1183,14 +1209,15 @@ impl BearAnim {
         // The deeper the body is, the harder it gets.
         let deepest = self.flow.land_deepest.max(0.01);
         let give = if give > 0.0 {
-            give / (1.0 + give / (2.0 * deepest))
+            // The hips never go into the ground.
+            (give / (1.0 + give / (2.0 * deepest))).min(0.72 * rig.hip_height())
         } else {
             give.max(-0.02)
         };
         let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath;
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07);
 
-        let goal = self.lean_goal(p, &now, &on_wall);
+        let goal = self.lean_goal(p, &now, &on_wall) + self.bonk.trip_lean();
         let tilt = self
             .tilt
             .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
@@ -1288,8 +1315,12 @@ impl BearAnim {
         } else {
             body_place
         };
-        let place = Affine3A::from_translation(body_place + rig.hip_pivot)
-            * Affine3A::from_mat3(Mat3::from_quat(body_turn) * Mat3::from_diagonal(scale))
+        // A wall makes the body flat from its side.
+        let (flatten, to_wall) = self.bonk.flatten();
+        let place = Affine3A::from_translation(body_place + rig.hip_pivot + to_wall)
+            * Affine3A::from_mat3(
+                flatten * Mat3::from_quat(body_turn) * Mat3::from_diagonal(scale),
+            )
             * Affine3A::from_translation(-rig.hip_pivot);
         let body = BodyNow {
             place,
@@ -1420,8 +1451,10 @@ impl BearAnim {
         let ahead = Vec3::new(0.0, 0.45 * now.view.side, 0.0);
         let look = look.lerp(swim.head + ahead, swim.weight);
         let h = self.head.update(dt, look).clamp_length_max(1.5);
-        let head =
-            Quat::from_rotation_y(h.y) * Quat::from_rotation_x(h.x) * Quat::from_rotation_z(h.z);
+        let head = self.bonk.head()
+            * Quat::from_rotation_y(h.y)
+            * Quat::from_rotation_x(h.x)
+            * Quat::from_rotation_z(h.z);
 
         // The ears and the hump stay behind when the bear accelerates.
         let accel_m = now.accel_m;
@@ -1724,7 +1757,10 @@ impl BearAnim {
         heading: f32,
     ) {
         let (phase, flow) = (self.phase, self.flow);
+        // After a tumble, the bear still knows which limbs it had.
+        let bonk = self.bonk;
         *self = BearAnim::default();
+        self.bonk = bonk;
         self.phase = phase;
         self.flow = flow;
         self.gait = gait;

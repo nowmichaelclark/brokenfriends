@@ -147,6 +147,7 @@ impl INode for BfTestRunner {
                     || name == "bear-studio"
                     || name == "bear-sight"
                     || name == "swim-film"
+                    || name == "rope"
                 {
                     continue;
                 }

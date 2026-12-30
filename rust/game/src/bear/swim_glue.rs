@@ -254,7 +254,8 @@ impl BfBear {
         self.paddling = out.paddling;
         self.swim_jog = jog && !self.exhausted;
         let v = out.velocity;
-        self.base_mut().set_velocity(Vector3::new(v[0], v[1], v[2]));
+        let velocity = self.rope_tether(Vector3::new(v[0], v[1], v[2]), delta);
+        self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
         self.stay_above_ground();
 

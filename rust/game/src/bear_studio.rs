@@ -34,6 +34,8 @@ const KEY_DEG: f32 = 40.0;
 /// The steepness of the ramp and the wall, in degrees.
 const RAMP_DEG: f32 = 40.0;
 const WALL_DEG: f32 = 80.0;
+/// How high above the ground the bear starts its flight into the wall.
+const WALL_JUMP_M: f32 = 0.35;
 /// The field of view of the studio camera, in degrees.
 const FOV_DEG: f32 = 30.0;
 
@@ -54,6 +56,9 @@ enum Act {
     RampWalk,
     /// It falls from 3 m: the pose in the air.
     Air,
+    /// It flies into a rock wall at this speed, in m/s: a bonk or a slam.
+    /// Only on the real ground.
+    Wall { speed: f32 },
     /// It tumbles from a small throw, and gets up again.
     Tumble,
     /// It stands or walks, and some limbs are gone.
@@ -260,6 +265,20 @@ fn shots() -> Vec<Shot> {
             far: 1.6,
             ..shot("slam", Act::Slam, 70.0)
         },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("bonk", Act::Wall { speed: 6.0 }, 70.0)
+        },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("wreck", Act::Wall { speed: 12.0 }, 70.0)
+        },
         shot("wet", Act::Wet, 35.0),
         Shot {
             wait: 2.0,
@@ -462,27 +481,33 @@ impl BfBearStudio {
             (Vector3::new(6.0, 14.0, 1.0), wall_place(sun)),
             (Vector3::new(0.44, 1.0, 12.0), ramp_place(sun)),
         ];
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_albedo(Color::from_rgb(0.80, 0.78, 0.75));
-        material.set_roughness(1.0);
         for (size, place) in boxes {
-            let mut mesh = BoxMesh::new_gd();
-            mesh.set_size(size);
-            mesh.set_material(&material);
-            let mut view = MeshInstance3D::new_alloc();
-            view.set_mesh(&mesh);
-            let mut form = BoxShape3D::new_gd();
-            form.set_size(size);
-            let mut shape = CollisionShape3D::new_alloc();
-            shape.set_shape(&form);
-            let mut body = StaticBody3D::new_alloc();
-            body.set_meta("bf_grip", &1.0_f32.to_variant());
-            body.set_meta("bf_soft", &0.0_f32.to_variant());
-            body.add_child(&view);
-            body.add_child(&shape);
-            self.base_mut().add_child(&body);
-            body.set_global_transform(place.translated(floor));
+            let grey = Color::from_rgb(0.80, 0.78, 0.75);
+            self.add_box(size, place.translated(floor), grey);
         }
+    }
+
+    /// A solid box in the world that the paws can hold.
+    fn add_box(&mut self, size: Vector3, place: Transform3D, colour: Color) {
+        let mut material = StandardMaterial3D::new_gd();
+        material.set_albedo(colour);
+        material.set_roughness(1.0);
+        let mut mesh = BoxMesh::new_gd();
+        mesh.set_size(size);
+        mesh.set_material(&material);
+        let mut view = MeshInstance3D::new_alloc();
+        view.set_mesh(&mesh);
+        let mut form = BoxShape3D::new_gd();
+        form.set_size(size);
+        let mut shape = CollisionShape3D::new_alloc();
+        shape.set_shape(&form);
+        let mut body = StaticBody3D::new_alloc();
+        body.set_meta("bf_grip", &1.0_f32.to_variant());
+        body.set_meta("bf_soft", &0.0_f32.to_variant());
+        body.add_child(&view);
+        body.add_child(&shape);
+        self.base_mut().add_child(&body);
+        body.set_global_transform(place);
     }
 
     fn step(&mut self) {
@@ -573,6 +598,7 @@ impl BfBearStudio {
             _ => key - s.yaw.to_radians(),
         };
         let look = Vector2::new(face.sin(), face.cos());
+        let mut put_wall = None;
         if a.fresh {
             a.fresh = false;
             let mut b = bear.bind_mut();
@@ -586,9 +612,12 @@ impl BfBearStudio {
                 | Act::Rip
                 | Act::Wet
                 | Act::Lost { walk: false, .. } => a.floor,
-                Act::Slam | Act::Walk { .. } | Act::Crawl | Act::Tumble | Act::Lost { .. } => {
-                    a.floor - heading(face) * 1.0
-                }
+                Act::Slam
+                | Act::Wall { .. }
+                | Act::Walk { .. }
+                | Act::Crawl
+                | Act::Tumble
+                | Act::Lost { .. } => a.floor - heading(face) * 1.0,
                 Act::Climb { .. } => {
                     let wall = wall_place(a.sun);
                     let foot = wall * Vector3::new(0.0, 0.0, 0.5);
@@ -606,7 +635,14 @@ impl BfBearStudio {
                 Act::Follow { .. } => start.unwrap_or(a.floor),
             };
             let at = if real { start.unwrap_or(at) } else { at };
-            b.go_to_facing(at + Vector3::new(0.0, 0.02, 0.0), look);
+            let up = match s.act {
+                Act::Wall { .. } => WALL_JUMP_M,
+                _ => 0.02,
+            };
+            b.go_to_facing(at + Vector3::new(0.0, up, 0.0), look);
+            if let Act::Wall { .. } = s.act {
+                put_wall = Some(at + heading(face) * 1.4);
+            }
             if s.act == Act::Crawl {
                 b.set_limb("LeftLeg".into(), false);
                 b.set_limb("RightLeg".into(), false);
@@ -629,6 +665,10 @@ impl BfBearStudio {
             let mut b = bear.bind_mut();
             match s.act {
                 Act::Slam => b.tumble_now(true),
+                Act::Wall { speed } => {
+                    let go = heading(face) * speed + Vector3::new(0.0, 1.0, 0.0);
+                    b.base_mut().set_velocity(go);
+                }
                 Act::Rip => b.set_limb("LeftArm".into(), false),
                 Act::Strain => {
                     b.damage_seam("LeftArm".into(), 0.8);
@@ -688,6 +728,15 @@ impl BfBearStudio {
             a.armed = true;
         }
         a.tick += 1;
+        if let Some(at) = put_wall {
+            let turn = Basis::from_axis_angle(Vector3::UP, face);
+            let place = Transform3D::new(turn, at + heading(face) * 0.5);
+            self.add_box(
+                Vector3::new(5.0, 5.0, 1.0),
+                place,
+                Color::from_rgb(0.42, 0.28, 0.18),
+            );
+        }
     }
 }
 

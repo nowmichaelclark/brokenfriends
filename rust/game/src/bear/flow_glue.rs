@@ -14,10 +14,6 @@ use godot::classes::{CapsuleShape3D, KinematicCollision3D, PhysicsShapeQueryPara
 
 /// A bear goes on along a rock for this long after it touched it, in seconds.
 const BESIDE_S: f32 = 0.15;
-/// A bear that pushes into a corner for this long stands still, and tries
-/// again after each `CORNER_TRY_S`, in seconds.
-const CORNER_S: f32 = 0.1;
-const CORNER_TRY_S: f32 = 0.5;
 
 /// The slide of the bear on its seat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -991,13 +987,10 @@ impl BfBear {
         }
     }
 
-    /// A bear in a corner stands still, and does not shake. It tries again
-    /// when the stick turns, and now and then.
+    /// A bear in a corner stands still, and does not shake.
     pub(super) fn stands_in_corner(&mut self, velocity: &mut Vector3, wish: Vector2) {
-        let (time, way) = self.corner;
-        if wish.dot(way) < 0.9 * wish.length() * way.length() {
-            self.corner.0 = 0.0;
-        } else if time > CORNER_S && time % CORNER_TRY_S > 0.034 {
+        let place = to_glam(self.base().get_global_position());
+        if self.corner.stands(Vec2::new(wish.x, wish.y), place) {
             velocity.x = 0.0;
             velocity.z = 0.0;
         }
@@ -1005,16 +998,12 @@ impl BfBear {
 
     /// Finds out if a bear that wants to run at `speed` stays where it is.
     pub(super) fn look_corner(&mut self, from: Vector3, wish: Vector2, speed: f32, delta: f32) {
-        let moved = self.base().get_global_position() - from;
+        let place = self.base().get_global_position();
+        let moved = place - from;
         let far = Vec2::new(moved.x, moved.z).length();
-        if wish == Vector2::ZERO || far > 0.1 * speed * delta {
-            self.corner.0 = 0.0;
-        } else {
-            if self.corner.0 == 0.0 {
-                self.corner.1 = wish;
-            }
-            self.corner.0 += delta;
-        }
+        let stuck = far <= 0.1 * speed * delta;
+        let wish = Vec2::new(wish.x, wish.y);
+        self.corner.push(wish, to_glam(place), stuck, delta);
     }
 
     /// Finds the rock that took most of the speed of the last move.
@@ -1096,6 +1085,8 @@ impl BfBear {
     /// Goes over an edge on a smooth way: it starts with the speed that the
     /// bear has and ends with the speed that the stick asks for.
     pub(super) fn start_mantle(&mut self, to: Vector3, start: Vec3, seconds: f32) {
+        // The rock that was beside the bear stays below.
+        self.beside = None;
         let from = self.base().get_global_position();
         let end = if self.flow_edges {
             self.edge_exit(to_glam(to - from))

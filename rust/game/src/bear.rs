@@ -7,7 +7,7 @@ use crate::climb::{
     find_grab, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input, Climb,
     ClimbParams, Hit, Step, Surface,
 };
-use crate::flow::{Balance, FlowParams, MoveView, Path, Presses, Roll};
+use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::knock::{KnockParams, Stagger};
 use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
@@ -1061,9 +1061,8 @@ pub struct BfBear {
     /// A rock that took the speed of a bear on its feet a moment ago: its
     /// normal, and how long the bear still goes along it, in seconds.
     beside: Option<(Vec3, f32)>,
-    /// How long the bear pushes into a corner with no way on, in seconds, and
-    /// the stick then.
-    corner: (f32, Vector2),
+    /// A corner with no way on that the bear pushes into.
+    corner: Corner,
     /// The body of the bear for the test of a place to stand.
     fit_shape: Option<Gd<CapsuleShape3D>>,
     /// The velocity before the move of this step, that a touch then changes.

@@ -645,6 +645,51 @@ pub fn slide_ends(speed: f32, slope: f32, walk_angle: f32, tuck: bool, run: f32)
     speed < run * (1.7 - 1.3 * steep)
 }
 
+/// A bear that pushes into a corner for this long stands still, and tries
+/// again after each `CORNER_TRY_S`, in seconds.
+const CORNER_S: f32 = 0.1;
+const CORNER_TRY_S: f32 = 0.5;
+
+/// This far from the corner, in metres, the bear is out of it.
+const CORNER_M: f32 = 0.25;
+
+/// A bear on the ground that pushes into a corner with no way on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corner {
+    /// How long it pushes, in seconds, and the stick and the place at the
+    /// start.
+    time: f32,
+    way: Vec2,
+    place: Vec3,
+}
+
+impl Corner {
+    /// After a step on the ground at `place`: `stuck` tells that the bear
+    /// stayed there.
+    pub fn push(&mut self, wish: Vec2, place: Vec3, stuck: bool, dt: f32) {
+        if !stuck || wish == Vec2::ZERO {
+            self.time = 0.0;
+            return;
+        }
+        if self.time == 0.0 {
+            self.way = wish;
+            self.place = place;
+        }
+        self.time += dt;
+    }
+
+    /// The bear stands still and does not shake. It tries again when the
+    /// stick turns, and now and then. After a climb or a jump out of the
+    /// corner, it goes on at once.
+    pub fn stands(&mut self, wish: Vec2, place: Vec3) -> bool {
+        let turned = wish.dot(self.way) < 0.9 * wish.length() * self.way.length();
+        if turned || place.distance(self.place) > CORNER_M {
+            self.time = 0.0;
+        }
+        self.time > CORNER_S && self.time % CORNER_TRY_S > 0.034
+    }
+}
+
 /// From this slope on, a run down loose sand turns into a slide, in degrees.
 const SAND_DEGREES: f32 = 11.0;
 
@@ -1184,6 +1229,30 @@ mod tests {
         }
         assert!(far < 0.25 && last < 0.03, "{far} {at}");
         assert!(v.length() > RUN, "{v}");
+    }
+
+    #[test]
+    fn a_bear_that_climbs_out_of_a_corner_walks_on_at_the_top() {
+        let foot = Vec3::new(3.0, 1.0, -2.0);
+        let mut corner = Corner::default();
+        let push = |c: &mut Corner, place: Vec3, n: u32| {
+            (0..n).for_each(|_| c.push(Vec2::Y, place, true, DT));
+            c.stands(Vec2::Y, place)
+        };
+        // The push at the wall before the paws take it.
+        assert!(push(&mut corner, foot, 12));
+        // A new way of the stick is free at once.
+        assert!(!corner.clone().stands(Vec2::NEG_Y, foot));
+        // A short climb that comes back does not start the shaking again.
+        assert!(corner.stands(Vec2::Y, foot + Vec3::Y * 0.1));
+        // On top of the wall, the bear walks on.
+        let top = foot + Vec3::new(0.0, 1.8, 0.3);
+        assert!(!corner.stands(Vec2::Y, top));
+        // The next corner counts from its start.
+        assert!(!push(&mut corner, top, 4));
+        assert!(push(&mut corner, top, 8));
+        corner.push(Vec2::Y, top, false, DT);
+        assert!(!corner.stands(Vec2::Y, top));
     }
 
     #[test]

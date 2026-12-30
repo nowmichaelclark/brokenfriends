@@ -93,3 +93,31 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   the side of the hill, and only those.
 - **Limits.** The bear stands or hangs still. The bot (`tools/bot-run.sh`)
   tests the camera in motion.
+
+## Bear studio
+
+- **Start.** `tools/bear-studio.sh --look game --look stiff=limb_bend_deg:0 --out DIR`.
+  `BfBearStudio` (`rust/game/src/bear_studio.rs`) makes a floor, a wall of 80
+  degrees and a ramp of 40 degrees above the start point. The real bear stands,
+  walks, jogs, climbs, crawls, falls and tumbles there, with lost and torn limbs
+  and with wet fur. The follow camera then films it on the real ground.
+- **Bodies.** `game` is the bear of the game. `NAME=VALUE:NUMBER,...` sets
+  exported values of `BfBearModel` (`--bf-bear=`). A JSON file gives sizes of
+  `bear_shape::Recipe` (`--bf-bear-sizes=`). Neither needs a new build.
+- **Limits.** It needs a window. About 5 min for each body in a cloud
+  container. It gives no speed numbers.
+
+## Bear sight
+
+- **Start.** `godot --path game --resolution 1280x720 --fixed-fps 60 -- --bf-test=bear-sight --bf-sight-seed=1 --bf-sight-out=DIR`
+  (`rust/game/src/bear_sight.rs`). It finds places on a zone: each kind of
+  ground in the sun and in the shade, the foot of a wall, a rise against the
+  sky, caves and deep water. It takes a picture of each from the follow camera.
+- **The report** gives how much the bear differs from the picture around it,
+  and the part of its outline that is lost.
+- **Compare.** `--bf-sight-sets=sheen:0;fur_colour:#945e3c` tries other values
+  of `BfBearModel` at the same places. `--bf-sight-places=slope,sky` takes only
+  some places. `--bf-sight-at=X,Y,Z,HEADING` adds a place of your own.
+- **Limits.** The numbers see only the outline, not the light and dark sides
+  that make the bear easy to find, so look at the pictures too. It needs a
+  window. About 2 min for each seed in a cloud container.

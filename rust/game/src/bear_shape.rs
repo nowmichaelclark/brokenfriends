@@ -4,8 +4,13 @@
 //! nearest surface. The value is negative inside the shape. Each part
 //! of the bear (body, head, ears, arms, legs) is a union of simple SDF
 //! shapes: ellipsoids and round cones. `fast-surface-nets` changes each
-//! group of shapes into a low-poly mesh. Seam rings and the thread of
-//! the mouth are small tubes that this module makes directly.
+//! group of shapes into a low-poly mesh. Then the points move onto the
+//! true surface and the normals come from the field, so a few triangles
+//! look round. The threads of the mouth, the nose and the claws are small
+//! tubes that this module makes directly.
+//!
+//! The body is the round bear (R35): a big head, a short snout and short,
+//! thick limbs. The joints are at the neck, the shoulders and the hips.
 //!
 //! This module does not use Godot. All positions are in metres. The
 //! origin is between the feet, Y is up and the bear looks along +Z.
@@ -16,6 +21,7 @@ use bf_worldgen::noise::hash01;
 use fast_surface_nets::ndshape::{RuntimeShape, Shape as _};
 use fast_surface_nets::{surface_nets, SurfaceNetsBuffer};
 use glam::{Mat3, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// The parts of the bear. Each part is a separate mesh that can come off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,11 +94,8 @@ pub struct Look {
 
 impl Look {
     pub const FUR: Look = Look::new(1.0, 0.0, 0.0, 0.0);
-    /// The snout has shorter, paler mohair.
-    pub const SNOUT: Look = Look::new(1.0, 0.3, 0.0, 0.0);
     pub const FELT: Look = Look::new(0.0, 1.0, 0.0, 0.0);
     pub const BUTTON: Look = Look::new(0.0, 0.0, 1.0, 1.0);
-    pub const THREAD: Look = Look::new(0.0, 0.0, 1.0, 0.25);
 
     pub const fn new(fur: f32, pale: f32, dark: f32, gloss: f32) -> Look {
         Look {
@@ -239,7 +242,7 @@ fn smooth_cut(a: f32, b: f32, k: f32) -> f32 {
 }
 
 /// An orthonormal basis whose Z axis is `facing`.
-fn basis_facing(facing: Vec3) -> Mat3 {
+pub fn basis_facing(facing: Vec3) -> Mat3 {
     let z = facing.normalize_or(Vec3::Z);
     let helper = if z.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
     let x = helper.cross(z).normalize();
@@ -256,19 +259,32 @@ pub struct Piece {
     pub cuts: Vec<Sdf>,
     /// The size of the smooth union and the cuts, in metres.
     pub blend: f32,
+    /// The size of the mesh cells, if this piece needs its own.
+    pub cell: Option<f32>,
 }
 
 impl Piece {
-    fn new(blend: f32) -> Piece {
+    pub fn new(blend: f32) -> Piece {
         Piece {
             shapes: Vec::new(),
             cuts: Vec::new(),
             blend,
+            cell: None,
         }
     }
 
-    fn with(mut self, sdf: Sdf, look: Look) -> Piece {
+    pub fn fine(mut self, cell: f32) -> Piece {
+        self.cell = Some(cell);
+        self
+    }
+
+    pub fn with(mut self, sdf: Sdf, look: Look) -> Piece {
         self.shapes.push((sdf, look));
+        self
+    }
+
+    pub fn cut(mut self, sdf: Sdf) -> Piece {
+        self.cuts.push(sdf);
         self
     }
 
@@ -297,14 +313,13 @@ impl Piece {
     }
 }
 
-/// A tube along a path of points, for thread and seams.
+/// A tube along a path of points, for thread.
 #[derive(Clone, Debug)]
 pub struct Tube {
-    /// The centre line. The tube is closed if `ring` is true.
+    /// The centre line.
     pub points: Vec<Vec3>,
     pub radius: f32,
-    pub ring: bool,
-    /// The look at each point. The seam stitches alternate.
+    /// The look at each point.
     pub looks: Vec<Look>,
 }
 
@@ -319,35 +334,110 @@ pub struct Seam {
     pub radius: f32,
 }
 
-/// The sizes of a bear. Later friends can use other values.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The sizes of a bear, in metres at a height of 0.40 m. Later friends can
+/// use other values.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Recipe {
-    /// The height from the soles to the top of the ears, in metres.
+    /// The height from the soles to the top of the ears. All other sizes
+    /// scale with it.
     pub height: f32,
-    /// The size of the head (1 is the classic size).
-    pub head: f32,
-    /// The length of the snout in front of the head, in metres (at 0.40 m).
-    pub snout_length: f32,
-    /// The length of an arm from the shoulder to the paw, in metres (at 0.40 m).
-    pub arm_length: f32,
-    /// The length of a leg from the hip to the ankle, in metres (at 0.40 m).
-    pub leg_length: f32,
-    /// The size of the hump on the back (1 is the classic size).
-    pub hump: f32,
-    /// The size of the mesh cells on the fur parts, in metres.
+    /// The size of the mesh cells on the fur.
     pub cell: f32,
+    /// From the ankle to the hip.
+    pub leg: f32,
+    /// From the hip to the neck.
+    pub torso: f32,
+    /// The belly: its radii, and its place over the hip and forward.
+    pub belly: [f32; 3],
+    pub belly_at: [f32; 2],
+    /// The chest: its radii, and its place over the hip and forward.
+    pub chest: [f32; 3],
+    pub chest_at: [f32; 2],
+    /// The hump: its radius, and its place over the hip and forward.
+    pub hump: f32,
+    pub hump_at: [f32; 2],
+    /// The skull: its radii, and its middle over the neck and forward.
+    pub skull: [f32; 3],
+    pub skull_at: [f32; 2],
+    /// The radius of the cheeks (0: none).
+    pub cheek: f32,
+    /// The snout: its length, its radius at the root and at the tip, how
+    /// far it starts below the middle of the skull and how far it drops.
+    pub snout: [f32; 5],
+    /// The ears: the half width, the depth of the cup, the direction from
+    /// the middle of the skull (side, up, forward), how deep they sit.
+    pub ear: f32,
+    pub ear_cup: f32,
+    pub ear_dir: [f32; 3],
+    pub ear_sink: f32,
+    /// The eyes: the radius, and the direction (side, up, forward).
+    pub eye: f32,
+    pub eye_dir: [f32; 3],
+    /// The nose: half the width and half the height.
+    pub nose: [f32; 2],
+    /// How low the ends of the mouth are (1 is low, 0 is a wide smile).
+    pub mouth: f32,
+    /// The arms: the length, the shoulder (side, over the hip), the radius
+    /// at the shoulder, the middle and the wrist, how far the wrist curves
+    /// forward, and how far the arm stands off to the side.
+    pub arm: f32,
+    pub shoulder: [f32; 2],
+    pub arm_r: [f32; 3],
+    pub arm_curve: f32,
+    pub arm_out: f32,
+    /// The paws: half the width, the thickness and half the length.
+    pub paw: [f32; 3],
+    /// The legs: the side of the hip, and the radius at the hip, the
+    /// middle and the ankle.
+    pub hip: f32,
+    pub leg_r: [f32; 3],
+    /// The feet: half the width, the height and half the length, how far
+    /// they reach forward, and how far the toes turn out, in degrees.
+    pub foot: [f32; 3],
+    pub foot_forward: f32,
+    pub splay: f32,
+    /// The claws of thread on each paw and foot.
+    pub claws: u32,
 }
 
 impl Default for Recipe {
     fn default() -> Recipe {
         Recipe {
             height: 0.40,
-            head: 1.0,
-            snout_length: 0.05,
-            arm_length: 0.18,
-            leg_length: 0.118,
-            hump: 1.0,
-            cell: 0.011,
+            cell: 0.0115,
+            leg: 0.110,
+            torso: 0.118,
+            belly: [0.075, 0.066, 0.069],
+            belly_at: [0.026, 0.012],
+            chest: [0.058, 0.055, 0.053],
+            chest_at: [0.076, 0.0],
+            hump: 0.031,
+            hump_at: [0.082, -0.029],
+            skull: [0.069, 0.060, 0.058],
+            skull_at: [0.052, 0.010],
+            cheek: 0.028,
+            snout: [0.036, 0.032, 0.0225, 0.015, 0.005],
+            ear: 0.025,
+            ear_cup: 0.012,
+            ear_dir: [0.82, 0.62, -0.05],
+            ear_sink: 0.013,
+            eye: 0.0085,
+            eye_dir: [0.42, 0.10, 0.90],
+            nose: [0.0125, 0.0085],
+            mouth: 0.25,
+            arm: 0.156,
+            shoulder: [0.048, 0.084],
+            arm_r: [0.0285, 0.0260, 0.0220],
+            arm_curve: 0.030,
+            arm_out: 0.018,
+            paw: [0.0230, 0.0200, 0.0270],
+            hip: 0.038,
+            leg_r: [0.037, 0.032, 0.0260],
+            foot: [0.0300, 0.0240, 0.0450],
+            foot_forward: 0.018,
+            splay: 8.0,
+            claws: 0,
         }
     }
 }
@@ -409,7 +499,7 @@ pub struct Part {
 }
 
 /// Finds the surface along a ray that starts inside the shape.
-fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 {
+pub fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 {
     let dir = dir.normalize_or(Vec3::Y);
     let (mut inside, mut outside) = (0.0_f32, 0.25_f32);
     for _ in 0..40 {
@@ -424,7 +514,7 @@ fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 
 }
 
 /// The outward normal of a field at `p`, from central differences.
-fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
+pub fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
     let e = 1e-4;
     Vec3::new(
         distance(p + Vec3::X * e) - distance(p - Vec3::X * e),
@@ -435,153 +525,193 @@ fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
 }
 
 /// Moves a point onto the surface of a field.
-fn project(distance: &dyn Fn(Vec3) -> f32, mut p: Vec3) -> Vec3 {
+pub fn project(distance: &dyn Fn(Vec3) -> f32, mut p: Vec3) -> Vec3 {
     for _ in 0..6 {
         p -= gradient(distance, p) * distance(p);
     }
     p
 }
 
-/// Makes the definitions of all parts from a recipe.
-pub fn define(recipe: &Recipe) -> Vec<PartDef> {
-    let r = recipe;
+const THREAD: Look = Look::new(0.0, 0.0, 1.0, 0.10);
+
+/// A thread that lies on a field, through some points near it.
+fn thread_on(distance: &dyn Fn(Vec3) -> f32, points: &[Vec3], radius: f32, lift: f32) -> Tube {
+    let mut path = Vec::new();
+    for pair in points.windows(2) {
+        for i in 0..5 {
+            path.push(pair[0].lerp(pair[1], i as f32 / 5.0));
+        }
+    }
+    path.push(*points.last().unwrap_or(&Vec3::ZERO));
+    let points: Vec<Vec3> = path
+        .into_iter()
+        .map(|p| {
+            let on = project(distance, p);
+            on + gradient(distance, on) * lift
+        })
+        .collect();
+    Tube {
+        looks: vec![THREAD; points.len()],
+        points,
+        radius,
+    }
+}
+
+/// Makes the definitions of the eight parts from a recipe.
+pub fn define(p: &Recipe) -> Vec<PartDef> {
     let v = Vec3::new;
-    let head = r.head;
-
-    // Heights at the classic size of 0.40 m. All are scaled at the end.
     let ankle_y = 0.026;
-    let hip_y = ankle_y + r.leg_length;
-    let neck = v(0.0, hip_y + 0.142, 0.004);
-    let head_c = neck + v(0.0, 0.046 * head, 0.006 * head);
-
+    let hip_y = ankle_y + p.leg;
+    let neck = v(0.0, hip_y + p.torso, 0.004);
+    let at = |place: [f32; 2]| v(0.0, hip_y + place[0], place[1]);
+    let radii = |r: [f32; 3]| v(r[0], r[1], r[2]);
     let mut parts = Vec::new();
 
-    // The body: a pear-shaped belly, a long chest and a hump on the back.
-    let body_joint = v(0.0, hip_y + 0.06, 0.0);
-    let body = Piece::new(0.04)
+    // The body.
+    let body = Piece::new(0.045)
+        .with(Sdf::ellipsoid(at(p.belly_at), radii(p.belly)), Look::FUR)
+        .with(Sdf::ellipsoid(at(p.chest_at), radii(p.chest)), Look::FUR)
         .with(
-            Sdf::ellipsoid(v(0.0, hip_y + 0.022, 0.006), v(0.070, 0.066, 0.064)),
-            Look::FUR,
-        )
-        .with(
-            Sdf::ellipsoid(v(0.0, hip_y + 0.088, 0.0), v(0.060, 0.068, 0.054)),
-            Look::FUR,
-        )
-        .with(
-            Sdf::ellipsoid(
-                v(0.0, hip_y + 0.100, -0.030),
-                v(0.050, 0.048, 0.044) * r.hump,
-            ),
+            Sdf::ellipsoid(at(p.hump_at), v(1.12, 1.0, 1.0) * p.hump),
             Look::FUR,
         );
     parts.push(PartDef {
         id: PartId::Body,
-        joint: body_joint,
+        joint: v(0.0, hip_y + 0.06, 0.0),
         pieces: vec![body],
         tubes: Vec::new(),
         seam: None,
-        tip: v(0.0, hip_y + 0.100, -0.030),
+        tip: at(p.hump_at),
     });
 
-    // The head with a long snout, a stitched nose and mouth, and button eyes.
-    let snout_a = head_c + v(0.0, -0.012, 0.024) * head;
-    let snout_b = head_c + v(0.0, -0.017, 0.024 + r.snout_length) * head;
-    let snout_rb = 0.019 * head;
-    let skull = Piece::new(0.022 * head)
+    // The head.
+    let head_c = neck + v(0.0, p.skull_at[0], p.skull_at[1]);
+    let [snout_len, snout_ra, snout_rb, snout_low, snout_drop] = p.snout;
+    let snout_a = head_c + v(0.0, -snout_low, 0.45 * p.skull[2]);
+    let snout_b = snout_a + v(0.0, -snout_drop, snout_len);
+    let mut skull = Piece::new(0.024)
+        .with(Sdf::ellipsoid(head_c, radii(p.skull)), Look::FUR)
         .with(
-            Sdf::ellipsoid(head_c, v(0.056, 0.051, 0.051) * head),
-            Look::FUR,
+            Sdf::cone(snout_a, snout_b, snout_ra, snout_rb),
+            Look::new(1.0, 0.35, 0.0, 0.0),
+        );
+    if p.cheek > 0.0 {
+        for side in [-1.0_f32, 1.0] {
+            skull = skull.with(
+                Sdf::ellipsoid(
+                    head_c
+                        + v(
+                            0.62 * p.skull[0] * side,
+                            -0.42 * p.skull[1],
+                            0.30 * p.skull[2],
+                        ),
+                    Vec3::splat(p.cheek),
+                ),
+                Look::FUR,
+            );
+        }
+    }
+    let skull_d = |q: Vec3| skull.distance(q);
+    let mut pieces = Vec::new();
+    for side in [-1.0_f32, 1.0] {
+        let dir = v(p.eye_dir[0] * side, p.eye_dir[1], p.eye_dir[2]);
+        let on = surface_along(&skull_d, head_c, dir);
+        let n = gradient(&skull_d, on);
+        // A boot button: nearly half a ball on the fur.
+        pieces.push(
+            Piece::new(0.0)
+                .with(
+                    Sdf::ellipsoid_facing(on, v(1.0, 1.0, 0.72) * p.eye, n),
+                    Look::BUTTON,
+                )
+                .fine(p.eye * 0.32),
+        );
+    }
+    let tip = surface_along(&skull_d, snout_b, v(0.0, 0.42, 1.0));
+    let n = gradient(&skull_d, tip);
+    let nose = Piece::new(0.004)
+        .with(
+            Sdf::ellipsoid_facing(tip - n * 0.0022, v(p.nose[0], p.nose[1], 0.0052), n),
+            THREAD,
         )
         .with(
-            Sdf::cone(snout_a, snout_b, 0.031 * head, snout_rb),
-            Look::SNOUT,
-        );
-    let skull_d = |p: Vec3| skull.distance(p);
-    let mut head_pieces = Vec::new();
-    for side in [-1.0_f32, 1.0] {
-        let at = surface_along(&skull_d, head_c, v(0.43 * side, 0.30, 0.85));
-        let normal = gradient(&skull_d, at);
-        let eye = Sdf::ellipsoid_facing(
-            at - normal * 0.0015,
-            v(0.0065, 0.0065, 0.0042) * head,
-            normal,
-        );
-        head_pieces.push(Piece::new(0.0).with(eye, Look::BUTTON));
-    }
-    let tip = surface_along(&skull_d, snout_b, v(0.0, 0.25, 1.0));
-    let tip_normal = gradient(&skull_d, tip);
-    let nose = Sdf::ellipsoid_facing(
-        tip - tip_normal * 0.0025,
-        v(0.0135, 0.0095, 0.0065) * head,
-        tip_normal,
-    );
-    head_pieces.push(Piece::new(0.0).with(nose, Look::THREAD));
-
-    // The mouth: an upside-down Y of thread under the nose.
-    let rb = snout_rb;
-    let mouth_mid = snout_b + v(0.0, -0.95 * rb, 0.35 * rb);
-    let nose_bottom = snout_b + v(0.0, -0.40 * rb, 0.92 * rb);
+            // The lower point of the nose.
+            Sdf::ellipsoid_facing(
+                tip - n * 0.0022 - basis_facing(n).y_axis * p.nose[1] * 0.62,
+                v(p.nose[0] * 0.45, p.nose[1] * 0.62, 0.0048),
+                n,
+            ),
+            THREAD,
+        )
+        .fine(0.0028);
+    let nose_d = |q: Vec3| nose.distance(q);
     let mut tubes = Vec::new();
-    let thread = |points: &[Vec3]| {
-        let mut path = Vec::new();
-        for pair in points.windows(2) {
-            for i in 0..4 {
-                path.push(pair[0].lerp(pair[1], i as f32 / 4.0));
-            }
-        }
-        path.push(*points.last().unwrap_or(&Vec3::ZERO));
-        let path: Vec<Vec3> = path
-            .into_iter()
-            .map(|p| {
-                let on = project(&skull_d, p);
-                on + gradient(&skull_d, on) * 0.0006
-            })
-            .collect();
-        Tube {
-            looks: vec![Look::THREAD; path.len()],
-            points: path,
-            radius: 0.0014 * head,
-            ring: false,
-        }
-    };
-    tubes.push(thread(&[nose_bottom, mouth_mid]));
-    for side in [-1.0_f32, 1.0] {
-        let corner = snout_b + v(0.62 * rb * side, -0.80 * rb, -0.30 * rb);
-        tubes.push(thread(&[mouth_mid, corner]));
+    // The nose is stitched: threads side by side, from the top to the bottom.
+    let basis = basis_facing(n);
+    let stitches = 7;
+    for i in 0..stitches {
+        let s = (i as f32 + 0.5) / stitches as f32 * 2.0 - 1.0;
+        let x = basis.x_axis * s * p.nose[0] * 0.92;
+        let h = p.nose[1] * (1.0 - s * s * 0.75).max(0.1).sqrt();
+        let low = h * (1.0 + 0.45 * (1.0 - s.abs()));
+        let mut thread = thread_on(
+            &nose_d,
+            &[
+                tip + x + basis.y_axis * h * 0.96,
+                tip + x + n * 0.002,
+                tip + x - basis.y_axis * low * 0.98,
+            ],
+            p.nose[0] * 0.13,
+            0.0005,
+        );
+        thread.looks.fill(Look::new(0.0, 0.0, 0.93, 0.30));
+        tubes.push(thread);
     }
-    let head_seam_centre = neck + v(0.0, 0.010, 0.0);
-    let head_seam = seam_ring(&skull_d, head_seam_centre, Vec3::Y, 0.0019);
-    tubes.push(head_seam.0);
-    head_pieces.insert(0, skull.clone());
+    // The mouth: one thread down from the nose, then an upside-down V.
+    let rb = snout_rb;
+    let short = 0.0005;
+    let mid = snout_b + v(0.0, -0.92 * rb, 0.42 * rb);
+    let under = snout_b + v(0.0, -0.45 * rb, 0.90 * rb);
+    tubes.push(thread_on(&skull_d, &[under, mid], 0.0011, short));
+    for side in [-1.0_f32, 1.0] {
+        let bend = snout_b + v(0.50 * rb * side, -rb, 0.05 * rb);
+        let end = snout_b + v(0.86 * rb * side, -p.mouth * rb, -0.55 * rb);
+        tubes.push(thread_on(&skull_d, &[mid, bend, end], 0.0011, short));
+    }
+    pieces.push(nose.clone());
+    pieces.insert(0, skull.clone());
     parts.push(PartDef {
         id: PartId::Head,
         joint: neck,
-        pieces: head_pieces,
+        pieces,
         tubes,
         seam: Some(Seam {
-            centre: head_seam_centre - neck,
-            ..head_seam.1
+            centre: v(0.0, 0.010, 0.0),
+            axis: Vec3::Y,
+            radius: 0.036,
         }),
         tip: neck,
     });
 
-    // The ears: round, a little cupped, sewn on at the top of the head.
+    // The ears.
     for (id, side) in [(PartId::LeftEar, 1.0_f32), (PartId::RightEar, -1.0)] {
-        let base = surface_along(&skull_d, head_c, v(0.70 * side, 0.70, -0.12));
+        let dir = v(p.ear_dir[0] * side, p.ear_dir[1], p.ear_dir[2]);
+        let base = surface_along(&skull_d, head_c, dir);
         let out = gradient(&skull_d, base);
-        let centre = base + out * (0.012 * head) + v(0.0, 0.004, 0.0) * head;
-        let mut ear = Piece::new(0.006 * head).with(
-            Sdf::ellipsoid_facing(
-                centre,
-                v(0.025, 0.023, 0.012) * head,
-                v(0.3 * side, 0.1, 1.0),
-            ),
+        let centre = base + out * (p.ear * 0.95 - p.ear_sink);
+        let face = v(0.32 * side, 0.12, 1.0);
+        let mut ear = Piece::new(0.005).with(
+            Sdf::ellipsoid_facing(centre, v(p.ear, p.ear * 0.96, 0.0105), face),
             Look::FUR,
         );
-        ear.cuts.push(Sdf::ellipsoid(
-            centre + v(0.005 * side, 0.004, 0.022) * head,
-            Vec3::splat(0.019) * head,
-        ));
+        let f = face.normalize();
+        ear = ear
+            .cut(Sdf::ellipsoid_facing(
+                centre + f * (0.0125 + p.ear * 0.42 - p.ear_cup * 0.35),
+                v(p.ear * 0.78, p.ear * 0.76, p.ear * 0.55),
+                face,
+            ))
+            .fine(0.0062);
         parts.push(PartDef {
             id,
             joint: base,
@@ -590,100 +720,125 @@ pub fn define(recipe: &Recipe) -> Vec<PartDef> {
             seam: Some(Seam {
                 centre: Vec3::ZERO,
                 axis: out,
-                radius: 0.018 * head,
+                radius: p.ear * 0.8,
             }),
             tip: base,
         });
     }
 
-    // The long arms, with paws that curve forward and felt pads.
-    let arm_k = r.arm_length / 0.15;
+    // The arms.
     for (id, side) in [(PartId::LeftArm, 1.0_f32), (PartId::RightArm, -1.0)] {
-        let shoulder = v(0.056 * side, hip_y + 0.117, 0.0);
-        let s = |x: f32, y: f32, z: f32| shoulder + v(x * side, y * arm_k, z);
-        let elbow = s(0.016, -0.072, 0.010);
-        let wrist = s(0.022, -0.118, 0.026);
-        let paw_c = s(0.023, -0.124, 0.031);
-        let arm = Piece::new(0.016)
+        let shoulder = v(p.shoulder[0] * side, hip_y + p.shoulder[1], 0.0);
+        let s = |x: f32, y: f32, z: f32| shoulder + v(x * side, y, z);
+        let len = p.arm - p.paw[2] * 0.55;
+        let top = s(0.005, -0.009, 0.0);
+        let elbow = s(0.012 + p.arm_out * 0.75, -len * 0.50, -0.002);
+        let wrist = s(0.010 + p.arm_out, -len * 0.86, p.arm_curve * 0.55);
+        // The paw bends forward, as a spoon.
+        let paw_c = s(0.009 + p.arm_out, -len, p.arm_curve);
+        let paw_dir = (paw_c - wrist).normalize_or(-Vec3::Y);
+        let arm = Piece::new(0.018)
+            .with(Sdf::cone(top, elbow, p.arm_r[0], p.arm_r[1]), Look::FUR)
+            .with(Sdf::cone(elbow, wrist, p.arm_r[1], p.arm_r[2]), Look::FUR)
             .with(
-                Sdf::cone(s(0.006, -0.004, 0.0), elbow, 0.024, 0.020),
-                Look::FUR,
-            )
-            .with(Sdf::cone(elbow, wrist, 0.020, 0.019), Look::FUR)
-            .with(
-                Sdf::ellipsoid_facing(paw_c, v(0.020, 0.019, 0.027), v(0.0, 1.0, -0.3)),
+                Sdf::ellipsoid_facing(paw_c, v(p.paw[1], p.paw[0], p.paw[2]), paw_dir),
                 Look::FUR,
             );
-        let arm_d = |p: Vec3| arm.distance(p);
-        let pad_dir = v(-0.75 * side, -0.25, 0.62);
-        let pad_at = surface_along(&arm_d, paw_c, pad_dir);
-        let pad_normal = gradient(&arm_d, pad_at);
-        let pad_radii = v(0.014, 0.019, 0.008);
+        let arm_d = |q: Vec3| arm.distance(q);
+        // The felt pad looks to the body and forward.
+        let pad_dir = v(-0.80 * side, -0.05, 0.60);
+        let pad_at = surface_along(&arm_d, paw_c + paw_dir * 0.004, pad_dir);
+        let pad_n = gradient(&arm_d, pad_at);
+        let along = (paw_dir - pad_n * paw_dir.dot(pad_n)).normalize_or(Vec3::Y);
+        let pad_r = v(p.paw[0] * 0.70, p.paw[2] * 0.74, 0.011);
         let pad = Piece::new(0.0).with(
-            Sdf::ellipsoid_facing(
-                pad_at - pad_normal * (pad_radii.z - 0.0022),
-                pad_radii,
-                pad_normal,
-            ),
+            Sdf::Ellipsoid {
+                centre: pad_at - pad_n * (pad_r.z - 0.0019),
+                radii: pad_r,
+                basis: Mat3::from_cols(along.cross(pad_n), along, pad_n),
+            },
             Look::FELT,
         );
-        let axis = (shoulder - elbow).normalize();
-        let seam_centre = shoulder + (elbow - shoulder) * 0.22 + v(0.006 * side, 0.0, 0.0);
-        let (ring, seam) = seam_ring(&arm_d, seam_centre, axis, 0.0019);
+        let mut tubes = Vec::new();
+        let across = along.cross(pad_n).normalize_or(Vec3::X);
+        for c in 0..p.claws {
+            let t = (c as f32 + 0.5) / p.claws as f32 * 2.0 - 1.0;
+            let end = paw_c + paw_dir * p.paw[2] + across * t * p.paw[0] * 0.72;
+            let a = end - pad_n * 0.001;
+            let b = end - pad_n * 0.008 - paw_dir * 0.007;
+            tubes.push(thread_on(&arm_d, &[a, b], 0.0011, 0.0004));
+        }
         parts.push(PartDef {
             id,
             joint: shoulder,
             pieces: vec![arm, pad],
-            tubes: vec![ring],
+            tubes,
             seam: Some(Seam {
-                centre: seam_centre - shoulder,
-                ..seam
+                centre: v(0.010 * side, -0.036, 0.0),
+                axis: (shoulder - elbow).normalize(),
+                radius: p.arm_r[0] * 0.95,
             }),
-            tip: paw_c + v(0.0, -0.019, 0.0),
+            tip: paw_c + paw_dir * p.paw[2] * 0.6,
         });
     }
 
-    // The long, thin legs with big feet and felt soles.
+    // The legs.
     for (id, side) in [(PartId::LeftLeg, 1.0_f32), (PartId::RightLeg, -1.0)] {
-        let hip = v(0.040 * side, hip_y, 0.0);
-        let ankle = v(0.042 * side, ankle_y + 0.006, 0.0);
-        let foot_c = v(0.042 * side, ankle_y - 0.004, 0.024);
-        let foot_radii = v(0.026, 0.022, 0.054);
-        let leg = Piece::new(0.018)
+        let hip = v(p.hip * side, hip_y, 0.0);
+        let ankle = v((p.hip + 0.004) * side, ankle_y + 0.004, 0.0);
+        let knee = hip.lerp(ankle, 0.52) + v(0.002 * side, 0.0, 0.003);
+        let (sin, cos) = (p.splay.to_radians() * side).sin_cos();
+        let toes = v(sin, 0.0, cos);
+        let foot_c = v(ankle.x, p.foot[1] + 0.001, 0.0) + toes * p.foot_forward;
+        let across = v(cos, 0.0, -sin);
+        let leg = Piece::new(0.020)
             .with(
-                Sdf::cone(hip + v(0.0, 0.010, 0.0), ankle, 0.026, 0.020),
+                Sdf::cone(hip + v(0.0, 0.008, 0.0), knee, p.leg_r[0], p.leg_r[1]),
                 Look::FUR,
             )
-            .with(Sdf::ellipsoid(foot_c, foot_radii), Look::FUR);
-        let leg_d = |p: Vec3| leg.distance(p);
-        let sole = surface_along(&leg_d, foot_c, v(0.0, -1.0, 0.0));
-        let pad_radii = v(0.019, 0.043, 0.008);
+            .with(Sdf::cone(knee, ankle, p.leg_r[1], p.leg_r[2]), Look::FUR)
+            .with(
+                Sdf::Ellipsoid {
+                    centre: foot_c,
+                    radii: radii(p.foot),
+                    basis: Mat3::from_cols(across, Vec3::Y, toes),
+                },
+                Look::FUR,
+            );
+        let leg_d = |q: Vec3| leg.distance(q);
+        let sole = surface_along(&leg_d, foot_c, -Vec3::Y);
+        let pad_r = v(p.foot[0] * 0.80, p.foot[2] * 0.80, 0.014);
         let pad = Piece::new(0.0).with(
             Sdf::Ellipsoid {
-                centre: sole + Vec3::Y * (pad_radii.z - 0.0022),
-                radii: pad_radii,
-                // The thin Z axis of the pad points down.
-                basis: Mat3::from_cols(Vec3::X, Vec3::Z, -Vec3::Y),
+                centre: sole + Vec3::Y * (pad_r.z - 0.0019),
+                radii: pad_r,
+                basis: Mat3::from_cols(across, toes, -Vec3::Y),
             },
             Look::FELT,
         );
-        let seam_centre = hip + v(0.0, -0.030, 0.0);
-        let (ring, seam) = seam_ring(&leg_d, seam_centre, -Vec3::Y, 0.0019);
+        let mut tubes = Vec::new();
+        for c in 0..p.claws {
+            let t = (c as f32 + 0.5) / p.claws as f32 * 2.0 - 1.0;
+            let end = foot_c + toes * p.foot[2] * 0.97 + across * t * p.foot[0] * 0.74;
+            let a = end - Vec3::Y * 0.001;
+            let b = end + Vec3::Y * 0.010 - toes * 0.010;
+            tubes.push(thread_on(&leg_d, &[a, b], 0.0011, 0.0004));
+        }
         parts.push(PartDef {
             id,
             joint: hip,
             pieces: vec![leg, pad],
-            tubes: vec![ring],
+            tubes,
             seam: Some(Seam {
-                centre: seam_centre - hip,
-                ..seam
+                centre: v(0.0, -0.030, 0.0),
+                axis: -Vec3::Y,
+                radius: p.leg_r[0] * 0.92,
             }),
             tip: v(sole.x, sole.y, 0.012),
         });
     }
-
     // Scale all parts to the height of the recipe.
-    let k = r.height / 0.40;
+    let k = p.height / 0.40;
     if (k - 1.0).abs() > 1e-6 {
         for part in &mut parts {
             scale_part(part, k);
@@ -692,46 +847,77 @@ pub fn define(recipe: &Recipe) -> Vec<PartDef> {
     parts
 }
 
-/// The number of segments of a seam ring.
-const SEAM_SEGMENTS: usize = 24;
+/// The surface of one part, for things that lie on the bear (a rope, a
+/// strap). All positions are in the space of the part: its origin is the
+/// joint, as in the `MeshInstance3D` of the part. So a thing that is a
+/// child of that node moves with the part.
+#[derive(Clone, Debug)]
+pub struct Skin {
+    joint: Vec3,
+    pieces: Vec<Piece>,
+}
 
-/// Makes a seam ring that follows the surface of a field. The ring is
-/// in the plane through `centre` at right angles to `axis`.
-fn seam_ring(
-    distance: &dyn Fn(Vec3) -> f32,
-    centre: Vec3,
-    axis: Vec3,
-    radius: f32,
-) -> (Tube, Seam) {
-    let basis = basis_facing(axis);
-    let mut points = Vec::with_capacity(SEAM_SEGMENTS);
-    let mut looks = Vec::with_capacity(SEAM_SEGMENTS);
-    let mut mean = 0.0;
-    for i in 0..SEAM_SEGMENTS {
-        let angle = i as f32 / SEAM_SEGMENTS as f32 * std::f32::consts::TAU;
-        let (sin, cos) = detmath::sin_cos(angle);
-        let dir = basis.x_axis * cos + basis.y_axis * sin;
-        let on = surface_along(distance, centre, dir);
-        mean += (on - centre).length();
-        // The ring sits in the fur, not on top of it.
-        points.push(on - dir * (radius * 0.3));
-        // The stitches have the colour of the fur, with a small shade
-        // change between them. A dark ring looked like a line.
-        let dark = if i % 2 == 0 { 0.10 } else { 0.18 };
-        looks.push(Look::new(1.0, 0.0, dark, 0.0));
+/// A point on a skin, and the direction away from the bear there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkinPoint {
+    pub at: Vec3,
+    pub out: Vec3,
+}
+
+#[allow(dead_code)] // The rope is not in the game yet.
+impl Skin {
+    pub fn new(def: &PartDef) -> Skin {
+        Skin {
+            joint: def.joint,
+            pieces: def.pieces.clone(),
+        }
     }
-    let tube = Tube {
-        points,
-        radius,
-        ring: true,
-        looks,
-    };
-    let seam = Seam {
-        centre,
-        axis: basis.z_axis,
-        radius: mean / SEAM_SEGMENTS as f32,
-    };
-    (tube, seam)
+
+    /// The distance from `p` to the surface. Negative inside.
+    pub fn distance(&self, p: Vec3) -> f32 {
+        let p = p + self.joint;
+        self.pieces
+            .iter()
+            .map(|piece| piece.distance(p))
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// The point of the surface nearest to `p`, moved out by `gap` metres.
+    pub fn nearest(&self, p: Vec3, gap: f32) -> SkinPoint {
+        let field = |q: Vec3| self.distance(q);
+        let on = project(&field, p);
+        let out = gradient(&field, on);
+        SkinPoint {
+            at: on + out * gap,
+            out,
+        }
+    }
+
+    /// The surface that a ray from `from` (a point inside) along `dir`
+    /// comes to, moved out by `gap` metres.
+    pub fn along(&self, from: Vec3, dir: Vec3, gap: f32) -> SkinPoint {
+        let field = |q: Vec3| self.distance(q);
+        let on = surface_along(&field, from, dir);
+        let out = gradient(&field, on);
+        SkinPoint {
+            at: on + out * gap,
+            out,
+        }
+    }
+
+    /// A closed loop around the part, as a strap lies on it: the line where
+    /// a plane cuts the surface. `centre` is a point inside, `axis` is the
+    /// direction across the plane. The loop has `count` points.
+    pub fn loop_around(&self, centre: Vec3, axis: Vec3, gap: f32, count: usize) -> Vec<SkinPoint> {
+        let basis = basis_facing(axis);
+        (0..count)
+            .map(|i| {
+                let angle = i as f32 / count as f32 * std::f32::consts::TAU;
+                let (sin, cos) = detmath::sin_cos(angle);
+                self.along(centre, basis.x_axis * cos + basis.y_axis * sin, gap)
+            })
+            .collect()
+    }
 }
 
 fn scale_part(part: &mut PartDef, k: f32) {
@@ -847,15 +1033,11 @@ fn mesh_tube(tube: &Tube) -> PartMesh {
     for i in 0..n {
         let prev = if i > 0 {
             tube.points[i - 1]
-        } else if tube.ring {
-            tube.points[n - 1]
         } else {
             tube.points[i]
         };
         let next = if i + 1 < n {
             tube.points[i + 1]
-        } else if tube.ring {
-            tube.points[0]
         } else {
             tube.points[i]
         };
@@ -871,11 +1053,11 @@ fn mesh_tube(tube: &Tube) -> PartMesh {
             mesh.looks.push(tube.looks[i].to_array());
         }
     }
-    let segments = if tube.ring { n } else { n - 1 };
+    let segments = n - 1;
     let sides = TUBE_SIDES as u32;
     for i in 0..segments {
         let a = ring_starts[i];
-        let b = ring_starts[(i + 1) % n];
+        let b = ring_starts[i + 1];
         for s in 0..sides {
             let t = (s + 1) % sides;
             // Clockwise seen from outside.
@@ -883,15 +1065,13 @@ fn mesh_tube(tube: &Tube) -> PartMesh {
                 .extend([a + s, b + s, a + t, b + s, b + t, a + t]);
         }
     }
-    if !tube.ring {
-        // Close the two ends with a fan.
-        for (start, flip) in [(ring_starts[0], true), (ring_starts[n - 1], false)] {
-            for s in 1..sides - 1 {
-                if flip {
-                    mesh.indices.extend([start, start + s, start + s + 1]);
-                } else {
-                    mesh.indices.extend([start, start + s + 1, start + s]);
-                }
+    // Close the two ends with a fan.
+    for (start, flip) in [(ring_starts[0], true), (ring_starts[n - 1], false)] {
+        for s in 1..sides - 1 {
+            if flip {
+                mesh.indices.extend([start, start + s, start + s + 1]);
+            } else {
+                mesh.indices.extend([start, start + s + 1, start + s]);
             }
         }
     }
@@ -943,7 +1123,7 @@ pub fn mesh_part(def: &PartDef, cell: f32) -> Part {
             .filter(|(j, _)| *j != i)
             .map(|(_, p)| p)
             .collect();
-        let piece_mesh = mesh_piece(piece, cell);
+        let piece_mesh = mesh_piece(piece, piece.cell.unwrap_or(cell));
         mesh.append(cull_hidden(piece_mesh, &others, 0.0015));
     }
     for tube in &def.tubes {
@@ -964,10 +1144,83 @@ pub fn mesh_part(def: &PartDef, cell: f32) -> Part {
 /// Makes all parts of a bear.
 pub fn build(recipe: &Recipe) -> Vec<Part> {
     let cell = recipe.cell * recipe.height / 0.40;
-    define(recipe)
-        .iter()
-        .map(|def| mesh_part(def, cell))
+    let defs = define(recipe);
+    defs.iter()
+        .map(|def| {
+            let mut part = mesh_part(def, cell);
+            smooth(def, &mut part);
+            shade_folds(def, &defs, &mut part);
+            part
+        })
         .collect()
+}
+
+/// Moves the points of the pieces onto the true surface and takes the
+/// normals from the field. The threads stay.
+fn smooth(def: &PartDef, part: &mut Part) {
+    let mesh = &mut part.mesh;
+    for (i, pos) in mesh.positions.iter_mut().enumerate() {
+        let at = Vec3::from_array(*pos) + def.joint;
+        // The threads come after the pieces. A point of a piece is near
+        // the surface of its piece.
+        let look = mesh.looks[i];
+        let near = def
+            .pieces
+            .iter()
+            .filter(|piece| piece.shapes.iter().any(|(_, l)| l.to_array() == look))
+            .map(|piece| (piece, piece.distance(at)))
+            .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+        let Some((piece, d)) = near else {
+            continue;
+        };
+        if d.abs() > 0.004 {
+            continue;
+        }
+        let field = |q: Vec3| piece.distance(q);
+        let on = project(&field, at);
+        if on.distance(at) < 0.006 {
+            *pos = (on - def.joint).to_array();
+            mesh.normals[i] = gradient(&field, on).to_array();
+        }
+    }
+}
+
+/// Makes the fur darker in the folds: between the snout and the head, in
+/// the cup of an ear, where the foot meets the leg, and at the neck. The
+/// field tells how much room there is above each point. The shade goes into
+/// the "dark" of the look, so it costs nothing to draw.
+fn shade_folds(def: &PartDef, all: &[PartDef], part: &mut Part) {
+    // The head and the body stay together. The limbs move too much.
+    let near: Vec<&PartDef> = all
+        .iter()
+        .filter(|d| match def.id {
+            PartId::Body => matches!(d.id, PartId::Body | PartId::Head),
+            PartId::Head => d.id != PartId::Body && d.joint.y >= def.joint.y,
+            id => {
+                d.id == id
+                    || (matches!(id, PartId::LeftEar | PartId::RightEar) && d.id == PartId::Head)
+            }
+        })
+        .collect();
+    let field = |q: Vec3| {
+        near.iter()
+            .flat_map(|d| &d.pieces)
+            .map(|p| p.distance(q))
+            .fold(f32::MAX, f32::min)
+    };
+    let mesh = &mut part.mesh;
+    for i in 0..mesh.positions.len() {
+        if mesh.looks[i][2] > 0.0 {
+            continue;
+        }
+        let at = Vec3::from_array(mesh.positions[i]) + def.joint;
+        let n = Vec3::from_array(mesh.normals[i]);
+        let mut closed = 0.0;
+        for (step, weight) in [(0.006, 0.35), (0.015, 0.35), (0.035, 0.30)] {
+            closed += weight * ((step - field(at + n * step)) / step).clamp(0.0, 1.0);
+        }
+        mesh.looks[i][2] = 0.60 * closed;
+    }
 }
 
 /// Makes the fur texture: short, uneven mohair fibres that tile.
@@ -1148,6 +1401,42 @@ mod tests {
             assert!((seam.axis.length() - 1.0).abs() < 1e-4);
             assert!((0.01..0.05).contains(&seam.radius), "{:?}", def.id);
         }
+    }
+
+    /// Prints the sizes. Run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn print_the_sizes() {
+        for part in build(&Recipe::default()) {
+            let (lo, hi) = bounds(std::slice::from_ref(&part));
+            println!(
+                "{:?}: {} triangles, joint {:.4}, tip {:.4}, reach {:.4}, box {:.3} to {:.3}",
+                part.id,
+                part.mesh.triangles(),
+                part.joint,
+                part.tip,
+                part.joint.distance(part.tip),
+                lo,
+                hi
+            );
+        }
+    }
+
+    #[test]
+    fn a_strap_lies_on_the_body() {
+        let defs = define(&Recipe::default());
+        let skin = Skin::new(&defs[0]);
+        // From the right shoulder down to the left side.
+        let strap = skin.loop_around(Vec3::ZERO, Vec3::new(0.7, 0.7, 0.0), 0.004, 32);
+        assert_eq!(strap.len(), 32);
+        for (i, p) in strap.iter().enumerate() {
+            assert!((skin.distance(p.at) - 0.004).abs() < 0.0015, "{i}: {p:?}");
+            assert!((p.out.length() - 1.0).abs() < 1e-3);
+            let next = strap[(i + 1) % strap.len()].at;
+            assert!(p.at.distance(next) < 0.03, "{i}: a gap");
+        }
+        let chest = skin.nearest(Vec3::new(0.0, 0.0, 0.2), 0.0);
+        assert!(chest.out.z > 0.9 && skin.distance(chest.at).abs() < 1e-3);
     }
 
     #[test]

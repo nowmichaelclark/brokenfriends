@@ -70,16 +70,16 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **The holds on a wall are only a look.** The climb movement
   (`climb.rs`) does not read the holds. The hands can show a hold that
   the climb did not use.
-- **The look of the bear** (R17). The fur is honey tan, the pads are
-  pale cream, and the thread is almost black. Mikey has not seen it
-  in the Mobile renderer yet [unverified]. The screenshots came from
-  the Compatibility renderer.
-- **Mesh detail.** The fur parts use mesh cells of 11 mm
-  (`mesh_cell_m` on `Model`). This gives about 10 000 triangles. This
+- **The look of the bear** (R17, R35). Mikey picked the round body. The
+  honey tan of the fur (light enough to show on brown ground), the seam
+  on the belly and the wet look are first guesses.
+- **How much the limbs bend.** Up to about 50 degrees (`limb_bend_deg`
+  on `Model`), and only when a limb becomes shorter. A mock-up with a
+  free bend looked like a noodle.
+- **Mesh detail.** The fur parts use mesh cells of 11.5 mm
+  (`mesh_cell_m` on `Model`). This gives about 9 500 triangles. This
   is more than a PS1 character, but it is small for the GPU
   [unverified on Mikey's laptop].
-- **The ears have no visible seam ring.** A ring around an ear base
-  looks wrong, so the ear seam has only a position.
 - **Climbing has no grab button.** The bear climbs when it pushes
   into a steep surface. The let-go button is C or B.
 - **Hop, jump off and jog costs** (S-117). Jump on a wall hops up. To

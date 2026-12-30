@@ -117,11 +117,11 @@ impl BearAnim {
             };
             0.5 - 0.5 * (TAU * t).cos()
         };
-        let deep = calm * (0.022 + 0.022 * r.effort);
+        let deep = calm * (0.028 + 0.022 * r.effort);
         let mut life = Life {
             breath: -deep * (air - 0.4),
             pitch: stands * r.effort * (0.12 - 0.07 * air) - 0.5 * deep * air
-                + stands * 0.085 * smooth_noise(self.time * 0.42, 84.0),
+                + stands * 0.115 * smooth_noise(self.time * 0.42, 84.0),
             ..Life::default()
         };
 
@@ -146,8 +146,8 @@ impl BearAnim {
         }
         let weight = r.weight.update(dt, r.weight_goal * stands);
         life.shift = self.flow.weight_shift * weight;
-        life.roll = -0.075 * weight;
-        life.turn = 0.13 * weight;
+        life.roll = -0.105 * weight;
+        life.turn = 0.20 * weight;
 
         // The bear looks around. The body follows the head a little.
         r.glance_left -= dt;
@@ -172,7 +172,7 @@ impl BearAnim {
             look.y,
             0.24 * look.y + 0.05 * weight,
         );
-        life.turn += 0.22 * look.y * (1.0 - self.lie);
+        life.turn += 0.32 * look.y * (1.0 - self.lie);
 
         self.fidget(dt, now, stands, &mut life);
         life

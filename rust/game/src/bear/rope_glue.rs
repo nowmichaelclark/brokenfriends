@@ -4,7 +4,7 @@
 //! (`rope_look.rs`) what to show.
 
 use super::*;
-use crate::knock::{self, Knock, Reach};
+use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
     button, catch, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
     stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
@@ -122,6 +122,19 @@ impl Drawn for DrawnRock {
             return None;
         }
         Some((over, out))
+    }
+}
+
+/// How hard a bear on the rope hits the rock with the normal `n`. `feet`: its
+/// feet are up, and they take the hit.
+fn knock_on_rope(v: Vec3, n: Vec3, feet: bool, p: &KnockParams) -> Knock {
+    if feet {
+        Knock::Scrape
+    } else if n.y > 0.7 {
+        knock::ground((-v.dot(n)).max(0.0), false, p)
+    } else {
+        // The legs hang ahead of the body and take a light touch.
+        knock::wall(v, n, Reach::Flies, p)
     }
 }
 
@@ -631,6 +644,9 @@ impl BfBear {
         // The rock takes the part of the speed that goes into it.
         let mut after = caught.velocity;
         let mut hurts = false;
+        let mut worst: Option<(Knock, Vec3)> = None;
+        let v = caught.velocity;
+        let knocks = self.knock_params();
         let stick = Vec2::new(wish.x, wish.y);
         let mut wall = None;
         for i in 0..self.base().get_slide_collision_count() {
@@ -642,6 +658,10 @@ impl BfBear {
             if into > 0.0 {
                 let most = takes_hit(n, stick, self.limbs.legs(), &p);
                 hurts |= into >= most;
+                let k = knock_on_rope(v, n, into < most && most > p.slack_speed, &knocks);
+                if k.power() > worst.map_or(0.0, |(w, _)| w.power()) {
+                    worst = Some((k, n));
+                }
                 after += n * into;
             }
             if n.y.abs() < 0.7 {
@@ -673,7 +693,11 @@ impl BfBear {
             self.leave_rope(after);
             return;
         }
-        self.rope_jerk(s.jerk);
+        let slams = matches!(worst, Some((Knock::Slam(_) | Knock::Wreck, _)));
+        if !(self.flow_fails && slams) {
+            // One hit costs once: a slam in this step takes the arms' place.
+            self.rope_jerk(s.jerk);
+        }
         if caught.stamina > 0.0 {
             self.event(&format!("rope_fast_catch:{:.1}m/s", s.jerk));
             self.stamina = (self.stamina - caught.stamina).max(0.0);
@@ -687,27 +711,19 @@ impl BfBear {
             return;
         }
         if self.flow_fails {
-            // Feet that are up take the hit. Else it is a step on the ladder of
-            // `knock.rs`.
-            let v = caught.velocity;
-            let k = wall.map_or(Knock::Scrape, |n| {
-                knock::wall(v, n, Reach::Flies, &self.knock_params())
-            });
-            match (k, wall) {
-                (Knock::Slam(_) | Knock::Wreck, Some(n)) if hurts => {
+            match worst {
+                Some((k @ (Knock::Slam(_) | Knock::Wreck), n)) => {
                     // The rope holds the ragdoll too (`rope_after`).
-                    self.start_slam(k, v, n, "rope_wall");
+                    self.start_slam(k, v, n, "rope");
                     return;
                 }
-                _ if hurts => {
-                    self.start_tumble(to_godot(s.after), "rope_wall");
-                    return;
-                }
-                (Knock::Bonk(_), Some(n))
-                    if takes_hit(n, stick, self.limbs.legs(), &p) < p.wall_speed =>
-                {
-                    let away = self.bonk_on_rope(k, v, n);
-                    self.base_mut().set_velocity(to_godot(away));
+                Some((k @ Knock::Bonk(power), n)) => {
+                    // The bear goes back from the rock and holds on.
+                    let into = -v.dot(n);
+                    self.event(&format!("bonk:rope:{into:.1}m/s"));
+                    self.show_hit(k, n);
+                    let go = Stagger::start(v, n, power, &knocks).go;
+                    self.base_mut().set_velocity(to_godot(go));
                 }
                 _ => {}
             }
@@ -783,14 +799,6 @@ impl BfBear {
                 }
             }
         }
-    }
-
-    /// A light hit on the rope: the bear goes back from the wall and holds on.
-    fn bonk_on_rope(&mut self, k: Knock, v: Vec3, n: Vec3) -> Vec3 {
-        let into = (-v.dot(n)).max(0.0);
-        self.event(&format!("bonk:rope:{into:.1}m/s"));
-        self.show_hit(k, n);
-        Stagger::start(v, n, k.power(), &self.knock_params()).go
     }
 
     /// At the end of the way up: onto the ground at the top.
@@ -1063,5 +1071,30 @@ impl BfBear {
         if let Some(mut node) = self.rope_node() {
             node.bind_mut().show(show);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_swing_into_rock_is_a_step_on_the_ladder() {
+        let p = KnockParams::default();
+        let hit = |speed: f32, feet| knock_on_rope(Vec3::Z * speed, Vec3::NEG_Z, feet, &p);
+        assert_eq!(hit(4.0, false), Knock::Scrape);
+        assert!(matches!(hit(6.0, false), Knock::Bonk(_)));
+        assert!(matches!(hit(9.0, false), Knock::Slam(_)));
+        assert_eq!(hit(12.0, false), Knock::Wreck);
+        // Feet that are up in time save the bear.
+        assert_eq!(hit(11.0, true), Knock::Scrape);
+        // The ground at the lowest place of a swing.
+        let down = Vec3::new(9.0, -5.0, 0.0);
+        assert_eq!(knock_on_rope(down, Vec3::Y, false, &p), Knock::Scrape);
+        let down = Vec3::new(3.0, -12.0, 0.0);
+        assert!(matches!(
+            knock_on_rope(down, Vec3::Y, false, &p),
+            Knock::Slam(_)
+        ));
     }
 }

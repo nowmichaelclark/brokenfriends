@@ -195,6 +195,7 @@ pub(super) fn hall_air(n: &CaveNode) -> Duct {
         prof: [1.0, 1.0, 0.9, 0.6],
         lean: [0.0; 2],
         round: 1.0,
+        facet: [0.0; 2],
     }
 }
 
@@ -381,6 +382,7 @@ fn widen(g: &Ground, sys: &mut CaveSystem, seed: u32) {
                     prof: [1.0, 1.0, 0.92, 0.7],
                     lean: [0.0; 2],
                     round: 0.35 * half.min(a.2.min(b.2) * 0.5),
+                    facet: [0.0; 2],
                 },
                 owner: AirOwner::Way(k, part.0, part.1),
                 skin: d.skin(a.0, half, a.2.min(b.2)),

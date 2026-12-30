@@ -1778,7 +1778,7 @@ impl BfBear {
     /// Tells if the bear holds on to a wall or a rope, so that rock can be
     /// behind the camera.
     pub fn holds_on(&self) -> bool {
-        self.is_climbing() || self.hangs_on_rope()
+        self.is_climbing() || self.on_its_rope()
     }
 
     /// Tells if the bear is on a wall now.

@@ -21,6 +21,8 @@ const TELEPORT_M: f32 = 1.0;
 const TAKE_AGAIN_S: f32 = 0.6;
 /// A tumble on the rope ends after this time.
 const TUMBLE_ON_ROPE_S: f32 = 0.9;
+/// A bear in the air can take the rope again in this time after a swing.
+const NEXT_SWING_S: f32 = 1.5;
 
 /// The rope buttons of one physics step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -67,6 +69,9 @@ pub(super) struct RopeKit {
     wall: Option<Vec3>,
     /// The time since the bear let go or took the rope.
     since: f32,
+    /// The time in the air since the bear last hung on the rope. `None`: it
+    /// stood or swam since then.
+    off_for: Option<f32>,
     /// The middle of the bear in the last step.
     last: Option<Vec3>,
     /// The last place of the spike in a surface, for the way back.
@@ -207,6 +212,12 @@ impl BfBear {
     /// Tells if the bear hangs on its rope.
     pub fn hangs_on_rope(&self) -> bool {
         self.rope.rope.hangs()
+    }
+
+    /// Tells if the bear hangs on its rope, or flies from one swing to the
+    /// next one. The camera stays at its distance all this time.
+    pub fn on_its_rope(&self) -> bool {
+        self.rope.off_for.is_some_and(|t| t < NEXT_SWING_S)
     }
 
     /// What the pose of a bear on the rope needs. `None` off the rope.
@@ -834,6 +845,11 @@ impl BfBear {
         if firm || tumbles || self.rope.rope.hangs() {
             self.rope.leapt = None;
         }
+        self.rope.off_for = match self.rope.off_for {
+            _ if self.rope.rope.hangs() => Some(0.0),
+            Some(time) if !firm && !tumbles => Some(time + delta),
+            _ => None,
+        };
         let mut caught = None;
         if let Some(mut surface) = self.surface() {
             let since = self.rope.since;

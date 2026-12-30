@@ -92,11 +92,17 @@ impl Somersault {
 }
 
 impl BearAnim {
+    /// How high the ground is in the model of a bear that slides: the round
+    /// end of its collision shape does not lie on a slope.
+    pub(super) fn seat_ground(now: &Now) -> f32 {
+        (SWIM_MIDDLE_M - BODY_RADIUS) * (1.0 - now.view.normal.y.clamp(0.0, 1.0))
+    }
+
     /// The height of the hips of a bear that slides, over the origin of the
     /// model. The bear lies on the slope, and the round end of its collision
     /// shape stands off it.
     pub(super) fn seat_height(&self, now: &Now) -> f32 {
-        let off = (SWIM_MIDDLE_M - BODY_RADIUS) * (1.0 - now.view.normal.y.clamp(0.0, 1.0));
+        let off = Self::seat_ground(now);
         // Bumps come through, more at speed.
         let bumps = 0.005 * (now.velocity.length() / 4.0).min(1.5);
         self.flow.seat_height + off + bumps * smooth_noise(self.time * 9.0, 70.0)
@@ -112,7 +118,7 @@ impl BearAnim {
         } else {
             // On a steep face it nearly lies on its back.
             let steep = v.normal.y.clamp(0.0, 1.0).acos() - 0.65;
-            -0.30 - 0.10 * speed - 0.18 * v.brake - 0.9 * steep.max(0.0)
+            -0.30 - 0.10 * speed - 0.18 * v.brake - 1.45 * steep.max(0.0)
         };
         let shake = 0.07 * speed * smooth_noise(self.time * 7.0, 71.0);
         // It looks for its balance, back and forth.
@@ -158,8 +164,15 @@ impl BearAnim {
         a.y += 0.35 * (-side * self.seat_turn(now)).max(0.0);
         // Both paws push into the ground behind the hips.
         let k = smooth(v.brake * 1.5);
-        a = a.lerp(Vec2::new(-0.75 + 0.05 * noise(8.0, 76.0), 0.42), k);
-        length += 0.10 * k.max(inner);
+        // A bear that lies on its back on a steep face has the ground right
+        // behind it: its arms go out to the sides and take turns to grab.
+        let flat = (-body.pitch / 0.85).clamp(0.0, 1.0);
+        let grab = noise(1.6, 85.0);
+        let behind = Vec2::new(-0.85, 0.42).lerp(Vec2::new(0.25, 1.25), flat)
+            + Vec2::new(0.45 * grab.max(0.0), 0.35 * grab) * (0.35 + 0.65 * flat);
+        a = a.lerp(behind - Vec2::new(0.8 * body.pitch, 0.0), k);
+        a.x += 0.05 * k * noise(8.0, 76.0);
+        length += 0.10 * k.max(inner) * (1.0 - flat);
         a.x += 0.8 * body.pitch;
         a.y -= 0.5 * side * body.roll;
         (a, length)
@@ -180,6 +193,11 @@ impl BearAnim {
         let ahead = 1.42 + 0.16 * bump + 0.34 * kick * (1.0 - v.brake) - 0.17 * v.brake;
         let out = 0.22 + 0.25 * v.brake + 0.25 * turn.max(0.0);
         let length = 0.94 + 0.05 * bump + 0.12 * v.brake;
+        // On its back on a steep face, it kicks with bent legs.
+        let flat = smooth((-body.pitch - 0.45) / 0.5);
+        let pedal = smooth_noise(self.time * 1.9, 86.0 + 5.0 * leg as f32);
+        let ahead = ahead + flat * (0.55 + 0.35 * pedal);
+        let (out, length) = (out + 0.12 * flat, length - flat * (0.16 + 0.10 * pedal));
         (Vec2::new(ahead + body.pitch, out), length)
     }
 

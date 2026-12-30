@@ -34,6 +34,11 @@ const LEAP_SPEED: f32 = 2.5;
 const STRETCH_S: f32 = 0.16;
 const TUCK_S: f32 = 0.5;
 const LEAP_S: f32 = 0.7;
+/// The time that the feet take from the swing to a wall and back, in seconds.
+const FEET_S: f32 = 0.16;
+/// The fastest change of the way that a leg wants to go, in radians each
+/// second. Without a limit, a leg jumps when the bear lets go.
+const LEG_RATE: f32 = 15.0;
 
 /// What the bear does on the rope now. All directions are in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +75,11 @@ pub struct RopePose {
     before: Vec3,
     /// How far each leg goes ahead and out, in radians, and its length.
     legs: [SecondOrder<Vec3>; 2],
+    /// Where each leg wants to go now, for its spring.
+    goals: [Vec3; 2],
+    /// How much of the walk on a wall shows (0 to 1), and the last wall.
+    feet: f32,
+    wall: Vec3,
     /// The lean of the body: ahead, and around itself.
     lean: SecondOrder<Vec2>,
     /// How far the body drops along the rope under a load, in metres.
@@ -93,6 +103,9 @@ impl Default for RopePose {
             away: 0.0,
             before: Vec3::ZERO,
             legs: [leg(2.1), leg(1.7)],
+            goals: [Vec3::Z; 2],
+            feet: 0.0,
+            wall: Vec3::Z,
             lean: SecondOrder::new(1.7, 0.5, 0.8, Vec2::ZERO),
             drop: SecondOrder::new(2.6, 0.4, 0.0, 0.0),
             look: SecondOrder::new(2.2, 0.7, 0.8, Vec2::ZERO),
@@ -258,35 +271,47 @@ impl RopePose {
             reach(&mut pose.limbs[arm], rig.limb_tip[arm], target, k);
         }
 
-        // The legs: at a wall, the feet walk on it. In the air, the bear
-        // swings them as a child on a swing.
+        // The legs: in the air, the bear swings them as a child on a swing. At
+        // a wall, the feet walk on it.
+        let at_wall = m.wall.filter(|_| now.is_some());
+        let to = if at_wall.is_some() { dt } else { -dt };
+        self.feet = (self.feet + to / FEET_S).clamp(0.0, 1.0);
+        self.wall = at_wall.unwrap_or(self.wall);
+        let on_wall = self.feet * self.feet * (3.0 - 2.0 * self.feet);
+        let n = to_body * self.wall;
+        if at_wall.is_some() {
+            let v = to_body * m.velocity;
+            self.walked += (v - n * v.dot(n)).length() * dt;
+        }
         for leg in 0..2 {
             let side = [1.0, -1.0][leg];
             let i = leg + 2;
             let rest = rig.limb_tip[i];
-            let long = rest.length();
-            let wall = m.wall.filter(|_| now.is_some());
-            let target = if let Some(n) = wall {
-                let n = to_body * n;
-                let along_wall = m.velocity - n * m.velocity.dot(n);
-                if leg == 0 {
-                    self.walked += along_wall.length() * dt;
-                }
-                let u =
-                    self.walked / 0.11 * std::f32::consts::PI + leg as f32 * std::f32::consts::PI;
+            let a = self.legs[leg].value();
+            let (sa, ca) = a.x.sin_cos();
+            let (so, co) = (a.y * side).sin_cos();
+            let mut dir = Vec3::new(ca * so, -ca * co, sa);
+            let mut long = a.z.clamp(0.6, 1.12);
+            if on_wall > 0.0 {
+                use std::f32::consts::PI;
+                let u = self.walked / 0.11 * PI + leg as f32 * PI;
                 let step = 0.35 * u.sin();
                 let off = 0.12 * u.cos().max(0.0);
-                let dir = -n * (0.95 - off) - Vec3::Y * (0.55 - step) + Vec3::X * (side * 0.18);
-                let a = angles(dir);
-                self.legs[leg].reset(Vec3::new(a.x, a.y, 0.92));
-                dir.normalize_or(-Vec3::Y) * (long * 0.92)
-            } else {
-                let a = self.legs[leg].value();
-                let (sa, ca) = a.x.sin_cos();
-                let (so, co) = (a.y * side).sin_cos();
-                Vec3::new(ca * so, -ca * co, sa) * (long * a.z.clamp(0.6, 1.12))
-            };
-            reach(&mut pose.limbs[i], rest, target, self.life);
+                let to = -n * (0.95 - off) - Vec3::Y * (0.55 - step) + Vec3::X * (side * 0.18);
+                // The legs go to the wall below the body, never through it.
+                let (from, to) = (
+                    ahead_and_side(dir),
+                    ahead_and_side(to.normalize_or(-Vec3::Y)),
+                );
+                dir = from_ahead_and_side(from.lerp(to, on_wall));
+                long += (0.92 - long) * on_wall;
+            }
+            reach(
+                &mut pose.limbs[i],
+                rest,
+                dir * (rest.length() * long),
+                self.life,
+            );
         }
 
         let look = self.look.value();
@@ -318,6 +343,7 @@ impl RopePose {
             for leg in &mut self.legs {
                 leg.reset(Vec3::new(-0.75 * s, 0.1, 1.0));
             }
+            self.goals = self.legs.map(|leg| leg.value());
             self.before = m.velocity;
         }
         let pull = if dt > 0.0 && hangs {
@@ -364,7 +390,9 @@ impl RopePose {
             } else {
                 Vec3::new(0.45 + side * 0.3, 0.2, 1.0)
             };
-            spring.update(dt, goal);
+            let last = &mut self.goals[leg];
+            *last += (goal - *last).clamp_length_max(LEG_RATE * dt);
+            spring.update(dt, *last);
         }
         let lean = if hangs && m.wall.is_none() {
             let back = if s > 0.0 {
@@ -415,12 +443,6 @@ impl RopePose {
         }
         out
     }
-}
-
-/// How far a direction is ahead and out, from straight down.
-fn angles(dir: Vec3) -> Vec2 {
-    let d = dir.normalize_or(-Vec3::Y);
-    Vec2::new(d.z.clamp(-1.0, 1.0).asin(), d.x.abs().atan2(-d.y))
 }
 
 #[cfg(test)]
@@ -582,6 +604,38 @@ mod tests {
                 }
             }
             last = Some(ends);
+        }
+    }
+
+    #[test]
+    fn the_feet_come_to_a_wall_and_off_it_softly() {
+        let rig = rig();
+        for n in [Vec3::NEG_Z, Vec3::Z, Vec3::X] {
+            let mut s = RopePose::default();
+            let mut last: Option<[Vec3; 2]> = None;
+            for i in 0..200 {
+                let mut pose = rest(&rig);
+                // It swings, then its feet are on the wall for a while.
+                let v = Vec3::new(0.0, 2.0, 4.0) * (i as f32 * 0.05).cos();
+                let mut now = hangs(0.0, v);
+                now.wall = (60..120).contains(&i).then_some(n);
+                s.step(
+                    Some(now),
+                    false,
+                    Quat::IDENTITY,
+                    &mut pose,
+                    &rig,
+                    1.0 / 60.0,
+                );
+                let ends = [2, 3].map(|i| pose.limbs[i].transform_point3(rig.limb_tip[i]));
+                if let Some(last) = last {
+                    for foot in 0..2 {
+                        let step = ends[foot].distance(last[foot]);
+                        assert!(step < 0.07, "wall {n}, step {i}, foot {foot}: {step} m");
+                    }
+                }
+                last = Some(ends);
+            }
         }
     }
 }

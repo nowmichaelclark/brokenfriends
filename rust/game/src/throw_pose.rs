@@ -61,6 +61,8 @@ pub struct ThrowPose {
     limbs: [Limb; 4],
     /// The turn of the head to the side, and down.
     look: SecondOrder<Vec2>,
+    /// The first step of a throw or a yank.
+    starts: bool,
     /// How much the ground (or a wall) holds the legs.
     stands: f32,
     /// The stake in the paw: its place and the way of its point.
@@ -83,6 +85,7 @@ impl Default for ThrowPose {
             ends: [SecondOrder::new(5.0, 0.7, 0.5, -Vec3::Y); 4],
             limbs: [Limb::default(); 4],
             look: SecondOrder::new(5.0, 0.8, 0.5, Vec2::ZERO),
+            starts: false,
             stands: 1.0,
             stake: None,
         }
@@ -184,6 +187,7 @@ impl ThrowPose {
         self.swell.reset(0.0);
         self.look.reset(Vec2::ZERO);
         self.last = None;
+        self.starts = true;
     }
 
     /// Off the throw, the springs of the limbs go with the pose. So a throw
@@ -216,6 +220,10 @@ impl ThrowPose {
         let old = *pose;
         let old_body = turn_of(&old.body);
         let stands = if m.air { 0.0 } else { 1.0 };
+        if self.starts {
+            self.stands = stands;
+            self.starts = false;
+        }
         self.stands += (stands - self.stands) * (1.0 - (-dt / 0.05).exp());
 
         // The way to the target, in the space of the model.
@@ -613,6 +621,8 @@ impl ThrowPose {
             };
             // A fall lifts the legs, out and up.
             let falls = 0.22 * fall.max(0.0);
+            let now = self.ends[i].value();
+            let high = now.y > 0.3 || now.z.atan2(-now.y) > 0.9;
             let (goal, f) = if !on {
                 (old.limbs[i].transform_vector3(rest) / long, 4.0)
             } else {
@@ -649,7 +659,9 @@ impl ThrowPose {
                         },
                         3.0,
                     ),
-                    Act::Yank if m.part < 0.17 => (ahead(-0.35, 0.15, 1.12), 8.0),
+                    // A leg that is high in a swing goes on into the tuck.
+                    Act::Yank if m.part < 0.17 && !high => (ahead(-0.35, 0.15, 1.12), 8.0),
+                    Act::Yank if high => (ahead(1.4 + 0.15 * out * side, 0.22, 0.62), 4.0),
                     Act::Yank => (ahead(1.4 + 0.15 * out * side, 0.22, 0.62), 7.5),
                     Act::Back if self.age < PULLS_ON_S => {
                         (ahead(1.4 + 0.15 * out * side, 0.22, 0.62), 7.5)
@@ -883,6 +895,36 @@ mod tests {
                     assert!(far < 0.01, "limb {limb} is {far} m from its rest");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_yank_at_the_leap_off_a_swing_takes_the_high_legs_along() {
+        let rig = rig();
+        let mut s = ThrowPose::default();
+        // The legs are high ahead, as at the end of a swing.
+        let swings = || {
+            let mut pose = rest(&rig);
+            for i in 2..4 {
+                pose.limbs[i].matrix3 = glam::Mat3A::from_rotation_x(-2.6 - 0.2 * i as f32);
+            }
+            pose
+        };
+        let mut last = swings();
+        for i in 0..40 {
+            let mut pose = swings();
+            let now = (i > 9).then(|| ThrowView {
+                act: Act::Yank,
+                part: ((i - 9) as f32 / 11.0).min(1.0),
+                velocity: Vec3::new(0.0, 3.0, 7.0),
+                ..throws(Vec3::new(0.0, 1.0, -4.0), [true; 2], true)
+            });
+            s.step(now, &Affine3A::IDENTITY, &mut pose, &rig, DT);
+            for foot in 2..4 {
+                let way = end(&rig, &pose, foot).distance(end(&rig, &last, foot));
+                assert!(way < 0.06, "step {i}, foot {foot}: {way} m");
+            }
+            last = pose;
         }
     }
 

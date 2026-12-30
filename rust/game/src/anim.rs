@@ -44,6 +44,7 @@
 use crate::anim_swim::{SwimAnim, SwimAnimParams, SwimMove};
 use crate::bear_shape::PartId;
 use crate::climb::{Hit, Surface};
+use crate::flow::MoveView;
 use crate::limbs::{Gait, GaitProfile, LimbSet};
 use crate::spring::SecondOrder;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
@@ -360,6 +361,9 @@ pub struct AnimInput {
     pub limbs: LimbSet,
     /// What the limbs can do (the cell of the gait table).
     pub profile: GaitProfile,
+    /// What the bear does, what it did before, and the forces on it.
+    #[allow(dead_code)] // The poses of the flow read it (`flow.rs`).
+    pub view: MoveView,
 }
 
 /// The transforms of the parts for one step.
@@ -1658,6 +1662,7 @@ mod tests {
                 mode: AnimMode::Ground,
                 limbs: self.limbs,
                 profile: profile(self.limbs, &GaitTuning::default()),
+                view: MoveView::default(),
             };
             self.pose = self
                 .anim
@@ -1956,6 +1961,7 @@ mod tests {
                 },
                 limbs: LimbSet::ALL,
                 profile: profile(LimbSet::ALL, &GaitTuning::default()),
+                view: MoveView::default(),
             };
             w.pose = w.anim.update(&w.rig, &w.p, &input, &mut w.ground);
             w.check();
@@ -2169,6 +2175,7 @@ mod tests {
                 },
                 limbs: self.limbs,
                 profile: profile(self.limbs, &GaitTuning::default()),
+                view: MoveView::default(),
             };
             self.pose = self.anim.update(&self.rig, &self.p, &input, &mut self.wall);
             assert!(self.pose.body.is_finite());

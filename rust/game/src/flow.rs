@@ -1,0 +1,845 @@
+//! The rules that carry the bear from one movement into the next, with no
+//! Godot types. Unit tests cover this module.
+//!
+//! The idea (hub wiki, `Broken Friends/Approaches to movement`, way B): the
+//! stick stays as quick as it was, and the speed that the bear already has
+//! counts for more. A change from one movement to the next takes over the
+//! speed. It does not start again from zero.
+//!
+//! - **Steer** ([`steer`]): a turn on the ground or in the air bends the way
+//!   of the bear and keeps its speed. Speed above the speed of a run fades.
+//! - **Landing** ([`landing`]): the speed of a fall and the ground tell if
+//!   the bear runs on, rolls, slides or tumbles.
+//! - **Slide** ([`slide_step`]): a bear on ground that is too steep to walk
+//!   sits down and slides. It steers, brakes with its paws, or tucks.
+//! - **Roll** ([`Roll`]): a somersault that keeps the speed of a fall.
+//! - **Path** ([`Path`]): the way over an edge, with a speed at both ends.
+//! - **Presses** ([`Presses`]): a button that comes a little too early still
+//!   counts after the change.
+//!
+//! [`MoveView`] is what the animation reads about all this.
+
+use crate::motion::{angle_difference, approach};
+use glam::{Vec2, Vec3};
+
+/// What the bear does now, for the animation, the camera and the tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MoveState {
+    #[default]
+    Stand,
+    Walk,
+    Run,
+    /// In the air: a jump, a fall or a throw.
+    Air,
+    /// On its seat, down a slope.
+    Slide,
+    /// A somersault on the ground.
+    Roll,
+    Climb,
+    /// Over an edge: from a wall onto a ledge, or out of the water.
+    Mantle,
+    Swim,
+    /// Under water.
+    Dive,
+    Tumble,
+}
+
+impl MoveState {
+    /// A short name for the recorder and the debug overlay.
+    pub fn name(self) -> &'static str {
+        match self {
+            MoveState::Stand => "stand",
+            MoveState::Walk => "walk",
+            MoveState::Run => "run",
+            MoveState::Air => "air",
+            MoveState::Slide => "slide",
+            MoveState::Roll => "roll",
+            MoveState::Climb => "climb",
+            MoveState::Mantle => "mantle",
+            MoveState::Swim => "swim",
+            MoveState::Dive => "dive",
+            MoveState::Tumble => "tumble",
+        }
+    }
+}
+
+/// What the animation can know about the movement in one physics step. All
+/// vectors are in the world. The movement code writes it (`bear.rs`), and
+/// the animation only reads it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoveView {
+    pub state: MoveState,
+    /// The state before this one.
+    pub before: MoveState,
+    /// The time since the change to this state, in seconds.
+    pub time: f32,
+    /// The velocity of the bear in the last step of the state before. On a
+    /// grab or a landing, this is the speed that comes in.
+    pub came_with: Vec3,
+    pub velocity: Vec3,
+    /// The change of the velocity in this step, in m/s each second. It is
+    /// not smooth.
+    pub acceleration: Vec3,
+    /// The direction that the player pushes (x, z), 1 long at most.
+    pub wish: Vec2,
+    pub jog: bool,
+    /// How fast the bear turns around Y, in rad/s (left is more than 0).
+    pub turn: f32,
+    /// The normal of the ground under the bear, or of the wall that it holds.
+    /// `Vec3::Y` in the air.
+    pub normal: Vec3,
+    /// The distance from the feet to the ground below, up to 3 m. In the air
+    /// only; 0 on the ground.
+    pub drop: f32,
+    /// The time since the last landing, and the speed into the ground of that
+    /// landing in m/s.
+    pub land_age: f32,
+    pub land_speed: f32,
+    /// How far a roll or a mantle is, from 0 to 1.
+    pub part: f32,
+    /// The bear makes itself small: a slide with a tuck.
+    pub tuck: bool,
+    /// How hard the paws brake a slide, or the feet a run (0 to 1).
+    pub brake: f32,
+    /// The balance: 1 is steady, 0 falls over.
+    pub balance: f32,
+    /// The way that the bear tips when it loses its balance (x, z), 1 long
+    /// at most.
+    pub tip: Vec2,
+}
+
+impl Default for MoveView {
+    fn default() -> Self {
+        Self {
+            state: MoveState::Stand,
+            before: MoveState::Stand,
+            time: 0.0,
+            came_with: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            wish: Vec2::ZERO,
+            jog: false,
+            turn: 0.0,
+            normal: Vec3::Y,
+            drop: 0.0,
+            land_age: 100.0,
+            land_speed: 0.0,
+            part: 0.0,
+            tuck: false,
+            brake: 0.0,
+            balance: 1.0,
+            tip: Vec2::ZERO,
+        }
+    }
+}
+
+impl MoveView {
+    /// Goes to a state. A new state keeps the old velocity in `came_with`
+    /// and starts its time again. Call it before `velocity` changes.
+    pub fn enter(&mut self, state: MoveState, dt: f32) {
+        self.time += dt;
+        if state != self.state {
+            // A stand, a walk and a run are one movement for `before`.
+            self.before = self.state;
+            self.state = state;
+            self.time = 0.0;
+            self.came_with = self.velocity;
+        }
+    }
+}
+
+/// The tuning values of this module. The bear copies them from its exported
+/// fields.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlowParams {
+    /// Speed above the speed that the stick asks for fades this fast while
+    /// the stick points along, in m/s each second.
+    pub carry_fade: f32,
+    /// A turn bends the way and keeps the speed up to this angle between the
+    /// way and the stick, in radians. Above it, the bear brakes and goes back.
+    pub bend_angle: f32,
+    /// The bend is this much quicker than the acceleration alone.
+    pub bend_gain: f32,
+    /// In the air with no stick, the bear loses this much speed, in m/s each
+    /// second.
+    pub air_idle_brake: f32,
+    /// A landing at this speed into the ground, with speed along it, makes a
+    /// roll.
+    pub land_roll_speed: f32,
+    /// A landing at this speed costs a part of the speed along the ground.
+    pub land_heavy_speed: f32,
+    /// The part of the speed along the ground after a heavy landing.
+    pub land_heavy_keep: f32,
+    /// A tuck saves the bear from a tumble up to this speed into the ground.
+    pub tuck_save_speed: f32,
+    /// A landing on a slope this steep goes on as a slide, in radians.
+    pub land_slide_angle: f32,
+    /// The rolling friction of a slide on firm ground (0 to 1).
+    pub slide_friction: f32,
+    /// The drag of a slide for each (m/s) of speed squared, in 1/m.
+    pub slide_drag: f32,
+    /// How fast a slide turns, in rad/s.
+    pub slide_steer: f32,
+    /// The paws hold a slide on firm ground at this speed, in m/s.
+    pub slide_hold_speed: f32,
+    /// How strongly the paws slow a slide above that speed, or when the
+    /// stick points back, in m/s each second on firm ground.
+    pub slide_brake: f32,
+    /// The part of the lost speed that a slide keeps where the ground bends
+    /// up (0 to 1).
+    pub slide_bend_keep: f32,
+    /// A roll is this long on the ground, in metres.
+    pub roll_length: f32,
+    /// The shortest and the longest time of a roll, in seconds.
+    pub roll_time: (f32, f32),
+    /// The slowest and the fastest roll, in m/s.
+    pub roll_speed: (f32, f32),
+    /// How fast a roll turns, in rad/s.
+    pub roll_steer: f32,
+}
+
+impl Default for FlowParams {
+    fn default() -> Self {
+        Self {
+            carry_fade: 3.0,
+            bend_angle: 115f32.to_radians(),
+            bend_gain: 1.15,
+            air_idle_brake: 4.0,
+            land_roll_speed: 5.8,
+            land_heavy_speed: 5.0,
+            land_heavy_keep: 0.7,
+            tuck_save_speed: 12.0,
+            land_slide_angle: 34f32.to_radians(),
+            slide_friction: 0.14,
+            slide_drag: 0.05,
+            slide_steer: 2.6,
+            slide_hold_speed: 5.0,
+            slide_brake: 12.0,
+            slide_bend_keep: 0.6,
+            roll_length: 1.0,
+            roll_time: (0.3, 0.46),
+            roll_speed: (2.4, 7.0),
+            roll_steer: 4.0,
+        }
+    }
+}
+
+/// The acceleration of a [`steer`], in m/s each second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rates {
+    /// To a higher speed, and around a bend.
+    pub accel: f32,
+    /// To a stop, and against the way of the bear.
+    pub brake: f32,
+    /// To the speed of the stick, up to `over`.
+    pub slow: f32,
+    /// Above the speed `over`, the bear only loses this much.
+    pub fade: f32,
+    pub over: f32,
+}
+
+/// Moves the velocity (x, z) toward `target` for one step. A stick that
+/// points more or less along bends the way and keeps the speed. A stick that
+/// points back brakes.
+pub fn steer(v: Vec2, target: Vec2, r: &Rates, dt: f32, p: &FlowParams) -> Vec2 {
+    let (speed, want) = (v.length(), target.length());
+    let straight = |rate: f32| {
+        let (x, z) = approach((v.x, v.y), (target.x, target.y), rate * dt);
+        Vec2::new(x, z)
+    };
+    if want < 0.05 {
+        // A stop. Speed above a run takes a little longer.
+        let rate = if speed > r.over {
+            r.brake * 0.6
+        } else {
+            r.brake
+        };
+        return straight(rate);
+    }
+    if speed < 0.3 {
+        return straight(r.accel);
+    }
+    let (from, to) = (v.x.atan2(v.y), target.x.atan2(target.y));
+    let angle = angle_difference(from, to);
+    if angle.abs() > p.bend_angle {
+        return straight(r.brake.max(r.accel));
+    }
+    let most = r.accel * p.bend_gain / speed.max(want * 0.5) * dt;
+    let dir = from + angle.clamp(-most, most);
+    let next = if speed <= want {
+        (speed + r.accel * dt).min(want)
+    } else if speed > r.over {
+        (speed - r.fade * dt).max(want.max(r.over))
+    } else {
+        (speed - r.slow * dt).max(want)
+    };
+    Vec2::new(dir.sin(), dir.cos()) * next
+}
+
+/// How a landing goes on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing {
+    /// The bear walks or runs on, with this velocity (x, z).
+    Feet(Vec2),
+    /// It rolls on with this velocity along the ground.
+    Roll(Vec3),
+    /// It slides on.
+    Slide(Vec3),
+    /// Too hard: it tumbles.
+    Tumble,
+}
+
+/// What a landing knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    /// The velocity just before the landing.
+    pub velocity: Vec3,
+    /// The normal of the ground.
+    pub normal: Vec3,
+    /// The stick (x, z).
+    pub wish: Vec2,
+    /// The player pressed the tuck button just before, or holds it.
+    pub tuck: bool,
+    /// A hit at this speed makes the bear tumble.
+    pub tumble_speed: f32,
+    /// The bear may roll, and it may slide.
+    pub can_roll: bool,
+    pub can_slide: bool,
+}
+
+/// Gives the way on after a landing.
+pub fn landing(t: &Touch, p: &FlowParams) -> Landing {
+    let n = t.normal.normalize_or(Vec3::Y);
+    let into = (-t.velocity.dot(n)).max(0.0);
+    let along = t.velocity + n * into;
+    let level = Vec2::new(t.velocity.x, t.velocity.z);
+    let slope = n.y.clamp(-1.0, 1.0).acos();
+    if into >= t.tumble_speed && !(t.tuck && t.can_roll && into <= p.tuck_save_speed) {
+        return Landing::Tumble;
+    }
+    let downhill = along.y < -0.2 * along.length();
+    if t.can_slide && downhill && along.length() > 2.0 {
+        let steep = slope >= p.land_slide_angle && along.length() > 4.0;
+        if steep || (t.tuck && slope > 0.3) {
+            return Landing::Slide(along);
+        }
+    }
+    let speed = level.length();
+    let ahead = speed > 1.4 && t.wish.dot(level) > 0.4 * speed;
+    if t.can_roll && ((t.tuck && speed > 0.8) || (into >= p.land_roll_speed && ahead)) {
+        // A part of the fall goes into the roll.
+        let way = if speed > 0.3 { level / speed } else { t.wish };
+        let fast = speed.max(along.length().min(speed + 0.15 * into));
+        let flat = Vec3::new(way.x, 0.0, way.y) * fast;
+        return Landing::Roll(flat - n * flat.dot(n));
+    }
+    if into >= t.tumble_speed {
+        return Landing::Tumble;
+    }
+    let mut out = level;
+    if downhill && slope > 0.09 {
+        // The slope turns a part of the fall into speed.
+        let faster = Vec2::new(along.x, along.z);
+        if faster.length() > speed {
+            out = faster;
+        }
+    }
+    if into >= p.land_heavy_speed {
+        out *= p.land_heavy_keep.clamp(0.0, 1.0);
+    }
+    Landing::Feet(out)
+}
+
+/// What a step of a slide knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlideInput {
+    pub velocity: Vec3,
+    /// The normal of the ground.
+    pub normal: Vec3,
+    /// The grip of the ground (0 to 1).
+    pub grip: f32,
+    pub gravity: f32,
+    pub wish: Vec2,
+    pub tuck: bool,
+    /// How well the bear can brake and steer (0 to 1). Fewer paws hold less.
+    pub paws: f32,
+    pub dt: f32,
+}
+
+/// One step of a slide on the seat. Gives the velocity along the ground and
+/// how hard the paws brake (0 to 1).
+pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
+    let n = i.normal.normalize_or(Vec3::Y);
+    let mut v = i.velocity - n * i.velocity.dot(n);
+    // Gravity along the ground.
+    let down = Vec3::NEG_Y * i.gravity;
+    v += (down - n * down.dot(n)) * i.dt;
+    let speed = v.length();
+    if speed < 1e-3 {
+        return (Vec3::ZERO, 0.0);
+    }
+    let grip = i.grip.clamp(0.0, 1.0);
+    // Loose sand takes more, slick rock takes less.
+    let rough = if grip < 0.2 { 2.0 } else { 0.5 + 0.6 * grip };
+    let mut slow =
+        p.slide_friction * rough * i.gravity * n.y.max(0.0) + p.slide_drag * speed * speed;
+    // The paws.
+    let level = Vec2::new(v.x, v.z);
+    let back = if level.length() > 0.1 {
+        (-i.wish.dot(level.normalize())).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut brake = back;
+    if !i.tuck {
+        let hold = p.slide_hold_speed + 6.0 * (0.7 - grip).max(0.0);
+        brake = brake.max(((speed - hold) / 1.5).clamp(0.0, 1.0));
+    }
+    brake *= i.paws.clamp(0.0, 1.0);
+    // The paws also have to hold the bear against the slope.
+    slow += brake * p.slide_brake * (0.3 + 0.7 * grip);
+    v *= (speed - slow * i.dt).max(0.0) / speed;
+    // The stick turns the way along the ground.
+    if i.wish.length() > 0.1 && back < 0.7 && level.length() > 0.2 {
+        let angle = angle_difference(v.x.atan2(v.z), i.wish.x.atan2(i.wish.y));
+        let most = p.slide_steer * (0.4 + 0.6 * i.paws) * i.wish.length().min(1.0) * i.dt;
+        let turned = glam::Quat::from_rotation_y(angle.clamp(-most, most)) * v;
+        let flat = turned - n * turned.dot(n);
+        if flat.length() > 1e-3 {
+            v = flat.normalize() * v.length();
+        }
+    }
+    (v, brake)
+}
+
+/// The velocity of a slide on the next piece of ground (`to` is its normal).
+/// Where the ground bends up, a straight body loses the speed into it. A
+/// round one keeps a part.
+pub fn slide_bend(v: Vec3, from: Vec3, to: Vec3, p: &FlowParams) -> Vec3 {
+    let along = v - to * v.dot(to);
+    let (before, after) = (v.length(), along.length());
+    if v.dot(to) >= 0.0 || after < 0.1 || from.dot(to) < 0.6 {
+        return along;
+    }
+    let keep = p.slide_bend_keep.clamp(0.0, 1.0);
+    along * (1.0 + (before / after - 1.0).clamp(0.0, 0.7) * keep)
+}
+
+/// Tells if a sliding bear stands up: on ground that it can walk, when it is
+/// slow, or when the stick pushes along and the ground is nearly flat.
+/// `run` is the speed of a run.
+pub fn slide_ends(speed: f32, slope: f32, walk_angle: f32, tuck: bool, run: f32) -> bool {
+    if slope > walk_angle {
+        return false;
+    }
+    if speed < 0.5 {
+        return true;
+    }
+    if tuck {
+        return false;
+    }
+    // On a steep part, only a slow bear gets up.
+    let steep = (slope / walk_angle.max(0.1)).clamp(0.0, 1.0);
+    speed < run * (1.7 - 1.3 * steep)
+}
+
+/// A somersault. The bear keeps its speed and can turn a little.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Roll {
+    /// The way of the roll as an angle around Y, and its speed in m/s.
+    pub yaw: f32,
+    pub speed: f32,
+    pub time: f32,
+    pub length: f32,
+}
+
+impl Roll {
+    /// Starts a roll. `velocity` is the speed that the bear has (x, z), and
+    /// `facing` is the way it looks at when it has none.
+    pub fn start(velocity: Vec2, facing: f32, p: &FlowParams) -> Roll {
+        let speed = velocity.length();
+        let yaw = if speed > 0.3 {
+            velocity.x.atan2(velocity.y)
+        } else {
+            facing
+        };
+        let speed = speed.clamp(p.roll_speed.0, p.roll_speed.1.max(p.roll_speed.0));
+        let length = (p.roll_length / speed.max(0.1)).clamp(p.roll_time.0, p.roll_time.1);
+        Roll {
+            yaw,
+            speed,
+            time: 0.0,
+            length: length.max(0.05),
+        }
+    }
+
+    /// One step. Gives the velocity (x, z).
+    pub fn step(&mut self, wish: Vec2, dt: f32, p: &FlowParams) -> Vec2 {
+        self.time += dt;
+        if wish.length() > 0.1 {
+            let most = p.roll_steer * dt;
+            let angle = angle_difference(self.yaw, wish.x.atan2(wish.y));
+            // A stick that points back does not turn the roll around.
+            if angle.abs() < 2.4 {
+                self.yaw += angle.clamp(-most, most);
+            }
+        }
+        Vec2::new(self.yaw.sin(), self.yaw.cos()) * self.speed
+    }
+
+    /// How far the roll is (0 to 1).
+    pub fn part(&self) -> f32 {
+        (self.time / self.length.max(0.01)).clamp(0.0, 1.0)
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.time >= self.length
+    }
+}
+
+/// A smooth way from one place to another with a velocity at both ends (a
+/// cubic Hermite curve). The bear goes over an edge on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Path {
+    pub from: Vec3,
+    pub to: Vec3,
+    /// The velocity at the start and at the end, in m/s.
+    pub start: Vec3,
+    pub end: Vec3,
+    pub seconds: f32,
+}
+
+impl Path {
+    /// A way with this time. Velocities that are too high for the distance
+    /// would make a loop, so they get a limit.
+    pub fn new(from: Vec3, to: Vec3, start: Vec3, end: Vec3, seconds: f32) -> Path {
+        let seconds = seconds.max(0.02);
+        let most = 2.2 * from.distance(to) / seconds;
+        Path {
+            from,
+            to,
+            start: start.clamp_length_max(most),
+            end: end.clamp_length_max(most),
+            seconds,
+        }
+    }
+
+    /// The place at the time `t` in seconds.
+    pub fn at(&self, t: f32) -> Vec3 {
+        let s = (t / self.seconds).clamp(0.0, 1.0);
+        let (s2, s3) = (s * s, s * s * s);
+        self.from * (2.0 * s3 - 3.0 * s2 + 1.0)
+            + self.start * (self.seconds * (s3 - 2.0 * s2 + s))
+            + self.to * (3.0 * s2 - 2.0 * s3)
+            + self.end * (self.seconds * (s3 - s2))
+    }
+}
+
+/// How long ago the player pressed each button. A press that comes a little
+/// before the bear can use it still counts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Presses {
+    jump: f32,
+    tuck: f32,
+}
+
+impl Default for Presses {
+    fn default() -> Self {
+        Self {
+            jump: f32::INFINITY,
+            tuck: f32::INFINITY,
+        }
+    }
+}
+
+impl Presses {
+    pub fn update(&mut self, dt: f32, jump: bool, tuck: bool) {
+        self.jump = if jump { 0.0 } else { self.jump + dt };
+        self.tuck = if tuck { 0.0 } else { self.tuck + dt };
+    }
+
+    /// Tells if jump was pressed in the last `window` seconds, and forgets
+    /// the press if it was.
+    pub fn take_jump(&mut self, window: f32) -> bool {
+        let yes = self.jump <= window;
+        if yes {
+            self.jump = f32::INFINITY;
+        }
+        yes
+    }
+
+    /// The same for the tuck button (the let-go button).
+    pub fn take_tuck(&mut self, window: f32) -> bool {
+        let yes = self.tuck <= window;
+        if yes {
+            self.tuck = f32::INFINITY;
+        }
+        yes
+    }
+
+    /// Tells if the tuck button was pressed in the last `window` seconds.
+    pub fn tucked(&self, window: f32) -> bool {
+        self.tuck <= window
+    }
+
+    /// The jump press is used: another change must not use it again.
+    pub fn forget_jump(&mut self) {
+        self.jump = f32::INFINITY;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+    const RUN: f32 = 3.2;
+
+    fn ground() -> Rates {
+        Rates {
+            accel: 18.0,
+            brake: 24.0,
+            slow: 18.0,
+            fade: 3.0,
+            over: RUN,
+        }
+    }
+
+    /// Steers until the velocity is at the target. Gives the time and the
+    /// lowest speed on the way.
+    fn turn(from: Vec2, to: Vec2) -> (f32, f32) {
+        let p = FlowParams::default();
+        let (mut v, mut t, mut least) = (from, 0.0, from.length());
+        while v.distance(to) > 0.05 && t < 3.0 {
+            v = steer(v, to, &ground(), DT, &p);
+            least = least.min(v.length());
+            t += DT;
+        }
+        (t, least)
+    }
+
+    #[test]
+    fn a_turn_in_a_run_keeps_the_speed_and_is_as_quick_as_before() {
+        let (t, least) = turn(Vec2::new(0.0, RUN), Vec2::new(RUN, 0.0));
+        assert!(least > RUN * 0.98, "lowest speed {least}");
+        // The old rule needed 0.25 s for a quarter turn.
+        assert!(t <= 0.27, "{t} s");
+        // The other way: the bear brakes first.
+        let (t, least) = turn(Vec2::new(0.0, RUN), Vec2::new(0.0, -RUN));
+        assert!(least < 0.6 && t <= 0.36, "{least} m/s, {t} s");
+    }
+
+    #[test]
+    fn a_start_and_a_stop_are_as_quick_as_before() {
+        let (t, _) = turn(Vec2::ZERO, Vec2::new(0.0, RUN));
+        assert!(t <= 0.2, "{t} s");
+        let (t, _) = turn(Vec2::new(0.0, RUN), Vec2::ZERO);
+        assert!(t <= 0.15, "{t} s");
+    }
+
+    #[test]
+    fn speed_above_a_run_lasts_a_while() {
+        let p = FlowParams::default();
+        let mut v = Vec2::new(0.0, 6.0);
+        for _ in 0..30 {
+            v = steer(v, Vec2::new(0.0, RUN), &ground(), DT, &p);
+        }
+        assert!((v.y - 4.5).abs() < 0.05, "{v}");
+        for _ in 0..60 {
+            v = steer(v, Vec2::new(0.0, RUN), &ground(), DT, &p);
+        }
+        assert!((v.y - RUN).abs() < 0.01, "{v}");
+    }
+
+    fn touch(velocity: Vec3, slope: f32) -> Touch {
+        let a = slope.to_radians();
+        Touch {
+            velocity,
+            // The ground goes down toward +Z.
+            normal: Vec3::new(0.0, a.cos(), a.sin()),
+            wish: Vec2::new(0.0, 1.0),
+            tuck: false,
+            tumble_speed: 8.0,
+            can_roll: true,
+            can_slide: true,
+        }
+    }
+
+    #[test]
+    fn a_landing_runs_on_rolls_or_tumbles() {
+        let p = FlowParams::default();
+        // A normal jump: nothing is lost.
+        let soft = landing(&touch(Vec3::new(0.0, -4.0, RUN), 0.0), &p);
+        assert_eq!(soft, Landing::Feet(Vec2::new(0.0, RUN)));
+        // From 1.3 m, in a run: a roll with at least the speed of the run.
+        match landing(&touch(Vec3::new(0.0, -7.0, RUN), 0.0), &p) {
+            Landing::Roll(v) => assert!(v.z >= RUN, "{v}"),
+            other => panic!("{other:?}"),
+        }
+        // Straight down with no stick: it stays on its feet.
+        let mut drop = touch(Vec3::new(0.0, -7.0, 0.0), 0.0);
+        drop.wish = Vec2::ZERO;
+        assert!(matches!(landing(&drop, &p), Landing::Feet(_)));
+        // Too hard: a tumble, but a tuck saves it.
+        let mut hard = touch(Vec3::new(0.0, -10.0, RUN), 0.0);
+        assert_eq!(landing(&hard, &p), Landing::Tumble);
+        hard.tuck = true;
+        assert!(matches!(landing(&hard, &p), Landing::Roll(_)));
+        // Not for ever.
+        hard.velocity.y = -14.0;
+        assert_eq!(landing(&hard, &p), Landing::Tumble);
+    }
+
+    #[test]
+    fn a_landing_on_a_slope_turns_the_fall_into_speed() {
+        let p = FlowParams::default();
+        match landing(&touch(Vec3::new(0.0, -5.0, RUN), 25.0), &p) {
+            Landing::Feet(v) => assert!(v.y > RUN + 0.5, "{v}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            landing(&touch(Vec3::new(0.0, -6.0, RUN), 45.0), &p),
+            Landing::Slide(_)
+        ));
+        // Up a slope, the bear keeps its run.
+        let up = landing(&touch(Vec3::new(0.0, -4.0, RUN), -20.0), &p);
+        match up {
+            Landing::Feet(v) => assert!(v.y > RUN * 0.65, "{v}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Slides down a plane for `seconds`. Gives the last velocity.
+    fn slide(degrees: f32, grip: f32, tuck: bool, paws: f32, wish: Vec2, seconds: f32) -> Vec3 {
+        let p = FlowParams::default();
+        let a = degrees.to_radians();
+        let normal = Vec3::new(0.0, a.cos(), a.sin());
+        let mut v = Vec3::new(0.0, -a.sin(), a.cos()) * 1.0;
+        for _ in 0..(seconds / DT) as usize {
+            let (next, _) = slide_step(
+                &SlideInput {
+                    velocity: v,
+                    normal,
+                    grip,
+                    gravity: 14.0,
+                    wish,
+                    tuck,
+                    paws,
+                    dt: DT,
+                },
+                &p,
+            );
+            v = next;
+        }
+        v
+    }
+
+    #[test]
+    fn the_paws_hold_a_slide_below_the_speed_of_a_tumble() {
+        let sit = slide(65.0, 1.0, false, 1.0, Vec2::ZERO, 4.0).length();
+        assert!((4.5..7.0).contains(&sit), "{sit}");
+        let tuck = slide(65.0, 1.0, true, 1.0, Vec2::ZERO, 4.0).length();
+        assert!(tuck > sit + 2.0, "{tuck}");
+        // With no paws, nothing holds the bear.
+        let none = slide(65.0, 1.0, false, 0.0, Vec2::ZERO, 4.0).length();
+        assert!(none > sit + 1.0, "{none}");
+        // The stick back slows it more.
+        let back = slide(55.0, 1.0, false, 1.0, Vec2::new(0.0, -1.0), 2.0).length();
+        assert!(back < 2.0, "{back}");
+    }
+
+    #[test]
+    fn a_slide_steers_and_stays_on_the_ground() {
+        let v = slide(40.0, 1.0, false, 1.0, Vec2::new(1.0, 0.3), 0.5);
+        assert!(v.x > 0.8, "{v}");
+        let a = 40f32.to_radians();
+        assert!(v.dot(Vec3::new(0.0, a.cos(), a.sin())).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_slide_on_flat_ground_stops_and_the_bear_stands_up() {
+        let v = slide(0.0, 1.0, true, 1.0, Vec2::ZERO, 2.0).length();
+        assert!(v < 0.1, "{v}");
+        let walk = 50f32.to_radians();
+        assert!(slide_ends(0.4, 0.1, walk, true, RUN));
+        assert!(!slide_ends(4.0, 0.1, walk, true, RUN));
+        assert!(slide_ends(4.0, 0.1, walk, false, RUN));
+        assert!(!slide_ends(4.0, 0.8, walk, false, RUN));
+        assert!(!slide_ends(0.1, 1.0, walk, false, RUN));
+    }
+
+    #[test]
+    fn a_bend_at_the_foot_of_a_slope_keeps_most_of_the_speed() {
+        let p = FlowParams::default();
+        let normal = |deg: f32| {
+            let a = deg.to_radians();
+            Vec3::new(0.0, a.cos(), a.sin())
+        };
+        let v = Vec3::new(0.0, -50f32.to_radians().sin(), 50f32.to_radians().cos()) * 6.0;
+        let out = slide_bend(v, normal(50.0), normal(20.0), &p);
+        assert!(out.dot(normal(20.0)).abs() < 1e-3);
+        assert!((5.3..6.0).contains(&out.length()), "{}", out.length());
+        // A sharp corner is a hit.
+        let out = slide_bend(v, normal(70.0), normal(0.0), &p).length();
+        assert!(out < 4.0, "{out}");
+    }
+
+    #[test]
+    fn a_roll_keeps_the_speed_and_ends() {
+        let p = FlowParams::default();
+        let mut r = Roll::start(Vec2::new(0.0, 4.0), 0.0, &p);
+        let mut way = Vec2::ZERO;
+        while !r.is_done() {
+            way += r.step(Vec2::new(0.0, 1.0), DT, &p) * DT;
+        }
+        assert!((0.9..1.6).contains(&way.y), "{way}");
+        // From a stand, it goes where the bear looks.
+        let r = Roll::start(Vec2::ZERO, 1.0, &p);
+        assert!(r.yaw == 1.0 && r.speed == p.roll_speed.0);
+    }
+
+    #[test]
+    fn a_path_has_the_speeds_at_its_ends() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 0.2, 0.2));
+        let path = Path::new(from, to, Vec3::Y, Vec3::Z * 1.4, 0.2);
+        assert!(path.at(0.0).distance(from) < 1e-5);
+        assert!(path.at(0.2).distance(to) < 1e-5);
+        let e = 1e-3;
+        let start = (path.at(e) - path.at(0.0)) / e;
+        let end = (path.at(0.2) - path.at(0.2 - e)) / e;
+        assert!(start.distance(Vec3::Y) < 0.05, "{start}");
+        assert!(end.distance(Vec3::Z * 1.4) < 0.05, "{end}");
+    }
+
+    #[test]
+    fn an_early_press_counts_one_time() {
+        let mut p = Presses::default();
+        assert!(!p.take_jump(0.2));
+        p.update(DT, true, false);
+        for _ in 0..6 {
+            p.update(DT, false, false);
+        }
+        assert!(p.take_jump(0.15));
+        assert!(!p.take_jump(0.15));
+        p.update(DT, false, true);
+        for _ in 0..20 {
+            p.update(DT, false, false);
+        }
+        assert!(!p.tucked(0.2));
+    }
+
+    #[test]
+    fn the_view_keeps_the_speed_that_came_in() {
+        let mut v = MoveView {
+            velocity: Vec3::new(0.0, -5.0, 2.0),
+            state: MoveState::Air,
+            ..MoveView::default()
+        };
+        v.enter(MoveState::Climb, DT);
+        v.velocity = Vec3::ZERO;
+        assert_eq!(v.came_with, Vec3::new(0.0, -5.0, 2.0));
+        assert_eq!((v.before, v.time), (MoveState::Air, 0.0));
+        v.enter(MoveState::Climb, DT);
+        assert!(v.time > 0.0 && v.before == MoveState::Air);
+    }
+}

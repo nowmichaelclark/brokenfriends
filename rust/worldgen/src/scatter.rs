@@ -439,8 +439,9 @@ pub fn chunk_instances(
     let closer = if alive { 1.5 } else { 1.0 };
     // A land with cliffs always has broken rock, also where little else lies.
     let of_cliffs = class == Class::Rock && zone.land.is_some();
+    // (Not more than this: each rock is drawn a second time for its shadow.)
     let least = if of_cliffs && cp.chance > 0.0 {
-        0.34
+        0.15
     } else {
         0.0
     };
@@ -486,7 +487,7 @@ pub fn chunk_instances(
             // In a land with cliffs more of the rocks are large enough to climb.
             let span = cp.size_max_m - cp.size_min_m;
             let size = if of_cliffs {
-                cp.size_min_m + span * u * u
+                2.0 * cp.size_min_m + span * u * u
             } else {
                 cp.size_min_m + span * u * u * u
             };

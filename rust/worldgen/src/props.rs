@@ -272,6 +272,15 @@ pub fn rock_mesh(variant: u8) -> MeshData {
     }
 }
 
+/// The same rock for far away: only its 12 main corners, so 20 triangles in
+/// place of 80.
+pub fn far_rock_mesh(variant: u8) -> MeshData {
+    match variant % ROCK_VARIANTS {
+        0 => stone(0, 0.30, [1.0, 0.85, 1.0], None, 0x0B01_D3A1),
+        _ => stone(0, 0.35, [1.0, 0.65, 0.85], Some(0.7), 0x51AB_0002),
+    }
+}
+
 /// Makes a pebble: a 20-triangle stone, 1 m wide. The game scales it to
 /// a few centimetres.
 pub fn pebble_mesh(variant: u8) -> MeshData {

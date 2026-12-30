@@ -147,8 +147,7 @@ Each line is a choice that a session made because the plans did not answer it. M
   water and the 1.4 s before a thrown bear swims are guesses.
 - **A bear deep under water rises at 1.5 m/s at most** (S-254,
   `float_max_rise_speed`), so a deep lake cannot throw it out.
-- **The rope** (`systems/rope.md`). Mikey: a thrown spike, 15 m, and stamina
-  back in 8 s on the rope? The other numbers and the materials are guesses.
+- **Rope** (`systems/rope.md`): throw, 15 m, 8 s of rest?
 - **Stamina in water.** A jog uses it (20 s), and a paddle in water thicker
   than 0.5 too (40 s at viscosity 1). It comes back in 12 s in a float. A dive
   uses none.

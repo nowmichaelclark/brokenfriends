@@ -54,14 +54,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   surface that is too steep to walk (more than 50 degrees).
   - **Start.** Push into the surface. On the ground, the climb starts
     after 0.15 s, or after 0.03 s in a run. In the air, it starts at once.
-    The speed of the bear carries it on up or along the wall for a moment.
-  - **Move.** "Into the wall" is up. "Away from the wall" is down.
-    Left and right move to the side.
+    Its speed carries it on up or along the wall for a moment.
+  - **Move.** "Into the wall" is up, "away from the wall" is down. Left and
+    right are to the side.
   - **Stop.** The climb stops on ground flatter than 45 degrees. At
-    the edge of a ledge, the bear moves onto the top in 0.2 s and walks or
-    runs on.
-  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
-    One hop uses 4% of the stamina.
+    the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.
+  - **Overhang.** The paws feel for a way up on both sides. It can go
+    along the rim or down.
+  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s,
+    for 4% of the stamina.
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
     after that, the bear cannot grab a wall. It keeps most of a fast fall.
     A tired bear only hops.

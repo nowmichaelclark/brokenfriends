@@ -213,6 +213,12 @@ pub fn stamina_drain(angle: f32, moving: bool, sliding: bool, p: &ClimbParams) -
     p.drain_per_second * (p.gentle_drain_factor + (1.0 - p.gentle_drain_factor) * steep)
 }
 
+/// The stick to the side that takes the bear along the rim of an overhang.
+const RIM_STICK: f32 = 0.15;
+
+/// How far below the crease the bear looks for its old hold, in meters.
+const RIM_SLIP: f32 = 0.12;
+
 /// Up to this slope the bear scrambles at full speed, and on a slope steeper
 /// than the second one it climbs, in degrees.
 const SCRAMBLE_DEGREES: (f32, f32) = (63.0, 70.0);
@@ -382,8 +388,92 @@ impl Climb {
     }
 
     /// Moves the bear for one step. `input` is (right, up) on the wall,
-    /// with a length of 1 at most. The step uses 5 or 6 ray casts.
+    /// 1 long at most. At the rim of an overhang, a stick that points a little
+    /// to the side takes the bear along the rim, to look for a way round.
     pub fn step(
+        &mut self,
+        surface: &mut impl Surface,
+        input: Vec2,
+        dt: f32,
+        p: &ClimbParams,
+    ) -> Step {
+        let before = *self;
+        let step = self.advance(surface, input, dt, p);
+        if self.blocked == 0.0 {
+            return step;
+        }
+        let side = if input.x.abs() >= RIM_STICK {
+            input.x.signum() * input.length()
+        } else if input.y > 0.5 {
+            // The paws feel for a way up on both sides.
+            match self.way_up_beside(surface, p) {
+                Some(side) => side * 0.7,
+                None => return step,
+            }
+        } else if input.y < -0.3 {
+            return self.off_the_rim(surface, input.length(), dt, p);
+        } else {
+            return step;
+        };
+        for way in [
+            Vec2::new(side, 0.0),
+            Vec2::new(0.8 * side, -0.6 * side.abs()),
+        ] {
+            let mut along = before;
+            along.carry = Vec2::ZERO;
+            along.hop_speed = 0.0;
+            along.blocked = 0.0;
+            let step = along.advance(surface, way, dt, p);
+            if along.blocked == 0.0 && !matches!(step, Step::LetGo { .. }) {
+                *self = along;
+                return step;
+            }
+        }
+        self.off_the_rim(surface, input.length(), dt, p)
+    }
+
+    /// Takes the bear back down from the crease of an overhang. There its hold
+    /// is already on the rock that is too steep, thus it can't move at all.
+    fn off_the_rim(
+        &mut self,
+        surface: &mut impl Surface,
+        push: f32,
+        dt: f32,
+        p: &ClimbParams,
+    ) -> Step {
+        let (_, up) = wall_axes(self.normal);
+        let lower = self.centre - up * RIM_SLIP;
+        let hit = surface.cast(lower, lower - self.normal * (p.hold() + p.reach));
+        if hit.is_some_and(|h| slope_angle(h.normal) <= p.max_angle) {
+            self.centre -= up * (0.7 * p.climb_speed * push * dt).min(RIM_SLIP);
+        }
+        Step::Hold
+    }
+
+    /// Looks for rock beside the bear, as far as its arms reach, where the
+    /// climb can go on up. Gives the side: 1 is the right.
+    fn way_up_beside(&self, surface: &mut impl Surface, p: &ClimbParams) -> Option<f32> {
+        let (right, up) = wall_axes(self.normal);
+        let depth = self.normal * (p.hold() + p.reach);
+        // It keeps the side that it took.
+        let first = if self.pull.x < 0.0 { -1.0 } else { 1.0 };
+        for far in [0.15, 0.3, 0.45] {
+            for side in [first, -first] {
+                let at = self.centre + right * (side * far);
+                let mut holds = |from: Vec3| {
+                    let hit = surface.cast(from, from - depth);
+                    hit.is_some_and(|h| slope_angle(h.normal) <= p.max_angle)
+                };
+                if holds(at) && holds(at + up * 0.15) {
+                    return Some(side);
+                }
+            }
+        }
+        None
+    }
+
+    /// One try of a step this way.
+    fn advance(
         &mut self,
         surface: &mut impl Surface,
         input: Vec2,
@@ -433,6 +523,12 @@ impl Climb {
                 }
                 // A second wall in an inner corner: go onto it.
                 if (hit.point - self.centre).length() <= dist + hold {
+                    // A roof holds no paws.
+                    if slope_angle(hit.normal) > p.max_angle && self.slide_speed < 0.01 {
+                        self.stop();
+                        self.blocked = blocked + pushes;
+                        return Step::Hold;
+                    }
                     self.put_on(surface, hit, hit.point + hit.normal * hold, dt, p);
                     return Step::Hold;
                 }
@@ -606,6 +702,117 @@ mod tests {
 
         fn grip(&mut self, _hit: &Hit) -> f32 {
             self.grip
+        }
+    }
+
+    /// A wall along x and y that looks to +z. A roof is over it at 2 m, but not
+    /// beyond `gap`.
+    struct Roofed {
+        gap: f32,
+    }
+
+    impl Surface for Roofed {
+        fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+            // The rock: z < 0, and from 2 m up also z < 0.5.
+            let inside = |p: Vec3| p.z < 0.0 || p.y > 2.0 && p.x < self.gap && p.z < 0.5;
+            if inside(from) {
+                return None;
+            }
+            let steps = ((to - from).length() / 0.001).ceil().max(1.0) as usize;
+            (1..=steps)
+                .map(|i| from.lerp(to, i as f32 / steps as f32))
+                .find(|p| inside(*p))
+                .map(|point| Hit {
+                    point,
+                    normal: if point.z < 0.001 && point.z > -0.01 {
+                        Vec3::Z
+                    } else {
+                        Vec3::NEG_Y
+                    },
+                    id: 0,
+                })
+        }
+
+        fn grip(&mut self, _hit: &Hit) -> f32 {
+            1.0
+        }
+    }
+
+    #[test]
+    fn a_bear_under_a_roof_finds_the_way_up_beside_it() {
+        let p = ClimbParams::default();
+        let climb = |gap: f32, input: Vec2, seconds: f32| {
+            let mut wall = Roofed { gap };
+            let hit = wall.cast(Vec3::new(0.0, 1.2, 1.0), Vec3::new(0.0, 1.2, -1.0));
+            let mut c = Climb::start(&mut wall, hit.unwrap(), Vec3::ZERO, &p);
+            for _ in 0..(seconds / DT) as usize {
+                c.step(&mut wall, input, DT, &p);
+            }
+            c
+        };
+        // The stick straight up: the roof ends 0.3 m to the side.
+        let c = climb(0.3, Vec2::Y, 5.0);
+        assert!(c.centre.y > 2.5, "{}", c.centre);
+        // Too far for the arms: the bear holds on and shows it.
+        let c = climb(2.0, Vec2::Y, 4.0);
+        assert!(
+            c.blocked > 0.3 && c.centre.y < 2.0,
+            "{} {}",
+            c.centre,
+            c.blocked
+        );
+        // With the stick a little to the side, it goes along the roof.
+        let c = climb(1.0, Vec2::new(0.4, 0.9), 6.0);
+        assert!(c.centre.y > 2.5, "{}", c.centre);
+    }
+
+    /// Rock that leans out by 45 degrees from 2 m up.
+    struct Crease;
+
+    impl Surface for Crease {
+        fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+            let inside = |p: Vec3| p.z < (p.y - 2.0).max(0.0);
+            if inside(from) {
+                return None;
+            }
+            let steps = ((to - from).length() / 0.001).ceil().max(1.0) as usize;
+            (1..=steps)
+                .map(|i| from.lerp(to, i as f32 / steps as f32))
+                .find(|p| inside(*p))
+                .map(|point| Hit {
+                    point,
+                    normal: if point.y > 2.0 {
+                        Vec3::new(0.0, -1.0, 1.0).normalize()
+                    } else {
+                        Vec3::Z
+                    },
+                    id: 0,
+                })
+        }
+
+        fn grip(&mut self, _hit: &Hit) -> f32 {
+            1.0
+        }
+    }
+
+    #[test]
+    fn a_bear_at_the_crease_of_an_overhang_can_leave_it() {
+        let p = ClimbParams::default();
+        let hit = Crease.cast(Vec3::new(0.0, 1.2, 1.0), Vec3::new(0.0, 1.2, -1.0));
+        let mut top = Climb::start(&mut Crease, hit.unwrap(), Vec3::ZERO, &p);
+        for _ in 0..240 {
+            top.step(&mut Crease, Vec2::Y, DT, &p);
+        }
+        assert!(top.blocked > 0.3, "{}", top.centre);
+        // Its hold is on the steep rock, as at the crease of real rock.
+        top.centre.y = 2.02;
+        for input in [Vec2::X, Vec2::NEG_X, Vec2::NEG_Y] {
+            let mut c = top;
+            for _ in 0..180 {
+                c.step(&mut Crease, input, DT, &p);
+            }
+            let went = c.centre - top.centre;
+            assert!(went.length() > 1.0 && went.y <= 0.0, "{input} {went}");
         }
     }
 

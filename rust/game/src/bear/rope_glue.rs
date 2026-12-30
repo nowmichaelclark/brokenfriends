@@ -1351,7 +1351,9 @@ impl BfBear {
         // A bear that wants to rest hangs, and does not slide down the rock.
         let slides = matches!(self.mode, Mode::Slide(_)) && self.rope.rests > 0.0;
         let firm = !tumbles && !slides && (self.mode != Mode::Walk || on_floor || self.swimming);
-        self.pull_at_the_end(delta, body, on_floor || self.swimming);
+        // Hops out of the water don't end the pull.
+        let in_water = self.swimming || self.rope.swam_at.is_some();
+        self.pull_at_the_end(delta, body, on_floor || in_water);
         if firm || tumbles || self.rope.rope.hangs() {
             self.rope.leapt = None;
         }

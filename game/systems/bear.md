@@ -228,8 +228,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     one static body and one draw call. A dangling thread is one line
     mesh.
 - **`BfFollowCamera`** is the third-person camera. It reads the heightmap and
-  comes nearer when the ground is in the way. It stops above each
-  triangle of the ground mesh near it. If the look point is in the
+  comes nearer when the ground is in the way. It stops above
+  each triangle of the ground mesh. If the look point is in the
   ground on a steep wall, the camera moves it out (`look_clearance_m`).
   - **The look belongs to the player** (Mikey, 2026-12-23). The camera
     never turns the look away because a hill, a wall, a rock or a roof is

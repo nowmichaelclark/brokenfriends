@@ -863,11 +863,13 @@ void fragment() {
 			stone *= mix(1.0, clamp(part, 0.45, 1.5), 0.75 * tiled);
 			if (relief_on > 0.0) {
 				// Plates, clefts and steps of the size of the bear. Where the tile
-				// turns to the next side of the rock, it fades out.
+				// turns to the next side of the rock, it fades out. Some parts of a
+				// cave have little of it, or it is one net over all the walls.
 				bool flat_on = way.y > max(way.x, way.z);
 				bool to_x = way.x > way.z;
 				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
-				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second);
+				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second)
+					* (0.42 + 0.58 * smoothstep(0.36, 0.54, broad));
 				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
 				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
 					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));

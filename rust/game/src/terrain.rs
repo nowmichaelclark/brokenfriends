@@ -478,9 +478,6 @@ impl INode3D for BfTerrain {
                 self.relief_rings = n.parse().unwrap_or(self.relief_rings);
                 self.relief_on = self.relief_rings > 0;
             }
-            if let Some(n) = arg.to_string().strip_prefix("--bf-terrain-mesh=") {
-                self.mesh_size = n.parse().unwrap_or(self.mesh_size);
-            }
             // The look tour goes to a seed of its own: with this one first, it
             // makes no other zone before it.
             let first = arg.to_string();

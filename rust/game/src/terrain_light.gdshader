@@ -97,7 +97,7 @@ uniform float grain_flat = 0.72;
 // How strong the small grit is that shows near the eye.
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
-uniform float grain_px = 28.4;
+uniform float grain_px = 32.0;
 // The shape of the ground between the samples (`ground_relief.rs`): the side of
 // the tile in metres (0: none), the tile for the pixels (grain, two slopes,
 // light), the one for the vertices (how high it is), its deepest place, its
@@ -143,25 +143,17 @@ ivec3 get_index_coord(const vec2 uv) {
 }
 
 bool is_none_bg(const vec2 uv) {
+	// Inside a region, its neighbours are in the same one: one search.
+	ivec3 at = get_index_coord(uv);
+	if (min(at.x, at.y) >= 2 && max(at.x, at.y) < int(_region_size) - 2) {
+		return at.z == -1;
+	}
 	ivec4 regions = ivec4(
 		get_index_coord(uv - vec2(0.5, 0.0)).z,
 		get_index_coord(uv - vec2(0.0, 0.5)).z,
 		get_index_coord(uv + vec2(1.0, 0.0)).z,
 		get_index_coord(uv + vec2(0.0, 1.0)).z);
 	return any(equal(regions, ivec4(-1)));
-}
-
-float interpolated_height(vec2 pos) {
-	const vec2 offsets = vec2(0, 1);
-	vec2 index_id = floor(pos);
-	float h0 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xy), 0).r;
-	float h1 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yy), 0).r;
-	float h2 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yx), 0).r;
-	float h3 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xx), 0).r;
-	vec2 f = fract(pos);
-	vec2 i = 1.0 - f;
-	vec4 w = vec4(i.x * f.y, f.x * f.y, f.x * i.y, i.x * i.y);
-	return h0 * w[0] + h1 * w[1] + h2 * w[2] + h3 * w[3];
 }
 
 // The height `off` texels from a place that is at `at` in its region. Nearly
@@ -184,6 +176,25 @@ vec3 height_and_slope(vec2 pos, int cell) {
 	float c = height_beside(at, pos, ivec2(-cell));
 	float mid = (a + b + c) / 3.0;
 	return vec3(texelFetch(_height_maps, at, 0).r, vec2(a - mid, b - mid) / float(cell));
+}
+
+// The height between four points of the map, and the same 1 m to +X and to +Z.
+// The three share points: 8 reads and mostly one search, not 12 of each.
+vec3 heights_between(vec2 pos) {
+	vec2 corner = floor(pos);
+	vec2 f = fract(pos);
+	ivec3 at = get_index_coord(corner);
+	float h00 = texelFetch(_height_maps, at, 0).r;
+	float h10 = height_beside(at, corner, ivec2(1, 0));
+	float h01 = height_beside(at, corner, ivec2(0, 1));
+	float h11 = height_beside(at, corner, ivec2(1, 1));
+	float h20 = height_beside(at, corner, ivec2(2, 0));
+	float h21 = height_beside(at, corner, ivec2(2, 1));
+	float h02 = height_beside(at, corner, ivec2(0, 2));
+	float h12 = height_beside(at, corner, ivec2(1, 2));
+	vec4 row = mix(vec4(h00, h10, h01, h02), vec4(h10, h20, h11, h12), f.x);
+	float next = mix(h11, h21, f.x);
+	return vec3(mix(row.x, row.z, f.y), mix(row.y, next, f.y), mix(row.z, row.w, f.y));
 }
 
 void vertex() {
@@ -214,9 +225,10 @@ void vertex() {
 	} else {
 		float h, u, v;
 		if (scale < _vertex_spacing) {
-			h = interpolated_height(UV);
-			u = interpolated_height(UV + vec2(1, 0));
-			v = interpolated_height(UV + vec2(0, 1));
+			vec3 near_by = heights_between(UV);
+			h = near_by.x;
+			u = near_by.y;
+			v = near_by.z;
 		} else {
 			int cell = clamp(int(round(scale * _vertex_density)), 1, 16);
 			vec3 here = height_and_slope(start_pos, cell);
@@ -334,7 +346,7 @@ void fragment() {
 			colour.rgb *= mix(1.0, shape.a, part);
 			// The light of the sky is one flat colour, so in the shade no shape shows.
 			// One side of the sky gets a little more.
-			colour.rgb *= clamp(1.0 + sky_side * dot(NORMAL - n, mat3(VIEW_MATRIX) * vec3(0.55, 0.62, 0.56)), 0.5, 1.45);
+			colour.rgb *= clamp(1.0 + sky_side * dot(lean, flat_on ? vec2(-0.55, -0.56) : vec2(-0.55, -0.62)), 0.5, 1.45);
 		} else {
 			float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
 			grain = mix(grain, own, near);
@@ -342,9 +354,11 @@ void fragment() {
 		// The eye of the bear is 0.5 m over the ground, where one pixel of the
 		// tile is as large as a thumb. The same tile, small and turned, gives
 		// the grit between them.
-		if (level < 0.6) {
+		// (The tile with the relief is twice as fine as the plain one.)
+		float fine = relief_m > 0.0 ? level + 0.9 : level;
+		if (fine < 0.6) {
 			float grit = textureLod(_texture_array_albedo, vec3(on.yx * _texture_uv_scale_array[0] * 5.3, 0.0), max(round(level + 2.4), 0.0)).r;
-			grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-0.6, 0.6, level)));
+			grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-0.6, 0.6, fine)));
 			if (level < -1.6) {
 				grit = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0] * 23.0, 0.0), max(round(level + 4.5), 0.0)).r;
 				grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-2.8, -1.6, level)));

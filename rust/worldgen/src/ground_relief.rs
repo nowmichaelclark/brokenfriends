@@ -203,14 +203,37 @@ fn heights(rock: Option<Rock>) -> &'static [f32] {
     let i = rock.and_then(|r| Rock::ALL.iter().position(|a| *a == r));
     MADE[i.map_or(0, |i| i + 1)].get_or_init(|| {
         let m = RELIEF_M / RELIEF_PX as f32;
-        (0..RELIEF_PX * RELIEF_PX)
+        let mut h: Vec<f32> = (0..RELIEF_PX * RELIEF_PX)
             .into_par_iter()
             .map(|i| {
                 let p = [(i % RELIEF_PX) as f32 * m, (i / RELIEF_PX) as f32 * m];
                 shape(rock, p)
             })
-            .collect()
+            .collect();
+        // The edge of a crack jumps from one pixel to the next, and close by it
+        // looked like the teeth of a zip. Worn by 2 pixels (3 cm) it is a line.
+        for step in [1, RELIEF_PX, 1, RELIEF_PX, 1, RELIEF_PX] {
+            h = soft_along(&h, step);
+        }
+        h
     })
+}
+
+/// Each height with a part of its two neighbours, along x (1) or z (a row).
+fn soft_along(h: &[f32], step: usize) -> Vec<f32> {
+    let n = RELIEF_PX;
+    (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            let (a, b) = if step == 1 {
+                (z * n + (x + 1) % n, z * n + (x + n - 1) % n)
+            } else {
+                ((z + 1) % n * n + x, (z + n - 1) % n * n + x)
+            };
+            0.5 * h[i] + 0.25 * (h[a] + h[b])
+        })
+        .collect()
 }
 
 /// The tone of the ground of a rock, as one byte for each pixel: a tile that is

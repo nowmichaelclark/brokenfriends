@@ -1173,7 +1173,9 @@ impl BfBear {
         // A bear that hangs and touches the ground ends its swing in `hang`.
         let mut on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
         let climbs = matches!(self.mode, Mode::Climb(_));
-        let let_go = self.rope.climbed && !climbs && self.let_go_was_down;
+        // A tired bear that slides off the wall rests on its rope, too.
+        let off_wall = self.rope.climbed && !climbs;
+        let let_go = off_wall && (self.let_go_was_down || matches!(self.mode, Mode::Slide(_)));
         self.rope.climbed = climbs;
         if let (true, Rope::Planted(planted)) = (let_go && !tumbles, &mut self.rope.rope) {
             if planted.rest(body) {

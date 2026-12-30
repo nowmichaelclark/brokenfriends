@@ -296,6 +296,10 @@ pub struct Line {
     out: f32,
 }
 
+/// How far above its spike a bear may let go of a wall and still hang from it,
+/// in m. From higher up, it falls into the rope.
+const REST_REACH: f32 = 0.6;
+
 /// How fast a bear that hangs right at its spike loses the speed of a swing,
 /// in 1/s.
 const CLOSE_DRAG: f32 = 5.0;
@@ -894,7 +898,7 @@ impl Planted {
     /// not have to fall first, which it never does on rock that is steep but
     /// not a wall.
     pub fn rest(&mut self, body: Vec3) -> bool {
-        if self.on_bear && !self.hanging && self.line.pin().y > body.y - 0.05 {
+        if self.on_bear && !self.hanging && self.line.pin().y > body.y - REST_REACH {
             self.hanging = true;
             return true;
         }

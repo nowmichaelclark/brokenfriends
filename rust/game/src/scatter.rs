@@ -28,7 +28,7 @@ use crate::view_distance::{
     ranged_end, VIEW_DISTANCE_GROUP, VIEW_MARGIN_META, VIEW_MAX_META, VIEW_RANGED_GROUP,
 };
 use bf_worldgen::geology::Rock;
-use bf_worldgen::props::{pebble_mesh, rock_mesh, shrub_mesh, MeshData};
+use bf_worldgen::props::{far_rock_mesh, pebble_mesh, rock_mesh, shrub_mesh, MeshData};
 use bf_worldgen::scatter::{
     chunk_instances, exclusions, Class, Exclusion, Instance, ScatterParams,
 };
@@ -54,6 +54,10 @@ const ROCK_GRIP: f32 = 0.9;
 /// A chunk adds this much to its box, so the big rocks at its border
 /// are inside it, in metres.
 const AABB_MARGIN_M: f32 = 4.0;
+
+/// From here on a rock has 20 triangles and not 80, in metres. A rock is far more
+/// often far than near, and each is drawn a second time for its shadow.
+const FAR_ROCK_M: f32 = 60.0;
 
 /// Chunks stay a little longer than their range, so a chunk at the
 /// edge does not go and come all the time. In chunk sizes.
@@ -341,6 +345,8 @@ pub struct BfScatter {
     pending: Vec<(usize, i32, i32, f32)>,
     /// The meshes of each class, one for each shape.
     meshes: Vec<Vec<Gd<ArrayMesh>>>,
+    /// The rocks for far away, one for each shape.
+    far_rocks: Vec<Gd<ArrayMesh>>,
     /// The corners of the collision hull of each rock shape.
     rock_hulls: Vec<Vec<Vec3>>,
     /// The plants that the shrub meshes show now.
@@ -584,6 +590,9 @@ impl BfScatter {
                     .map(|data| make_mesh(data, &material.clone().upcast()))
                     .collect::<Vec<_>>()
             })
+            .collect();
+        self.far_rocks = (0..Class::Rock.variants())
+            .map(|v| make_mesh(&far_rock_mesh(v), &material.clone().upcast()))
             .collect();
         self.material = Some(material);
     }
@@ -835,31 +844,51 @@ impl BfScatter {
                 }
             }
             let half = chunk_m * 0.5 + AABB_MARGIN_M;
-            let mut node = MultiMeshInstance3D::new_alloc();
-            node.set_name(&format!("{}_{cx}_{cz}_{variant}", class.name()));
-            node.set_multimesh(&multimesh);
-            node.set_position(to_godot(centre));
-            node.set_custom_aabb(Aabb::new(
-                Vector3::new(-half, y_lo - 2.0, -half),
-                Vector3::new(half * 2.0, (y_hi - y_lo) + 4.0, half * 2.0),
-            ));
             let shadows = class == Class::Rock && self.rock_shadows;
-            node.set_cast_shadows_setting(if shadows {
-                ShadowCastingSetting::ON
-            } else {
-                ShadowCastingSetting::OFF
-            });
             // The chunk is one node. Godot measures its distance from the
             // middle of its box (see `VIEW_MARGIN_META`), so the end of
             // the range gets half the diagonal of the chunk.
             let max_m = self.range_m(class);
             let margin = chunk_m * 0.71;
-            node.add_to_group(VIEW_RANGED_GROUP);
-            node.set_meta(VIEW_MAX_META, &max_m.to_variant());
-            node.set_meta(VIEW_MARGIN_META, &margin.to_variant());
-            node.set_visibility_range_end(ranged_end(self.view_distance(), max_m, margin));
-            self.base_mut().add_child(&node);
-            nodes.push(node);
+            let far = match class {
+                Class::Rock => self.far_rocks.get(variant as usize),
+                _ => None,
+            };
+            // Each part: its mesh, where it starts and where it ends.
+            let mut parts = vec![(multimesh, 0.0, max_m)];
+            if let Some(far) = far.filter(|_| max_m > FAR_ROCK_M) {
+                parts[0].2 = FAR_ROCK_M;
+                let mut m = MultiMesh::new_gd();
+                m.set_transform_format(TransformFormat::TRANSFORM_3D);
+                m.set_use_colors(true);
+                m.set_mesh(&far.clone().upcast::<godot::classes::Mesh>());
+                m.set_instance_count(n);
+                m.set_buffer(&PackedFloat32Array::from(buffer.as_slice()));
+                parts.push((m, FAR_ROCK_M + margin, max_m));
+            }
+            for (k, (multimesh, from_m, to_m)) in parts.into_iter().enumerate() {
+                let mut node = MultiMeshInstance3D::new_alloc();
+                let end = if k == 0 { "" } else { "_far" };
+                node.set_name(&format!("{}_{cx}_{cz}_{variant}{end}", class.name()));
+                node.set_multimesh(&multimesh);
+                node.set_position(to_godot(centre));
+                node.set_custom_aabb(Aabb::new(
+                    Vector3::new(-half, y_lo - 2.0, -half),
+                    Vector3::new(half * 2.0, (y_hi - y_lo) + 4.0, half * 2.0),
+                ));
+                node.set_cast_shadows_setting(if shadows {
+                    ShadowCastingSetting::ON
+                } else {
+                    ShadowCastingSetting::OFF
+                });
+                node.add_to_group(VIEW_RANGED_GROUP);
+                node.set_meta(VIEW_MAX_META, &to_m.to_variant());
+                node.set_meta(VIEW_MARGIN_META, &margin.to_variant());
+                node.set_visibility_range_begin(from_m);
+                node.set_visibility_range_end(ranged_end(self.view_distance(), to_m, margin));
+                self.base_mut().add_child(&node);
+                nodes.push(node);
+            }
         }
 
         let rocks = if class == Class::Rock {

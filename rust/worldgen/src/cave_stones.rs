@@ -18,11 +18,11 @@ use crate::noise::{gradient_noise, hash01, hash2};
 type V = [f32; 3];
 
 /// The half size of a stone, from the smallest to the largest, in metres.
-const SIZE_M: (f32, f32) = (0.16, 1.15);
+const SIZE_M: (f32, f32) = (0.24, 1.2);
 /// The most stones for each square metre, in the middle of a field.
-const MOST: f32 = 0.62;
+const MOST: f32 = 0.3;
 /// The most stones in one chunk.
-const CHUNK_MOST: usize = 90;
+const CHUNK_MOST: usize = 34;
 
 /// The form of the pieces of a rock: the height for each width, how much longer one
 /// side is, and how many corners seen from above.
@@ -91,7 +91,7 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
         }
         let u = at(2);
         let largest = if edge { 0.6 } else { SIZE_M.1 };
-        let size = SIZE_M.0 + (largest - SIZE_M.0) * u * u * u;
+        let size = SIZE_M.0 + (largest - SIZE_M.0) * u * u;
         // It does not block a way, and does not stand in a wall.
         if up(size.max(0.3)) < 0.8 * size || (size > 0.45 && free < size + 0.75) {
             continue;
@@ -105,11 +105,7 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
         stone(out, ids[0], mid, normal, size, form, &at);
         count += 1;
         // A large piece broke as it hit the floor: its chips lie round it.
-        let chips = if size > 0.4 {
-            2 + (at(90) * 4.0) as u32
-        } else {
-            0
-        };
+        let chips = if size > 0.4 { (at(90) * 3.6) as u32 } else { 0 };
         for k in 0..chips {
             let r = |q: u32| at(q + 100 + 200 * k);
             let (s, c) = sin_cos(r(90) * std::f32::consts::TAU);

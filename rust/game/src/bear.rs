@@ -566,6 +566,32 @@ pub struct BfBear {
     #[init(val = true)]
     flow_slopes: bool,
 
+    /// The bear walks up low steps and scrambles onto higher ones.
+    #[export]
+    #[init(val = true)]
+    flow_steps: bool,
+
+    /// The bear walks up a step of this height without a stop, in metres.
+    #[export]
+    #[init(val = 0.1)]
+    step_height: f32,
+
+    /// The bear scrambles onto a step of this height, in metres. A higher
+    /// one is a wall to climb.
+    #[export]
+    #[init(val = 0.21)]
+    vault_height: f32,
+
+    /// The part of the speed that a step of 1 m would cost.
+    #[export]
+    #[init(val = 1.5)]
+    step_cost: f32,
+
+    /// How fast the drawn bear follows the body up a step, in 1/s.
+    #[export]
+    #[init(val = 16.0)]
+    step_settle_rate: f32,
+
     /// A run down a slope less steep than this is always steady, in degrees.
     #[export]
     #[init(val = 24.0)]
@@ -620,6 +646,12 @@ pub struct BfBear {
     #[export]
     #[init(val = FlowParams::default().tuck_save_speed)]
     tuck_save_speed: f32,
+
+    /// A bear that runs on rolls out of a landing up to this speed without a
+    /// tuck, in m/s (9.6 is a fall of about 2.3 m).
+    #[export]
+    #[init(val = FlowParams::default().run_save_speed)]
+    run_save_speed: f32,
 
     /// The let-go button counts this long before a landing, in seconds.
     #[export]
@@ -778,6 +810,8 @@ pub struct BfBear {
     #[init(val = 0.04)]
     water_leap_stamina: f32,
 
+    /// The way from the body to the drawn bear just after a step.
+    step_gap: Vec3,
     /// The balance of the bear on its feet.
     balance: Balance,
     /// The way from the place on the wall to the body, just after a grab.
@@ -1626,6 +1660,21 @@ impl BfBear {
         self.shown
     }
 
+    /// How far the drawn bear is from its body, in metres. It is less than 0
+    /// just after a step up, and the camera goes with the drawn bear.
+    #[func]
+    pub fn drawn_height(&self) -> f32 {
+        self.step_gap.y
+    }
+
+    /// The normal of the ground that the bear slides on. The camera uses it.
+    pub fn slide_normal(&self) -> Option<Vec3> {
+        match self.mode {
+            Mode::Slide(slide) => Some(slide.normal),
+            _ => None,
+        }
+    }
+
     /// Tells if the bear is on a wall now.
     #[func]
     pub fn is_climbing(&self) -> bool {
@@ -1921,6 +1970,9 @@ impl BfBear {
             self.event("jump");
         }
 
+        if self.try_step(&mut velocity, wish, delta) {
+            return;
+        }
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
         // From the air to the ground: the bear runs, rolls, slides or tumbles on.
@@ -2880,7 +2932,9 @@ impl BfBear {
             _ => Vector3::ZERO,
         };
         self.sink += (low - self.sink) * (1.0 - (-14.0 * delta).exp());
-        body.set_position(place + self.sink);
+        self.step_gap *= (-self.step_settle_rate.max(1.0) * delta).exp();
+        let step = to_godot(self.step_gap);
+        body.set_position(place + self.sink + step);
 
         let Some(mut model) = self.model.clone() else {
             return;
@@ -2898,7 +2952,7 @@ impl BfBear {
             dt: delta,
             model: glam::Affine3A::from_rotation_translation(
                 glam::Quat::from_xyzw(turn.x, turn.y, turn.z, turn.w),
-                to_glam(self.base().get_global_position() + place),
+                to_glam(self.base().get_global_position() + place + step),
             ),
             on_floor,
             floor_normal,

@@ -110,7 +110,9 @@ impl BearAnim {
         let back = if v.tuck {
             0.30
         } else {
-            -0.30 - 0.10 * speed - 0.18 * v.brake
+            // On a steep face it nearly lies on its back.
+            let steep = v.normal.y.clamp(0.0, 1.0).acos() - 0.65;
+            -0.30 - 0.10 * speed - 0.18 * v.brake - 0.9 * steep.max(0.0)
         };
         let shake = 0.07 * speed * smooth_noise(self.time * 7.0, 71.0);
         // It looks for its balance, back and forth.

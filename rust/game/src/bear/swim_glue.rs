@@ -186,6 +186,7 @@ impl BfBear {
         self.base_mut().set_velocity(velocity);
         self.stamina = (self.stamina - self.water_leap_stamina.max(0.0)).max(0.0);
         self.leap_left = 0.3;
+        self.leaps = true;
         self.swimming = false;
         self.diving = false;
         self.water_state = WaterState::Dry;

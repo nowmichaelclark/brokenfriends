@@ -67,6 +67,8 @@ pub struct Land<'a> {
     /// The way that the wind blows, and the ground under the sand.
     pub wind: [f32; 2],
     pub floor: OnceLock<Grid>,
+    /// The level of the sea, for a land that is made round it.
+    pub sea: OnceLock<f32>,
     /// The great fall of the land.
     pub cataract: OnceLock<crate::cataract::Plan>,
 }
@@ -159,6 +161,7 @@ impl<'a> Land<'a> {
             Kind::Towers | Kind::Yardangs | Kind::Rims | Kind::Ridges => 0.004,
             Kind::Dunes => 0.003,
             Kind::Inverted => 0.008,
+            Kind::Crater => 0.002,
             _ => 0.013,
         };
         let edge = matches!(kind, Kind::Tables | Kind::Blades | Kind::Badlands) && u(2) < 0.75;
@@ -218,6 +221,7 @@ impl<'a> Land<'a> {
             breaks: OnceLock::new(),
             wind,
             floor: OnceLock::new(),
+            sea: OnceLock::new(),
             cataract: OnceLock::new(),
         }
     }
@@ -342,6 +346,10 @@ impl<'a> Land<'a> {
             Kind::Yardangs => self.yardangs(),
             Kind::Dunes => self.dunes(),
             Kind::IceFront => self.ice_front(),
+            Kind::Coast => self.broken_coast(),
+            Kind::Spires => self.spires(),
+            Kind::Pools => self.pools(),
+            Kind::Crater => self.crater(),
             Kind::Ridges => self.ridges(),
             Kind::Canyon => self.canyon(),
             Kind::Horns => self.horns(),

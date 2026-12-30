@@ -14,8 +14,9 @@
 //   opening then has one smooth outline on all rings. The vertex shader
 //   reads no hole bit: a hole vertex took whole triangles of 8 m away.
 // - Lambert light and no specular. The ground is dry dust and rock.
-// No texture blend, no control map in the fragment, no displacement.
-// Mesh tessellation must be 0.
+// No texture blend, no control map in the fragment.
+// - Near the eye the mesh is finer than the height map, and the vertex shader
+//   moves it down by the shape of the ground of this rock (`ground_relief.rs`).
 
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled, skip_vertex_transform;
@@ -96,12 +97,27 @@ uniform float grain_flat = 0.72;
 // How strong the small grit is that shows near the eye.
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
-uniform float grain_px = 28.4;
+uniform float grain_px = 32.0;
+// The shape of the ground between the samples (`ground_relief.rs`): the side of
+// the tile in metres (0: none), the tile for the pixels (grain, two slopes,
+// light), the one for the vertices (how high it is), its deepest place, its
+// steepest slope, and the map of how much of it shows, as wide as the zone.
+uniform float relief_m = 0.0;
+uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
+uniform sampler2D relief_low : filter_linear_mipmap, repeat_enable;
+uniform sampler2D relief_mask : hint_default_black, filter_linear, repeat_disable;
+uniform float relief_deep_m = 0.36;
+uniform float sky_side = 1.0;
+uniform float relief_slope = 2.0;
 group_uniforms;
 
 varying vec3 v_vertex;
 // The height in the beds of the rock: they lean, and the lean changes.
 varying float v_bed;
+// How much of the relief shows (on the ground, on a wall), and how far the
+// ground went back for it, in the world.
+varying vec2 v_relief;
+varying vec3 v_back;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -127,25 +143,17 @@ ivec3 get_index_coord(const vec2 uv) {
 }
 
 bool is_none_bg(const vec2 uv) {
+	// Inside a region, its neighbours are in the same one: one search.
+	ivec3 at = get_index_coord(uv);
+	if (min(at.x, at.y) >= 2 && max(at.x, at.y) < int(_region_size) - 2) {
+		return at.z == -1;
+	}
 	ivec4 regions = ivec4(
 		get_index_coord(uv - vec2(0.5, 0.0)).z,
 		get_index_coord(uv - vec2(0.0, 0.5)).z,
 		get_index_coord(uv + vec2(1.0, 0.0)).z,
 		get_index_coord(uv + vec2(0.0, 1.0)).z);
 	return any(equal(regions, ivec4(-1)));
-}
-
-float interpolated_height(vec2 pos) {
-	const vec2 offsets = vec2(0, 1);
-	vec2 index_id = floor(pos);
-	float h0 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xy), 0).r;
-	float h1 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yy), 0).r;
-	float h2 = texelFetch(_height_maps, get_index_coord(index_id + offsets.yx), 0).r;
-	float h3 = texelFetch(_height_maps, get_index_coord(index_id + offsets.xx), 0).r;
-	vec2 f = fract(pos);
-	vec2 i = 1.0 - f;
-	vec4 w = vec4(i.x * f.y, f.x * f.y, f.x * i.y, i.x * i.y);
-	return h0 * w[0] + h1 * w[1] + h2 * w[2] + h3 * w[3];
 }
 
 // The height `off` texels from a place that is at `at` in its region. Nearly
@@ -168,6 +176,25 @@ vec3 height_and_slope(vec2 pos, int cell) {
 	float c = height_beside(at, pos, ivec2(-cell));
 	float mid = (a + b + c) / 3.0;
 	return vec3(texelFetch(_height_maps, at, 0).r, vec2(a - mid, b - mid) / float(cell));
+}
+
+// The height between four points of the map, and the same 1 m to +X and to +Z.
+// The three share points: 8 reads and mostly one search, not 12 of each.
+vec3 heights_between(vec2 pos) {
+	vec2 corner = floor(pos);
+	vec2 f = fract(pos);
+	ivec3 at = get_index_coord(corner);
+	float h00 = texelFetch(_height_maps, at, 0).r;
+	float h10 = height_beside(at, corner, ivec2(1, 0));
+	float h01 = height_beside(at, corner, ivec2(0, 1));
+	float h11 = height_beside(at, corner, ivec2(1, 1));
+	float h20 = height_beside(at, corner, ivec2(2, 0));
+	float h21 = height_beside(at, corner, ivec2(2, 1));
+	float h02 = height_beside(at, corner, ivec2(0, 2));
+	float h12 = height_beside(at, corner, ivec2(1, 2));
+	vec4 row = mix(vec4(h00, h10, h01, h02), vec4(h10, h20, h11, h12), f.x);
+	float next = mix(h11, h21, f.x);
+	return vec3(mix(row.x, row.z, f.y), mix(row.y, next, f.y), mix(row.z, row.w, f.y));
 }
 
 void vertex() {
@@ -198,9 +225,10 @@ void vertex() {
 	} else {
 		float h, u, v;
 		if (scale < _vertex_spacing) {
-			h = interpolated_height(UV);
-			u = interpolated_height(UV + vec2(1, 0));
-			v = interpolated_height(UV + vec2(0, 1));
+			vec3 near_by = heights_between(UV);
+			h = near_by.x;
+			u = near_by.y;
+			v = near_by.z;
 		} else {
 			int cell = clamp(int(round(scale * _vertex_density)), 1, 16);
 			vec3 here = height_and_slope(start_pos, cell);
@@ -213,6 +241,30 @@ void vertex() {
 		}
 		v_vertex.y = h;
 		w_normal = normalize(vec3(h - u, _vertex_spacing, h - v));
+	}
+
+	v_relief = vec2(0.0);
+	v_back = vec3(0.0);
+	if (relief_m > 0.0) {
+		// On a steep slope the tile lies on the wall.
+		float part = scale > 2.0 ? 1.0 : textureLod(relief_mask, UV2, 0.0).r;
+		float on_top = smoothstep(0.6, 0.68, w_normal.y);
+		// Between two sides of the rock it fades out.
+		float side = smoothstep(0.0, 0.25, abs(abs(w_normal.x) - abs(w_normal.z)) / max(length(w_normal.xz), 0.01));
+		v_relief = vec2(part * on_top, part * side * (1.0 - on_top));
+		vec2 to_eye = v_vertex.xz - CAMERA_POSITION_WORLD.xz;
+		float near = 1.0 - smoothstep(24.0 * 24.0, 44.0 * 44.0, dot(to_eye, to_eye));
+		if (near > 0.0 && scale <= 2.0) {
+			float deep = near * relief_deep_m;
+			if (v_relief.x > 0.0) {
+				v_back.y = deep * v_relief.x * (1.0 - textureLod(relief_low, v_vertex.xz / relief_m, 2.4).r);
+			}
+			if (v_relief.y > 0.0) {
+				vec2 on = abs(w_normal.x) > abs(w_normal.z) ? v_vertex.zy : v_vertex.xy;
+				v_back += w_normal * (0.8 * deep * v_relief.y * (1.0 - textureLod(relief_low, on / relief_m, 2.6).r));
+			}
+			v_vertex -= v_back;
+		}
 	}
 
 	v_bed = 0.0;
@@ -243,7 +295,8 @@ void fragment() {
 	// large lift shows as lit triangles in a shadow: it has a cap.
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
-	LIGHT_VERTEX = VERTEX + face * lift_m;
+	// The simple ground that throws the shadows has no relief.
+	LIGHT_VERTEX = VERTEX + face * lift_m + mat3(VIEW_MATRIX) * v_back;
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
 	if (ripple_wind != vec2(0.0)) {
@@ -260,8 +313,9 @@ void fragment() {
 	float wall = 1.0 - smoothstep(0.52, 0.76, dot(n, VIEW_MATRIX[1].xyz));
 	vec3 wide_x = dFdx(v_vertex);
 	vec3 wide_y = dFdy(v_vertex);
-	wide_x.y *= step(0.5, wall);
-	wide_y.y *= step(0.5, wall);
+	float drawn_up = step(dot(n, VIEW_MATRIX[1].xyz), 0.62);
+	wide_x.y *= drawn_up;
+	wide_y.y *= drawn_up;
 	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
 	float bed_wide = fwidth(bed_at);
 	// The tile is one flat tone far away: no read there. A whole level is half
@@ -270,19 +324,41 @@ void fragment() {
 	float grain = grain_flat;
 	float near = 1.0 - smoothstep(3.4, 4.4, level);
 	if (near > 0.0) {
-		vec2 on = v_vertex.xz;
-		if (wall > 0.5) {
-			vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
-			on = out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy;
+		// The smooth normal picks the side that the tile lies on, so it goes on from
+		// one triangle to the next. Where that draws it out in streaks (a steep
+		// triangle with a flat smooth normal), the face picks it.
+		vec3 out_to = abs((INV_VIEW_MATRIX * vec4(n, 0.0)).xyz);
+		vec3 flat_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
+		float held = out_to.y > 0.62 ? flat_to.y : (out_to.x > out_to.z ? flat_to.x : flat_to.z);
+		out_to = held < 0.36 ? flat_to : out_to;
+		bool flat_on = out_to.y > 0.62;
+		bool to_x = !flat_on && out_to.x > out_to.z;
+		vec2 on = flat_on ? v_vertex.xz : (to_x ? v_vertex.zy : v_vertex.xy);
+		if (relief_m > 0.0) {
+			// The grain and the shape of the ground are in one tile: one read.
+			vec4 shape = textureLod(relief_map, on / relief_m, max(level + 1.0, 0.0));
+			grain = mix(grain, shape.r, near);
+			float part = near * (v_relief.x + v_relief.y);
+			vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * part;
+			vec3 along = to_x ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[0].xyz;
+			vec3 up = flat_on ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[1].xyz;
+			NORMAL = normalize(NORMAL - along * lean.x - up * lean.y);
+			colour.rgb *= mix(1.0, shape.a, part);
+			// The light of the sky is one flat colour, so in the shade no shape shows.
+			// One side of the sky gets a little more.
+			colour.rgb *= clamp(1.0 + sky_side * dot(lean, flat_on ? vec2(-0.55, -0.56) : vec2(-0.55, -0.62)), 0.5, 1.45);
+		} else {
+			float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
+			grain = mix(grain, own, near);
 		}
-		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
-		grain = mix(grain, own, near);
 		// The eye of the bear is 0.5 m over the ground, where one pixel of the
 		// tile is as large as a thumb. The same tile, small and turned, gives
 		// the grit between them.
-		if (level < 0.6) {
+		// (The tile with the relief is twice as fine as the plain one.)
+		float fine = relief_m > 0.0 ? level + 0.9 : level;
+		if (fine < 0.6) {
 			float grit = textureLod(_texture_array_albedo, vec3(on.yx * _texture_uv_scale_array[0] * 5.3, 0.0), max(round(level + 2.4), 0.0)).r;
-			grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-0.6, 0.6, level)));
+			grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-0.6, 0.6, fine)));
 			if (level < -1.6) {
 				grit = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0] * 23.0, 0.0), max(round(level + 4.5), 0.0)).r;
 				grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-2.8, -1.6, level)));

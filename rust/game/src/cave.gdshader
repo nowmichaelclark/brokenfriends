@@ -22,7 +22,11 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 // The ground tile and the big shadows of the hills, as `terrain_light.gdshader`
 // has them (the numbers too), so the ground of a mouth does not show as a ring.
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform float ground_tile_m = 9.0;
+uniform float ground_tile_m = 8.0;
+// The shape of the ground of this rock (`ground_relief.rs`), 16 m wide: the
+// grain, the slopes and the light. The walls have it as light only.
+uniform float relief_on = 0.0;
+uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
 uniform float ground_gain = 1.2;
 // The mean of the tile (`grain_flat` of the terrain).
 uniform float ground_flat = 0.72;
@@ -640,6 +644,15 @@ void fragment() {
 		g = mix(near_tone, g, own_rock);
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
+	// The open front of a mouth is the same cliff: the beds of the land go on
+	// in it until the light ends.
+	if (planet > 0.5 && bed_map_m > 0.0 && inside < 0.98 && ground.a > 0.8) {
+		float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
+			+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
+		float bed_px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
+		vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(bed_px, 1.0))).rgb;
+		base = mix(base, bed * 0.9, 0.8 * (1.0 - inside) * smoothstep(0.8, 2.0, ground.a));
+	}
 	// The families go in thick layers of rock: in height a family
 	// changes only at the edge of a layer (a line on a wall, as in real
 	// rock); across a layer it changes slowly, over `family_cell_m`.
@@ -830,6 +843,39 @@ void fragment() {
 			vec3 turn = sign(det) * (rise.x * r1 + rise.y * r2);
 			nw = normalize(abs(det) * nw - turn * seen);
 			NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+		}
+		// The same rock as on the land: its tile lies on the walls too. Noise
+		// alone was a soft blur close by, and a mouth was a patch of other rock.
+		float tiled = own < 0.5 ? 1.0 - smoothstep(14.0, 30.0, dist) : 0.0;
+		if (tiled > 0.0) {
+			vec3 way = abs(nw);
+			vec2 at = (way.y > max(way.x, way.z) ? world_pos.xz : (way.x > way.z ? world_pos.zy : world_pos.xy)) / ground_tile_m;
+			float lv = log2(max(dist, 0.3) * 0.05);
+			// The grain and the shape of the rock are in one tile (16 m wide).
+			vec4 shape = vec4(1.0);
+			if (relief_on > 0.0) {
+				shape = textureLod(relief_map, at * 0.5, max(lv + 1.0, 0.0));
+			}
+			float part = (relief_on > 0.0 ? shape.r : textureLod(ground_tile, at, max(lv, 0.0)).r) / ground_flat;
+			if (lv < 0.6) {
+				part *= mix(1.0, textureLod(ground_tile, at.yx * 5.3, max(lv + 2.4, 0.0)).r / ground_flat, 0.7 * (1.0 - smoothstep(-0.6, 0.6, lv)));
+			}
+			stone *= mix(1.0, clamp(part, 0.45, 1.5), 0.75 * tiled);
+			if (relief_on > 0.0) {
+				// Plates, clefts and steps of the size of the bear. Where the tile
+				// turns to the next side of the rock, it fades out. Some parts of a
+				// cave have little of it, or it is one net over all the walls.
+				bool flat_on = way.y > max(way.x, way.z);
+				bool to_x = way.x > way.z;
+				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
+				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second)
+					* (0.42 + 0.58 * smoothstep(0.36, 0.54, broad));
+				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
+				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
+					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));
+				NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+				stone *= mix(1.0, shape.a, k);
+			}
 		}
 		// The colour of a crust or a sinter runs over into the last triangle of
 		// the rock. As a tone it made a bright fringe there.

@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::flow::{
-    landing, slide_bend, slide_ends, slide_step, steer, FlowParams, Landing, MoveState, Path,
-    Rates, Roll, SlideInput, Touch,
+    landing, over_the_lip, slide_bend, slide_ends, slide_step, steer, FlowParams, Landing,
+    MoveState, Path, Rates, Roll, SlideInput, Touch,
 };
 
 /// The slide of the bear on its seat.
@@ -16,6 +16,8 @@ pub(super) struct Slide {
     pub(super) normal: Vec3,
     /// The time without ground.
     off: f32,
+    /// The bear goes over the lip of a face and does not touch it yet.
+    lip: bool,
     pub(super) time: f32,
     pub(super) brake: f32,
     pub(super) tuck: bool,
@@ -46,6 +48,7 @@ impl BfBear {
             slide_steer: self.slide_steer_degrees.to_radians(),
             slide_hold_speed: self.slide_hold_speed.max(0.5),
             slide_brake: self.slide_brake.max(0.0),
+            slide_back_brake: self.slide_back_brake.max(0.0),
             slide_bend_keep: self.slide_bend_keep.clamp(0.0, 1.0),
             roll_length: self.roll_length_m.max(0.1),
             roll_speed: (self.roll_min_speed.max(0.1), self.roll_max_speed.max(0.1)),
@@ -190,6 +193,42 @@ impl BfBear {
         }
     }
 
+    /// The bear walks or runs over an edge with no jump, and a steep face goes
+    /// down from there: it sits down over the lip. Gives true if it did.
+    pub(super) fn try_lip(&mut self) -> bool {
+        if !self.flow_slide || self.water_state != WaterState::Dry {
+            return false;
+        }
+        let v = to_glam(self.base().get_velocity());
+        let way = Vec3::new(v.x, 0.0, v.z);
+        if v.y > 0.1 || way.length() < 0.2 || way.length() > self.lip_max_speed {
+            return false;
+        }
+        let ahead = way.normalize();
+        let feet = to_glam(self.base().get_global_position());
+        let steep = self.max_slope_degrees;
+        let Some(mut surface) = self.surface() else {
+            return false;
+        };
+        // Two rays down, just past the edge and a little further.
+        let mut face = |far: f32| {
+            let from = feet + ahead * far + Vec3::Y * 0.1;
+            let hit = surface.cast(from, from - Vec3::Y * (0.5 + far * 4.0))?;
+            let degrees = slope_angle(hit.normal).to_degrees();
+            let away = hit.normal.dot(ahead) > 0.0;
+            (away && degrees > steep && degrees < SLIDE_MAX_DEGREES).then_some(hit.normal)
+        };
+        let (Some(near), Some(_)) = (face(0.08), face(0.3)) else {
+            return false;
+        };
+        self.start_slide(v, near, "lip");
+        if let Mode::Slide(slide) = &mut self.mode {
+            slide.lip = true;
+            slide.off = 1e-3;
+        }
+        true
+    }
+
     /// Sits down and slides. `cause` is a short name for the recorder.
     pub(super) fn start_slide(&mut self, velocity: Vec3, normal: Vec3, cause: &str) {
         self.event(&format!("seat_slide:{cause}:{:.1}m/s", velocity.length()));
@@ -197,6 +236,7 @@ impl BfBear {
             velocity,
             normal,
             off: 0.0,
+            lip: false,
             time: 0.0,
             brake: 0.0,
             tuck: self.dive_down,
@@ -241,6 +281,10 @@ impl BfBear {
                 dt: delta,
             };
             (slide.velocity, slide.brake) = slide_step(&input, &p);
+        } else if slide.lip {
+            let gap = self.gap_to(slide.normal);
+            let gravity = self.fall_acceleration;
+            slide.velocity = over_the_lip(slide.velocity, slide.normal, gap, gravity, delta);
         } else {
             slide.velocity.y =
                 (slide.velocity.y - self.fall_acceleration * delta).max(-self.max_fall_speed);
@@ -281,13 +325,15 @@ impl BfBear {
         }
         if on_floor {
             slide.off = 0.0;
+            slide.lip = false;
             let beside = wall.map_or(before, |n| before + n * hit(n));
             slide.velocity = slide_bend(beside, slide.normal, normal, &p);
             slide.normal = normal;
         } else {
             slide.off += delta;
             slide.velocity = after;
-            if slide.off >= OFF_GROUND_S {
+            let most = if slide.lip { 0.35 } else { OFF_GROUND_S };
+            if slide.off >= most {
                 self.end_slide(after, "air");
                 return;
             }
@@ -354,6 +400,15 @@ impl BfBear {
         }
         self.push_time = 0.0;
         self.air_time = 0.0;
+    }
+
+    /// The distance between the capsule and the face with this normal.
+    fn gap_to(&mut self, normal: Vec3) -> f32 {
+        let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
+        let body = RADIUS + (HALF_HEIGHT - RADIUS) * normal.y.abs();
+        self.surface()
+            .and_then(|mut s| s.cast(centre, centre - normal * (body + 0.6)))
+            .map_or(0.3, |hit| (hit.point.distance(centre) - body).max(0.0))
     }
 
     /// The grip of the ground below the bear, with the normal of it.
@@ -527,7 +582,11 @@ impl BfBear {
             self.start_slide(along, hit.normal, "tumble");
         } else if tuck && self.flow_roll {
             self.event("recover:roll");
-            self.start_roll(Vec2::new(kept.x, kept.z), "tumble");
+            // A bear that hardly moves rolls the way of the stick.
+            let way = Vec2::new(kept.x, kept.z);
+            let wish = Vec2::new(self.last_wish.x, self.last_wish.y);
+            let way = if way.length() < 0.5 { wish } else { way };
+            self.start_roll(way, "tumble");
         } else {
             self.event("recover:walk");
             self.base_mut()

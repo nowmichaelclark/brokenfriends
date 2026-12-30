@@ -50,6 +50,7 @@
 
 mod arms;
 mod ball;
+mod blocked;
 mod body;
 mod bonk;
 mod feet;
@@ -62,6 +63,7 @@ mod wall;
 
 use self::arms::{Air, WallAhead};
 use self::ball::Ball;
+use self::blocked::Blocked;
 use self::body::{slope_height, smooth_noise, BodyNow};
 use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
@@ -685,6 +687,7 @@ pub struct BearAnim {
     /// A hit on a wall, and a limb that is gone.
     ball: Ball,
     bonk: Bonk,
+    blocked: Blocked,
     /// The life in a bear that does nothing.
     rest: Rest,
     /// The smoothed slip of the feet (0 to 1).
@@ -771,6 +774,7 @@ impl Default for BearAnim {
             brace_shift: Vec3::ZERO,
             ball: Ball::default(),
             bonk: Bonk::default(),
+            blocked: Blocked::default(),
             rest: Rest::default(),
             slip: 0.0,
             tilt: SecondOrder::new(p.tilt_frequency, p.tilt_damping, 0.0, Vec2::ZERO),
@@ -1479,6 +1483,7 @@ impl BearAnim {
 
         self.get_up(dt, &now);
         let look = self.head_goal(p, &now, &body, &life, on_wall.look);
+        let look = self.blocked_look(&now, look);
         // In water, the head looks at once where the stick points.
         let ahead = Vec3::new(0.0, 0.45 * now.view.side, 0.0);
         let look = look.lerp(swim.head + ahead, swim.weight);

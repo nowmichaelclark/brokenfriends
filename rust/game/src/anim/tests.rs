@@ -1094,6 +1094,36 @@ fn a_slam_is_flat_on_the_wall() {
 }
 
 #[test]
+fn a_bear_that_cannot_go_on_looks_up_and_shakes_its_head() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..60 {
+        c.step(0.0);
+    }
+    c.view.blocked = true;
+    let (mut up, mut left, mut right) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let mut last = c.pose.head;
+    for step in 0..100 {
+        c.step(0.0);
+        let nose = c.pose.head * Vec3::Z;
+        up = up.max(nose.y);
+        if step > 30 {
+            (left, right) = (left.max(nose.x), right.min(nose.x));
+        }
+        let turn = last.angle_between(c.pose.head);
+        assert!(turn < 0.3, "step {step}: {turn}");
+        last = c.pose.head;
+    }
+    assert!(up > 0.35, "up {up}");
+    assert!(left > 0.25 && right < -0.25, "left {left}, right {right}");
+    // The climb goes on, and the head is free soon.
+    c.view.blocked = false;
+    for _ in 0..30 {
+        c.step(0.7);
+    }
+    assert!((c.pose.head * Vec3::Z).x.abs() < 0.5);
+}
+
+#[test]
 fn a_roll_goes_on_into_the_water_with_no_flip() {
     // Into the water at each part of a roll, with all limbs and as a ball.
     for limbs in [LimbSet::ALL, without(&[0, 1, 2, 3])] {

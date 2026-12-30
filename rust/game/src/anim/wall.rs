@@ -504,9 +504,14 @@ impl BearAnim {
                 hold.pos = near(hold.pos);
             }
         }
-        hold.speed = Vec3::ZERO;
+        // A bear that jumps onto the slope: each limb swings on for a moment.
+        let t = self.grab_time;
+        if t > 0.35 {
+            hold.speed = Vec3::ZERO;
+        }
+        let swing = hold.speed * (t * (-t / 0.05).exp());
         self.holds[i] = hold;
-        now.to_model * (hold.pos - origin)
+        now.to_model * (hold.pos + swing - origin)
     }
 
     /// Looks for a place to hold near `want` (model space) with a fan of

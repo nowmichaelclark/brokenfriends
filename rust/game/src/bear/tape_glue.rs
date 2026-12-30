@@ -178,6 +178,9 @@ impl BfBear {
                 jog: controls.jog,
                 jump: controls.jump,
                 let_go: controls.let_go,
+                rope: controls.rope.button,
+                rope_up: controls.rope.up,
+                rope_down: controls.rope.down,
             });
         }
         controls
@@ -204,6 +207,11 @@ impl BfBear {
             jog: step.input.jog,
             jump: step.input.jump,
             let_go: step.input.let_go,
+            rope: super::rope_glue::RopeInput {
+                button: step.input.rope,
+                up: step.input.rope_up,
+                down: step.input.rope_down,
+            },
         }
     }
 
@@ -239,9 +247,12 @@ impl BfBear {
     fn tape_state(&self) -> &'static str {
         match self.mode {
             Mode::Walk if self.swimming => "swim",
+            Mode::Walk if self.hangs_on_rope() => "rope",
             Mode::Walk => "walk",
             Mode::Climb(_) => "climb",
             Mode::Mantle { .. } => "mantle",
+            Mode::Slide(_) => "seat_slide",
+            Mode::Roll(_) => "roll",
             Mode::Tumble => "tumble",
         }
     }

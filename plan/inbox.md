@@ -96,8 +96,8 @@ session sorts them.
 - Recipe: a deck (not independent rolls) that gives the hero dials to the zones of one world, so that zones next to each other are different (`recipe.md`, research).
 - Recipe: the bear from a recipe (other friends), with the same `Draw` and `Knob` types (`bear.md`).
 - Wiki: when a row plans the mobile port, the sound or the 2D friends, add new B topics for it to `Background/Wanted articles.md` (S-232 dropped the old ones).
-- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>, checked 2026-12-22); the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures before and after (found 2026-11-29, Radar).
-- Upgrade: `glam` 0.34.3 is out; `rust/Cargo.toml` pins 0.32. Check the changelog for breaking changes before a bump (2026-11-29, crates.io).
+- Upgrade: Godot 4.7.2 (2026-08-18) and godot-rust 0.5.6 (2026-11-22) are out. The build pins 4.7.1 and `=0.5.5` (`rust/Cargo.toml`, `tools/check.sh`). godot-rust 0.5.6 lists faster Variant marshalling, cheaper main-thread checks, a fix for objects freed during a Godot-to-Rust call and test changes for Godot 4.8 (<https://github.com/godot-rust/gdext/blob/v0.5.6/Changelog.md>, checked 2026-12-22); the marshalling gain could help per-frame calls into Godot. Read the release notes first; a Speed session measures.
+- Upgrade: `glam` 0.34.3 is out; `rust/Cargo.toml` pins 0.32. Check the changelog before a bump (2026-11-29, crates.io).
 - Look review (S-216, tour of 2026-11-29) also names: the sinking sand disc cut by the ground (seeds 1, 7, 42), saw-tooth shadow edges on dunes, lines of dark specks along dunes, a herringbone repeat in the sand. Read the next tour before a row.
 - `plan/decisions.md` is at its 10 KB limit, so Mikey's 2026-12-11 choice of American English is only in `/plain-style`. A `/hygiene` session can move finished decisions out, then add it as R33.
 - Radar 2026-12-21: Godot 4.8 stable is out (2026-12-10; mip streaming for the Mobile renderer, screen-space contact shadows, https://godotengine.org/releases/4.8/). godot-rust `master` got the 4.8 API level on 2026-12-20 (PR #1743), but the newest tag is still v0.5.6 (https://github.com/godot-rust/gdext/commits/master). Terrain3D v1.1.0 (our pin) supports 4.8. Why it matters: the move to 4.8 waits only for the next gdext tag, so a Speed session can plan the 4.8 test. [unverified]
@@ -112,5 +112,6 @@ session sorts them.
 - Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.
 - Swimming: obstacles under water (Mikey, 2026-12-20: "at some point").
 - Swimming: a fast river holds the bear 6 to 9 cm too low (swim check, seeds 1 and 42).
-- Swimming: measure the view under water on the laptop.
+- Swimming: time the view under water on the laptop.
 - Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.
+- Bear: a short press of jump gives a low jump.

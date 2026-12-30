@@ -106,6 +106,8 @@ pub struct MoveView {
     /// The way that the bear tips when it loses its balance (x, z), 1 long
     /// at most.
     pub tip: Vec2,
+    /// The bear stumbles now: quick small steps after its own weight.
+    pub stumble: bool,
 }
 
 impl Default for MoveView {
@@ -129,6 +131,7 @@ impl Default for MoveView {
             brake: 0.0,
             balance: 1.0,
             tip: Vec2::ZERO,
+            stumble: false,
         }
     }
 }
@@ -198,6 +201,14 @@ pub struct FlowParams {
     pub roll_speed: (f32, f32),
     /// How fast a roll turns, in rad/s.
     pub roll_steer: f32,
+    /// A run down a slope with less than this fall (the sine) is steady.
+    pub steady_fall: f32,
+    /// The balance that a bend of the ground costs, for each radian.
+    pub rough_cost: f32,
+    /// The part of the speed that a slope gives on the way down and takes on
+    /// the way up, for a sine of 1.
+    pub slope_gain_down: f32,
+    pub slope_loss_up: f32,
 }
 
 impl Default for FlowParams {
@@ -223,6 +234,10 @@ impl Default for FlowParams {
             roll_time: (0.3, 0.46),
             roll_speed: (2.4, 7.0),
             roll_steer: 4.0,
+            steady_fall: 0.4,
+            rough_cost: 0.35,
+            slope_gain_down: 0.35,
+            slope_loss_up: 0.15,
         }
     }
 }
@@ -514,6 +529,138 @@ impl Roll {
 
     pub fn is_done(&self) -> bool {
         self.time >= self.length
+    }
+}
+
+/// What the balance knows about one step on the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footing {
+    /// The velocity and its change (x, z), in m/s and m/s each second.
+    pub velocity: Vec2,
+    pub acceleration: Vec2,
+    pub normal: Vec3,
+    /// The speed of a walk and of a run with the limbs of the bear.
+    pub walk: f32,
+    pub run: f32,
+    /// The bear stands less well with fewer legs or paws (1 is all).
+    pub limbs: f32,
+    pub dt: f32,
+}
+
+/// The balance of a bear on its feet. Only a run can lose it: down a steep
+/// hill, in a sharp turn on a slope, over rough ground or after a hard
+/// landing. A walk always gets it back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Balance {
+    /// 1 is steady. At 0, the bear stumbles.
+    pub level: f32,
+    /// The way that the bear tips (x, z), 1 long at most.
+    pub tip: Vec2,
+    /// The time that is left of a stumble, in seconds.
+    pub stumble: f32,
+    last_normal: Vec3,
+}
+
+impl Default for Balance {
+    fn default() -> Self {
+        Self {
+            level: 1.0,
+            tip: Vec2::ZERO,
+            stumble: 0.0,
+            last_normal: Vec3::Y,
+        }
+    }
+}
+
+/// The change of [`Balance`] in one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Steady,
+    /// A stumble starts.
+    Stumbles,
+    /// The stumble is over, and the bear stands.
+    Saved,
+    /// The stumble is over, and the hill still pulls: the bear falls.
+    Falls,
+}
+
+/// How long a stumble lasts, in seconds.
+const STUMBLE_S: f32 = 0.45;
+
+impl Balance {
+    /// A landing at this speed into the ground, in m/s.
+    pub fn land(&mut self, speed: f32) {
+        self.level = (self.level - (speed - 4.0).max(0.0) * 0.12).clamp(0.05, 1.0);
+        self.last_normal = Vec3::Y;
+    }
+
+    pub fn step(&mut self, f: &Footing, p: &FlowParams) -> Step {
+        let speed = f.velocity.length();
+        let part = speed / f.run.max(0.1);
+        let runs = speed > f.walk * 1.4;
+        let way = f.velocity.normalize_or_zero();
+        // How far the ground falls along the way and to the side (sines).
+        let fall = f.normal.x * way.x + f.normal.z * way.y;
+        let side = (f.normal.x * way.y - f.normal.z * way.x).abs();
+        let across = f.acceleration.perp_dot(way).abs() / 18.0;
+        let bump = f
+            .normal
+            .angle_between(self.last_normal.normalize_or(Vec3::Y));
+        self.last_normal = f.normal;
+        let mut stress = 0.0;
+        if runs {
+            stress += (fall - p.steady_fall).max(0.0) * 3.0 * part;
+            stress += (side - 0.45).max(0.0) * 1.5 * part;
+            stress += across.min(1.2) * (0.15 + fall.max(0.0) + 0.5 * side);
+            self.level -= bump.min(0.6) * part * p.rough_cost;
+        }
+        let limbs = f.limbs.clamp(0.3, 1.0);
+        let gain = if runs { 1.0 } else { 2.5 };
+        self.level += (gain * limbs - stress * 1.9) * f.dt;
+        self.level = self.level.clamp(0.0, 1.0);
+        // The body tips down the hill, and out of a turn.
+        let out = (f.acceleration * -0.04).clamp_length_max(0.6);
+        let tip = (way * fall.max(0.0) + out).clamp_length_max(1.0) * (1.0 - self.level);
+        self.tip = self.tip.lerp(tip, 1.0 - (-10.0 * f.dt).exp());
+
+        if self.stumble > 0.0 {
+            self.stumble -= f.dt;
+            if self.stumble > 0.0 {
+                return Step::Steady;
+            }
+            self.stumble = 0.0;
+            // A player who lets the bear slow down saves it.
+            if fall > 0.45 && part > 0.9 {
+                self.level = 0.5;
+                return Step::Falls;
+            }
+            return Step::Saved;
+        }
+        if self.level <= 0.0 && runs {
+            self.stumble = STUMBLE_S;
+            self.level = 0.45;
+            return Step::Stumbles;
+        }
+        Step::Steady
+    }
+
+    /// The part of the control that the feet have now (0 to 1).
+    pub fn control(&self) -> f32 {
+        if self.stumble > 0.0 {
+            0.35
+        } else {
+            (0.55 + self.level * 1.2).min(1.0)
+        }
+    }
+}
+
+/// The speed of a walk or a run on a slope, as a part of the speed on the
+/// flat. `fall` is the sine of the slope along the way (down is more than 0).
+pub fn slope_speed(fall: f32, p: &FlowParams) -> f32 {
+    if fall > 0.0 {
+        1.0 + p.slope_gain_down * fall
+    } else {
+        1.0 + p.slope_loss_up * fall
     }
 }
 
@@ -833,6 +980,57 @@ mod tests {
         // From a stand, it goes where the bear looks.
         let r = Roll::start(Vec2::ZERO, 1.0, &p);
         assert!(r.yaw == 1.0 && r.speed == p.roll_speed.0);
+    }
+
+    /// Runs at `speed` down a slope for `seconds`. Gives the time of the first
+    /// stumble and the way that it ended.
+    fn run_down(degrees: f32, speed: f32, seconds: f32) -> (Option<f32>, Step) {
+        let p = FlowParams::default();
+        let a = degrees.to_radians();
+        let mut b = Balance::default();
+        let mut first = None;
+        let mut end = Step::Steady;
+        for i in 0..(seconds / DT) as usize {
+            let s = b.step(
+                &Footing {
+                    velocity: Vec2::new(0.0, speed),
+                    acceleration: Vec2::ZERO,
+                    normal: Vec3::new(0.0, a.cos(), a.sin()),
+                    walk: 1.4,
+                    run: RUN,
+                    limbs: 1.0,
+                    dt: DT,
+                },
+                &p,
+            );
+            assert!((0.0..=1.0).contains(&b.level) && b.tip.length() <= 1.0);
+            match s {
+                Step::Stumbles if first.is_none() => first = Some(i as f32 * DT),
+                Step::Falls | Step::Saved if end == Step::Steady => end = s,
+                _ => {}
+            }
+        }
+        (first, end)
+    }
+
+    #[test]
+    fn only_a_run_down_a_steep_hill_loses_the_balance() {
+        assert_eq!(run_down(0.0, RUN, 10.0).0, None);
+        assert_eq!(run_down(25.0, RUN, 10.0).0, None);
+        // A walk is steady on each slope that the bear can walk.
+        assert_eq!(run_down(48.0, 1.4, 10.0).0, None);
+        let (first, end) = run_down(46.0, 3.9, 6.0);
+        let first = first.expect("a stumble");
+        assert!((0.4..3.0).contains(&first), "{first} s");
+        assert_eq!(end, Step::Falls);
+    }
+
+    #[test]
+    fn a_slope_changes_the_speed_a_little() {
+        let p = FlowParams::default();
+        assert!((1.1..1.3).contains(&slope_speed(0.5, &p)));
+        assert!((0.88..1.0).contains(&slope_speed(-0.5, &p)));
+        assert_eq!(slope_speed(0.0, &p), 1.0);
     }
 
     #[test]

@@ -5,8 +5,9 @@
 
 use super::*;
 use crate::flow::{
-    landing, over_the_lip, slide_bend, slide_ends, slide_step, steer, FlowParams, Landing,
-    MoveState, Path, Rates, Roll, SlideInput, Touch,
+    landing, over_the_lip, slide_bend, slide_ends, slide_step, slope_speed, steer, Balance,
+    FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep,
+    Touch,
 };
 
 /// The slide of the bear on its seat.
@@ -52,6 +53,10 @@ impl BfBear {
             slide_bend_keep: self.slide_bend_keep.clamp(0.0, 1.0),
             roll_length: self.roll_length_m.max(0.1),
             roll_speed: (self.roll_min_speed.max(0.1), self.roll_max_speed.max(0.1)),
+            steady_fall: self.steady_fall_degrees.to_radians().sin(),
+            rough_cost: self.rough_cost.max(0.0),
+            slope_gain_down: self.slope_gain_down.max(0.0),
+            slope_loss_up: self.slope_loss_up.clamp(0.0, 1.0),
             ..FlowParams::default()
         }
     }
@@ -75,6 +80,8 @@ impl BfBear {
             self.flow_climb &= !off("climb");
             self.flow_edges &= !off("edges");
             self.flow_water &= !off("water");
+            self.flow_balance &= !off("balance");
+            self.flow_slopes &= !off("slopes");
         }
     }
 
@@ -94,10 +101,12 @@ impl BfBear {
         let rates = if on_floor {
             // Soft ground and water take the extra speed away sooner.
             let firm = (run / self.jog_speed.max(0.1)).clamp(0.2, 1.0);
+            // A bear that loses its balance has less of the ground.
+            let control = self.balance.control();
             Rates {
-                accel: self.acceleration,
-                brake: self.deceleration,
-                slow: self.acceleration,
+                accel: self.acceleration * control,
+                brake: self.deceleration * control,
+                slow: self.acceleration * control,
                 fade: p.carry_fade / (firm * firm),
                 over: run,
             }
@@ -129,6 +138,58 @@ impl BfBear {
         self.dive_down || self.presses.tucked(self.tuck_window)
     }
 
+    /// The part of the speed that the slope below the bear gives or takes.
+    pub(super) fn slope_part(&self, wish: Vector2) -> f32 {
+        if !self.flow_slopes || !self.base().is_on_floor() || wish == Vector2::ZERO {
+            return 1.0;
+        }
+        let n = self.base().get_floor_normal();
+        let way = wish.normalized();
+        slope_speed(n.x * way.x + n.z * way.y, &self.flow_params())
+    }
+
+    /// The balance after one step on the ground. Gives true if the bear fell
+    /// into a slide.
+    pub(super) fn keep_balance(&mut self, delta: f32) -> bool {
+        if !self.flow_balance || !self.base().is_on_floor() {
+            return false;
+        }
+        let v = self.base().get_velocity();
+        let normal = to_glam(self.base().get_floor_normal());
+        let last = self.view.velocity;
+        let velocity = Vec2::new(v.x, v.z);
+        let scale = self.gait_profile().speed_scale;
+        let footing = Footing {
+            velocity,
+            acceleration: (velocity - Vec2::new(last.x, last.z)) / delta.max(1e-4),
+            normal,
+            walk: self.walk_speed * scale,
+            run: self.jog_speed * scale,
+            limbs: 0.5 + 0.25 * self.limbs.legs() as f32,
+            dt: delta,
+        };
+        let p = self.flow_params();
+        match self.balance.step(&footing, &p) {
+            Footstep::Steady => false,
+            Footstep::Stumbles => {
+                self.event("stumble");
+                false
+            }
+            Footstep::Saved => {
+                self.event("stumble_saved");
+                false
+            }
+            Footstep::Falls => {
+                self.event("stumble_fall");
+                if self.flow_slide {
+                    let v = to_glam(v);
+                    self.start_slide(v - normal * v.dot(normal), normal, "stumble");
+                }
+                self.flow_slide
+            }
+        }
+    }
+
     /// A bear in the air came to the ground with `velocity`. Gives true if
     /// the walk is over: the bear rolls, slides or tumbles on.
     pub(super) fn land(&mut self, velocity: Vector3, wish: Vector2) -> bool {
@@ -136,6 +197,9 @@ impl BfBear {
         let into = (-to_glam(velocity).dot(normal)).max(0.0);
         self.view.land_age = 0.0;
         self.view.land_speed = into;
+        if self.flow_balance {
+            self.balance.land(into);
+        }
         if !self.flow_landings {
             return false;
         }
@@ -698,6 +762,10 @@ impl BfBear {
         let jog = self.jog_down;
         let last_yaw = std::mem::replace(&mut self.view_yaw, yaw);
         let mantle = self.mantle_path.seconds;
+        if !matches!(self.mode, Mode::Walk) || self.swimming {
+            self.balance = Balance::default();
+        }
+        let balance = self.balance;
         let mode = self.mode;
         let view = &mut self.view;
         view.enter(state, delta);
@@ -709,6 +777,9 @@ impl BfBear {
         view.normal = normal;
         view.drop = drop;
         view.land_age += delta;
+        view.balance = balance.level;
+        view.tip = balance.tip;
+        view.stumble = balance.stumble > 0.0;
         view.part = match mode {
             Mode::Roll(roll) => roll.part(),
             Mode::Mantle { time } => (time / mantle.max(0.01)).clamp(0.0, 1.0),

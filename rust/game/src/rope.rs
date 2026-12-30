@@ -82,6 +82,8 @@ pub struct RopeParams {
     /// The feet of a bear on the rope take a wall up to this speed, in m/s.
     /// Faster, the bear tumbles.
     pub wall_speed: f32,
+    /// The same for a bear whose player does not push the stick to the wall.
+    pub slack_speed: f32,
     /// A leap off the rope adds a jump of this height.
     pub leap_height: f32,
     /// The gravity in m/s each second.
@@ -125,6 +127,7 @@ impl Default for RopeParams {
             skim_part: 0.35,
             kick_speed: 2.6,
             wall_speed: 12.0,
+            slack_speed: 8.0,
             leap_height: 0.35,
             gravity: 14.0,
             push: 3.0,
@@ -980,6 +983,18 @@ pub fn ground_place(
     })
 }
 
+/// The highest speed into the rock `normal` that a bear on the rope takes with
+/// no tumble. The feet take more if the player pushes the stick to the wall
+/// in time (`wish`), and a bear with no legs has no feet for it.
+pub fn takes_hit(normal: Vec3, wish: Vec2, legs: usize, p: &RopeParams) -> f32 {
+    let to_wall = -(wish.x * normal.x + wish.y * normal.z);
+    if to_wall > 0.4 && legs > 0 && normal.y < 0.7 {
+        p.wall_speed.max(p.slack_speed)
+    } else {
+        p.slack_speed
+    }
+}
+
 /// Gives the new stamina (0 to 1) of a bear that hangs on the rope.
 /// The way up uses stamina. A bear that hangs, swings or goes down gets
 /// it back in `rest_seconds`.
@@ -1408,6 +1423,18 @@ pub(crate) mod tests {
         let (mut line, body) = hanging(8.0, 20.0, &p);
         line.wrap(&mut rock, body, body + Vec3::X * 0.1, &p);
         assert_eq!(rock.casts, 1);
+    }
+
+    #[test]
+    fn a_swing_into_rock_hurts_a_bear_that_does_not_get_its_feet_up() {
+        let p = RopeParams::default();
+        let n = Vec3::NEG_Z;
+        assert_eq!(takes_hit(n, Vec2::ZERO, 2, &p), p.slack_speed);
+        assert_eq!(takes_hit(n, Vec2::NEG_Y, 2, &p), p.slack_speed);
+        assert_eq!(takes_hit(n, Vec2::Y, 2, &p), p.wall_speed);
+        assert_eq!(takes_hit(n, Vec2::Y, 0, &p), p.slack_speed);
+        // The ground is not a wall.
+        assert_eq!(takes_hit(Vec3::Y, Vec2::Y, 2, &p), p.slack_speed);
     }
 
     #[test]

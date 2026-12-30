@@ -145,10 +145,17 @@ pub struct BfRope {
     #[init(val = RopeParams::default().kick_speed)]
     kick_speed: f32,
 
-    /// The feet of a bear on the rope take a wall up to this speed, in m/s.
+    /// The feet of a bear on the rope take a wall up to this speed if the
+    /// player pushes the stick to the wall, in m/s.
     #[export]
     #[init(val = RopeParams::default().wall_speed)]
     wall_speed: f32,
+
+    /// The same with no push of the stick to the wall: faster, the bear
+    /// tumbles, in m/s.
+    #[export]
+    #[init(val = RopeParams::default().slack_speed)]
+    slack_speed: f32,
 
     /// A leap off the rope adds a jump of this height, in metres.
     #[export]
@@ -277,6 +284,7 @@ impl BfRope {
             catch_drop: self.catch_drop_m.max(0.05),
             catch_clearance: self.catch_clearance_m.max(0.25),
             kick_speed: self.kick_speed.max(0.0),
+            slack_speed: self.slack_speed.max(1.0),
             wall_speed: self.wall_speed.max(1.0),
             lift_speed: self.lift_speed.max(0.0),
             lift_clear: self.lift_clear_m.max(0.2),

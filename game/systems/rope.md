@@ -29,6 +29,10 @@ materials are guesses.
   distance to the camera. A wide rope is lighter, with a dark edge.
 - **Cost** (debug build, cloud computer): 0.14 ms for each step on the rope
   and 0.14 ms for each frame that draws it.
+- **A hit hurts.** Into rock faster than `slack_speed` (8 m/s), the bear
+  tumbles. If the player pushes the stick to the wall, its feet take up to
+  `wall_speed` (12 m/s). A jerk of the rope over the `damage_speed` of the
+  seams tears at the arms that hold it (`rope_jerk`).
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,

@@ -6,7 +6,8 @@
 use super::*;
 use crate::rope::{
     button, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
-    stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
+    stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
+    RopeProfile,
 };
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
@@ -610,7 +611,8 @@ impl BfBear {
 
         // The rock takes the part of the speed that goes into it.
         let mut after = s.after;
-        let mut hit: f32 = 0.0;
+        let mut hurts = false;
+        let stick = Vec2::new(wish.x, wish.y);
         let mut wall = None;
         for i in 0..self.base().get_slide_collision_count() {
             let Some(c) = self.base_mut().get_slide_collision(i) else {
@@ -619,7 +621,8 @@ impl BfBear {
             let n = to_glam(c.get_normal());
             let into = -after.dot(n);
             if into > 0.0 {
-                hit = hit.max(into);
+                let most = takes_hit(n, stick, self.limbs.legs(), &p);
+                hurts |= into >= most;
                 after += n * into;
             }
             if n.y.abs() < 0.7 {
@@ -651,9 +654,10 @@ impl BfBear {
             self.leave_rope(after);
             return;
         }
-        if hit >= p.wall_speed {
+        self.rope_jerk(s.jerk);
+        if hurts {
             // The rope holds the ragdoll too (`rope_after`).
-            self.start_tumble(to_godot(after + (s.after - after) * 0.5), "rope_wall");
+            self.start_tumble(to_godot(s.after), "rope_wall");
             return;
         }
         self.stay_above_ground();
@@ -692,6 +696,23 @@ impl BfBear {
             }
         }
         self.try_grab(delta, wish);
+    }
+
+    /// A rope that stops a long fall pulls at the arms that hold it. The seams
+    /// take it as they take a hit of that speed.
+    fn rope_jerk(&mut self, jerk: f32) {
+        let tear = self.tear_params();
+        if jerk < tear.damage_speed {
+            return;
+        }
+        self.event(&format!("rope_jerk:{jerk:.1}m/s"));
+        for arm in 0..2 {
+            if self.limbs.has(arm) {
+                if let (_, Some(change)) = self.seams.hit(arm, jerk, &tear) {
+                    self.seam_changed(change);
+                }
+            }
+        }
     }
 
     /// At the end of the way up: onto the ground at the top.

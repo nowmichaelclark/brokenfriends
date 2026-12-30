@@ -1,15 +1,15 @@
 //! Things for the look of the bear that the game does not use by default.
 //!
+//! - **Values to try:** `--bf-bear=NAME:NUMBER,...` sets exported values of
+//!   `BfBearModel`, with no new build: `--bf-bear=limb_bend_deg:0`.
 //! - **Sizes to try:** `--bf-bear-sizes=FILE.json` gives other values of
-//!   `bear_shape::Recipe`, with no new build. A size that is not in the
-//!   file keeps its default.
-//! - **Limbs that bend:** `--bf-bear-bend=DEG` is `limb_bend_deg` of
-//!   `BfBearModel` (0: stiff limbs).
-//! - **Long fur:** `long_fur_layers` on `BfBearModel` (0: off), or
-//!   `--bf-bear-fur`. Copies of the fur, one over the other, look like
-//!   hair that stands off the cloth. It draws about ten times as many
-//!   triangles, so it is off (Mikey, 2026-12-30: a graphics setting for
-//!   later). With it off, the mesh and the shader have no part of it.
+//!   `bear_shape::Recipe`. A size that is not in the file keeps its
+//!   default.
+//! - **Long fur:** `long_fur_layers` on `BfBearModel` (0: off). Copies of
+//!   the fur, one over the other, look like hair that stands off the
+//!   cloth. It draws about ten times as many triangles, so it is off
+//!   (Mikey, 2026-12-30: a graphics setting for later). With it off, the
+//!   mesh and the shader have no part of it.
 
 use crate::bear_shape::{Part, PartDef, PartId, PartMesh, Piece, Recipe};
 use glam::Vec3;
@@ -18,26 +18,24 @@ use godot::obj::Singleton;
 
 /// The length of the long fur, in metres.
 pub const LONG_FUR_M: f32 = 0.006;
-/// The layers of the long fur with `--bf-bear-fur`.
-pub const LONG_FUR_LAYERS: u32 = 8;
 
 fn args() -> Vec<String> {
     let args = Os::singleton().get_cmdline_user_args();
     args.as_slice().iter().map(|a| a.to_string()).collect()
 }
 
-/// Tells if the command line turns the long fur on.
-pub fn fur_from_args() -> bool {
-    args().iter().any(|a| a == "--bf-bear-fur")
-}
-
-/// The most that a limb bends, in degrees, from the command line.
-pub fn bend_from_args() -> Option<f32> {
-    args()
-        .iter()
-        .find_map(|a| a.strip_prefix("--bf-bear-bend="))?
-        .parse()
-        .ok()
+/// The values that `--bf-bear=NAME:NUMBER,...` gives to the exported
+/// values of `BfBearModel`.
+pub fn values_from_args() -> Vec<(String, f64)> {
+    let args = args();
+    let list = args.iter().find_map(|a| a.strip_prefix("--bf-bear="));
+    list.into_iter()
+        .flat_map(|l| l.split(','))
+        .filter_map(|pair| {
+            let (name, value) = pair.split_once(':')?;
+            Some((name.to_string(), value.parse().ok()?))
+        })
+        .collect()
 }
 
 /// The sizes from the command line, if there are some.

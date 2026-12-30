@@ -7,8 +7,9 @@
 //!
 //! `godot --path game --resolution 960x960 --fixed-fps 60 -- --bf-test=bear-studio --bf-studio-out=DIR`
 //!
-//! `--bf-bear-look=NAME` chooses the body (`Recipe::named`), and
-//! `--bf-studio-shots=stand,walk` only some shots (the start of a name).
+//! `--bf-bear=NAME:NUMBER,...` and `--bf-bear-sizes=FILE.json` change the
+//! bear (`bear_looks.rs`), and `--bf-studio-shots=stand,walk` makes only
+//! some shots (the start of a name).
 //! It needs a window. `tools/bear-studio.sh` runs it and joins the pictures.
 
 use crate::bear::{BfBear, BEAR_GROUP};
@@ -48,6 +49,17 @@ enum Act {
     RampWalk,
     /// It falls from 3 m: the pose in the air.
     Air,
+    /// It tumbles from a small throw, and gets up again.
+    Tumble,
+    /// It stands or walks, and some limbs are gone.
+    Lost {
+        limbs: &'static [&'static str],
+        walk: bool,
+    },
+    /// The left arm hangs on its thread, and the right leg is loose.
+    Torn,
+    /// It stands and its fur is wet.
+    Wet,
     /// It walks on the real ground, seen from the follow camera.
     Follow { jog: bool },
 }
@@ -182,6 +194,39 @@ fn shots() -> Vec<Shot> {
             gap: 8,
             ..shot("air", Act::Air, 40.0)
         },
+        Shot {
+            far: 1.6,
+            wait: 0.12,
+            count: 6,
+            gap: 16,
+            look: 0.15,
+            ..shot("tumble", Act::Tumble, 70.0)
+        },
+        shot(
+            "lost_arm",
+            Act::Lost {
+                limbs: &["LeftArm"],
+                walk: false,
+            },
+            35.0,
+        ),
+        Shot {
+            count: 3,
+            gap: 6,
+            ..shot(
+                "lost_leg",
+                Act::Lost {
+                    limbs: &["LeftLeg"],
+                    walk: true,
+                },
+                40.0,
+            )
+        },
+        Shot {
+            wait: 1.6,
+            ..shot("torn", Act::Torn, 70.0)
+        },
+        shot("wet", Act::Wet, 35.0),
         Shot {
             wait: 2.0,
             count: 2,
@@ -464,8 +509,10 @@ impl BfBearStudio {
             b.restore_limbs();
             let side = heading(a.sun + std::f32::consts::FRAC_PI_2);
             let at = match s.act {
-                Act::Stand => a.floor,
-                Act::Walk { .. } | Act::Crawl => a.floor - heading(face) * 1.0,
+                Act::Stand | Act::Torn | Act::Wet | Act::Lost { walk: false, .. } => a.floor,
+                Act::Walk { .. } | Act::Crawl | Act::Tumble | Act::Lost { .. } => {
+                    a.floor - heading(face) * 1.0
+                }
                 Act::Climb { .. } => {
                     let wall = wall_place(a.sun);
                     let foot = wall * Vector3::new(0.0, 0.0, 0.5);
@@ -487,11 +534,29 @@ impl BfBearStudio {
                 b.set_limb("LeftLeg".into(), false);
                 b.set_limb("RightLeg".into(), false);
             }
+            if let Act::Lost { limbs, .. } = s.act {
+                for limb in limbs {
+                    b.set_limb((*limb).into(), false);
+                }
+            }
+            b.make_wet(if s.act == Act::Wet { 1.0 } else { 0.0 });
+        }
+        // A torn seam wears with each metre, also on the way to the stage.
+        if a.tick == if s.act == Act::Torn { 30 } else { 1 } {
+            let mut b = bear.bind_mut();
+            match s.act {
+                Act::Tumble => b.tumble_now(false),
+                Act::Torn => {
+                    b.damage_seam("LeftArm".into(), 0.93);
+                    b.damage_seam("RightLeg".into(), 0.6);
+                }
+                _ => {}
+            }
         }
         let away = heading(face);
         let (wish, jog) = match s.act {
             Act::Walk { jog } | Act::Follow { jog } => (look, jog),
-            Act::Crawl | Act::RampWalk => (look, false),
+            Act::Crawl | Act::RampWalk | Act::Lost { walk: true, .. } => (look, false),
             Act::Climb { side: false } => (look, false),
             Act::Climb { side: true } => {
                 if a.tick < 40 {

@@ -405,7 +405,7 @@ impl Default for Recipe {
     fn default() -> Recipe {
         Recipe {
             height: 0.40,
-            cell: 0.0125,
+            cell: 0.0115,
             leg: 0.110,
             torso: 0.118,
             belly: [0.075, 0.066, 0.069],
@@ -624,7 +624,7 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
                     Sdf::ellipsoid_facing(on, v(1.0, 1.0, 0.72) * p.eye, n),
                     Look::BUTTON,
                 )
-                .fine(p.eye * 0.24),
+                .fine(p.eye * 0.32),
         );
     }
     let tip = surface_along(&skull_d, snout_b, v(0.0, 0.42, 1.0));
@@ -643,7 +643,7 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
             ),
             THREAD,
         )
-        .fine(0.0018);
+        .fine(0.0028);
     let nose_d = |q: Vec3| nose.distance(q);
     let mut tubes = Vec::new();
     // The nose is stitched: threads side by side, from the top to the bottom.
@@ -711,7 +711,7 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
                 v(p.ear * 0.78, p.ear * 0.76, p.ear * 0.55),
                 face,
             ))
-            .fine(0.0050);
+            .fine(0.0062);
         parts.push(PartDef {
             id,
             joint: base,
@@ -731,7 +731,7 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
         let shoulder = v(p.shoulder[0] * side, hip_y + p.shoulder[1], 0.0);
         let s = |x: f32, y: f32, z: f32| shoulder + v(x * side, y, z);
         let len = p.arm - p.paw[2] * 0.55;
-        let top = s(0.008, -0.006, 0.0);
+        let top = s(0.005, -0.009, 0.0);
         let elbow = s(0.012 + p.arm_out * 0.75, -len * 0.50, -0.002);
         let wrist = s(0.010 + p.arm_out, -len * 0.86, p.arm_curve * 0.55);
         // The paw bends forward, as a spoon.
@@ -750,10 +750,10 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
         let pad_at = surface_along(&arm_d, paw_c + paw_dir * 0.004, pad_dir);
         let pad_n = gradient(&arm_d, pad_at);
         let along = (paw_dir - pad_n * paw_dir.dot(pad_n)).normalize_or(Vec3::Y);
-        let pad_r = v(p.paw[0] * 0.66, p.paw[2] * 0.72, 0.008);
+        let pad_r = v(p.paw[0] * 0.70, p.paw[2] * 0.74, 0.011);
         let pad = Piece::new(0.0).with(
             Sdf::Ellipsoid {
-                centre: pad_at - pad_n * (pad_r.z - 0.0020),
+                centre: pad_at - pad_n * (pad_r.z - 0.0019),
                 radii: pad_r,
                 basis: Mat3::from_cols(along.cross(pad_n), along, pad_n),
             },
@@ -807,10 +807,10 @@ pub fn define(p: &Recipe) -> Vec<PartDef> {
             );
         let leg_d = |q: Vec3| leg.distance(q);
         let sole = surface_along(&leg_d, foot_c, -Vec3::Y);
-        let pad_r = v(p.foot[0] * 0.76, p.foot[2] * 0.82, 0.008);
+        let pad_r = v(p.foot[0] * 0.80, p.foot[2] * 0.80, 0.014);
         let pad = Piece::new(0.0).with(
             Sdf::Ellipsoid {
-                centre: sole + Vec3::Y * (pad_r.z - 0.0020),
+                centre: sole + Vec3::Y * (pad_r.z - 0.0019),
                 radii: pad_r,
                 basis: Mat3::from_cols(across, toes, -Vec3::Y),
             },

@@ -13,8 +13,8 @@ use godot::classes::base_material_3d::{Flags, ShadingMode};
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, INode3D, Image, ImageTexture, ImmediateMesh, Material, MeshInstance3D, Node3D,
-    Shader, ShaderMaterial, StandardMaterial3D,
+    ArrayMesh, DirectionalLight3D, INode3D, Image, ImageTexture, ImmediateMesh, Material,
+    MeshInstance3D, Node3D, Shader, ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
 
@@ -31,15 +31,25 @@ global uniform float bf_cave_sky;
 // The light of a cave with no sky (AO).
 uniform float cave_dark : hint_range(0.0, 1.0) = 0.35;
 
-uniform vec3 fur_colour : source_color = vec3(0.45, 0.32, 0.19);
-uniform vec3 pale_colour : source_color = vec3(0.66, 0.57, 0.42);
-uniform vec3 dark_colour : source_color = vec3(0.06, 0.045, 0.035);
-uniform vec3 worn_colour : source_color = vec3(0.54, 0.44, 0.32);
+uniform vec3 fur_colour : source_color = vec3(0.40, 0.25, 0.13);
+uniform vec3 pale_colour : source_color = vec3(0.60, 0.50, 0.36);
+uniform vec3 dark_colour : source_color = vec3(0.022, 0.018, 0.016);
+uniform vec3 worn_colour : source_color = vec3(0.46, 0.34, 0.21);
 uniform sampler2D fur_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float tiles_per_metre = 26.0;
 uniform float fibre_contrast = 0.75;
-uniform float worn = 0.35;
-uniform float rim = 0.2;
+uniform float worn = 0.25;
+// The pale edge of the fur, where the fibres point away from the camera.
+uniform float sheen = 0.25;
+// How deep the light sees the fibres, in metres.
+uniform float relief_m = 0.0006;
+// The seam down the middle of the belly and the back: how dark it is.
+uniform float seam_line = 0.0;
+// The shadow looks this far toward the sun, in metres. The cells of the
+// shadow map are large for a small bear, so a limb puts smudges on
+// itself without it.
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform float shadow_out_m = 0.045;
 uniform float fuzz = 0.0015;
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
 // A soft place of the part (the hump) that the animation moves.
@@ -192,8 +202,8 @@ void fragment() {
     vec3 base = mix(fur_colour, pale_colour, COLOR.g);
     base = mix(base, dark_colour, COLOR.b);
 
-    // Wet fur clumps and lies flat: less contrast between the fibres.
-    float contrast = fibre_contrast * (1.0 - 0.6 * wet);
+    // Wet fur clumps in locks: the tufts show more than the fibres.
+    float contrast = fibre_contrast * (1.0 - 0.3 * wet);
     float fibres = mix(1.0, (0.5 + 0.9 * t.r) * (0.8 + 0.4 * t.g) * (0.7 + 0.3 * t.a), contrast);
     vec3 colour = base * mix(1.0, fibres, fur);
     // Worn places show the paler backing cloth.
@@ -206,15 +216,38 @@ void fragment() {
     colour *= mix(1.0, mix(shade, 0.93 + 0.10 * layer, far_fur), fur);
 #endif
     // Wet cloth is darker.
-    colour *= mix(1.0, 0.55, wet);
+    colour *= mix(1.0, 0.45, wet);
+
+    // The soft edge of a plush: no line of light, only paler fur.
+    vec3 normal = normalize(NORMAL);
+    float edge = 1.0 - clamp(dot(normal, VIEW), 0.0, 1.0);
+    colour *= 1.0 + sheen * edge * edge * fur * (1.0 - wet);
+
+    float height = mix(t.r, 2.0 * t.g + 0.8 * t.r, wet) * relief_m * fur;
+    if (seam_line > 0.0) {
+        // The cloth goes down into the seam. Far away the line goes.
+        float side = abs(obj_pos.x);
+        float wide = 0.0012;
+        float seam = (1.0 - smoothstep(0.0, wide, side)) * clamp(wide / max(fwidth(obj_pos.x), 1e-5), 0.0, 1.0);
+        colour *= 1.0 - seam_line * seam;
+        height -= 0.0012 * seam_line * (1.0 - smoothstep(0.0, 3.0 * wide, side));
+    }
+    // The light sees the fibres: the slope of the height turns the normal.
+    vec3 dx = dFdx(VERTEX);
+    vec3 dy = dFdy(VERTEX);
+    vec3 rx = cross(dy, normal);
+    vec3 ry = cross(normal, dx);
+    float det = dot(dx, rx);
+    vec3 slope = sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
+    NORMAL = normalize(abs(det) * normal - slope);
+    LIGHT_VERTEX = VERTEX + normal * 0.008
+        + (VIEW_MATRIX * vec4(sun_dir, 0.0)).xyz * shadow_out_m;
 
     ALBEDO = colour;
     AO = mix(cave_dark, 1.0, clamp(bf_cave_sky, 0.0, 1.0));
     AO_LIGHT_AFFECT = 1.0;
-    ROUGHNESS = mix(mix(0.95, 0.2, COLOR.a), 0.45, wet);
-    SPECULAR = mix(mix(0.12, 0.7, COLOR.a), 0.4, wet);
-    RIM = rim * fur * (1.0 - 0.8 * wet);
-    RIM_TINT = 0.6;
+    ROUGHNESS = mix(mix(0.95, 0.2, COLOR.a), 0.62 - 0.4 * COLOR.a, wet);
+    SPECULAR = mix(mix(0.12, 0.7, COLOR.a), 0.3 + 0.4 * COLOR.a, wet);
 }
 "#;
 
@@ -232,27 +265,27 @@ const FUR_TEXTURE_SIZE: usize = 128;
 pub struct BfBearModel {
     /// The colour of the mohair fur.
     #[export]
-    #[init(val = Color::from_rgb(0.45, 0.32, 0.19))]
+    #[init(val = Color::from_rgb(0.40, 0.25, 0.13))]
     fur_colour: Color,
 
     /// The colour of the felt pads on the paws and the feet.
     #[export]
-    #[init(val = Color::from_rgb(0.66, 0.57, 0.42))]
+    #[init(val = Color::from_rgb(0.60, 0.50, 0.36))]
     pad_colour: Color,
 
     /// The colour of the thread of the nose and the mouth.
     #[export]
-    #[init(val = Color::from_rgb(0.06, 0.045, 0.035))]
+    #[init(val = Color::from_rgb(0.022, 0.018, 0.016))]
     thread_colour: Color,
 
     /// The colour of the backing cloth where the fur is worn away.
     #[export]
-    #[init(val = Color::from_rgb(0.54, 0.44, 0.32))]
+    #[init(val = Color::from_rgb(0.46, 0.34, 0.21))]
     worn_colour: Color,
 
     /// How much of the fur is worn away (0 to 1).
     #[export]
-    #[init(val = 0.35)]
+    #[init(val = 0.25)]
     worn_amount: f32,
 
     /// The contrast between light and dark fibres (0 to 1).
@@ -265,10 +298,27 @@ pub struct BfBearModel {
     #[init(val = 26.0)]
     fur_tiles_per_metre: f32,
 
-    /// The strength of the soft rim light on the edges of the fur (0 to 1).
+    /// How much paler the fur is at the edges of the bear (0 to 1).
     #[export]
-    #[init(val = 0.2)]
-    rim_strength: f32,
+    #[init(val = 0.25)]
+    sheen: f32,
+
+    /// How deep the light sees the fibres, in metres (0: a flat cloth).
+    #[export]
+    #[init(val = 0.0006)]
+    fibre_relief_m: f32,
+
+    /// How dark the seam on the belly and the back is (0 to 1).
+    #[export]
+    #[init(val = 0.35)]
+    seam_line: f32,
+
+    /// The bear makes no shadow on itself from things nearer than this, in
+    /// metres. Too small puts smudges on the legs. Too large loses the
+    /// shadow of the head on the back.
+    #[export]
+    #[init(val = 0.045)]
+    shadow_out_m: f32,
 
     /// How far the fur moves the outline out, in metres. This makes it fuzzy.
     #[export]
@@ -278,12 +328,12 @@ pub struct BfBearModel {
     /// The size of the mesh cells on the fur, in metres. Smaller is
     /// smoother and has more triangles. A change needs a restart.
     #[export]
-    #[init(val = 0.0125)]
+    #[init(val = 0.0115)]
     mesh_cell_m: f32,
 
     /// The most that a limb bends, in degrees. A limb that becomes shorter
     /// bends at the knee or the elbow first, and shrinks for the rest. 0 is
-    /// a stiff limb that only shrinks. `--bf-bear-bend=DEG` sets it too.
+    /// a stiff limb that only shrinks.
     #[export]
     #[init(val = 50.0)]
     limb_bend_deg: f32,
@@ -683,6 +733,10 @@ pub struct BfBearModel {
     /// The fixed points that the animation needs.
     rig: Option<Rig>,
     anim: BearAnim,
+    /// The materials of the limbs hold a bend.
+    bent: bool,
+    /// The sun, for `shadow_out_m`.
+    sun: Option<Gd<DirectionalLight3D>>,
     /// The last hump offset that the body material got.
     hump: Vector3,
     /// The smoothed time of one animation step, in microseconds.
@@ -813,7 +867,12 @@ impl BfBearModel {
     fn apply_pose(&mut self, pose: &Pose) {
         let blend = self.blend;
         let crawls = self.limb_looks[2..].iter().all(|l| *l == LimbLook::Gone);
-        let bend = self.limb_bend_deg.clamp(0.0, 110.0).to_radians();
+        // The limbs of the ragdoll are straight: the bend comes back slowly.
+        let bend = self.limb_bend_deg.clamp(0.0, 110.0).to_radians()
+            * (1.0 - blend.map_or(0.0, |b| b.weight()));
+        // One more pass makes the limbs straight when the bend is turned off.
+        let bends = self.limb_bend_deg > 0.0 || self.bent;
+        self.bent = self.limb_bend_deg > 0.0;
         let mix = |i: usize, to: glam::Affine3A| -> Transform3D {
             match blend.and_then(|b| b.from[i].map(|from| (from, b.weight()))) {
                 Some((from, k)) => to_transform(&mix_affine(&from, &to, k)),
@@ -841,7 +900,7 @@ impl BfBearModel {
                 limb => {
                     if let Some(l) = LIMBS.iter().position(|&x| x == limb) {
                         let mut to = pose.limbs[l];
-                        if let (true, Some(rig)) = (bend > 0.0, self.rig) {
+                        if let (true, Some(rig)) = (bends, self.rig) {
                             to = bend_limb(material, &rig, l, to, bend, crawls);
                         }
                         node.set_transform(mix(i, to));
@@ -910,6 +969,7 @@ impl BfBearModel {
                 }
                 LimbLook::Dangling => {
                     any_thread = true;
+                    self.straighten(i);
                     let socket = to_glam(body_global * to_vector(rig.limb_joint[i]));
                     let thread = self.threads[i].get_or_insert_with(|| {
                         let global = node.get_global_transform();
@@ -917,6 +977,19 @@ impl BfBearModel {
                         Thread::new(socket, dir, rig.limb_tip[i].length(), &params)
                     });
                     thread.step(dt, socket, floor_y, &params);
+                    // The round belly pushes the limb out to its side.
+                    if let Some((_, skin)) = self.skins.iter().find(|s| s.0 == PartId::Body) {
+                        let back = body_global.affine_inverse();
+                        let room = THREAD_ROOM_M;
+                        thread.keep_out(|p| {
+                            let p = to_glam(back * to_vector(p));
+                            if skin.distance(p) >= room {
+                                return glam::Vec3::ZERO;
+                            }
+                            let by = skin.nearest(p, room).at - p;
+                            to_glam(body_global.basis * to_vector(by))
+                        });
+                    }
                     let (at, dir) = thread.limb();
                     let turn =
                         glam::Quat::from_rotation_arc(rig.limb_tip[i].normalize_or_zero(), dir);
@@ -1017,6 +1090,7 @@ impl BfBearModel {
                 if self.limb_looks[i] == LimbLook::Gone {
                     continue;
                 }
+                self.straighten(i);
             }
             let Some(look) = self.part_look(def.id) else {
                 continue;
@@ -1051,10 +1125,20 @@ impl BfBearModel {
         out
     }
 
+    /// Makes a limb straight: it is on a thread, in the ragdoll or lost.
+    fn straighten(&self, limb: usize) {
+        let part = self.parts.iter().find(|p| p.0 == LIMBS[limb]);
+        if let (true, Some((_, _, material))) = (self.bent, part) {
+            let mut material = material.clone();
+            material.set_shader_parameter("bend_angle", &0.0_f32.to_variant());
+        }
+    }
+
     /// The body and the look of one limb, and its transform in the
     /// world, for a lost limb.
     pub fn limb_part(&self, limb: usize) -> Option<(BodyDef, PartLook, Transform3D)> {
         let id = *LIMBS.get(limb)?;
+        self.straighten(limb);
         let def = *self.bodies.iter().find(|b| b.id == id)?;
         let mut look = self.part_look(id)?;
         let global = self.part(id)?.get_global_transform();
@@ -1152,16 +1236,13 @@ impl BfBearModel {
 
     fn build(&mut self) {
         let start = std::time::Instant::now();
+        for (name, value) in bear_looks::values_from_args() {
+            self.base_mut().set(name.as_str(), &value.to_variant());
+        }
         let recipe = bear_looks::recipe_from_args().unwrap_or(Recipe {
             cell: self.mesh_cell_m.max(0.004),
             ..Recipe::default()
         });
-        if let Some(deg) = bear_looks::bend_from_args() {
-            self.limb_bend_deg = deg;
-        }
-        if bear_looks::fur_from_args() {
-            self.long_fur_layers = bear_looks::LONG_FUR_LAYERS as i32;
-        }
         let layers = self.long_fur_layers.clamp(0, 16) as u32;
         let defs = bear_shape::define(&recipe);
         let parts = bear_shape::build(&recipe);
@@ -1227,8 +1308,30 @@ impl BfBearModel {
         );
     }
 
+    fn find_sun(&self) -> Option<Gd<DirectionalLight3D>> {
+        if !self.base().is_inside_tree() {
+            return None;
+        }
+        let root = self.base().get_tree().get_root();
+        root.find_children_ex("*")
+            .type_("DirectionalLight3D")
+            .recursive(true)
+            .owned(false)
+            .done()
+            .iter_shared()
+            .next()
+            .and_then(|n| n.try_cast().ok())
+    }
+
     /// Gives the exported values and the wet values to the materials.
     fn apply_look(&mut self) {
+        if !self.sun.as_ref().is_some_and(|s| s.is_instance_valid()) {
+            self.sun = self.find_sun();
+        }
+        let sun = self
+            .sun
+            .as_ref()
+            .map_or(Vector3::UP, |s| s.get_global_transform().basis.col_c());
         let colour = |c: Color| Vector3::new(c.r, c.g, c.b).to_variant();
         let values = [
             ("fur_colour", colour(self.fur_colour)),
@@ -1238,7 +1341,10 @@ impl BfBearModel {
             ("worn", self.worn_amount.to_variant()),
             ("fibre_contrast", self.fibre_contrast.to_variant()),
             ("tiles_per_metre", self.fur_tiles_per_metre.to_variant()),
-            ("rim", self.rim_strength.to_variant()),
+            ("sheen", self.sheen.to_variant()),
+            ("relief_m", self.fibre_relief_m.to_variant()),
+            ("sun_dir", sun.to_variant()),
+            ("shadow_out_m", self.shadow_out_m.to_variant()),
             ("fuzz", self.fuzz_m.to_variant()),
         ];
         for (id, _, material) in &mut self.parts {
@@ -1248,6 +1354,9 @@ impl BfBearModel {
             let i = PartId::ALL.iter().position(|p| p == id).unwrap_or(0);
             let wet = self.wet.get(i).copied().unwrap_or(0.0);
             material.set_shader_parameter("wet", &wet.to_variant());
+            if *id == PartId::Body {
+                material.set_shader_parameter("seam_line", &self.seam_line.to_variant());
+            }
         }
     }
 }
@@ -1387,6 +1496,9 @@ fn bend_limb(
     let turn = glam::Quat::from_axis_angle(along.cross(side), lean);
     pose * glam::Affine3A::from_mat3(longer) * glam::Affine3A::from_quat(turn)
 }
+
+/// The room between the body and the middle of a limb on its thread.
+const THREAD_ROOM_M: f32 = 0.024;
 
 /// The part of a limb that bends. The end after it is straight. The
 /// shader uses the same number.

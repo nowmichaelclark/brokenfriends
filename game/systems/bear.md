@@ -117,6 +117,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
     the ground, and the paws for a wall. A landing takes the body 4 to
     8 cm down.
+  - **Gallop** (`wall.rs`). In a fast climb with `MoveView::scramble`, both
+    paws grab, then both feet push.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on

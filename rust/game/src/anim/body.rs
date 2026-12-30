@@ -90,7 +90,10 @@ impl BearAnim {
             }
             AnimMode::Climb { .. } => {
                 let away = (now.velocity_m.y / 1.4).clamp(-0.5, 1.0);
-                Vec2::new(0.06 - 0.10 * away - 0.16 * on_wall.back, on_wall.roll)
+                Vec2::new(
+                    0.06 - 0.10 * away - 0.16 * on_wall.back + on_wall.rock,
+                    on_wall.roll,
+                )
             }
             AnimMode::Mantle => {
                 // Over the edge with the chest first, then up onto the feet.

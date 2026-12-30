@@ -137,6 +137,8 @@ pub struct MoveView {
     pub bonk_normal: Vec3,
     /// How high on the bear the hit is, from its feet, in metres.
     pub bonk_high: f32,
+    /// The bear gallops up a steep slope on all fours.
+    pub scramble: bool,
     /// 1 at the hit, 0 when the player has the control back.
     pub dazed: f32,
 }
@@ -175,6 +177,7 @@ impl Default for MoveView {
             bonk_normal: Vec3::Y,
             bonk_high: 0.25,
             dazed: 0.0,
+            scramble: false,
         }
     }
 }

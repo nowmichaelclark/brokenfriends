@@ -627,6 +627,9 @@ pub struct BearAnim {
     arm_swing: f32,
     /// The hands and the feet on a wall, in the order of [`LIMBS`].
     holds: [Hold; 4],
+    /// The bear gallops up a slope, and the place on its stride (0 to 1).
+    gallops: bool,
+    gallop: f32,
     /// The bear was on a wall in the last step.
     was_climbing: bool,
     /// The time since the bear took hold of the wall.
@@ -733,6 +736,8 @@ impl Default for BearAnim {
                 state: HoldState::Free { retry: 0.0 },
                 speed: Vec3::ZERO,
             }; 4],
+            gallops: false,
+            gallop: 0.0,
             was_climbing: false,
             grab_time: 0.0,
             runs_up: false,
@@ -1214,7 +1219,7 @@ impl BearAnim {
         } else {
             give.max(-0.02)
         };
-        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath;
+        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath + on_wall.squash;
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07);
 
         let goal = self.slam_lean(self.lean_goal(p, &now, &on_wall));

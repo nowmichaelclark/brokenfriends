@@ -9,7 +9,8 @@
 //!
 //! `--bf-bear=NAME:NUMBER,...` and `--bf-bear-sizes=FILE.json` change the
 //! bear (`bear_looks.rs`), and `--bf-studio-shots=stand,walk` makes only
-//! some shots (the start of a name).
+//! some shots (the start of a name). `--bf-studio-film=4` takes 20 pictures
+//! each second for 4 seconds of each shot, for a film.
 //! It needs a window. `tools/bear-studio.sh` runs it and joins the pictures.
 
 use crate::bear::{BfBear, BEAR_GROUP};
@@ -385,6 +386,18 @@ impl BfBearStudio {
         let shots: Vec<Shot> = shots()
             .into_iter()
             .filter(|s| filter.is_empty() || filter.iter().any(|f| s.name.starts_with(f.as_str())))
+            .collect();
+        let film: f32 = arg("film").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let shots: Vec<Shot> = shots
+            .into_iter()
+            .map(|s| match film {
+                f if f > 0.0 => Shot {
+                    count: (f * 20.0).max(2.0) as u32,
+                    gap: 3,
+                    ..s
+                },
+                _ => s,
+            })
             .collect();
         godot_print!("BfBearStudio: {} shots -> {out}", shots.len());
         self.active = Some(Active {

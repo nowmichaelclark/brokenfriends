@@ -43,6 +43,7 @@ version" are still valid.
 | R32 | Sessions do not stop on safe prompts or on checks that do not apply. `.claude/settings.json` allows the repo's checks and tests, read-only git and gh, commit, push and opening a PR; a force push still asks. The `/cycle start` conductor tells Mikey at once when a session shows no activity for about 15 minutes. When CI was green on an earlier commit and the commits since then change only docs, a session stops waiting and says why. Same in Ballad Falls. | Mikey, 2026-11-30; 2026-12-01 |
 | R33 | Landscape first: plain worlds that are interesting to move, climb and swim in, from real geology. Decoration is not variety; small things stay. | Mikey, 2026-12-26 |
 | R34 | Landscapes have their real size; only the play area is limited. A land can be 1,800 m from low to high, if the speed holds. | Mikey, 2026-12-27 |
+| R35 | The bear has the round body C: big round head, round belly, short thick limbs (not the long body of R17). No long fur: speed first. Fur can be a setting much later. | Mikey, 2026-12-30 |
 
 ## Decided against
 
@@ -63,11 +64,8 @@ Ideas that Mikey said no to, so that no session opens them again.
 - **Visual style:** still open. A later session proposes options
   inside the R15 budget.
 - **Erosion filter:** keep the MPL-2.0 port for now. Write our own
-  erosion simulation later, for the dynamic world (avalanches, sand,
-  runtime erosion). That is a different tool from the filter.
-- **The recipe** (`recipe.md`, S-210): four questions with a
-  recommended option each: how different two zones are, if the seed
-  changes how the bear plays, if a zone can have none of a thing, and
-  when the work starts.
+  erosion simulation later, for the dynamic world (avalanches, sand).
+- **The recipe:** the four questions in `recipe.md` (S-210), each with a
+  recommended option.
 - **Zone edge for demo 1:** the smoke edge only. Goo and lava come
   later.

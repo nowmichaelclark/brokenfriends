@@ -629,8 +629,8 @@ mod tests {
         assert!((0.1..0.3).contains(&run.y), "{run}");
         // A fast fall skids down before the paws hold, and a run past the
         // wall goes on to the side.
-        let fall = rise(Vec3::new(1.0, -3.0, 0.0), &mut ground);
-        assert!((-0.4..-0.1).contains(&fall.y), "{fall}");
+        let fall = rise(Vec3::new(0.2, -4.0, 0.0), &mut ground);
+        assert!((-0.6..-0.2).contains(&fall.y), "{fall}");
         let past = rise(Vec3::new(1.0, 0.0, 2.0), &mut ground);
         assert!(past.z > 0.05, "{past}");
     }

@@ -425,7 +425,8 @@ pub fn over_the_lip(v: Vec3, to: Vec3, gap: f32, gravity: f32, dt: f32) -> Vec3 
     let across = to.cross(Vec3::Y).normalize_or_zero();
     let side = across * v.dot(across);
     let flat = v - side;
-    let speed = (flat - to * flat.dot(to)).length().max(1.0) + gravity * dt;
+    // All the speed goes down the face, not only the part along it.
+    let speed = flat.length().max(1.0) + gravity * dt;
     let pull = to * (gap * 9.0).clamp(0.0, 3.0);
     let k = 1.0 - (-18.0 * dt).exp();
     v.lerp(down * speed + side - pull, k)
@@ -773,13 +774,14 @@ mod tests {
         let face = Vec3::new(0.0, a.cos(), a.sin());
         let (mut v, mut at) = (Vec3::new(0.0, 0.0, RUN), Vec3::ZERO);
         // The distance from the face, along its normal.
-        let mut far = 0.0f32;
+        let (mut far, mut last) = (0.0f32, 0.0f32);
         for _ in 0..20 {
             v = over_the_lip(v, face, at.dot(face), 14.0, DT);
             at += v * DT;
-            far = far.max(at.dot(face));
+            last = at.dot(face);
+            far = far.max(last);
         }
-        assert!(far < 0.25 && at.dot(face) < 0.03, "{far} {at}");
+        assert!(far < 0.25 && last < 0.03, "{far} {at}");
         assert!(v.length() > RUN, "{v}");
     }
 

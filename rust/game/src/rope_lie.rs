@@ -15,6 +15,16 @@ const MOST_LOOKS: usize = 40;
 const LOOK_OUT: f32 = 1.2;
 const LOOK_IN: f32 = 0.9;
 
+/// The rock as the player sees it. The drawn ground can be over the ground
+/// that the bodies touch, because each cuts its cells in its own way.
+pub trait Drawn: Surface {
+    /// How deep `at` is in the drawn ground (less than 0: it is in the air),
+    /// and the shortest way out of it. `None`: no such ground is near.
+    fn ground_over(&mut self, _at: Vec3) -> Option<(f32, Vec3)> {
+        None
+    }
+}
+
 /// A fixed place of the rope and the way out of the rock there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pin {
@@ -23,13 +33,13 @@ pub struct Pin {
 }
 
 /// The height of the rock over `p`, along `out`. `None`: no rock is near.
-fn rock_over(surface: &mut impl Surface, p: Vec3, out: Vec3, radius: f32) -> Option<f32> {
+fn rock_over(surface: &mut impl Drawn, p: Vec3, out: Vec3, radius: f32) -> Option<f32> {
     let hit = surface.cast(p + out * LOOK_OUT, p - out * LOOK_IN)?;
     Some((hit.point - p).dot(out) + radius)
 }
 
 /// A pin that stands off the rock comes down onto it.
-pub fn settle(surface: &mut impl Surface, pin: Pin, radius: f32) -> Pin {
+pub fn settle(surface: &mut impl Drawn, pin: Pin, radius: f32) -> Pin {
     let down = rock_over(surface, pin.at, pin.out, radius).unwrap_or(0.0);
     Pin {
         at: pin.at + pin.out * down.clamp(-0.6, 0.1),
@@ -39,7 +49,7 @@ pub fn settle(surface: &mut impl Surface, pin: Pin, radius: f32) -> Pin {
 
 /// The tight rope from `a` to `b` over the rock between them. Gives the
 /// points after `a`, with `b` as the last one.
-pub fn tight(surface: &mut impl Surface, a: Pin, b: Pin, radius: f32) -> Vec<Vec3> {
+pub fn tight(surface: &mut impl Drawn, a: Pin, b: Pin, radius: f32) -> Vec<Vec3> {
     let way = b.at - a.at;
     let long = way.length();
     let along = way.normalize_or(Vec3::X);
@@ -72,6 +82,17 @@ pub fn tight(surface: &mut impl Surface, a: Pin, b: Pin, radius: f32) -> Vec<Vec
     hull.into_iter().skip(1).map(|(_, at)| at).collect()
 }
 
+/// Tells if a straight rope goes below the drawn ground. Gives the way out of
+/// the ground at the deepest place.
+fn sunk(surface: &mut impl Drawn, a: Vec3, b: Vec3) -> Option<Vec3> {
+    let n = ((a.distance(b) / LOOK_EVERY).ceil() as usize).clamp(1, MOST_LOOKS);
+    (1..n)
+        .filter_map(|i| surface.ground_over(a.lerp(b, i as f32 / n as f32)))
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .filter(|(over, _)| *over > -LIES_AT)
+        .map(|(_, out)| out)
+}
+
 /// Makes each corner of the line round, as a thick rope is.
 fn round(line: &[Vec3]) -> Vec<Vec3> {
     let mut out = Vec::with_capacity(line.len() * 3);
@@ -97,7 +118,7 @@ fn round(line: &[Vec3]) -> Vec<Vec3> {
 
 /// A loose rope from `a` to `b`: it hangs down in the middle, and it lies on
 /// the ground where it comes to it. Gives the points after `a`, without `b`.
-pub fn loose(surface: &mut impl Surface, a: Vec3, b: Vec3, radius: f32) -> Vec<Vec3> {
+pub fn loose(surface: &mut impl Drawn, a: Vec3, b: Vec3, radius: f32) -> Vec<Vec3> {
     let long = a.distance(b);
     let n = ((long / LOOK_EVERY).ceil() as usize).clamp(1, MOST_LOOKS);
     (1..n)
@@ -105,7 +126,10 @@ pub fn loose(surface: &mut impl Surface, a: Vec3, b: Vec3, radius: f32) -> Vec<V
             let t = i as f32 / n as f32;
             let p = a.lerp(b, t);
             let low = p.y - (t * (1.0 - t) * long).min(1.2);
-            let from = p + Vec3::Y * 0.6;
+            let over = surface
+                .ground_over(p)
+                .map_or(0.0, |(over, out)| over / out.y.max(0.2));
+            let from = p + Vec3::Y * (over.max(0.0) + 0.6);
             let ground = surface
                 .cast(from, Vec3::new(p.x, low - 0.1, p.z))
                 .map_or(f32::MIN, |hit| hit.point.y + radius);
@@ -128,6 +152,8 @@ pub struct Laid {
 const LIES_AT: f32 = 0.022;
 /// The rope looks for rock this far after its last bend, in metres.
 const AFTER_BEND: f32 = 1.5;
+/// The last piece of the rope goes straight to the paws, in metres.
+const NEAR_BEAR: f32 = 0.4;
 /// A corner of the rope starts to turn this far before it, in metres.
 const ROUND_M: f32 = 0.16;
 
@@ -136,7 +162,7 @@ impl Laid {
     /// true if a loose rope lies on the ground.
     pub fn lay(
         &mut self,
-        surface: &mut impl Surface,
+        surface: &mut impl Drawn,
         planted: &Planted,
         body: Vec3,
         tight_now: bool,
@@ -167,12 +193,18 @@ impl Laid {
             line.extend(loose(surface, last.at, body, LIES_AT));
             return (line, true);
         }
-        if self.bends.len() > 1 {
-            let way = body - last.at;
-            let far = way.length().min(AFTER_BEND);
+        let way = body - last.at;
+        let sunk = sunk(surface, last.at, body);
+        if sunk.is_some() || self.bends.len() > 1 {
+            let long = way.length();
+            let (far, out) = match sunk {
+                Some(out) => ((long - NEAR_BEAR).max(0.5 * long), out),
+                None => (long.min(AFTER_BEND), last.out),
+            };
+            let last = Pin { out, ..last };
             let end = Pin {
                 at: last.at + way.normalize_or(-Vec3::Y) * far,
-                out: last.out,
+                out,
             };
             // The end of this part shows which way the last corner turns.
             line.extend(tight(surface, last, end, LIES_AT));
@@ -184,7 +216,43 @@ impl Laid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::climb::Hit;
     use crate::rope::tests::Rock;
+
+    impl<F: Fn(Vec3) -> f32> Drawn for Rock<F> {}
+
+    /// Air for the rays, but the drawn ground has its top at 0.
+    struct OnlyDrawn;
+
+    impl Surface for OnlyDrawn {
+        fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+            (from.y > 0.0 && to.y < 0.0).then(|| Hit {
+                point: from.lerp(to, from.y / (from.y - to.y)),
+                normal: Vec3::Y,
+                id: 0,
+            })
+        }
+
+        fn grip(&mut self, _hit: &Hit) -> f32 {
+            1.0
+        }
+    }
+
+    impl Drawn for OnlyDrawn {
+        fn ground_over(&mut self, at: Vec3) -> Option<(f32, Vec3)> {
+            Some((-at.y, Vec3::Y))
+        }
+    }
+
+    #[test]
+    fn a_rope_below_the_drawn_ground_is_found_and_lifted() {
+        let (a, b) = (Vec3::new(-3.0, 0.2, 0.0), Vec3::new(3.0, -0.4, 0.0));
+        assert!(sunk(&mut OnlyDrawn, a, a + Vec3::X * 3.0).is_none());
+        let out = sunk(&mut OnlyDrawn, a, b).unwrap();
+        let end = pin(3.0, 0.02, out);
+        let line = tight(&mut OnlyDrawn, Pin { at: a, out }, end, LIES_AT);
+        assert!(line.iter().all(|p| p.y > 0.0), "{line:?}");
+    }
 
     fn pin(x: f32, y: f32, out: Vec3) -> Pin {
         Pin {

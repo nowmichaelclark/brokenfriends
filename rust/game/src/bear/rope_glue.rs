@@ -8,7 +8,7 @@ use crate::rope::{
     button, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
     stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
-use crate::rope_lie::Laid;
+use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
 use godot::classes::Node3D as GdNode3D;
@@ -73,6 +73,49 @@ pub(super) struct RopeKit {
     /// How the drawn rope lies on the rock.
     laid: Laid,
     node: Option<Gd<BfRope>>,
+}
+
+/// The rays, moved out to the ground that the terrain draws.
+struct DrawnRock {
+    rays: RaySurface,
+    terrain: Option<Gd<BfTerrain>>,
+}
+
+impl Surface for DrawnRock {
+    fn cast(&mut self, from: Vec3, to: Vec3) -> Option<Hit> {
+        let mut hit = self.rays.cast(from, to)?;
+        if let Some((over, out)) = self.ground_over(hit.point) {
+            hit.point += out * over.max(0.0);
+        }
+        Some(hit)
+    }
+
+    fn grip(&mut self, hit: &Hit) -> f32 {
+        self.rays.grip(hit)
+    }
+}
+
+impl Drawn for DrawnRock {
+    fn ground_over(&mut self, at: Vec3) -> Option<(f32, Vec3)> {
+        /// Farther from the ground than this, `at` belongs to other rock.
+        const NEAR_M: f32 = 1.0;
+        /// The distance for the slope of the ground.
+        const SIDE_M: f32 = 0.5;
+        let terrain = self.terrain.as_ref()?.bind();
+        let high = |x: f32, z: f32| terrain.camera_heights_at(x, z, 0.0).y;
+        let over = high(at.x, at.z) - at.y;
+        let out = Vec3::new(
+            high(at.x - SIDE_M, at.z) - high(at.x + SIDE_M, at.z),
+            2.0 * SIDE_M,
+            high(at.x, at.z - SIDE_M) - high(at.x, at.z + SIDE_M),
+        );
+        let out = out.normalize_or(Vec3::Y);
+        let over = over * out.y;
+        if over.abs() > NEAR_M || (over > 0.0 && terrain.in_cave(at.x, at.y, at.z)) {
+            return None;
+        }
+        Some((over, out))
+    }
 }
 
 impl BfBear {
@@ -844,6 +887,17 @@ impl BfBear {
         }
     }
 
+    /// The rock as it is drawn, for the rope that lies on it.
+    fn drawn_rock(&mut self) -> Option<DrawnRock> {
+        let terrain = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|n| n.try_cast::<BfTerrain>().ok());
+        let rays = self.surface()?;
+        Some(DrawnRock { rays, terrain })
+    }
+
     fn show_rope(&mut self) {
         let p = self.rope.p;
         let body = self.middle();
@@ -855,7 +909,7 @@ impl BfBear {
             ..RopeShow::default()
         };
         let mut surface = match self.rope.rope {
-            Rope::Planted(_) => self.surface(),
+            Rope::Planted(_) => self.drawn_rock(),
             _ => None,
         };
         match &self.rope.rope {

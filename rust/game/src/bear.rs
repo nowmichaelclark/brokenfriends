@@ -833,6 +833,10 @@ pub struct BfBear {
 
     /// The way from the body to the drawn bear just after a step.
     step_gap: Vec3,
+    /// The height of the relief in the last step (`MoveView::bump`).
+    last_relief: f32,
+    /// How fast a swimming bear turns now, in rad/s.
+    swim_spin: f32,
     /// The balance of the bear on its feet.
     balance: Balance,
     /// The way from the place on the wall to the body, just after a grab.
@@ -998,6 +1002,16 @@ pub struct BfBear {
     #[export]
     #[init(val = SwimParams::default().glide_fade_under)]
     glide_fade_under: f32,
+
+    /// The fastest turn of the body in the water, in degrees per second.
+    #[export]
+    #[init(val = 400.0)]
+    swim_turn_degrees: f32,
+
+    /// How fast that turn starts and ends, in degrees per second each second.
+    #[export]
+    #[init(val = 2600.0)]
+    swim_turn_ease: f32,
 
     /// How fast the stick turns a glide in the water, in degrees per second.
     #[export]
@@ -1712,6 +1726,14 @@ impl BfBear {
         }
     }
 
+    /// The normal of the wall that the bear holds, while it does not climb up.
+    pub fn held_wall(&self) -> Option<Vec3> {
+        match self.mode {
+            Mode::Climb(climb) if climb.velocity().y < 0.1 => Some(climb.normal),
+            _ => None,
+        }
+    }
+
     /// Tells if the bear is on a wall now.
     #[func]
     pub fn is_climbing(&self) -> bool {
@@ -2253,7 +2275,7 @@ impl BfBear {
                 // The upright bear looks at the wall that it came from.
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
-                let to = to_godot(feet) + Vector3::new(0.0, 0.02, 0.0);
+                let to = to_godot(feet) + Vector3::new(0.0, 0.008, 0.0);
                 self.start_mantle(to, climb.velocity(), self.mantle_time);
             }
             Step::LetGo { velocity } => {
@@ -2980,7 +3002,7 @@ impl BfBear {
         let feet = self.base().get_global_position();
         let low = match self.mode {
             Mode::Walk if self.base().is_on_floor() => self.relief_under(feet),
-            Mode::Climb(_) => self.relief_under(feet),
+            Mode::Climb(_) | Mode::Slide(_) => self.relief_under(feet),
             _ => Vector3::ZERO,
         };
         self.sink += (low - self.sink) * (1.0 - (-14.0 * delta).exp());

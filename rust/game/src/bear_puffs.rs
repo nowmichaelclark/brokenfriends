@@ -44,6 +44,17 @@ struct Bit {
     turn: f32,
 }
 
+impl Bit {
+    /// Dust spreads. Stuffing goes small at its end, so nothing blinks out.
+    fn size_now(&self) -> f32 {
+        let k = (self.age / self.life).min(1.0);
+        match self.kind {
+            Kind::Dust => self.size * (1.0 + 2.2 * (1.0 - (1.0 - k) * (1.0 - k))),
+            Kind::Fluff => self.size * ((1.0 - k) * 5.0).min(1.0),
+        }
+    }
+}
+
 /// The bits in the air. The oldest goes when the pool is full.
 #[derive(Clone, Debug, Default)]
 struct Bits {
@@ -146,7 +157,7 @@ impl Bits {
                 }
             }
             b.at += b.velocity * dt;
-            let low = floor + b.size * 0.4;
+            let low = floor + b.size_now() * 0.42;
             if b.at.y < low {
                 b.at.y = low;
                 b.velocity = Vec3::ZERO;
@@ -160,13 +171,10 @@ impl Bits {
     fn write(&self, buffer: &mut [f32]) -> usize {
         for (b, out) in self.bits.iter().zip(buffer.chunks_exact_mut(STRIDE)) {
             let k = b.age / b.life;
-            let (size, alpha) = match b.kind {
-                Kind::Dust => (
-                    b.size * (1.0 + 2.2 * (1.0 - (1.0 - k) * (1.0 - k))),
-                    (1.0 - k) * (1.0 - k) * 0.85,
-                ),
-                // It goes small at its end, so nothing blinks out.
-                Kind::Fluff => (b.size * ((1.0 - k) * 5.0).min(1.0), 1.0),
+            let size = b.size_now();
+            let alpha = match b.kind {
+                Kind::Dust => (1.0 - k) * (1.0 - k) * 0.85,
+                Kind::Fluff => 1.0,
             };
             let kind = f32::from(b.kind == Kind::Fluff);
             let [r, g, blue] = b.colour;

@@ -1956,7 +1956,7 @@ fn tuft_mesh() -> Gd<ArrayMesh> {
     for row in 0..ROWS as i32 {
         for turn in 0..TURNS as i32 {
             let a = row * w + turn;
-            for i in [a, a + 1, a + w, a + 1, a + w + 1, a + w] {
+            for i in [a, a + w, a + 1, a + 1, a + w, a + w + 1] {
                 indices.push(i);
             }
         }

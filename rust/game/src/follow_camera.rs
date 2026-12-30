@@ -609,24 +609,13 @@ impl ICamera3D for BfFollowCamera {
             self.lift_return_degrees.to_radians() * delta,
         );
         let mut straight = false;
-        // A swing on the rope brings the bear to a wall fast. The camera then
-        // turns or lifts to a place with room, so the bear stays in view.
-        let hangs = bear
-            .clone()
-            .try_cast::<BfBear>()
-            .is_ok_and(|b| b.bind().hangs_on_rope());
-        let least = if hangs { self.min_distance_m } else { 0.0 };
-        let roomy = |d: &(f32, f32)| d.1 >= least;
-        let (from, wanted) = if let Some(d) =
-            reach(self.yaw + swing_back, tilt + lift_back).filter(roomy)
-        {
+        let (from, wanted) = if let Some(d) = reach(self.yaw + swing_back, tilt + lift_back) {
             self.swing = swing_back;
             self.lift = lift_back;
             d
         } else if let Some(d) = (self.swing != 0.0 || self.lift != 0.0)
             .then(|| reach(self.yaw + self.swing, tilt + self.lift))
             .flatten()
-            .filter(roomy)
         {
             d
         } else {
@@ -658,32 +647,11 @@ impl ICamera3D for BfFollowCamera {
                     found = lifted(base + o);
                 }
             }
-            // The smallest part of the turn that has room.
-            let turned = [1.0 - (-ROPE_TURN_RATE * delta).exp(), 0.5, 1.0]
-                .into_iter()
-                .filter(|_| hangs)
-                .map(|part| {
-                    let swing = self.swing + (swing - self.swing) * part;
-                    (swing, self.lift + (found.0 - tilt - self.lift) * part)
-                })
-                .find_map(|(swing, lift)| {
-                    let d = reach(self.yaw + swing, tilt + lift).filter(roomy)?;
-                    Some((swing, lift, d))
-                });
-            match turned {
-                Some((swing, lift, d)) => {
-                    self.swing = swing;
-                    self.lift = lift;
-                    d
-                }
-                None => {
-                    self.swing = swing;
-                    self.lift = found.0 - tilt;
-                    straight = true;
-                    // The line can start in a body: go to its free part at once.
-                    (found.1, found.1)
-                }
-            }
+            self.swing = swing;
+            self.lift = found.0 - tilt;
+            straight = true;
+            // The line can start in a body: go to its free part at once.
+            (found.1, found.1)
         };
         if too_high.get() {
             self.rise *= 0.5;
@@ -752,8 +720,7 @@ impl ICamera3D for BfFollowCamera {
             let shown = if self.base().is_current() {
                 let feet = bear.get_global_position();
                 let far = bear_distance(to_array(position), to_array(feet));
-                let shown = fade_at(far, self.fade_end_m, self.fade_start_m);
-                shown.max(if hangs { ROPE_LEAST_SHOWN } else { 0.0 })
+                fade_at(far, self.fade_end_m, self.fade_start_m)
             } else {
                 1.0
             };
@@ -762,11 +729,6 @@ impl ICamera3D for BfFollowCamera {
     }
 }
 
-/// How fast the camera turns away from a wall that a swing on the rope comes
-/// to, in parts of the way for each second.
-const ROPE_TURN_RATE: f32 = 14.0;
-/// This much of a bear on the rope shows also when the camera is at its head.
-const ROPE_LEAST_SHOWN: f32 = 0.35;
 /// The height of the middle of the bear above its feet, in metres.
 const BEAR_MIDDLE_M: f32 = 0.2;
 /// While the camera goes under water, the surface stops to be its floor: the

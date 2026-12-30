@@ -25,6 +25,8 @@ pub(super) struct Slide {
     pub(super) tuck: bool,
     /// The time without a brake, in seconds.
     loose: f32,
+    /// The hit of the ground in this step, in m/s.
+    bump: f32,
 }
 
 /// The steepest ground that a slide stays on. A steeper face is a fall.
@@ -317,6 +319,7 @@ impl BfBear {
             brake: 0.0,
             tuck: self.dive_down,
             loose: 0.0,
+            bump: 0.0,
         });
         self.thrown = None;
         self.push_time = 0.0;
@@ -419,10 +422,12 @@ impl BfBear {
             slide.off = 0.0;
             slide.lip = false;
             let beside = wall.map_or(before, |n| before + n * hit(n));
+            slide.bump = hardest;
             slide.velocity = slide_bend(beside, slide.normal, normal, &p);
             slide.normal = normal;
         } else {
             slide.off += delta;
+            slide.bump = 0.0;
             slide.velocity = after;
             let most = if slide.lip || near {
                 0.35
@@ -844,7 +849,8 @@ impl BfBear {
         let path = self.mantle_path;
         // A small arc lifts the feet above the edge.
         let part = (time / path.seconds).clamp(0.0, 1.0);
-        let lift = (part * std::f32::consts::PI).sin() * 0.04;
+        // It starts and ends with no jerk.
+        let lift = (part * std::f32::consts::PI).sin().powi(2) * 0.04;
         let position = path.at(time) + Vec3::Y * lift;
         self.base_mut().set_global_position(to_godot(position));
         self.base_mut().set_velocity(Vector3::ZERO);
@@ -867,7 +873,7 @@ impl BfBear {
         }
         let way = level.normalize();
         let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
-        let far = RADIUS + level.length() * 0.3;
+        let far = RADIUS + level.length() * 0.4;
         let steep = self.max_slope_degrees.to_radians();
         let hit = self.surface()?.cast(centre, centre + way * far)?;
         let faces = slope_angle(hit.normal) > steep && way.dot(hit.normal) < -0.3;
@@ -932,6 +938,11 @@ impl BfBear {
             _ if on_floor => to_glam(self.base().get_floor_normal()),
             _ => Vec3::Y,
         };
+        let feet = self.base().get_global_position();
+        let relief = match self.mode {
+            Mode::Slide(_) => self.relief_under(feet).y,
+            _ => 0.0,
+        };
         let wish = Vec2::new(self.last_wish.x, self.last_wish.y);
         let yaw = self.yaw;
         let jog = self.jog_down;
@@ -943,6 +954,7 @@ impl BfBear {
         }
         let balance = self.balance;
         let mode = self.mode;
+        let last_relief = std::mem::replace(&mut self.last_relief, relief);
         let view = &mut self.view;
         view.enter(state, delta);
         view.acceleration = (velocity - view.velocity) / delta.max(1e-4);
@@ -962,6 +974,25 @@ impl BfBear {
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;
+        // The cups and clefts that the eye sees are bumps too.
+        view.bump = match mode {
+            Mode::Slide(slide) => {
+                slide.bump + ((relief - last_relief).abs() / delta.max(1e-3)).min(2.0)
+            }
+            _ => 0.0,
+        };
+        let heading = Vec2::new(velocity.x, velocity.z).normalize_or_zero();
+        view.side = match state {
+            MoveState::Slide | MoveState::Swim | MoveState::Dive => wish.perp_dot(heading),
+            _ => 0.0,
+        };
+        view.ashore = match (state, view.before) {
+            (MoveState::Swim | MoveState::Dive, _) => 1.0,
+            (MoveState::Stand | MoveState::Walk | MoveState::Run | MoveState::Air, _) => {
+                (view.ashore - delta / 0.3).max(0.0)
+            }
+            _ => 0.0,
+        };
         view.part = match mode {
             Mode::Roll(roll) => roll.part(),
             Mode::Mantle { time } => (time / mantle.max(0.01)).clamp(0.0, 1.0),

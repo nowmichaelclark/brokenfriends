@@ -1018,6 +1018,16 @@ impl BearAnim {
             flies: mode_ground && !grounded && !carried,
         };
         self.was_carried = carried;
+        if slides && input.view.bump > 0.25 {
+            // A bump goes through the seat, the head and the arms.
+            let hit = input.view.bump.min(4.0);
+            self.give.kick(0.30 * hit);
+            self.squash.kick((0.5 * hit * p.land_squash).min(2.0));
+            self.head.kick(Vec3::new(0.45 * hit, 0.0, 0.0));
+            for arm in 0..2 {
+                self.limbs[arm].kick(Vec2::new(-0.6 * hit, 1.1 * hit));
+            }
+        }
 
         let mut homes = [0, 1].map(|c| rig.contact_home(p, gait, c));
         if gait.lies() {

@@ -354,11 +354,12 @@ impl ICamera3D for BfFollowCamera {
         // Behind a bear that slides down a steep face is only the face. The
         // camera goes up over it and looks down the way, until the player
         // turns the look: the look belongs to the player.
-        let slide = bear
-            .clone()
-            .try_cast::<BfBear>()
-            .ok()
-            .and_then(|b| b.bind().slide_normal());
+        let slide = bear.clone().try_cast::<BfBear>().ok().and_then(|b| {
+            let b = b.bind();
+            // The paws that catch the face do not end the view.
+            let held = b.held_wall().filter(|_| self.slide_lift > 0.02);
+            b.slide_normal().or(held)
+        });
         if slide.is_none() {
             self.slide_hands_off = false;
         }
@@ -1012,6 +1013,10 @@ impl BfFollowCamera {
 
     /// Sets the look of the player (a replay).
     pub fn set_look(&mut self, yaw: f32, pitch: f32) {
+        if (self.yaw - yaw).abs() + (self.pitch - pitch).abs() > 1e-3 {
+            self.slide_lift = 0.0;
+            self.slide_hands_off = true;
+        }
         self.yaw = yaw;
         self.pitch = pitch;
     }

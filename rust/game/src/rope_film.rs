@@ -14,12 +14,14 @@
 //! - **Script:** steps `names seconds[!event][@yaw/pitch]` with `;` between
 //!   them. `names` is one or more pushes with `+` between them. A step with an
 //!   event ends when the event comes, and the script fails if it does not.
+//!   The event `~rise` comes when the bear swings ahead and up.
 //!   The pushes: `stand`, `walk`, `jog`, `back` (the stick back), `left`,
 //!   `right`, `swing` (the stick goes with the swing), `leap` (jump, a short
 //!   press), `off` (let go, a short press), `plant` (the rope button, a short
 //!   press), `aim` (hold the rope button; the next step lets it go), `up`,
 //!   `down`, `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
-//!   way of the bear around).
+//!   way of the bear around), `again` (puts the bear back at the start, so
+//!   that one run can try many moves).
 //! - The camera is at `yaw` degrees from behind the bear and `pitch` degrees
 //!   up. It keeps the last value, and moves there smoothly.
 //! - `--bf-rope-free=M` looks from a camera of the film, M metres away, and
@@ -293,8 +295,11 @@ impl BfRopeFilm {
         let Some(step) = f.script.get(f.index).cloned() else {
             return false;
         };
+        // `~rise`: the bear goes ahead and up, the best moment to let go.
+        let rises = v.y > (0.35 * v.length()).max(2.0) && f.way.dot(Vector2::new(v.x, v.z)) > 1.0;
         let came = step.event.as_ref().is_some_and(|want| {
-            f.time > 0.0 && events.iter().any(|e| e.starts_with(want.as_str()))
+            let sees = events.iter().any(|e| e.starts_with(want.as_str()));
+            f.time > 0.0 && (sees || (want == "~rise" && rises))
         });
         if came || f.time >= step.seconds {
             if let (false, Some(want)) = (came, &step.event) {
@@ -308,6 +313,15 @@ impl BfRopeFilm {
             f.time = 0.0;
             f.index += 1;
             return true;
+        }
+        if f.time == 0.0 && step.names.iter().any(|n| n == "again") {
+            godot_print!("  {:.2} s event again", f.total);
+            let limbs = f.limbs.clone();
+            place_bear(f, &terrain, &mut bear);
+            for limb in &limbs {
+                bear.bind_mut().set_limb(GString::from(limb), false);
+            }
+            f.looks_at = bear.get_global_position();
         }
         push(f, &step, &mut bear, v);
         if let Some(to) = step.camera {

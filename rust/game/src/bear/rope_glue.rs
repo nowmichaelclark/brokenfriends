@@ -223,6 +223,19 @@ impl BfBear {
             return jump;
         }
 
+        // A restart or a dev tool put the bear at a new place.
+        let body = self.middle();
+        if self
+            .rope
+            .last
+            .is_some_and(|l| l.distance(body) > TELEPORT_M)
+        {
+            self.rope.rope = Rope::Coiled;
+            self.rope.flies = false;
+            self.rope.tight = false;
+            self.rope.last = None;
+        }
+
         let place = self.rope_place();
         if input.button && !was_down {
             self.rope.held = 0.0;
@@ -718,18 +731,17 @@ impl BfBear {
             None => self.middle(),
         };
         let last = self.rope.last.replace(body).unwrap_or(body);
-        if last.distance(body) > TELEPORT_M {
-            // A restart or a dev tool put the bear at a new place.
-            self.rope.rope = Rope::Coiled;
-            self.rope.flies = false;
-            self.rope.tight = false;
-        }
         if let Some(event) = self.rope.rope.fly(body, delta, &p) {
             self.rope_event(event, 3.0);
             // A throw in the air goes straight into the swing, also if the
             // bear landed before the spike held.
-            if event == RopeEvent::Planted && self.rope.from_air && self.mode == Mode::Walk {
-                self.take_rope(self.rope_place());
+            if event == RopeEvent::Planted && self.rope.from_air {
+                if let (true, Rope::Planted(planted)) = (tumbles, &mut self.rope.rope) {
+                    // The rope holds the ragdoll, too.
+                    planted.grab(body);
+                } else if self.mode == Mode::Walk {
+                    self.take_rope(self.rope_place());
+                }
             }
             if event == RopeEvent::Back && std::mem::take(&mut self.rope.again) {
                 let place = self.rope_place();

@@ -22,7 +22,7 @@ const RUNS_THROUGH: f32 = 2.2;
 /// The time that the pose takes to come and to go, in seconds.
 const FADE_IN_S: f32 = 0.32;
 /// The paws are on the rope before the body and the legs have their swing.
-const PAWS_IN_S: f32 = 0.15;
+const PAWS_IN_S: f32 = 0.2;
 const FADE_OUT_S: f32 = 0.3;
 
 /// The gravity that a load of 1 stands for, in m/s each second.
@@ -101,10 +101,11 @@ impl Default for RopePose {
     }
 }
 
-/// What `anim.rs` reads of a bear that hangs: water below it is no reason to
+/// What `anim.rs` reads of a bear that hangs, or that throws the spike to
+/// hang: water below it is no reason to
 /// dive. The dive starts when the bear lets go.
-pub fn input_on_rope(mut input: AnimInput, hangs: bool) -> AnimInput {
-    if hangs {
+pub fn input_on_rope(mut input: AnimInput, rope: bool) -> AnimInput {
+    if rope {
         input.view.water = f32::INFINITY;
     }
     input
@@ -228,7 +229,11 @@ impl RopePose {
         let lean = self.lean.value() * self.life;
         let drop = m.along * (-self.drop.value() * self.life);
         let place = pose.body.translation + glam::Vec3A::from(model.inverse() * drop);
-        let turned = Affine3A::from_rotation_x(lean.x) * Affine3A::from_rotation_y(lean.y);
+        // A bear that takes the rope in the middle of a dive comes upright.
+        let upright = Quat::IDENTITY.slerp(turn_of(&pose.body).inverse(), self.weight);
+        let turned = Affine3A::from_rotation_x(lean.x)
+            * Affine3A::from_rotation_y(lean.y)
+            * Affine3A::from_quat(upright);
         pose.body.translation = glam::Vec3A::ZERO;
         pose.body = turned * pose.body;
         pose.body.translation = place;
@@ -536,6 +541,21 @@ mod tests {
         let most = long[101..115].iter().copied().fold(0.0, f32::max);
         let least = long[115..135].iter().copied().fold(1.0, f32::min);
         assert!(least < 0.8 * most, "{most}, {least}");
+    }
+
+    #[test]
+    fn a_bear_that_takes_the_rope_in_a_dive_comes_upright() {
+        let rig = rig();
+        let mut s = RopePose::default();
+        let mut up = Vec3::Y;
+        for _ in 0..20 {
+            let mut pose = rest(&rig);
+            pose.body.matrix3 = glam::Mat3A::from_rotation_x(2.1) * pose.body.matrix3;
+            let now = Some(hangs(0.0, Vec3::ZERO));
+            s.step(now, true, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
+            up = pose.body.transform_vector3(Vec3::Y).normalize();
+        }
+        assert!(up.y > 0.85, "{up}");
     }
 
     #[test]

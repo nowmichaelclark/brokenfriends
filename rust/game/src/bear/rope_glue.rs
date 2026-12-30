@@ -853,7 +853,8 @@ impl BfBear {
         }
         let hold = self.rope_move();
         if let Some(model) = &mut self.model {
-            model.bind_mut().set_rope(hold);
+            let throws = self.rope.from_air && matches!(self.rope.rope, Rope::Flying { .. });
+            model.bind_mut().set_rope(hold, throws);
         }
         self.show_rope();
     }

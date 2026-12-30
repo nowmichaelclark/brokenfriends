@@ -13,7 +13,9 @@ use crate::rope::{
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
-use crate::rope_sign::{Flight, InReach, Says, Shown, Sign, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M};
+use crate::rope_sign::{
+    Flight, InReach, Says, Shown, Sign, EARLY_MS, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M,
+};
 use crate::rope_throw::{slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
 use godot::classes::Node3D as GdNode3D;
 
@@ -578,6 +580,7 @@ impl BfBear {
             from: body,
             velocity: to_glam(self.base().get_velocity()),
             gravity: self.fall_acceleration * self.fall_gravity_factor.max(1.0),
+            fastest: self.max_fall_speed,
             length: self.rope.p.length + real.spare,
             speed: real.throw_speed,
         };
@@ -597,6 +600,16 @@ impl BfBear {
         wait: f32,
     ) -> Option<Hit> {
         let flight = self.throw_flight(place, wait);
+        self.rope_target_in(flight, place, aimed, can)
+    }
+
+    fn rope_target_in(
+        &mut self,
+        flight: Option<Flight>,
+        place: Place,
+        aimed: bool,
+        can: &RopeProfile,
+    ) -> Option<Hit> {
         let mut surface = self.surface()?;
         match flight {
             Some(flight) => {
@@ -674,12 +687,15 @@ impl BfBear {
     /// What a throw does that the player starts now.
     fn sign_of_throw(&mut self, place: Place, aimed: bool, can: &RopeProfile) -> Sign {
         let wait = self.time_to_throw();
-        if let Some(hit) = self.rope_target(place, aimed, can, wait) {
+        let flight = self.throw_flight(place, wait);
+        if let Some(hit) = self.rope_target_in(flight, place, aimed, can) {
             let grip = self.surface().map_or(1.0, |mut s| s.grip(&hit));
+            let pull = flight.map_or(0.0, |flight| flight.pull(hit.point));
             return Sign {
                 at: hit.point,
                 normal: hit.normal,
                 says: match hold_of(grip, &self.rope.p) {
+                    _ if pull + EARLY_MS >= self.rope.p.grip_speed => Says::TooFast,
                     Hold::Firm => Says::Holds,
                     _ => Says::ComesLoose,
                 },
@@ -1112,8 +1128,10 @@ impl BfBear {
         // A positive angle is on the left.
         self.rope.arm = usize::from(side < 100f32.to_radians());
         self.event("rope_wind");
-        if self.rope.shown.warned() {
-            self.event("rope_too_far");
+        match self.rope.shown.said() {
+            Some(Says::TooFar) => self.event("rope_too_far"),
+            Some(Says::TooFast) => self.event("rope_too_fast"),
+            _ => {}
         }
     }
 

@@ -71,12 +71,14 @@ stays as a setting, because we may go back to it.
   press can come early: the bear throws as soon as the spike is in its paw.
 - **The sign.** A bear in the air that can throw, and a player who aims, always
   see what a press does now. A whole ring with a dot is on the rock where the
-  spike will hold (orange: it comes out after a while). A broken red ring means
-  that the rock is too far away. If the place is out of view, the ring stays at
-  the edge of the screen on that side. It counts the wind-up, the flight and
-  the fall, so a miss is a mistake of the player. In the first 0.2 s of a jump
-  nothing shows, so a small hop has no sign. A press, a fall faster than 2 m/s
-  or the way off a swing shows it at once. It fades in and out.
+  spike will hold. An orange ring means that it will not save the bear for
+  long: the spike comes out after a while, or the fall is so fast that the rope
+  tears out of the paws. A broken red ring means that the rock is too far away.
+  If the place is out of view, the ring stays at the edge of the screen on that
+  side. It counts the wind-up, the flight and the fall, so a miss is a mistake
+  of the player. In the first 0.2 s of a jump nothing shows, so a small hop has
+  no sign. A press, a fall faster than 2 m/s or the way off a swing shows it at
+  once. It fades in and out.
 - **The fall is the price.** From one swing to the next, about 0.5 to 0.9 s
   go by. A bear that lets go on the way up drops up to 4 m. One that lets go
   late, or low over the ground, hits the ground.

@@ -57,7 +57,8 @@ materials are guesses.
   It is a child of the body part. The ragdoll gets a copy.
 - **The sign** is looked up each 0.1 s in the air (at most 0.5 ms, 0.2 to 0.3 ms
   on average) and in each step of an aim. `Flight` is the way of the bear until
-  the spike is there. `rope_too_far` is a throw that the sign warned of.
+  the spike is there. `rope_too_far` and `rope_too_fast` are throws that the
+  sign warned of.
 - **Events:** `rope_plant`, `rope_wind`, `rope_throw:Xm`, `rope_miss`,
    `rope_no_target`, `rope_no_place`,
   `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,

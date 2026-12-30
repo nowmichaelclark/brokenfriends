@@ -37,6 +37,17 @@ impl BfBear {
             paddle_acceleration: self.paddle_acceleration,
             thick_accel_loss: self.thick_accel_loss,
             water_drag: self.water_drag,
+            glide_fade: if self.flow_water {
+                self.glide_fade
+            } else {
+                0.0
+            },
+            glide_fade_under: if self.flow_water {
+                self.glide_fade_under
+            } else {
+                0.0
+            },
+            glide_turn: self.glide_turn_degrees.to_radians(),
             thick_drag: self.thick_drag,
             thick_paddle_viscosity: self.thick_paddle_viscosity,
             thick_paddle_stamina_seconds: self.thick_paddle_stamina_seconds,

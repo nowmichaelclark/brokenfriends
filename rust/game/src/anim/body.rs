@@ -96,7 +96,8 @@ impl BearAnim {
                 // Over the edge with the chest first, then up onto the feet.
                 let t = self.edge_part(now);
                 let over = smooth(t / 0.25) * (1.0 - smooth((t - 0.35) / 0.65));
-                Vec2::new(0.95 * over + 0.12, 0.0)
+                let deep = if Self::vaults(now) { 0.30 } else { 0.95 };
+                Vec2::new(deep * over + 0.12, 0.0)
             }
             AnimMode::Swim(_) => Vec2::ZERO,
         }

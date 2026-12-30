@@ -1152,8 +1152,8 @@ impl BearAnim {
         let goal = self.lean_goal(p, &now, &on_wall);
         let tilt = self
             .tilt
-            .update(dt, goal.clamp_length_max(0.9))
-            .clamp_length_max(1.1);
+            .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
+            .clamp_length_max(1.3);
         let hop_lean = match gait {
             // The body leans over the leg that it stands on.
             Gait::Hop { leg } => -SIDE[2 + leg] * p.hop_lean * on,
@@ -1355,7 +1355,15 @@ impl BearAnim {
             );
             let rolls = carried && self.roll.ball > 0.0;
             if (i < 2 && grounded || rolls) && contact.is_none() {
-                self.keep_above(&mut in_model, rest, normal, rolls);
+                self.keep_above(&mut in_model, rest, normal, 0.0, rolls);
+            } else if slides {
+                self.keep_above(
+                    &mut in_model,
+                    rest,
+                    Vec3::Y,
+                    Self::seat_ground(&now),
+                    i >= 2,
+                );
             }
             limbs[i] = body_inverse * in_model;
             let tip = in_model.transform_point3(rest);
@@ -1636,14 +1644,14 @@ impl BearAnim {
     /// Turns an arm that hangs into the ground up out of it.
     /// `shorter` pulls the limb in instead: a turn would throw it around when
     /// the joint is low.
-    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3, shorter: bool) {
+    fn keep_above(&self, limb: &mut Affine3A, rest: Vec3, normal: Vec3, floor: f32, shorter: bool) {
         let paw = limb.transform_point3(rest);
-        let above = paw.dot(normal);
+        let above = paw.dot(normal) - floor;
         if above < 0.02 {
             let joint = Vec3::from(limb.translation);
             let to = paw - joint;
             if shorter {
-                let high = joint.dot(normal);
+                let high = joint.dot(normal) - floor;
                 let part = (high - 0.01) / (high - above).max(1e-3);
                 let along = to.normalize_or(-Vec3::Y);
                 let part = part.clamp(0.45, 1.0);

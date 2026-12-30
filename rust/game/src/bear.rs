@@ -684,6 +684,27 @@ pub struct BfBear {
     #[init(val = 150.0)]
     slide_steer_degrees: f32,
 
+    /// How fast the stick pushes a slide to the side, across the hill, in m/s
+    /// each second.
+    #[export]
+    #[init(val = FlowParams::default().slide_carve)]
+    slide_carve: f32,
+
+    /// A slide without a brake gets faster by this much each second, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_gain)]
+    slide_gain: f32,
+
+    /// The most speed that this gives, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_gain_most)]
+    slide_gain_most: f32,
+
+    /// The most speed across the hill that this push gives, in m/s.
+    #[export]
+    #[init(val = FlowParams::default().slide_carve_speed)]
+    slide_carve_speed: f32,
+
     /// The paws hold a slide at about this speed, in m/s. With the let-go
     /// button held, they do not.
     #[export]
@@ -966,6 +987,22 @@ pub struct BfBear {
     #[export]
     #[init(val = SwimParams::default().water_drag)]
     water_drag: f32,
+
+    /// How fast the speed above the speed of the strokes fades at the
+    /// surface, in 1/s (0: a hard brake).
+    #[export]
+    #[init(val = SwimParams::default().glide_fade)]
+    glide_fade: f32,
+
+    /// The same under water: a dive glides on.
+    #[export]
+    #[init(val = SwimParams::default().glide_fade_under)]
+    glide_fade_under: f32,
+
+    /// How fast the stick turns a glide in the water, in degrees per second.
+    #[export]
+    #[init(val = SwimParams::default().glide_turn.to_degrees())]
+    glide_turn_degrees: f32,
 
     /// In the thickest water, the drag is this much more, in 1/s.
     #[export]
@@ -2221,6 +2258,19 @@ impl BfBear {
             }
             Step::LetGo { velocity } => {
                 self.event("let_go:slide_or_edge");
+                // On a slippery face, the bear sits down and slides on.
+                if self.flow_slide
+                    && climb.slide_speed > 0.5
+                    && climb.angle.to_degrees() < flow_glue::SLIDE_MAX_DEGREES
+                {
+                    let along = velocity - climb.normal * velocity.dot(climb.normal);
+                    // The upright body is farther from the face than the
+                    // body on the wall.
+                    let out = (HALF_HEIGHT - RADIUS) * climb.normal.y.max(0.0) + 0.005;
+                    self.set_centre(climb.centre + self.grab_gap + climb.normal * out);
+                    self.start_slide(along, climb.normal, "wall");
+                    return;
+                }
                 self.let_go(to_godot(velocity));
                 if self.flow_climb {
                     self.timers.forgive(self.wall_coyote_time);

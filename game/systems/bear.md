@@ -19,13 +19,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
     bear. It uses 3% of the stamina.
   - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
-    the bear sits down and slides. The stick to the side carves across the
-    hill. The stick up the hill brakes, and on a steep face the paws catch it
-    and hold. Without a brake, the slide gets faster little by little, and
-    more if the stick points down the hill. Jump leaves the slide with its
-    speed. The let-go button starts a slide on ground of 16 degrees or more,
-    and makes the bear small and fast in it. A slide that gets slow on flatter
-    ground ends in a run.
+    the bear sits down and slides. The stick to the side carves. The stick up
+    the hill brakes, and on a steep face the paws then hold. Without a brake,
+    the slide slowly gets faster. Jump leaves it with its speed. The let-go
+    button starts a slide on 16 degrees or more, and makes the bear small and
+    fast in it. A slow slide on flatter ground ends in a run.
   - **Out of a tumble.** After the first hit, the stick ends a tumble: the
     bear rolls onto its feet in 0.3 s and keeps most of its speed. On a
     steep face, the stick turns the tumble into a slide.
@@ -36,8 +34,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     a slope, a hard landing and rough ground cost balance. At zero, the bear
     stumbles for 0.45 s and has less control. A slower run saves it.
     If not, a steep hill makes the bear slide. A walk is always steady.
-  - **Slopes.** The bear runs a little faster down a slope, and a little
-    slower up it.
+  - **Slopes.** The bear runs a little faster down and a little slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
     are.

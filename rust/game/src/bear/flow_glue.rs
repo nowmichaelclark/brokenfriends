@@ -1266,7 +1266,9 @@ impl BfBear {
         view.bonk = bonk;
         view.flat = flat;
         view.limb_near = limb_near;
-        view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35);
+        // Hops in rhythm are bounds, one after the other.
+        let bounds = self.rhythm.goes_on(self.climb_hop_time);
+        view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35 || bounds);
         view.duck = self.duck.part;
         view.hop_row = self.rhythm.row;
         view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);

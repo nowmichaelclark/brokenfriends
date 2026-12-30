@@ -240,6 +240,11 @@ impl Rhythm {
         }
     }
 
+    /// Tells if the bear is in a row of hops that take `time` each.
+    pub fn goes_on(&self, time: f32) -> bool {
+        self.row > 0 && self.since < time + RHYTHM_LATE_S
+    }
+
     /// A hop that takes `time` starts. Gives how much higher it goes and the
     /// part of its cost.
     pub fn hop(&mut self, time: f32) -> (f32, f32) {

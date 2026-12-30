@@ -67,7 +67,14 @@ impl Limb {
     /// A contact holds the limb: the springs follow it, with its speed.
     pub fn follow(&mut self, side: f32, dir: Vec3, length: f32, dt: f32) {
         self.held = true;
-        let a = angles_near(side, dir, self.angles.value());
+        // A limb that hangs down has its paw straight ahead. On a wall it can
+        // come to the other pair of angles, where the paw looks back.
+        let last = self.angles.value();
+        let hangs = dir.y < -0.35;
+        let a = angles_near(side, dir, if hangs { Vec2::ZERO } else { last });
+        if hangs && a.distance(last) > 2.0 {
+            self.angles.reset(a);
+        }
         self.angles.follow(dt, a, 25.0);
         self.length.follow(dt, length, 12.0);
     }
@@ -222,6 +229,27 @@ mod tests {
             last = dir;
         }
         assert!(far > a.x + 0.03, "the limb stops at once: {far}, {}", a.x);
+    }
+
+    #[test]
+    fn a_leg_that_comes_off_a_wall_has_its_foot_straight_again() {
+        let dt = 1.0 / 60.0;
+        let mut limb = Limb::default();
+        let rest = Vec3::new(0.0, -0.98, 0.2).normalize();
+        limb.rest(1.0, rest);
+        // Up in front, past straight ahead, around to the side and down.
+        for i in 0..=120 {
+            let t = i as f32 / 120.0;
+            let a = Vec2::new(PI * t.min(0.52) + PI * (t - 0.52).max(0.0), PI * t * t);
+            limb.follow(1.0, direction(1.0, a), 1.0, dt);
+            limb.aim(1.0, rest, direction(1.0, a), dt);
+        }
+        for _ in 0..40 {
+            limb.follow(1.0, rest, 1.0, dt);
+            limb.aim(1.0, rest, rest, dt);
+        }
+        let twist = limb.now().angle_between(Quat::IDENTITY);
+        assert!(twist < 0.1, "the foot is turned by {twist}");
     }
 
     #[test]

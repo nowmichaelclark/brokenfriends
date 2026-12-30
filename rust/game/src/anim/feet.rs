@@ -191,8 +191,13 @@ impl BearAnim {
                 };
             } else {
                 let u = match (c == lead, runs) {
-                    // Out of a roll, one foot takes the bear at once.
-                    (true, true) => 0.7,
+                    // Out of a roll, one foot takes the bear at once, if it is
+                    // near its place. A foot that is far away needs its time.
+                    (true, true) => {
+                        let place = home + way * (0.024 * now.speed.min(3.5));
+                        let far = flat(tip - place).length();
+                        0.7 - 0.5 * smooth((far - 0.05) / 0.08)
+                    }
                     (true, false) => 0.35,
                     (false, true) => 0.0,
                     (false, false) => 0.2,

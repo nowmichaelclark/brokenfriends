@@ -300,6 +300,23 @@ pub struct Line {
 /// in m. From higher up, it falls into the rope.
 const REST_REACH: f32 = 0.6;
 
+/// How much strength a bear that hangs from its rope wants before it takes the
+/// wall again with the stick still held to the wall. A bear that let go because
+/// the player said so waits for a new push of the stick.
+pub fn rest_until(stamina: f32, players_wish: bool) -> f32 {
+    if players_wish {
+        f32::INFINITY
+    } else {
+        (stamina + 0.15).clamp(0.6, 1.0)
+    }
+}
+
+/// How long the bear pulls at the end of its rope, in seconds. It counts on
+/// through the short swings and leaps between two pulls.
+pub fn strain(before: f32, pulls: bool, dt: f32) -> f32 {
+    (before + if pulls { dt } else { -0.3 * dt }).max(0.0)
+}
+
 /// How fast a bear that hangs right at its spike loses the speed of a swing,
 /// in 1/s.
 const CLOSE_DRAG: f32 = 5.0;
@@ -1359,6 +1376,34 @@ pub(crate) mod tests {
         // The way up ends below the spike.
         go(&mut line, &mut body, p.up_speed, 30);
         assert!((line.free() - p.shortest).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_bear_that_fell_off_a_wall_rests_before_it_climbs_on() {
+        assert!((rest_until(0.0, false) - 0.6).abs() < 1e-6);
+        assert!(rest_until(0.8, false) > 0.9);
+        // A full rest always ends.
+        assert!(rest_until(1.0, false) <= 1.0);
+        assert!(rest_until(1.0, true) > 1.0);
+    }
+
+    #[test]
+    fn a_swimmer_that_leaps_at_the_end_of_its_rope_pulls_the_spike_out() {
+        // It swims for 1.2 s, then a leap and the rope take 0.45 s.
+        let mut pull = 0.0;
+        let mut seconds = 0.0;
+        while pull < 1.5 {
+            let pulls = seconds % 1.65 < 1.2;
+            pull = strain(pull, pulls, DT);
+            seconds += DT;
+            assert!(seconds < 4.0, "the rope holds the bear");
+        }
+        // Short pulls now and then do not take it out.
+        let mut pull = 0.0;
+        for i in 0..3600 {
+            pull = strain(pull, i % 60 < 12, DT);
+            assert!(pull < 0.5);
+        }
     }
 
     #[test]

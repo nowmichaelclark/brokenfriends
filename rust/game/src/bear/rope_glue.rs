@@ -6,9 +6,9 @@
 use super::*;
 use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
-    button, catch, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
-    stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
-    RopeProfile, NOTHING,
+    button, catch, find_target, ground_place, hold_of, quick_target, rest_until, rope_profile,
+    shore_target, stamina_on_rope, strain, takes_hit, throw_range, Act, Hold, Place, Rope,
+    RopeEvent, RopeParams, RopeProfile, NOTHING,
 };
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
@@ -88,13 +88,16 @@ pub(super) struct RopeKit {
     wall: Option<Vec3>,
     /// The time since the bear let go or took the rope.
     since: f32,
-    /// The bear let go of a wall with its rope on it: it wants to hang and
-    /// rest. It takes the wall again only after a new push of the stick.
-    rests: bool,
+    /// The bear came off a wall with its rope on it, and hangs to rest. It
+    /// takes the wall again after a new push of the stick, or when it has this
+    /// much strength again. 0: it does not rest.
+    rests: f32,
     /// The bear held a wall in the last step.
     climbed: bool,
     /// How long the bear pulls at the end of its rope, in seconds.
     strain: f32,
+    /// The height at which the bear swam, until it is on land or on a rope.
+    swam_at: Option<f32>,
     /// The time in the air since the bear last hung on the rope. `None`: it
     /// stood or swam since then.
     off_for: Option<f32>,
@@ -847,10 +850,10 @@ impl BfBear {
                 wish = Vector2::new(-n.x, -n.z).normalized_or_zero();
             }
         }
-        if wish == Vector2::ZERO {
-            self.rope.rests = false;
+        if wish == Vector2::ZERO || self.stamina >= self.rope.rests {
+            self.rope.rests = 0.0;
         }
-        if !self.rope.rests {
+        if self.rope.rests == 0.0 {
             self.try_grab(delta, wish);
         }
     }
@@ -1171,11 +1174,15 @@ impl BfBear {
         }
 
         // A bear that hangs and touches the ground ends its swing in `hang`.
-        let mut on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
+        // In the step that it lets go of a wall, the floor is the old one.
         let climbs = matches!(self.mode, Mode::Climb(_));
-        // A tired bear that slides off the wall rests on its rope, too.
         let off_wall = self.rope.climbed && !climbs;
-        let let_go = off_wall && (self.let_go_was_down || matches!(self.mode, Mode::Slide(_)));
+        let mut on_floor = !self.rope.rope.hangs() && !off_wall && self.base().is_on_floor();
+        // A bear that slides or falls off the wall rests on its rope, too, but
+        // it takes the wall again by itself.
+        let slips = off_wall && matches!(self.mode, Mode::Slide(_));
+        let falls = off_wall && self.mode == Mode::Walk && self.base().get_velocity().y < 1.5;
+        let let_go = off_wall && self.let_go_was_down || slips;
         self.rope.climbed = climbs;
         if let (true, Rope::Planted(planted)) = (let_go && !tumbles, &mut self.rope.rope) {
             if planted.rest(body) {
@@ -1185,9 +1192,14 @@ impl BfBear {
                 on_floor = false;
             }
         }
-        self.rope.rests = (self.rope.rests || let_go) && !climbs && !on_floor && !self.swimming;
+        if climbs || on_floor || self.swimming {
+            self.rope.rests = 0.0;
+        } else if let_go || falls {
+            let own_wish = self.let_go_was_down;
+            self.rope.rests = rest_until(self.stamina, own_wish);
+        }
         // A bear that wants to rest hangs, and does not slide down the rock.
-        let slides = matches!(self.mode, Mode::Slide(_)) && self.rope.rests;
+        let slides = matches!(self.mode, Mode::Slide(_)) && self.rope.rests > 0.0;
         let firm = !tumbles && !slides && (self.mode != Mode::Walk || on_floor || self.swimming);
         self.pull_at_the_end(delta, body, on_floor || self.swimming);
         if firm || tumbles || self.rope.rope.hangs() {
@@ -1198,6 +1210,13 @@ impl BfBear {
             Some(time) if !firm && !tumbles => Some(time + delta),
             _ => None,
         };
+        // A leap out of the water ends in the water: the rope does not catch it.
+        self.rope.swam_at = match self.rope.swam_at {
+            _ if self.swimming => Some(body.y),
+            Some(y) if !firm && !self.rope.rope.hangs() && body.y > y - 0.4 => Some(y),
+            _ => None,
+        };
+        let over_water = self.rope.swam_at.is_some();
         let mut caught = None;
         if let Some(mut surface) = self.surface() {
             let since = self.rope.since;
@@ -1212,7 +1231,7 @@ impl BfBear {
                     }
                 } else if !planted.hanging {
                     planted.line.wrap(&mut surface, last, body, &p);
-                    caught = planted.follow(&mut surface, body, firm, &p);
+                    caught = planted.follow(&mut surface, body, firm || over_water, &p);
                 } else if tumbles {
                     planted.line.wrap(&mut surface, last, body, &p);
                 }
@@ -1264,8 +1283,7 @@ impl BfBear {
             }
             _ => false,
         };
-        let step = if pulls { delta } else { -delta };
-        self.rope.strain = (self.rope.strain + step).max(0.0);
+        self.rope.strain = strain(self.rope.strain, pulls, delta);
         if self.rope.strain > PULL_OUT_S {
             self.rope.strain = 0.0;
             self.event("rope_pulled_out");

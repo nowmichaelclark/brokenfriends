@@ -1357,13 +1357,9 @@ impl BearAnim {
             if (i < 2 && grounded || rolls) && contact.is_none() {
                 self.keep_above(&mut in_model, rest, normal, 0.0, rolls);
             } else if slides {
-                self.keep_above(
-                    &mut in_model,
-                    rest,
-                    Vec3::Y,
-                    Self::seat_ground(&now),
-                    i >= 2,
-                );
+                // The limbs come up from the slope softly when it sits down.
+                let floor = Self::seat_ground(&now) - 0.12 * (1.0 - smooth(now.view.time / 0.25));
+                self.keep_above(&mut in_model, rest, Vec3::Y, floor, i >= 2);
             }
             limbs[i] = body_inverse * in_model;
             let tip = in_model.transform_point3(rest);
@@ -1650,18 +1646,25 @@ impl BearAnim {
         if above < 0.02 {
             let joint = Vec3::from(limb.translation);
             let to = paw - joint;
-            if shorter {
-                let high = joint.dot(normal) - floor;
-                let part = (high - 0.01) / (high - above).max(1e-3);
-                let along = to.normalize_or(-Vec3::Y);
-                let part = part.clamp(0.45, 1.0);
-                limb.matrix3 = (stretch_along(along, part) * Mat3::from(limb.matrix3)).into();
-                return;
+            // An arm that points at the ground has no side to turn to, so it
+            // does not turn: a turn there would throw it from side to side.
+            let mut along = to.normalize_or(-Vec3::Y);
+            if !shorter {
+                let up = (to + normal * (0.02 - above)).normalize_or(along);
+                let aside = along.reject_from(normal).length();
+                let most = 1.1 * smooth((aside - 0.15) / 0.75);
+                let turn = Quat::from_rotation_arc(along, up);
+                let part = most / turn.to_axis_angle().1.abs().max(most).max(1e-3);
+                let turn = Quat::IDENTITY.slerp(turn, part);
+                limb.matrix3 = (Mat3::from_quat(turn) * Mat3::from(limb.matrix3)).into();
+                along = turn * along;
             }
-            let up = paw + normal * (0.02 - above) - joint;
-            let turn =
-                Quat::from_rotation_arc(to.normalize_or(-Vec3::Y), up.normalize_or(-Vec3::Y));
-            limb.matrix3 = (Mat3::from_quat(turn) * Mat3::from(limb.matrix3)).into();
+            // The elbow bends for the rest of the way.
+            let high = joint.dot(normal) - floor;
+            let low = -along.dot(normal) * to.length();
+            let part = if low > 1e-3 { (high - 0.01) / low } else { 1.0 };
+            let part = part.clamp(0.45, 1.0);
+            limb.matrix3 = (stretch_along(along, part) * Mat3::from(limb.matrix3)).into();
         }
     }
 

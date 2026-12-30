@@ -69,6 +69,21 @@ impl Rig {
     }
 }
 
+/// A way from `from` to `to`, both relative to a joint. A long turn goes by the
+/// side `past` of the joint, with the length of the limb. A short one is straight.
+fn around(from: Vec3, to: Vec3, u: f32, past: Vec3) -> Vec3 {
+    let straight = from.lerp(to, u);
+    let (a, b) = (from.normalize_or(past), to.normalize_or(past));
+    let turned = smooth((0.6 - a.dot(b)) / 0.8);
+    if turned == 0.0 {
+        return straight;
+    }
+    let bow = past * (2.0 * u * (1.0 - u) * (1.0 - a.dot(b)));
+    let way = (a.lerp(b, u) + bow).normalize_or(past);
+    let length = from.length() + (to.length() - from.length()) * u;
+    straight.lerp(way * length, turned)
+}
+
 impl BearAnim {
     /// Moves the hands and the feet on a wall. Each limb holds a place in
     /// the world. When the body moves too far from it, the limb steps to a
@@ -188,7 +203,7 @@ impl BearAnim {
                 HoldState::Reach { from, to, u } => {
                     // A long way takes longer, so the arm does not whip.
                     let way = (to - home_world - from).length();
-                    let longer = (1.0 + 8.0 * (way - 0.2)).clamp(1.0, 1.9);
+                    let longer = (1.0 + 8.0 * (way - 0.2)).clamp(1.0, 2.2);
                     let u = u + dt / (step_time * longer);
                     if u >= 1.0 {
                         hold.pos = to;
@@ -239,9 +254,18 @@ impl BearAnim {
                     };
                     let t = u.max(0.0);
                     let swing = hold.speed * (step_time * t * (1.0 - t) * (1.0 - t));
-                    hold.pos = (home_world + from).lerp(to, smooth(u))
-                        + swing
-                        + out * lift * (PI * t).sin().powi(2);
+                    let mut way = (home_world + from).lerp(to, smooth(u));
+                    if i < 2 {
+                        // An arm goes around its shoulder, not through it.
+                        let joint = origin + turn * (rig.body_joint + rig.limb_joint[i]);
+                        way = around(
+                            home_world + from - joint,
+                            to - joint,
+                            smooth(u),
+                            turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8),
+                        ) + joint;
+                    }
+                    hold.pos = way + swing + out * lift * (PI * t).sin().powi(2);
                     hold.speed *= if u < 0.0 { (-9.0 * dt).exp() } else { 1.0 };
                     if i < 2 {
                         on.look = Some(to_model * (to - origin));

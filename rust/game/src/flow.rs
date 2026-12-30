@@ -473,6 +473,27 @@ pub fn face_rest(speed: f32, p: &FlowParams) -> f32 {
     }
 }
 
+/// The velocity along the line where a rock meets the floor, for a bear that
+/// runs into the rock with `v`. `None` if it goes away from the rock, or if the
+/// two have no clear line.
+pub fn along_rock(v: Vec3, floor: Vec3, rock: Vec3) -> Option<Vec3> {
+    if v.dot(rock) >= 0.0 {
+        return None;
+    }
+    let line = floor.cross(rock);
+    (line.length() > 0.15).then(|| {
+        let line = line.normalize();
+        line * v.dot(line)
+    })
+}
+
+/// The speed up after a jump with the speed `up` off a face that the bear
+/// slides down with the speed `y` (down is negative). A jump out of a slide
+/// goes up, but it does not wipe out a long fall.
+pub fn leap_from_fall(y: f32, up: f32) -> f32 {
+    y.max(-1.0) + up - 1.2 * (-y - 4.0).max(0.0)
+}
+
 /// One step of a slide on the seat. Gives the velocity along the ground and
 /// how hard the paws brake (0 to 1).
 pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
@@ -1067,6 +1088,32 @@ mod tests {
         assert!(some > 0.4 && more > some && more < 1.8, "{some} {more}");
         assert!(face_rest(0.0, &p) > face_rest(1.0, &p));
         assert_eq!(face_rest(3.0, &p), 0.0);
+    }
+
+    #[test]
+    fn a_run_along_a_rock_keeps_the_part_along_it() {
+        // Up a slope of 38 degrees to -Z, with a wall on the right.
+        let a = 38f32.to_radians();
+        let floor = Vec3::new(0.0, a.cos(), a.sin());
+        let wall = Vec3::NEG_X;
+        let v = Vec3::new(1.0, 0.0, -2.0);
+        let along = along_rock(v, floor, wall).unwrap();
+        assert!(along.x.abs() < 1e-4 && along.z < -1.0, "{along}");
+        assert_eq!(along_rock(Vec3::NEG_X, floor, wall), None);
+        // Straight into it, nothing is left.
+        let none = along_rock(Vec3::X, floor, wall).unwrap();
+        assert!(none.length() < 1e-4, "{none}");
+    }
+
+    #[test]
+    fn a_jump_off_a_face_goes_up_and_keeps_a_long_fall() {
+        assert!(leap_from_fall(-3.0, 4.0) > 2.9);
+        assert!(leap_from_fall(-20.0, 4.0) < -15.0);
+        // A faster fall never ends in a slower one.
+        assert!((0..60).all(|i| {
+            let y = -0.5 * i as f32;
+            leap_from_fall(y - 0.5, 4.0) <= leap_from_fall(y, 4.0)
+        }));
     }
 
     #[test]

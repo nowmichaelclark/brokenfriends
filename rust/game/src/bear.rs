@@ -869,6 +869,11 @@ pub struct BfBear {
     #[export]
     #[init(val = FlowParams::default().slide_creep)]
     slide_creep: f32,
+    /// The part of a jump that a tired bear has on a face that it cannot stand
+    /// on.
+    #[export]
+    #[init(val = 0.45)]
+    tired_jump_part: f32,
 
     /// A bear that goes over a steep edge slower than this sits down and
     /// slides. A faster one flies, in m/s.
@@ -993,6 +998,14 @@ pub struct BfBear {
     stick_from: Option<(Vector2, f32)>,
     /// A slam turns the bear this much faster than a fall does.
     slam_spin: f32,
+    /// A rock that took the speed of a bear on its feet a moment ago: its
+    /// normal, and how long the bear still goes along it, in seconds.
+    beside: Option<(Vec3, f32)>,
+    /// How long the bear pushes into a corner with no way on, in seconds, and
+    /// the stick then.
+    corner: (f32, Vector2),
+    /// The body of the bear for the test of a place to stand.
+    fit_shape: Option<Gd<CapsuleShape3D>>,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -2235,8 +2248,17 @@ impl BfBear {
         if self.try_step(&mut velocity, wish, delta) {
             return;
         }
+        if on_floor && velocity.y < 0.5 {
+            self.go_beside(&mut velocity, delta);
+            self.stands_in_corner(&mut velocity, wish);
+        }
+        let place = self.base().get_global_position();
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
+        if on_floor && self.flow_steps {
+            self.look_beside(to_glam(velocity));
+            self.look_corner(place, wish, speed, delta);
+        }
         // From the air to the ground: the bear runs, rolls, slides or tumbles on.
         let lands = !on_floor && self.base().is_on_floor() && self.air_time > 0.05;
         if lands && self.land(velocity, wish) {
@@ -2509,6 +2531,11 @@ impl BfBear {
                 let settle = (-self.grab_settle_rate.max(1.0) * delta).exp();
                 self.grab_gap *= settle;
                 self.set_centre(climb.centre + self.grab_gap);
+                self.mode = Mode::Climb(climb);
+            }
+            // A roof is over the edge: there is no room to stand.
+            Step::Ground { feet } if self.no_room_up_there(feet) => {
+                climb.stop();
                 self.mode = Mode::Climb(climb);
             }
             Step::Ground { feet } => {

@@ -124,7 +124,9 @@ impl BearAnim {
         // It looks for its balance, back and forth.
         let shake = shake + 0.10 * smooth_noise(self.time * 1.1, 79.0) * f32::from(!v.tuck);
         let turn = self.seat_turn(now);
-        let sway = 0.06 * speed * smooth_noise(self.time * 2.3, 72.0)
+        // A steep face throws it from one side to the other.
+        let face = (0.8 - v.normal.y).clamp(0.0, 0.4);
+        let sway = (0.06 + 0.5 * face) * speed * smooth_noise(self.time * 2.3, 72.0)
             + 0.16 * smooth_noise(self.time * 0.9, 78.0);
         Vec2::new(back + shake, -0.42 * turn + sway)
     }
@@ -167,9 +169,10 @@ impl BearAnim {
         // A bear that lies on its back on a steep face has the ground right
         // behind it: its arms go out to the sides and take turns to grab.
         let flat = (-body.pitch / 0.85).clamp(0.0, 1.0);
-        let grab = noise(1.6, 85.0);
+        // The faster it goes, the faster they try.
+        let grab = 1.5 * noise(2.4 + 0.8 * speed, 85.0);
         let behind = Vec2::new(-0.85, 0.42).lerp(Vec2::new(0.25, 1.25), flat)
-            + Vec2::new(0.45 * grab.max(0.0), 0.35 * grab) * (0.35 + 0.65 * flat);
+            + Vec2::new(0.65 * grab.max(0.0), 0.45 * grab) * (0.35 + 0.65 * flat);
         a = a.lerp(behind - Vec2::new(0.8 * body.pitch, 0.0), k);
         a.x += 0.05 * k * noise(8.0, 76.0);
         length += 0.10 * k.max(inner) * (1.0 - flat);
@@ -195,8 +198,9 @@ impl BearAnim {
         let length = 0.94 + 0.05 * bump + 0.12 * v.brake;
         // On its back on a steep face, it kicks with bent legs.
         let flat = smooth((-body.pitch - 0.45) / 0.5);
-        let pedal = smooth_noise(self.time * 1.9, 86.0 + 5.0 * leg as f32);
-        let ahead = ahead + flat * (0.55 + 0.35 * pedal);
+        let rate = 2.4 + 0.8 * speed;
+        let pedal = 1.4 * smooth_noise(self.time * rate, 86.0 + 5.0 * leg as f32);
+        let ahead = ahead + flat * (0.50 + 0.45 * pedal);
         let (out, length) = (out + 0.12 * flat, length - flat * (0.16 + 0.10 * pedal));
         (Vec2::new(ahead + body.pitch, out), length)
     }

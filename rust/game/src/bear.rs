@@ -928,7 +928,7 @@ impl ICharacterBody3D for BfBear {
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
 
-        self.rope_buttons(delta, rope);
+        let jump_pressed = self.rope_buttons(delta, rope, jump_pressed);
         match self.mode {
             Mode::Walk if self.hangs_on_rope() => {
                 self.hang(delta, wish, jog, jump_pressed, let_go_pressed)
@@ -1382,7 +1382,7 @@ impl BfBear {
                 self.wet.mean() * 100.0
             ),
             Mode::Walk if self.hangs_on_rope() => {
-                format!("rope   stamina {stamina:.0}%")
+                format!("{}   stamina {stamina:.0}%", self.rope_text())
             }
             Mode::Walk if self.exhausted => format!("walk (tired)   stamina {stamina:.0}%"),
             Mode::Walk => format!("walk   stamina {stamina:.0}%"),

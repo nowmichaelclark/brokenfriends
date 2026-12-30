@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::rope::{
-    air_after_rope, button, find_target, ground_place, hold_of, rope_profile, stamina_on_rope,
-    swing_aim, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
+    air_after_rope, button, find_target, ground_place, hold_of, quick_target, rope_profile,
+    stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use godot::classes::Node3D as GdNode3D;
@@ -46,6 +46,12 @@ pub(super) struct RopeKit {
     reel: f32,
     /// The player pushes up or down the rope.
     wants: f32,
+    /// The speed at which the bear pulls itself up over the ground, in m/s.
+    lift: f32,
+    /// The player went down the rope: the bear does not pull itself up.
+    low: bool,
+    /// The bear threw the spike in the air: it takes the rope at once.
+    from_air: bool,
     /// The place that a throw goes to, while the player aims.
     mark: Option<Hit>,
     /// The bear flies off a swing: it keeps its speed until it lands.
@@ -161,8 +167,10 @@ impl BfBear {
         }
     }
 
-    /// The start of a step: the buttons of the rope.
-    pub(super) fn rope_buttons(&mut self, delta: f32, input: RopeInput) {
+    /// The start of a step: the buttons of the rope. Gives the press of the
+    /// jump button back if the rope did not use it: a jump press in the air
+    /// takes the rope.
+    pub(super) fn rope_buttons(&mut self, delta: f32, input: RopeInput, jump: bool) -> bool {
         if let Some(node) = self.rope_node() {
             let node = node.bind();
             self.rope.can_throw = node.can_throw();
@@ -188,10 +196,13 @@ impl BfBear {
         }
         let step = p.reel_accel * delta;
         self.rope.reel += (wanted - self.rope.reel).clamp(-step, step);
+        if self.rope.wants != 0.0 {
+            self.rope.low = self.rope.wants < 0.0;
+        }
         if self.mode == Mode::Tumble {
             self.rope.pressed = false;
             self.rope.mark = None;
-            return;
+            return jump;
         }
 
         let place = self.rope_place();
@@ -225,22 +236,58 @@ impl BfBear {
         }
 
         // The player pulls at the rope: the bear takes it and hangs. From a
-        // wall, it goes on up the rope.
-        if self.rope.wants > 0.0 && can.up_part > 0.0 {
-            let body = self.middle();
-            let takes = match &mut self.rope.rope {
-                Rope::Planted(planted) => planted.grab(body),
-                _ => false,
-            };
-            if takes {
-                if let Mode::Climb(_) = self.mode {
-                    self.let_go(Vector3::ZERO);
-                }
-                if !matches!(self.mode, Mode::Mantle { .. }) {
-                    self.swimming = false;
-                    self.event("rope_take");
-                }
+        // wall, it goes on up the rope. From the ground, it leaps into it.
+        let in_air = place == Place::Air && self.air_time > self.coyote_time;
+        let pulls = self.rope.wants > 0.0 && can.up_part > 0.0;
+        if (pulls || (jump && in_air)) && !matches!(self.mode, Mode::Mantle { .. }) {
+            if self.take_rope(place) {
+                return false;
             }
+        }
+        jump
+    }
+
+    /// The bear takes the planted rope and hangs on it. From the ground, it
+    /// leaps into it. Gives false if the spike is not above it.
+    fn take_rope(&mut self, place: Place) -> bool {
+        let body = self.middle();
+        let takes = match &mut self.rope.rope {
+            Rope::Planted(planted) => planted.grab(body),
+            _ => false,
+        };
+        if !takes {
+            return false;
+        }
+        if let Mode::Climb(_) = self.mode {
+            self.let_go(Vector3::ZERO);
+        }
+        self.swimming = false;
+        if place == Place::Ground {
+            let up = jump_speed(self.rope.p.leap_height, self.fall_acceleration);
+            let mut v = self.base().get_velocity();
+            v.y = v.y.max(up);
+            self.base_mut().set_velocity(v);
+        }
+        self.rope.low = false;
+        self.event("rope_take");
+        true
+    }
+
+    /// The rope for the debug text.
+    pub(super) fn rope_text(&self) -> String {
+        match &self.rope.rope {
+            Rope::Planted(planted) => format!(
+                "rope {:.2} of {:.2} m{}{}",
+                planted.line.pin().distance(self.middle()),
+                planted.line.free(),
+                if self.rope.tight { " tight" } else { "" },
+                if self.rope.wall.is_some() {
+                    " wall"
+                } else {
+                    ""
+                },
+            ),
+            _ => "no rope".into(),
         }
     }
 
@@ -265,6 +312,7 @@ impl BfBear {
                 };
                 let grip = surface.grip(&hit);
                 self.rope.rope.throw(hit, grip, body, &p);
+                self.rope.from_air = place == Place::Air;
                 self.event(&format!("rope_throw:{:.1}m", hit.point.distance(body)));
             }
             Act::Plant => {
@@ -328,11 +376,8 @@ impl BfBear {
         );
         let mut surface = self.surface()?;
         let seen = find_target(&mut surface, body, look, range, &p);
-        if aimed {
-            return seen;
-        }
-        let above = |hit: &Hit| hit.point.y > body.y + 1.0;
-        if seen.as_ref().is_some_and(above) {
+        // A player who looks well up means that place.
+        if aimed || (look.y > 0.35 && seen.is_some_and(|hit| hit.point.y > body.y + 1.0)) {
             return seen;
         }
         let v = self.base().get_velocity();
@@ -343,13 +388,7 @@ impl BfBear {
         } else {
             Vec2::new(look.x, look.z)
         };
-        let wide = RopeParams {
-            aim_help: p.swing_aim_help,
-            ..p
-        };
-        find_target(&mut surface, body, swing_aim(way, &p), range, &wide)
-            .filter(above)
-            .or(seen)
+        quick_target(&mut surface, body, way, range, &p).or(seen)
     }
 
     /// Tells the recorder and the look what the rope did.
@@ -461,13 +500,22 @@ impl BfBear {
             self.rope.rope = rope;
             return;
         };
+        let lift = match self.surface() {
+            Some(mut surface) if !self.rope.low => planted.line.lift(&mut surface, &p),
+            _ => 0.0,
+        };
+        let step = p.lift_speed * 6.0 * delta;
+        self.rope.lift += (lift - self.rope.lift).clamp(-step, step);
+        let reel = if self.rope.reel < 0.0 {
+            self.rope.reel
+        } else {
+            self.rope.reel.max(self.rope.lift)
+        };
         let up = (planted.line.pin() - body).normalize_or(Vec3::Y);
         let mut push = Vec3::new(wish.x, 0.0, wish.y) * (p.push * can.push_part * up.y.max(0.0));
         push += to_glam(self.wind) * 1.5;
         push += to_glam(self.fall_push(delta, to_godot(velocity))) / delta.max(1e-4);
-        let s = planted
-            .line
-            .swing(body, velocity, self.rope.reel, push, delta, &p);
+        let s = planted.line.swing(body, velocity, reel, push, delta, &p);
         self.rope.tight = s.tight;
         self.base_mut().set_velocity(to_godot(s.travel));
         self.base_mut().move_and_slide();
@@ -536,7 +584,7 @@ impl BfBear {
         }
 
         // Down on the ground: the bear walks on with its speed.
-        if self.base().is_on_floor() && self.rope.reel <= 0.0 {
+        if self.base().is_on_floor() && reel <= 0.0 {
             self.set_hanging(false);
             self.timers = JumpTimers::default();
             self.event("rope_land");
@@ -544,6 +592,16 @@ impl BfBear {
         }
         if self.rope.reel > 0.0 && self.climb_over_top() {
             return;
+        }
+        // At the top of the rope with no place to stand, the bear goes on up
+        // the rock with its paws.
+        let mut wish = wish;
+        if let (Some(n), true) = (self.rope.wall, self.rope.reel > 0.0) {
+            let near = matches!(&self.rope.rope, Rope::Planted(planted)
+                if planted.line.free() < p.shortest + 0.1);
+            if near && wish == Vector2::ZERO {
+                wish = Vector2::new(-n.x, -n.z).normalized_or_zero();
+            }
         }
         self.try_grab(delta, wish);
     }
@@ -558,7 +616,10 @@ impl BfBear {
         let Rope::Planted(planted) = &self.rope.rope else {
             return false;
         };
-        let Some(feet) = planted.line.top(&mut surface, body, &p) else {
+        let Some(feet) = planted
+            .line
+            .top(&mut surface, body, self.rope.wall.is_some(), &p)
+        else {
             return false;
         };
         // Room for the bear to stand.
@@ -648,6 +709,11 @@ impl BfBear {
         }
         if let Some(event) = self.rope.rope.fly(body, delta, &p) {
             self.rope_event(event, 3.0);
+            // A throw in the air goes straight into the swing, also if the
+            // bear landed before the spike held.
+            if event == RopeEvent::Planted && self.rope.from_air && self.mode == Mode::Walk {
+                self.take_rope(self.rope_place());
+            }
             if event == RopeEvent::Back && std::mem::take(&mut self.rope.again) {
                 let place = self.rope_place();
                 let can = rope_profile(self.limbs);
@@ -696,6 +762,7 @@ impl BfBear {
             }
         }
         if let Some(event) = caught {
+            self.rope.low = false;
             let pull = self.base().get_velocity().length();
             self.rope_event(event, pull);
         }

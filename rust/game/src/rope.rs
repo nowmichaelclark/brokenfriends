@@ -69,6 +69,12 @@ pub struct RopeParams {
     pub rest_seconds: f32,
     /// How fast the speed up and down the rope changes, in m/s each second.
     pub reel_accel: f32,
+    /// The bear pulls itself up at this speed, so that its swing goes over
+    /// the ground and not into it. In m/s.
+    pub lift_speed: f32,
+    /// The middle of the bear stays this far over the ground at the lowest
+    /// place of a swing.
+    pub lift_clear: f32,
     /// The speed of a kick off a wall in m/s.
     pub kick_speed: f32,
     /// A leap off the rope adds a jump of this height.
@@ -104,11 +110,13 @@ impl Default for RopeParams {
             catch_drop: 0.3,
             catch_clearance: 1.0,
             max_slope: 50f32.to_radians(),
-            up_speed: 0.7,
+            up_speed: 1.1,
             down_speed: 1.6,
             up_stamina_seconds: 40.0,
             rest_seconds: 8.0,
             reel_accel: 6.0,
+            lift_speed: 5.0,
+            lift_clear: 0.6,
             kick_speed: 2.6,
             leap_height: 0.35,
             gravity: 14.0,
@@ -481,9 +489,16 @@ impl Line {
     /// Looks for a place to stand at the top of the rope: beside a spike
     /// in a floor, or behind the edge that the rope goes over. Gives the
     /// place for the feet. The bear uses it when it is at the end of the
-    /// way up (the same move as from a wall to a ledge).
-    pub fn top(&self, surface: &mut impl Surface, body: Vec3, p: &RopeParams) -> Option<Vec3> {
-        if self.free() > p.shortest + 0.05 {
+    /// way up (the same move as from a wall to a ledge). `at_wall`: rock
+    /// holds the bear a little away from the end.
+    pub fn top(
+        &self,
+        surface: &mut impl Surface,
+        body: Vec3,
+        at_wall: bool,
+        p: &RopeParams,
+    ) -> Option<Vec3> {
+        if self.free() > p.shortest + if at_wall { 0.35 } else { 0.05 } {
             return None;
         }
         let pin = self.pin();
@@ -500,6 +515,23 @@ impl Line {
             }
         }
         None
+    }
+
+    /// Gives how fast the bear must pull itself up, so that the lowest place
+    /// of its swing is over the ground. 0: the swing is free. A pin that is
+    /// itself near the ground does not count (the bear hangs at an edge).
+    pub fn lift(&self, surface: &mut impl Surface, p: &RopeParams) -> f32 {
+        let pin = self.pin();
+        let free = self.free();
+        let low = pin - Vec3::Y * (free + p.lift_clear);
+        let Some(hit) = surface.cast(pin, low) else {
+            return 0.0;
+        };
+        let high = pin.y - hit.point.y;
+        if hit.normal.y < p.max_slope.cos() || high < 3.0 * p.lift_clear {
+            return 0.0;
+        }
+        ((free + p.lift_clear - high) * 4.0).clamp(0.0, p.lift_speed)
     }
 
     /// The part of the rope that hangs down after the bear let go: from
@@ -823,6 +855,30 @@ pub fn swing_aim(way: Vec2, p: &RopeParams) -> Vec3 {
     let way = way.normalize_or_zero();
     let (up, ahead) = p.swing_aim.sin_cos();
     Vec3::new(way.x * ahead, up, way.y * ahead)
+}
+
+/// Finds the place for a quick throw of a bear in the air: over its way, or
+/// to a side, or behind it. The place is above the bear. Thus a bear that
+/// falls past a cliff can throw the spike back at the rock. This uses at
+/// most 102 ray casts, once.
+pub fn quick_target(
+    surface: &mut impl Surface,
+    from: Vec3,
+    way: Vec2,
+    range: f32,
+    p: &RopeParams,
+) -> Option<Hit> {
+    let wide = RopeParams {
+        aim_help: p.swing_aim_help,
+        ..*p
+    };
+    [0.0f32, 60.0, -60.0, 120.0, -120.0, 180.0]
+        .into_iter()
+        .find_map(|turn| {
+            let way = Vec2::from_angle(turn.to_radians()).rotate(way);
+            find_target(surface, from, swing_aim(way, p), range, &wide)
+                .filter(|hit| hit.point.y > from.y + 0.5)
+        })
 }
 
 /// Gives the place where the bear plants the spike by hand on the ground: a
@@ -1336,7 +1392,7 @@ mod tests {
             planted.line.wrap(&mut rock, body, next, &p);
             body = next;
             low = low.min(body.y);
-            top = planted.line.top(&mut rock, body, &p);
+            top = planted.line.top(&mut rock, body, false, &p);
             if i > 360 && top.is_some() {
                 break;
             }
@@ -1373,6 +1429,51 @@ mod tests {
         let mut step = Rock::new(|v: Vec3| -0.8 - v.y);
         assert_eq!(planted.follow(&mut step, body, false, &p), None);
         assert!(!planted.hanging);
+    }
+
+    #[test]
+    fn a_quick_throw_finds_the_cliff_behind() {
+        // The bear falls away from a cliff: rock only behind it.
+        let mut rock = Rock::new(|at: Vec3| -at.x);
+        let p = RopeParams::default();
+        let from = Vec3::new(2.0, 0.0, 0.0);
+        let hit = quick_target(&mut rock, from, Vec2::X, p.length, &p).expect("a place");
+        assert!(hit.point.x.abs() < 0.05 && hit.point.y > 0.5, "{hit:?}");
+    }
+
+    #[test]
+    fn a_swing_goes_over_the_ground() {
+        // A roof at 6 m, and the spike 6 m ahead: the rope is longer than the
+        // room is high.
+        let mut rock = Rock::new(|at: Vec3| (-at.y).max(at.y - 6.0));
+        let p = RopeParams::default();
+        let pin = Hit {
+            point: Vec3::new(0.0, 6.0, 0.0),
+            normal: -Vec3::Y,
+        };
+        let mut body = Vec3::new(-6.0, 0.6, 0.0);
+        let mut v = Vec3::new(3.0, 0.0, 0.0);
+        let mut line = Line::new(&pin, body, &p);
+        let (mut low, mut far, mut fast): (f32, f32, f32) = (9.0, -9.0, 0.0);
+        for _ in 0..180 {
+            let lift = line.lift(&mut rock, &p);
+            let s = line.swing(body, v, lift, Vec3::ZERO, DT, &p);
+            body += s.travel * DT;
+            v = s.after;
+            low = low.min(body.y);
+            far = far.max(body.x);
+            fast = fast.max(v.length());
+        }
+        assert!(low > 0.3, "the lowest place is {low}");
+        assert!(far > 3.0, "the swing goes to {far}");
+        assert!(fast > 5.0 && fast < 14.0, "fastest {fast}");
+        // Beside a spike in the floor, nothing pulls the bear.
+        let floor = Hit {
+            point: Vec3::ZERO,
+            normal: Vec3::Y,
+        };
+        let line = Line::new(&floor, Vec3::new(0.5, -0.5, 0.0), &p);
+        assert_eq!(line.lift(&mut rock, &p), 0.0);
     }
 
     #[test]

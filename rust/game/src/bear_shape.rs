@@ -239,7 +239,7 @@ fn smooth_cut(a: f32, b: f32, k: f32) -> f32 {
 }
 
 /// An orthonormal basis whose Z axis is `facing`.
-fn basis_facing(facing: Vec3) -> Mat3 {
+pub fn basis_facing(facing: Vec3) -> Mat3 {
     let z = facing.normalize_or(Vec3::Z);
     let helper = if z.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
     let x = helper.cross(z).normalize();
@@ -256,19 +256,32 @@ pub struct Piece {
     pub cuts: Vec<Sdf>,
     /// The size of the smooth union and the cuts, in metres.
     pub blend: f32,
+    /// The size of the mesh cells, if this piece needs its own.
+    pub cell: Option<f32>,
 }
 
 impl Piece {
-    fn new(blend: f32) -> Piece {
+    pub fn new(blend: f32) -> Piece {
         Piece {
             shapes: Vec::new(),
             cuts: Vec::new(),
             blend,
+            cell: None,
         }
     }
 
-    fn with(mut self, sdf: Sdf, look: Look) -> Piece {
+    pub fn fine(mut self, cell: f32) -> Piece {
+        self.cell = Some(cell);
+        self
+    }
+
+    pub fn with(mut self, sdf: Sdf, look: Look) -> Piece {
         self.shapes.push((sdf, look));
+        self
+    }
+
+    pub fn cut(mut self, sdf: Sdf) -> Piece {
+        self.cuts.push(sdf);
         self
     }
 
@@ -409,7 +422,7 @@ pub struct Part {
 }
 
 /// Finds the surface along a ray that starts inside the shape.
-fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 {
+pub fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 {
     let dir = dir.normalize_or(Vec3::Y);
     let (mut inside, mut outside) = (0.0_f32, 0.25_f32);
     for _ in 0..40 {
@@ -424,7 +437,7 @@ fn surface_along(distance: &dyn Fn(Vec3) -> f32, from: Vec3, dir: Vec3) -> Vec3 
 }
 
 /// The outward normal of a field at `p`, from central differences.
-fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
+pub fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
     let e = 1e-4;
     Vec3::new(
         distance(p + Vec3::X * e) - distance(p - Vec3::X * e),
@@ -435,7 +448,7 @@ fn gradient(distance: &dyn Fn(Vec3) -> f32, p: Vec3) -> Vec3 {
 }
 
 /// Moves a point onto the surface of a field.
-fn project(distance: &dyn Fn(Vec3) -> f32, mut p: Vec3) -> Vec3 {
+pub fn project(distance: &dyn Fn(Vec3) -> f32, mut p: Vec3) -> Vec3 {
     for _ in 0..6 {
         p -= gradient(distance, p) * distance(p);
     }
@@ -943,7 +956,7 @@ pub fn mesh_part(def: &PartDef, cell: f32) -> Part {
             .filter(|(j, _)| *j != i)
             .map(|(_, p)| p)
             .collect();
-        let piece_mesh = mesh_piece(piece, cell);
+        let piece_mesh = mesh_piece(piece, piece.cell.unwrap_or(cell));
         mesh.append(cull_hidden(piece_mesh, &others, 0.0015));
     }
     for tube in &def.tubes {

@@ -2,6 +2,7 @@
 //! the wet value of each part, and the pose of the parts (`anim`).
 
 use crate::anim::{AnimInput, AnimParams, BearAnim, Ground, Pose, Rig, LIMBS};
+use crate::bear_looks::{self, Plush};
 use crate::bear_shape::{self, PartId, Recipe, Seam};
 use crate::lost_limb::PartLook;
 use crate::ragdoll::RagdollPart;
@@ -48,8 +49,24 @@ uniform vec3 wobble_offset = vec3(0.0);
 // close to it. A lost limb has its own value.
 instance uniform float shown : hint_range(0.0, 1.0) = 1.0;
 
+// Long fur (an exploration, `bear_looks.rs`): layers of the mesh, one over
+// the other. UV2.x is the place of a layer, 0 the cloth and 1 the ends.
+uniform float pile_m = 0.0;
+uniform float strands_per_metre = 900.0;
+uniform float pile_droop = 0.8;
+// A limb that bends (an exploration): the angle between its two ends, its
+// length, the rest direction and the side of the knee.
+uniform float bend_angle = 0.0;
+uniform float bend_length = 1.0;
+uniform vec3 bend_along = vec3(0.0, -1.0, 0.0);
+uniform vec3 bend_side = vec3(0.0, 0.0, 1.0);
+// 1 keeps the end of the limb straight (a foot at an ankle).
+uniform float bend_ankle = 0.0;
+
 varying vec3 obj_pos;
 varying vec3 obj_normal;
+varying float layer;
+varying float hair_long;
 
 float hash(vec3 p) {
     return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -65,6 +82,50 @@ void vertex() {
         float near = 1.0 - smoothstep(0.0, wobble_radius, distance(obj_pos, wobble_centre));
         VERTEX += wobble_offset * near;
     }
+    layer = UV2.x;
+    hair_long = 1.0;
+    if (layer > 0.0) {
+        // The fur stands off the cloth and hangs a little.
+        float l = pile_m * fur * layer * UV2.y;
+        hair_long = UV2.y * fur;
+        VERTEX += NORMAL * l + vec3(0.0, -pile_droop, 0.0) * l * layer;
+    }
+    if (bend_angle != 0.0) {
+        // The limb is an arc. Its two ends stay on the line `bend_along`.
+        float t = dot(VERTEX, bend_along) / bend_length;
+        float inside = clamp(t, 0.0, 0.86);
+        float k = bend_angle / 0.86;
+        float r = bend_length / k;
+        float h = k * (inside - 0.43);
+        float x = r * (sin(h) + sin(bend_angle * 0.5));
+        float y = r * (cos(h) - cos(bend_angle * 0.5));
+        vec3 third = cross(bend_along, bend_side);
+        h *= 1.0 - bend_ankle * smoothstep(0.55, 0.86, t);
+        vec3 dir = bend_along * cos(h) - bend_side * sin(h);
+        vec3 out_dir = bend_side * cos(h) + bend_along * sin(h);
+        float side = dot(VERTEX, bend_side);
+        float rest = (t - inside) * bend_length;
+        VERTEX = bend_along * x + bend_side * y + dir * rest
+            + out_dir * side + third * dot(VERTEX, third);
+        NORMAL = dir * dot(NORMAL, bend_along) + out_dir * dot(NORMAL, bend_side)
+            + third * dot(NORMAL, third);
+    }
+}
+
+vec3 hash3(vec3 p) {
+    return vec3(hash(p), hash(p + 17.3), hash(p + 41.9));
+}
+
+// The strand at a place: x is its height (0 to 1), y its own brightness.
+vec2 strand(vec3 p) {
+    // Turned, so the rows of the grid do not show.
+    p = mat3(vec3(0.36, 0.48, -0.80), vec3(-0.80, 0.60, 0.0), vec3(0.48, 0.64, 0.60)) * p;
+    vec3 cell = floor(p);
+    vec3 f = fract(p) - 0.5;
+    vec3 h = hash3(cell);
+    float d = length(f - (h - 0.5) * 0.4) / 0.62;
+    float tall = 0.35 + 0.65 * h.x;
+    return vec2(tall * (1.0 - d * d), h.y);
 }
 
 vec4 triplanar(vec3 p, vec3 w) {
@@ -82,11 +143,35 @@ float dither(vec2 pixel) {
 }
 
 void fragment() {
+    // The layers of long fur make no shadow: it would sparkle on the fur.
+    if (IN_SHADOW_PASS && layer > 0.0) {
+        discard;
+    }
     // The shadow stays, so the player sees where the bear is.
     if (shown < 1.0 && !IN_SHADOW_PASS && dither(FRAGCOORD.xy) > shown) {
         discard;
     }
     float fur = COLOR.r;
+    vec2 hair = vec2(0.0);
+    float far_fur = 0.0;
+    if (pile_m > 0.0 && fur > 0.5) {
+        // Far away a hair is thinner than a pixel and sparkles. So the hairs
+        // get coarser with the distance (about 2 pixels), and the light and
+        // dark between them goes.
+        float pixels = length(fwidth(obj_pos)) * strands_per_metre;
+        float coarse = exp2(max(0.0, ceil(log2(max(pixels, 0.01) * 1.6))));
+        far_fur = smoothstep(0.5, 1.6, pixels);
+        hair = strand(obj_pos * strands_per_metre / coarse);
+        // Tufts: mohair lies in locks, not hair by hair.
+        float lock = strand(obj_pos * strands_per_metre / coarse * 0.21 + 3.0).x;
+        float height = max(hair.x, 0.0) * (0.62 + 0.55 * max(lock, 0.0));
+        // Far away the fur that faces the camera is one closed surface. Only
+        // the outline stays rough.
+        height = mix(height, 1.0, far_fur * smoothstep(0.30, 0.60, dot(NORMAL, VIEW)));
+        if (layer > 0.0 && (hair_long < 0.06 || height < layer * 0.92)) {
+            discard;
+        }
+    }
     vec3 w = pow(abs(normalize(obj_normal)), vec3(4.0));
     w /= (w.x + w.y + w.z);
     vec4 t = triplanar(obj_pos * tiles_per_metre, w);
@@ -104,6 +189,11 @@ void fragment() {
     colour = mix(colour, worn_colour * (0.85 + 0.3 * t.r), worn_mask * worn * fur);
     // The felt has a faint texture too.
     colour *= mix(1.0, 0.9 + 0.2 * t.g, COLOR.g * (1.0 - fur));
+    if (pile_m > 0.0) {
+        // Dark between the roots, light at the ends.
+        float shade = mix(0.50, 1.22, layer) * (0.85 + 0.3 * hair.y);
+        colour *= mix(1.0, mix(shade, 0.93 + 0.10 * layer, far_fur), fur);
+    }
     // Wet cloth is darker.
     colour *= mix(1.0, 0.55, wet);
 
@@ -509,6 +599,8 @@ pub struct BfBearModel {
     /// The fixed points that the animation needs.
     rig: Option<Rig>,
     anim: BearAnim,
+    /// The limbs bend (an exploration, `bear_looks.rs`): 0 is stiff.
+    bend: f32,
     /// The last hump offset that the body material got.
     hump: Vector3,
     /// The smoothed time of one animation step, in microseconds.
@@ -625,6 +717,7 @@ impl BfBearModel {
     /// the pose is a mix of the ragdoll pose and the animation.
     fn apply_pose(&mut self, pose: &Pose) {
         let blend = self.blend;
+        let crawls = self.limb_looks[2..].iter().all(|l| *l == LimbLook::Gone);
         let mix = |i: usize, to: glam::Affine3A| -> Transform3D {
             match blend.and_then(|b| b.from[i].map(|from| (from, b.weight()))) {
                 Some((from, k)) => to_transform(&mix_affine(&from, &to, k)),
@@ -651,7 +744,11 @@ impl BfBearModel {
                 PartId::RightEar => node.set_basis(to_basis(pose.ears[1])),
                 limb => {
                     if let Some(l) = LIMBS.iter().position(|&x| x == limb) {
-                        node.set_transform(mix(i, pose.limbs[l]));
+                        let mut to = pose.limbs[l];
+                        if let (true, Some(rig)) = (self.bend > 0.0, self.rig) {
+                            to = bend_limb(material, &rig, l, to, self.bend, crawls);
+                        }
+                        node.set_transform(mix(i, to));
                     }
                 }
             }
@@ -949,7 +1046,27 @@ impl BfBearModel {
             cell: self.mesh_cell_m.max(0.004),
             ..Recipe::default()
         };
-        let parts = bear_shape::build(&recipe);
+        let plush = Plush::from_args();
+        let mut piles: Vec<Vec<f32>> = Vec::new();
+        let parts = match &plush {
+            Some(p) => {
+                let c = |c: [f32; 3]| Color::from_rgb(c[0], c[1], c[2]);
+                self.fur_colour = c(p.fur);
+                self.pad_colour = c(p.felt);
+                self.worn_colour = c(p.worn);
+                self.worn_amount = p.worn_amount;
+                self.thread_colour = Color::from_rgb(0.022, 0.018, 0.016);
+                let mut parts = Vec::new();
+                for f in bear_looks::build(p) {
+                    parts.push(f.part);
+                    piles.push(f.pile);
+                }
+                parts
+            }
+            None => bear_shape::build(&recipe),
+        };
+        let layers = plush.as_ref().map_or(0, |p| p.layers.min(24));
+        self.bend = plush.as_ref().map_or(0.0, |p| p.bend);
 
         crate::caves::register_cave_sky_global();
         let mut shader = Shader::new_gd();
@@ -958,7 +1075,7 @@ impl BfBearModel {
 
         self.wet = vec![0.0; PartId::ALL.len()];
         self.triangles = 0;
-        for part in &parts {
+        for (n, part) in parts.iter().enumerate() {
             let mut material = ShaderMaterial::new_gd();
             material.set_shader(&shader);
             if let Some(texture) = &texture {
@@ -966,7 +1083,15 @@ impl BfBearModel {
             }
             let mut node = MeshInstance3D::new_alloc();
             node.set_name(part.id.name());
-            node.set_mesh(&array_mesh(&part.mesh));
+            node.set_mesh(&array_mesh(
+                &part.mesh,
+                layers,
+                piles.get(n).map_or(&[], |p| p.as_slice()),
+            ));
+            if let Some(p) = &plush {
+                let pile = if layers > 0 { p.pile } else { 0.0 };
+                material.set_shader_parameter("pile_m", &pile.to_variant());
+            }
             node.set_material_override(&material.clone().upcast::<Material>());
             // The node sits at the joint, relative to the joint of the parent.
             let parent_joint = part
@@ -980,7 +1105,7 @@ impl BfBearModel {
                 Some(mut parent) => parent.add_child(&node),
                 None => self.base_mut().add_child(&node),
             }
-            self.triangles += part.mesh.triangles();
+            self.triangles += part.mesh.triangles() * (1 + layers as usize);
             self.parts.push((part.id, node, material));
             self.seams.push((part.id, part.seam));
         }
@@ -1117,8 +1242,86 @@ fn fur_texture() -> Option<Gd<ImageTexture>> {
     ImageTexture::create_from_image(&image)
 }
 
-/// Changes a part mesh into a Godot mesh with one surface.
-fn array_mesh(mesh: &bear_shape::PartMesh) -> Gd<ArrayMesh> {
+/// A mock-up of knees and elbows (`bear_looks.rs`). The pose gives a stiff
+/// limb that becomes shorter to reach its target. Here the limb keeps its
+/// length and bends in an arc, so its end is at the same place. `slack` is
+/// the length of the limb as a part of its rest length.
+fn bend_limb(
+    material: &mut Gd<ShaderMaterial>,
+    rig: &Rig,
+    limb: usize,
+    pose: glam::Affine3A,
+    slack: f32,
+    crawls: bool,
+) -> glam::Affine3A {
+    let length = rig.limb_tip[limb].length().max(1e-3);
+    let along = rig.limb_tip[limb] / length;
+    let stretch = pose.transform_vector3(along).length().max(0.1);
+    // The knee goes forward, the elbow goes back and out.
+    let out = if rig.limb_joint[limb].x > 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let pole = if crawls && limb < 2 {
+        // The elbow of a bear that lies must not go into the ground.
+        glam::Vec3::new(out, 0.0, 0.25)
+    } else if limb < 2 {
+        glam::Vec3::new(0.35 * out, 0.0, -1.0)
+    } else {
+        glam::Vec3::new(0.12 * out, 0.0, 1.0)
+    };
+    let side = (pole - along * pole.dot(along)).normalize_or(glam::Vec3::Z);
+    // The chord of an arc: length * sin(a / 2) / (a / 2). The end of the
+    // limb after the arc is straight; the shader counts it too.
+    let chord = |a: f32| {
+        let k = a / 0.86;
+        let half = 0.5 * a;
+        if a < 1e-3 {
+            1.0
+        } else {
+            2.0 * half.sin() / k + 0.14 * if limb < 2 { half.cos() } else { 1.0 }
+        }
+    };
+    let want = (stretch / slack).min(0.9995);
+    let (mut lo, mut hi) = (0.0_f32, 2.2_f32);
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        if chord(mid) > want {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let angle = lo.max(1e-3);
+    let real = length * slack * (stretch / slack / 0.9995).max(1.0);
+    // Without the stretch, but a little longer (the slack).
+    let scale = (real / length) / stretch;
+    let m = glam::Mat3::IDENTITY
+        + glam::Mat3::from_cols(along * along.x, along * along.y, along * along.z) * (scale - 1.0);
+    // The straight end leans to the side of the arc: turn it back, so the
+    // end is on the line to the target.
+    let lean = if limb < 2 {
+        0.14 * (0.5 * angle).sin() / chord(angle)
+    } else {
+        0.0
+    };
+    let turn = glam::Quat::from_axis_angle(along.cross(side), lean.atan());
+    material.set_shader_parameter("bend_angle", &angle.to_variant());
+    let ankle = if limb < 2 { 0.0_f32 } else { 1.0 };
+    material.set_shader_parameter("bend_ankle", &ankle.to_variant());
+    material.set_shader_parameter("bend_length", &length.to_variant());
+    material.set_shader_parameter("bend_along", &to_vector(along).to_variant());
+    material.set_shader_parameter("bend_side", &to_vector(side).to_variant());
+    pose * glam::Affine3A::from_mat3(m) * glam::Affine3A::from_quat(turn)
+}
+
+/// Changes a part mesh into a Godot mesh with one surface. `layers` is the
+/// number of layers of long fur over it (0 for the bear of today).
+fn array_mesh(mesh: &bear_shape::PartMesh, layers: u32, pile: &[f32]) -> Gd<ArrayMesh> {
+    if layers > 0 {
+        return fur_mesh(mesh, layers, pile);
+    }
     let v3 = |p: &[f32; 3]| Vector3::new(p[0], p[1], p[2]);
     let positions: PackedVector3Array = mesh.positions.iter().map(v3).collect();
     let normals: PackedVector3Array = mesh.normals.iter().map(v3).collect();
@@ -1134,6 +1337,51 @@ fn array_mesh(mesh: &bear_shape::PartMesh) -> Gd<ArrayMesh> {
     arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
     arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
     arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut out = ArrayMesh::new_gd();
+    out.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    out
+}
+
+/// The mesh of a part with layers of long fur. Each layer is a copy of the
+/// fur, and UV2.x tells the shader which layer it is.
+fn fur_mesh(mesh: &bear_shape::PartMesh, layers: u32, pile: &[f32]) -> Gd<ArrayMesh> {
+    let mut positions = PackedVector3Array::new();
+    let mut normals = PackedVector3Array::new();
+    let mut colours = PackedColorArray::new();
+    let mut place = PackedVector2Array::new();
+    let mut indices = PackedInt32Array::new();
+    for layer in 0..=layers {
+        let start = positions.len() as i32;
+        for i in 0..mesh.positions.len() {
+            let (p, n, l) = (mesh.positions[i], mesh.normals[i], mesh.looks[i]);
+            positions.push(Vector3::new(p[0], p[1], p[2]));
+            normals.push(Vector3::new(n[0], n[1], n[2]));
+            colours.push(Color::from_rgba(l[0], l[1], l[2], l[3]));
+            place.push(Vector2::new(
+                layer as f32 / layers as f32,
+                pile.get(i).copied().unwrap_or(1.0),
+            ));
+        }
+        for tri in mesh.indices.chunks_exact(3) {
+            // The felt, the thread and the buttons have no fur.
+            let furry = |i: u32| {
+                let long = pile.get(i as usize).copied().unwrap_or(1.0) > 0.05;
+                long && mesh.looks[i as usize][0] > 0.5
+            };
+            if layer == 0 || tri.iter().any(|&i| furry(i)) {
+                for &i in tri {
+                    indices.push(start + i as i32);
+                }
+            }
+        }
+    }
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::TEX_UV2.ord() as usize, &place.to_variant());
     arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
     let mut out = ArrayMesh::new_gd();
     out.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);

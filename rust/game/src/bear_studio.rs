@@ -14,6 +14,7 @@
 //! It needs a window. `tools/bear-studio.sh` runs it and joins the pictures.
 
 use crate::bear::{BfBear, BEAR_GROUP};
+use crate::bear_model::BfBearModel;
 use crate::follow_camera::{BfFollowCamera, FOLLOW_CAMERA_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::terrain::TERRAIN_GROUP;
@@ -59,6 +60,14 @@ enum Act {
     },
     /// The left arm hangs on its thread, and the right leg is loose.
     Torn,
+    /// Two seams strain, but they hold.
+    Strain,
+    /// The bear sewed an arm and a leg on again.
+    Sewn,
+    /// An arm comes off while the bear stands.
+    Rip,
+    /// It is thrown hard into the ground.
+    Slam,
     /// It stands and its fur is wet.
     Wet,
     /// It walks on the real ground, seen from the follow camera.
@@ -226,6 +235,27 @@ fn shots() -> Vec<Shot> {
         Shot {
             wait: 1.6,
             ..shot("torn", Act::Torn, 70.0)
+        },
+        Shot {
+            wait: 0.7,
+            ..shot("strain", Act::Strain, 60.0)
+        },
+        Shot {
+            wait: 3.8,
+            ..shot("sewn", Act::Sewn, 60.0)
+        },
+        Shot {
+            wait: 0.55,
+            count: 6,
+            gap: 6,
+            ..shot("rip", Act::Rip, 50.0)
+        },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("slam", Act::Slam, 70.0)
         },
         shot("wet", Act::Wet, 35.0),
         Shot {
@@ -522,8 +552,14 @@ impl BfBearStudio {
             b.restore_limbs();
             let side = heading(a.sun + std::f32::consts::FRAC_PI_2);
             let at = match s.act {
-                Act::Stand | Act::Torn | Act::Wet | Act::Lost { walk: false, .. } => a.floor,
-                Act::Walk { .. } | Act::Crawl | Act::Tumble | Act::Lost { .. } => {
+                Act::Stand
+                | Act::Torn
+                | Act::Strain
+                | Act::Sewn
+                | Act::Rip
+                | Act::Wet
+                | Act::Lost { walk: false, .. } => a.floor,
+                Act::Slam | Act::Walk { .. } | Act::Crawl | Act::Tumble | Act::Lost { .. } => {
                     a.floor - heading(face) * 1.0
                 }
                 Act::Climb { .. } => {
@@ -555,9 +591,28 @@ impl BfBearStudio {
             b.make_wet(if s.act == Act::Wet { 1.0 } else { 0.0 });
         }
         // A torn seam wears with each metre, also on the way to the stage.
-        if a.tick == if s.act == Act::Torn { 30 } else { 1 } {
+        let act_at = if matches!(s.act, Act::Torn | Act::Strain | Act::Rip) {
+            30
+        } else {
+            1
+        };
+        if a.tick == act_at {
+            let model = bear.get_node_or_null("Model");
             let mut b = bear.bind_mut();
             match s.act {
+                Act::Slam => b.tumble_now(true),
+                Act::Rip => b.set_limb("LeftArm".into(), false),
+                Act::Strain => {
+                    b.damage_seam("LeftArm".into(), 0.8);
+                    b.damage_seam("LeftLeg".into(), 0.55);
+                }
+                Act::Sewn => {
+                    let model = model.and_then(|m| m.try_cast::<BfBearModel>().ok());
+                    if let Some(mut model) = model {
+                        model.bind_mut().set_sewn(0, true);
+                        model.bind_mut().set_sewn(2, true);
+                    }
+                }
                 Act::Tumble => b.tumble_now(false),
                 Act::Torn => {
                     b.damage_seam("LeftArm".into(), 0.93);

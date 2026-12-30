@@ -2,6 +2,7 @@
 
 use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
+use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
     find_grab, slope_angle, stamina_drain, wall_axes, wall_input, Climb, ClimbParams, Hit, Step,
     Surface,
@@ -880,8 +881,8 @@ pub struct BfBear {
     sew_wait: u32,
     /// How long the bear stands still on a lost limb, in seconds.
     sew_hold: f32,
-    /// The puff of stuffing from a torn seam.
-    stuffing: Option<Gd<CpuParticles3D>>,
+    /// The dust and the stuffing that fly (`bear_puffs.rs`).
+    puffs: Option<Gd<BfBearPuffs>>,
     /// The collision capsule. It is off while the bear tumbles.
     shape: Option<Gd<CollisionShape3D>>,
 
@@ -1433,6 +1434,9 @@ impl BfBear {
     pub fn restore_limbs(&mut self) {
         for i in 0..4 {
             self.set_seam(i, 1.0);
+            if let Some(model) = &mut self.model {
+                model.bind_mut().set_sewn(i, false);
+            }
         }
     }
 
@@ -2673,6 +2677,15 @@ impl BfBear {
             self.puff(change.limb, amount);
         }
         if change.to == Stage::Detached {
+            // The hole on a body that tumbles shows its stuffing too.
+            let tuft = self
+                .model
+                .as_mut()
+                .and_then(|m| m.bind_mut().body_tuft(change.limb));
+            let torso = self.ragdoll.as_ref().and_then(|r| r.torso());
+            if let (Some(tuft), Some(mut torso)) = (tuft, torso) {
+                lost_limb::add_looks(&mut torso, &[tuft]);
+            }
             self.drop_limb(change.limb);
             self.event(&format!("limb_lost:{name}"));
         }
@@ -2700,10 +2713,10 @@ impl BfBear {
 
     /// Makes a limb that came off into a lost limb in the world.
     fn drop_limb(&mut self, limb: usize) {
-        let Some(model) = self.model.clone() else {
+        let Some(mut model) = self.model.clone() else {
             return;
         };
-        let Some((def, look, transform)) = model.bind().limb_part(limb) else {
+        let Some((def, looks, transform)) = model.bind_mut().limb_part(limb) else {
             return;
         };
         let from_ragdoll = self.ragdoll.as_mut().and_then(|r| r.detach(limb));
@@ -2724,7 +2737,7 @@ impl BfBear {
             limb,
             id: LIMBS[limb],
             def,
-            looks: vec![look],
+            looks,
             transform,
             linear,
             angular,
@@ -2829,58 +2842,31 @@ impl BfBear {
             if let Some(change) = self.seams.mend(limb) {
                 self.seam_changed(change);
             }
-            self.puff(limb, 10);
+            if let Some(model) = &mut self.model {
+                model.bind_mut().set_sewn(limb, true);
+            }
+            self.puff(limb, 6);
         }
     }
 
-    /// A puff of stuffing at the seam of a limb.
+    /// Stuffing pops out at the seam of a limb (`bear_puffs.rs`).
     fn puff(&mut self, limb: usize, amount: i32) {
-        let at = match (&self.ragdoll, self.model.as_ref()) {
-            (Some(ragdoll), _) => ragdoll.limb_position(limb),
-            (None, Some(model)) => model
-                .bind()
-                .part(LIMBS[limb])
-                .map(|n| n.get_global_position()),
-            _ => None,
-        };
-        let (Some(at), Some(stuffing)) = (at, &mut self.stuffing) else {
+        let place = self.model.as_ref().and_then(|m| m.bind().seam_place(limb));
+        let from_ragdoll = self
+            .ragdoll
+            .as_ref()
+            .and_then(|r| Some((r.limb_position(limb)?, r.torso()?.get_global_position())))
+            .map(|(at, middle)| (at, at - middle));
+        let (Some((at, out)), Some(puffs)) = (from_ragdoll.or(place), &mut self.puffs) else {
             return;
         };
-        stuffing.set_global_position(at);
-        stuffing.set_amount(amount.max(1));
-        stuffing.restart();
+        let power = (amount as f32 / 24.0).sqrt();
+        puffs.bind_mut().stuffing(at, out, amount, power);
     }
 
-    /// Makes the particles of the stuffing: small pale flecks that fall.
-    fn make_stuffing(&mut self) -> Gd<CpuParticles3D> {
-        let mut p = CpuParticles3D::new_alloc();
-        p.set_name("Stuffing");
-        p.set_as_top_level(true);
-        p.set_one_shot(true);
-        p.set_emitting(false);
-        p.set_amount(12);
-        p.set_lifetime(1.2);
-        p.set_explosiveness_ratio(0.9);
-        p.set_use_local_coordinates(false);
-        p.set_direction(Vector3::UP);
-        p.set_spread(70.0);
-        p.set_gravity(Vector3::new(0.0, -2.5, 0.0));
-        p.set_param_min(Parameter::INITIAL_LINEAR_VELOCITY, 0.25);
-        p.set_param_max(Parameter::INITIAL_LINEAR_VELOCITY, 0.8);
-        p.set_param_min(Parameter::DAMPING, 1.5);
-        p.set_param_max(Parameter::DAMPING, 3.0);
-        p.set_param_min(Parameter::SCALE, 0.6);
-        p.set_param_max(Parameter::SCALE, 1.3);
-        let mut quad = QuadMesh::new_gd();
-        quad.set_size(Vector2::new(0.012, 0.012));
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_billboard_mode(BillboardMode::PARTICLES);
-        material.set_albedo(Color::from_rgb(0.86, 0.83, 0.76));
-        material.set_cull_mode(CullMode::DISABLED);
-        quad.set_material(&material.upcast::<Material>());
-        p.set_mesh(&quad);
-        self.base_mut().add_child(&p);
-        p
+    /// What the bear does now (`flow.rs`).
+    pub fn move_view(&self) -> &MoveView {
+        &self.view
     }
 
     /// Keeps an event for the playtest recorder. At most 64 events wait;
@@ -3201,7 +3187,10 @@ impl BfBear {
         shape.set_position(Vector3::new(0.0, HALF_HEIGHT, 0.0));
         self.base_mut().add_child(&shape);
         self.shape = Some(shape);
-        self.stuffing = Some(self.make_stuffing());
+        let mut puffs = BfBearPuffs::new_alloc();
+        puffs.set_name("Puffs");
+        self.base_mut().add_child(&puffs);
+        self.puffs = Some(puffs);
         self.splash = Some(self.make_splash());
         self.bubbles = Some(self.make_bubbles());
         self.rings = Some(self.make_rings());

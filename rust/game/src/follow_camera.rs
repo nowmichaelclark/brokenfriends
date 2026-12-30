@@ -199,6 +199,21 @@ pub struct BfFollowCamera {
     #[init(val = 90.0)]
     swing_return_degrees: f32,
 
+    /// The camera looks over a face that the bear slides down with at least
+    /// this angle to the face, in degrees.
+    #[export]
+    #[init(val = 16.0)]
+    slide_over_degrees: f32,
+
+    /// The camera goes up over the bear in a slide down a steep face.
+    #[export]
+    #[init(val = true)]
+    slide_camera: bool,
+
+    /// The player turned the look in this slide.
+    slide_hands_off: bool,
+    /// The extra pitch for a slide now, in radians.
+    slide_lift: f32,
     /// The angle around the bear in radians.
     yaw: f32,
     /// The extra turn around the bear that a wall needs now, in radians
@@ -302,6 +317,10 @@ impl ICamera3D for BfFollowCamera {
             .try_cast::<BfBear>()
             .ok()
             .and_then(|b| b.bind().swim_level());
+        // The camera goes up a step with the drawn bear, not with its body.
+        if let Ok(b) = bear.clone().try_cast::<BfBear>() {
+            target.y += b.bind().drawn_height();
+        }
         let bear_y = bear.get_global_position().y + BEAR_MIDDLE_M;
         self.under = swim.is_some_and(|level| {
             // Nobody sees the bear below a surface of mud: go down sooner.
@@ -332,6 +351,27 @@ impl ICamera3D for BfFollowCamera {
         let roof_y = swim
             .filter(|_| under > 0.0)
             .map(|l| l + 1.4 * (1.0 - under) - self.under_clearance_m * under);
+        // Behind a bear that slides down a steep face is only the face. The
+        // camera goes up over it and looks down the way, until the player
+        // turns the look: the look belongs to the player.
+        let slide = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .ok()
+            .and_then(|b| b.bind().slide_normal());
+        if slide.is_none() {
+            self.slide_hands_off = false;
+        }
+        let slide = slide.filter(|_| self.slide_camera && !self.slide_hands_off);
+        let wanted = slide.map_or(0.0, |n| {
+            let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+            let rise = -(n.x * sin_yaw + n.z * cos_yaw) / n.y.max(0.05);
+            let least = rise.atan() + self.slide_over_degrees.to_radians();
+            (least.min(self.lift_max_degrees.to_radians()) - self.pitch).max(0.0)
+        });
+        let rate = if wanted > self.slide_lift { 6.0 } else { 2.0 };
+        self.slide_lift += (wanted - self.slide_lift) * (1.0 - (-rate * delta).exp());
+        let tilt = self.pitch + self.slide_lift;
         // The direction from the target to the camera at a yaw and a pitch.
         let direction = |yaw: f32, pitch: f32| {
             let (sin_yaw, cos_yaw) = yaw.sin_cos();
@@ -568,12 +608,12 @@ impl ICamera3D for BfFollowCamera {
             self.lift_return_degrees.to_radians() * delta,
         );
         let mut straight = false;
-        let (from, wanted) = if let Some(d) = reach(self.yaw + swing_back, self.pitch + lift_back) {
+        let (from, wanted) = if let Some(d) = reach(self.yaw + swing_back, tilt + lift_back) {
             self.swing = swing_back;
             self.lift = lift_back;
             d
         } else if let Some(d) = (self.swing != 0.0 || self.lift != 0.0)
-            .then(|| reach(self.yaw + self.swing, self.pitch + self.lift))
+            .then(|| reach(self.yaw + self.swing, tilt + self.lift))
             .flatten()
         {
             d
@@ -588,7 +628,7 @@ impl ICamera3D for BfFollowCamera {
             let lo = -limit;
             let lifted = |yaw: f32| {
                 room_pitch(
-                    self.pitch.max(lo),
+                    tilt.max(lo),
                     hi,
                     lo,
                     self.lift_steps,
@@ -607,7 +647,7 @@ impl ICamera3D for BfFollowCamera {
                 }
             }
             self.swing = swing;
-            self.lift = found.0 - self.pitch;
+            self.lift = found.0 - tilt;
             straight = true;
             // The line can start in a body: go to its free part at once.
             (found.1, found.1)
@@ -616,7 +656,7 @@ impl ICamera3D for BfFollowCamera {
             self.rise *= 0.5;
         }
         let yaw = self.yaw + self.swing;
-        let pitch = self.pitch + self.lift;
+        let pitch = tilt + self.lift;
         let mut boom = boom(yaw, pitch);
         if straight {
             // The place came from the straight line.
@@ -950,6 +990,11 @@ impl BfFollowCamera {
 
     fn turn(&mut self, yaw: f32, pitch: f32) {
         self.yaw += yaw;
+        // The look goes on from where it is.
+        if yaw.abs() + pitch.abs() > 1e-3 {
+            self.pitch += std::mem::take(&mut self.slide_lift);
+            self.slide_hands_off = true;
+        }
         let lo = self.min_pitch_degrees.to_radians();
         let hi = self.max_pitch_degrees.to_radians().max(lo);
         self.pitch = (self.pitch + pitch).clamp(lo, hi.min(1.55));

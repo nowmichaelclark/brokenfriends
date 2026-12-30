@@ -106,6 +106,9 @@ pub struct MoveView {
     /// The way that the bear tips when it loses its balance (x, z), 1 long
     /// at most.
     pub tip: Vec2,
+    /// In the air: the distance down to a surface of water below the bear, in
+    /// metres. Infinite if there is none.
+    pub water: f32,
     /// The bear stumbles now: quick small steps after its own weight.
     pub stumble: bool,
 }
@@ -131,6 +134,7 @@ impl Default for MoveView {
             brake: 0.0,
             balance: 1.0,
             tip: Vec2::ZERO,
+            water: f32::INFINITY,
             stumble: false,
         }
     }
@@ -175,6 +179,9 @@ pub struct FlowParams {
     pub land_heavy_keep: f32,
     /// A tuck saves the bear from a tumble up to this speed into the ground.
     pub tuck_save_speed: f32,
+    /// A bear that runs on with the stick rolls out of a landing up to this
+    /// speed, also without a tuck.
+    pub run_save_speed: f32,
     /// A landing on a slope this steep goes on as a slide, in radians.
     pub land_slide_angle: f32,
     /// The rolling friction of a slide on firm ground (0 to 1).
@@ -222,6 +229,7 @@ impl Default for FlowParams {
             land_heavy_speed: 5.0,
             land_heavy_keep: 0.7,
             tuck_save_speed: 12.0,
+            run_save_speed: 9.6,
             land_slide_angle: 34f32.to_radians(),
             slide_friction: 0.14,
             slide_drag: 0.05,
@@ -332,7 +340,12 @@ pub fn landing(t: &Touch, p: &FlowParams) -> Landing {
     let along = t.velocity + n * into;
     let level = Vec2::new(t.velocity.x, t.velocity.z);
     let slope = n.y.clamp(-1.0, 1.0).acos();
-    if into >= t.tumble_speed && !(t.tuck && t.can_roll && into <= p.tuck_save_speed) {
+    let speed = level.length();
+    // A tuck saves a very hard landing. A run into it saves a hard one.
+    let saves = t.can_roll
+        && ((t.tuck && into <= p.tuck_save_speed)
+            || (speed > 2.2 && t.wish.dot(level) > 0.8 * speed && into <= p.run_save_speed));
+    if into >= t.tumble_speed && !saves {
         return Landing::Tumble;
     }
     let downhill = along.y < -0.2 * along.length();
@@ -342,7 +355,6 @@ pub fn landing(t: &Touch, p: &FlowParams) -> Landing {
             return Landing::Slide(along);
         }
     }
-    let speed = level.length();
     let ahead = speed > 1.4 && t.wish.dot(level) > 0.4 * speed;
     if t.can_roll && ((t.tuck && speed > 0.8) || (into >= p.land_roll_speed && ahead)) {
         // A part of the fall goes into the roll.

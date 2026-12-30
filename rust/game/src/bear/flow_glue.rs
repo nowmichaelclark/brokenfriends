@@ -9,6 +9,7 @@ use crate::flow::{
     FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep,
     Touch,
 };
+use godot::classes::KinematicCollision3D;
 
 /// The slide of the bear on its seat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +44,7 @@ impl BfBear {
             land_heavy_speed: self.land_heavy_speed.max(1.0),
             land_heavy_keep: self.land_heavy_keep.clamp(0.0, 1.0),
             tuck_save_speed: self.tuck_save_speed.max(0.0),
+            run_save_speed: self.run_save_speed.max(0.0),
             land_slide_angle: self.land_slide_degrees.to_radians(),
             slide_friction: self.slide_friction.max(0.0),
             slide_drag: self.slide_drag.max(0.0),
@@ -82,6 +84,7 @@ impl BfBear {
             self.flow_water &= !off("water");
             self.flow_balance &= !off("balance");
             self.flow_slopes &= !off("slopes");
+            self.flow_steps &= !off("steps");
         }
     }
 
@@ -659,6 +662,108 @@ impl BfBear {
         true
     }
 
+    /// A step in the way of a bear on its feet. It walks up a low step
+    /// without a stop, and it scrambles onto a higher one. Gives true if the
+    /// scramble starts.
+    pub(super) fn try_step(&mut self, velocity: &mut Vector3, wish: Vector2, delta: f32) -> bool {
+        let on_floor = self.base().is_on_floor();
+        if !self.flow_steps || wish == Vector2::ZERO || velocity.y > 0.5 {
+            return false;
+        }
+        let way = Vector3::new(wish.x, 0.0, wish.y).normalized();
+        let level = Vector3::new(velocity.x, 0.0, velocity.z);
+        let reach = (level.dot(way) * delta).max(0.02);
+        let from = self.base().get_global_transform();
+        let mut hit = KinematicCollision3D::new_gd();
+        let blocked = self
+            .base_mut()
+            .test_move_ex(from.translated(Vector3::UP * 0.015), way * reach)
+            .collision(&hit)
+            .done();
+        if !blocked {
+            return false;
+        }
+        let normal = hit.get_normal();
+        let max_slope = self.max_slope_degrees.to_radians();
+        if normal.angle_to(Vector3::UP) <= max_slope || normal.dot(way) > -0.3 {
+            return false;
+        }
+        // The feet or the arms lift the bear. With fewer of them, less.
+        let limbs = self.limbs;
+        let lift = match (limbs.legs(), limbs.arms()) {
+            (2, _) => 1.0,
+            (1, _) => 0.8,
+            (_, 0) => 0.0,
+            (_, _) => 0.5,
+        };
+        let low = self.step_height.max(0.0) * lift;
+        let high = if on_floor && limbs.legs() + limbs.arms() >= 2 {
+            self.vault_height.max(0.0) * lift
+        } else {
+            0.0
+        };
+        let most = low.max(high);
+        let feet = to_glam(from.origin);
+        let dir = to_glam(way);
+        let max_slope = self.max_slope_degrees.to_radians();
+        let Some(mut surface) = self.surface() else {
+            return false;
+        };
+        let mut top = |ahead: f32| {
+            let at = feet + dir * ahead;
+            surface
+                .cast(at + Vec3::Y * (most + 0.04), at - Vec3::Y * 0.02)
+                .filter(|h| h.normal.angle_between(Vec3::Y) <= max_slope)
+                .map(|h| h.point)
+        };
+        let Some(edge) = top(RADIUS + 0.04) else {
+            return false;
+        };
+        let rise = edge.y - feet.y;
+        if rise < 0.01 || rise > most {
+            return false;
+        }
+        let speed = level.length();
+        let seconds = 0.12 + rise * 0.8;
+        let far = speed * seconds * 0.9;
+        let to = if rise <= low {
+            feet + Vec3::Y * (rise + 0.004) + dir * 0.06
+        } else {
+            // A fast bear lands farther on, if the top goes on.
+            let near = RADIUS + 0.05;
+            top(far.max(near))
+                .filter(|p| (p.y - edge.y).abs() < 0.05)
+                .unwrap_or(edge + dir * 0.01)
+        };
+        // The room over the step.
+        let up = Vector3::UP * (to.y - feet.y + 0.015);
+        let ahead = to_godot(Vec3::new(to.x - feet.x, 0.0, to.z - feet.z));
+        hit = KinematicCollision3D::new_gd();
+        if self.base_mut().test_move(from, up)
+            || self
+                .base_mut()
+                .test_move_ex(from.translated(up), ahead)
+                .collision(&hit)
+                .done()
+        {
+            return false;
+        }
+        if rise > low {
+            self.event(&format!("vault:{rise:.2}m"));
+            self.start_mantle(to_godot(to), to_glam(level), seconds);
+            return true;
+        }
+        self.step_gap += feet - to;
+        self.base_mut().set_global_position(to_godot(to));
+        // The way up costs a little speed.
+        let keep = (1.0 - rise * self.step_cost.max(0.0)).clamp(0.3, 1.0);
+        velocity.x *= keep;
+        velocity.z *= keep;
+        velocity.y = 0.0;
+        self.event(&format!("step:{rise:.2}m"));
+        false
+    }
+
     /// Goes over an edge on a smooth way: it starts with the speed that the
     /// bear has and ends with the speed that the stick asks for.
     pub(super) fn start_mantle(&mut self, to: Vector3, start: Vec3, seconds: f32) {
@@ -751,6 +856,11 @@ impl BfBear {
         } else {
             0.0
         };
+        let feet_y = self.base().get_global_position().y;
+        let water = self
+            .water
+            .filter(|w| state == MoveState::Air && w.depth > 0.15 && w.level < feet_y)
+            .map_or(f32::INFINITY, |w| feet_y - w.level);
         let normal = match self.mode {
             Mode::Climb(climb) => climb.normal,
             Mode::Slide(slide) => slide.normal,
@@ -776,6 +886,7 @@ impl BfBear {
         view.turn = angle_difference(last_yaw, yaw) / delta.max(1e-4);
         view.normal = normal;
         view.drop = drop;
+        view.water = water;
         view.land_age += delta;
         view.balance = balance.level;
         view.tip = balance.tip;

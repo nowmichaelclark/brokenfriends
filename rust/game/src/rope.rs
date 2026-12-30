@@ -877,7 +877,7 @@ pub fn quick_target(
         .find_map(|turn| {
             let way = Vec2::from_angle(turn.to_radians()).rotate(way);
             find_target(surface, from, swing_aim(way, p), range, &wide)
-                .filter(|hit| hit.point.y > from.y + 0.5)
+                .filter(|hit| hit.point.y > from.y + 0.5 && hit.point.distance(from) > 1.5)
         })
 }
 

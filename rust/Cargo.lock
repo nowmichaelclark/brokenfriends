@@ -27,9 +27,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "bentfables"
+name = "bentplayer"
 version = "0.1.0"
-source = "git+https://github.com/nowmichaelclark/bentfables?rev=20dd5d79545f5b086a751cf214d4897ad2c1ea39#20dd5d79545f5b086a751cf214d4897ad2c1ea39"
+source = "git+https://github.com/nowmichaelclark/bentplayer?rev=7ab6b0d40475f8b24349f2de5610e9eef0371869#7ab6b0d40475f8b24349f2de5610e9eef0371869"
 dependencies = [
  "dlcore",
  "serde",
@@ -41,7 +41,7 @@ dependencies = [
 name = "bf-game"
 version = "0.1.0"
 dependencies = [
- "bentfables",
+ "bentplayer",
  "bf-worldgen",
  "dlcore",
  "fast-surface-nets",

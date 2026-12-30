@@ -236,6 +236,12 @@ fn planted_feet_stay_at_their_place_and_the_legs_take_turns() {
         }
         if speed < 0.6 {
             assert_eq!(both_in_the_air, 0, "a walk has a foot on the ground");
+        } else if speed < 2.0 {
+            // A quick walk still carries its weight on one foot or the other.
+            assert!(
+                both_in_the_air < frames / 50,
+                "{both_in_the_air} steps in the air"
+            );
         } else {
             assert!(both_in_the_air > frames / 10, "a run has a flight part");
         }
@@ -251,11 +257,16 @@ fn the_legs_reach_their_feet() {
         for foot in 0..2 {
             let (pos, planted) = w.anim.foot(foot);
             if planted {
-                // The sole is at the foot, or a little above it
-                // when the foot stands on its toes.
+                // The heel or the toes are at the foot. So the middle of the
+                // sole is above it, by half of the length of a foot at most.
                 let tip = w.tip(2 + foot);
-                assert!(flat(tip - pos).length() < 0.012, "tip {tip}, foot {pos}");
-                assert!((tip.y - pos.y).abs() < 0.03, "tip {tip}, foot {pos}");
+                let half = w.p.foot_half_length;
+                assert!(
+                    flat(tip - pos).length() < 0.5 * half,
+                    "tip {tip}, foot {pos}"
+                );
+                let up = tip.y - pos.y;
+                assert!((-0.002..half).contains(&up), "tip {tip}, foot {pos}");
             }
         }
     }

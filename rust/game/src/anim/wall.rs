@@ -404,6 +404,9 @@ impl BearAnim {
                 let at = now.to_model * (self.edge_from[leg] - now.origin);
                 if (at - joint).length() < 1.25 * length {
                     targets[i] = Some(at);
+                } else {
+                    // It hangs free until its turn comes.
+                    self.edge_from[leg] = now.origin + now.turn * self.limbs[i].tip;
                 }
                 continue;
             }

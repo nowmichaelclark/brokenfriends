@@ -470,6 +470,12 @@ pub struct Flow {
     pub weight_shift: f32,
     /// How near to the wall the belly is.
     pub hug: f32,
+    /// The least part of a stride in which a foot stands, in a walk and in a
+    /// run.
+    pub walk_duty: f32,
+    pub run_duty: f32,
+    /// How much shorter the steps are on the steepest ground.
+    pub steep_steps: f32,
     /// The bounce of all gaits on two legs, and how much more a run has, as
     /// factors of `bob_height`.
     pub bounce: f32,
@@ -504,9 +510,12 @@ pub struct Flow {
 impl Default for Flow {
     fn default() -> Flow {
         Flow {
-            walk_stride: 1.12,
-            run_stride: 1.3,
+            walk_stride: 1.0,
+            run_stride: 1.2,
+            walk_duty: 0.51,
+            run_duty: 0.21,
             bounce: 1.35,
+            steep_steps: 0.35,
             speed_lean: 2.3,
             accel_lean: 4.5,
             turn_lean: 3.4,
@@ -595,6 +604,8 @@ pub struct BearAnim {
     moving: f32,
     /// The bear walked in the last step.
     walked: bool,
+    /// How much of the bounce of the steps is on.
+    on_feet: f32,
     /// The limbs, with the springs of those that hold nothing.
     limbs: [Limb; 4],
     /// The places where the bear stands: the feet, or the paws in a
@@ -685,6 +696,7 @@ impl Default for BearAnim {
             duty: 0.6,
             moving: 0.0,
             walked: false,
+            on_feet: 0.0,
             limbs: [Limb::default(); 4],
             feet: [Foot::default(); 2],
             push_off: [0.0; 2],
@@ -770,6 +782,12 @@ fn mode_walks(view: &MoveView) -> bool {
         view.state,
         MoveState::Stand | MoveState::Walk | MoveState::Run
     )
+}
+
+/// How much ground with the normal `n` goes up along the way `v` (the tangent
+/// of the angle). Both are in model space.
+fn rise_along(n: Vec3, v: Vec3) -> f32 {
+    -flat(v).normalize_or_zero().dot(n) / n.y.max(0.3)
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -968,9 +986,12 @@ impl BearAnim {
                 *home = flat(below + lean * (*home - pivot));
             }
         } else if let Gait::Walk = gait {
-            // A bear that is not sure of its balance stands wide.
+            // A bear that is not sure of its balance stands wide. Across a
+            // slope, the feet stay near each other.
+            let across = smooth(normal.x.abs() / 0.55);
             for (c, home) in homes.iter_mut().enumerate() {
                 if let Some(home) = home {
+                    home.x *= 1.0 - 0.45 * across;
                     let stance = self.rest.stance[c];
                     home.x += SIDE[c] * 0.014 * self.balance + stance.x;
                     home.z += stance.y;
@@ -982,11 +1003,24 @@ impl BearAnim {
         // The stride wheel turns with the distance on the ground.
         let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
         let long = walk + (self.flow.run_stride - walk) * smooth((speed - 1.3) / 1.2);
+        // Steep ground takes shorter steps: a short leg does not reach far up.
+        let rise = (rise_along(normal, now.velocity_m)).abs();
+        let steep = smooth(rise / 0.85);
+        let long = long * (1.0 - self.flow.steep_steps * steep);
         let stride =
             long * stride_length(speed, self.slip, p) * input.profile.stride_scale.max(0.1);
         self.duty = match gait {
             Gait::Hop { .. } => p.hop_duty.clamp(0.2, 0.8),
             Gait::OneArmDrag { .. } => 0.6,
+            Gait::Walk => {
+                // A walk always has a foot on the ground: that is its weight.
+                // A run flies, but each foot still takes the body for a while.
+                let f = &self.flow;
+                let run = smooth((speed - 1.5) / 1.2);
+                let least = f.walk_duty + (f.run_duty - f.walk_duty) * run;
+                let most = 0.4 + (0.075 - 0.4) * smooth(rise / 0.6);
+                duty_factor(stride, p).max(least).min(most / stride)
+            }
             _ => duty_factor(stride, p),
         };
         let phase_step = if grounded {
@@ -1049,7 +1083,9 @@ impl BearAnim {
         }
 
         // The body.
-        let on = f32::from(grounded);
+        // Off the ground, the bounce ends softly.
+        ease(&mut self.on_feet, f32::from(grounded), 18.0);
+        let on = self.on_feet;
         let gait_weight = self.moving * on;
         let walk_weight = gait_weight * self.walk;
         let life = self.live(dt, &now);
@@ -1219,6 +1255,9 @@ impl BearAnim {
                             let leg = Quat::from_rotation_arc(last * rest_dir, dir) * last;
                             let sole = self.sole_roll(i - 2, turn * body_turn * leg, p);
                             to = target + to_model * sole - joint;
+                            // A foot next to the hip has no direction: the leg
+                            // stays below the body.
+                            to.y = to.y.min(-0.42 * rest_length);
                         }
                     }
                     let dir = (body.to_local * to).normalize_or(rest_dir);

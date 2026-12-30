@@ -98,7 +98,8 @@ impl Stride {
     fn parts(&self, u: f32) -> (f32, Vec3) {
         let u = u.clamp(0.0, 1.0);
         let k = smooth(u);
-        let ends = self.off * (u * (1.0 - u) * (1.0 - u)) - self.ground * (u * u * (1.0 - u));
+        let ends =
+            0.75 * (self.off * (u * (1.0 - u) * (1.0 - u)) - self.ground * (u * u * (1.0 - u)));
         // Up at once and down steeply: a foot that moves is off the ground.
         let up = (PI * u.powf(0.85)).sin().max(0.0);
         let rest = self.to * k + ends + Vec3::Y * (self.lift * up);

@@ -256,9 +256,11 @@ fn rock_tones(rock: Rock) -> RockTones {
             [0.3, 0.0, 0.0, 0.7],
         ),
         Rock::Ice => (
-            [0.66, 0.84, 0.94],
-            [0.30, 0.55, 0.76],
-            [0.2, 0.5, 0.0, 1.0],
+            // Old ice with no air in it is blue, and grey with the dust of its
+            // layers. Paler, a cave in it had no shape in its own light.
+            [0.36, 0.60, 0.74],
+            [0.13, 0.31, 0.47],
+            [0.55, 0.5, 0.0, 1.0],
             [0.0, 0.25, 1.0, 0.0],
         ),
     };

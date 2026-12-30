@@ -345,6 +345,8 @@ struct Checks<'a> {
     caves: Option<&'a Caves>,
     keep: &'a KeepOut,
     start: V3,
+    /// It may lean on a steep wall: where nothing else fits.
+    lean: bool,
 }
 
 impl Checks<'_> {
@@ -386,6 +388,22 @@ impl Checks<'_> {
                 }
             }
             if p[1] > g(p) {
+                // A tip that looks out of a cliff seems to hang in the air.
+                if t > 0.55 && !self.lean {
+                    return false;
+                }
+                // A crystal grows away from its wall. One that comes up along a
+                // steep wall looks as if it hangs before it.
+                let slope = [
+                    0.5 * (g([p[0] + 1.0, 0.0, p[2]]) - g([p[0] - 1.0, 0.0, p[2]])),
+                    0.5 * (g([p[0], 0.0, p[2] + 1.0]) - g([p[0], 0.0, p[2] - 1.0])),
+                ];
+                let up = 1.0 / (1.0 + slope[0] * slope[0] + slope[1] * slope[1]).sqrt();
+                let d = crate::rocks::sdf::sub(b, a);
+                let out = up * (d[1] - slope[0] * d[0] - slope[1] * d[2]);
+                if !self.lean && up < 0.62 && out < 0.55 * crate::rocks::sdf::length(d) {
+                    return false;
+                }
                 return self.keep.room(p[0], p[2]) > (r * 0.6).min(6.0);
             }
         }
@@ -484,6 +502,7 @@ pub fn place(
         let turn = usize::from(r.f() < 0.35);
         let (way, cross) = (geology.joints[turn], geology.joints[1 - turn]);
         let part = std::cell::Cell::new(1.0);
+        let lean = std::cell::Cell::new(false);
         let make = |at: [f32; 2], number: i32, bridge: Option<[[f32; 3]; 2]>, wet: bool| {
             let mut fr = Rng::new(hash2(number, n as i32, seed ^ 0xF17), 3);
             let cx = Ctx {
@@ -502,6 +521,7 @@ pub fn place(
                 caves,
                 keep: if wet { lake_keep } else { keep },
                 start,
+                lean: lean.get(),
             };
             let all = solids.len();
             let first = solids.first().map(|s| s.lo);
@@ -577,9 +597,16 @@ pub fn place(
         let mut found = find(FITS);
         // The first field must stand near the start. On rough ground it takes a
         // place that is less good, or it is smaller.
-        for smaller in [1.0, 0.7, 0.5] {
+        for (smaller, leans) in [
+            (1.0, false),
+            (0.7, false),
+            (0.5, false),
+            (1.0, true),
+            (0.5, true),
+        ] {
             if n == 0 && found.is_none() {
                 part.set(smaller);
+                lean.set(leans);
                 found = find(usize::MAX);
             }
         }

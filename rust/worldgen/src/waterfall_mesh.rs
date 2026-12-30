@@ -1248,7 +1248,11 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap,
                 let out = size * 0.6 / dx.hypot(dz).max(0.1);
                 [at[0] + dx * out, at[1] + size * 0.2, at[2] + dz * out]
             };
-            let size = size * (0.75 + 0.5 * rand(id, nth, 6));
+            // A thin thread of water makes a small cloud.
+            let thin = (0.4 + i.width_m / 10.0).min(1.0);
+            // On a ledge halfway, a round puff hung in the air.
+            let thin = if n + 1 < list.len() { 0.6 * thin } else { thin };
+            let size = size * thin * (0.75 + 0.5 * rand(id, nth, 6));
             // A card is wider than high, and its soft edge can go into the rock.
             // It stays a cloud in a narrow gorge too.
             let l = dx.hypot(dz).max(0.1);

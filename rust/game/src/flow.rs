@@ -140,8 +140,6 @@ pub struct MoveView {
     pub hit_normal: Vec3,
     /// The bear gallops up a steep slope on all fours.
     pub scramble: bool,
-    /// A bear with no limbs rolls like a ball.
-    pub ball: bool,
     /// The place of the nearest lost limb of the bear, in the world.
     pub limb_near: Option<Vec3>,
 }
@@ -180,7 +178,6 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
-            ball: false,
             limb_near: None,
         }
     }

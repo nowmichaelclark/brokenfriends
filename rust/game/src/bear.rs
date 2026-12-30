@@ -3138,6 +3138,7 @@ impl BfBear {
             .filter(|l| self.seams.stage(l.bind().limb()) == Stage::Detached)
             .map(|l| l.get_global_position())
             .min_by(|a, b| a.distance_to(from).total_cmp(&b.distance_to(from)))
+            .filter(|at| at.distance_to(from) < 15.0)
             .map(to_glam);
     }
 

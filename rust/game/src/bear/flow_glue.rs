@@ -1163,7 +1163,11 @@ impl BfBear {
             .map_or(0.0, |s| 1.0 - s.time / s.seconds.max(0.05));
         // A ball that nearly stands comes upright and looks for its limbs.
         let level = Vec2::new(velocity.x, velocity.z).length();
-        let ball = self.is_ball() && state != MoveState::Swim && level > 0.5;
+        let state = match state {
+            MoveState::Swim | MoveState::Tumble => state,
+            _ if self.is_ball() && level > 0.5 => MoveState::Ball,
+            _ => state,
+        };
         let limb_near = self.near_limb;
         let last_relief = std::mem::replace(&mut self.last_relief, relief);
         let view = &mut self.view;
@@ -1184,7 +1188,6 @@ impl BfBear {
         view.land_age += delta;
         view.hit_age += delta;
         view.bonk = bonk;
-        view.ball = ball;
         view.limb_near = limb_near;
         view.balance = balance.level;
         view.tip = balance.tip;

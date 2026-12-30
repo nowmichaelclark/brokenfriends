@@ -29,6 +29,9 @@ pub struct RopeParams {
     pub length: f32,
     /// The least rope between the spike (or the last bend) and the body.
     pub shortest: f32,
+    /// A bear in the free air pulls itself up to this distance from the spike.
+    /// At a wall, it goes on to `shortest`, to get over the top.
+    pub close: f32,
     /// How far the paws reach to plant the spike by hand.
     pub hand_reach: f32,
     /// The speed of a thrown spike in m/s.
@@ -115,6 +118,7 @@ impl Default for RopeParams {
         Self {
             length: 15.0,
             shortest: 0.3,
+            close: 0.6,
             hand_reach: 0.35,
             throw_speed: 40.0,
             return_speed: 60.0,
@@ -292,6 +296,16 @@ pub struct Line {
     out: f32,
 }
 
+/// How fast a bear that hangs right at its spike loses the speed of a swing,
+/// in 1/s.
+const CLOSE_DRAG: f32 = 5.0;
+
+/// How near to the spike the bear hangs: 1 at `close`, and 0 from two times
+/// that on.
+fn near_spike(long: f32, p: &RopeParams) -> f32 {
+    (2.0 - long / p.close.max(0.1)).clamp(0.0, 1.0)
+}
+
 /// The result of one step on the rope.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Swing {
@@ -410,7 +424,9 @@ impl Line {
             jerk = radial - pay_out;
             // A shorter rope makes a swing faster, as with a skater who
             // pulls the arms in.
+            // Near the spike, the arms cannot do that: the bear would whirl.
             let faster = if long > 1e-3 { far / long } else { 1.0 };
+            let faster = faster.powf(1.0 - near_spike(long, p));
             (pin + dir * long, (velocity - dir * radial) * faster)
         } else {
             (body, velocity)
@@ -437,7 +453,8 @@ impl Line {
             } else {
                 jerk = away - pay_out.max(0.0);
             }
-            after = after.clamp_length_max(p.max_speed) * (-p.drag * dt).exp();
+            let drag = p.drag + CLOSE_DRAG * near_spike(long, p);
+            after = after.clamp_length_max(p.max_speed) * (-drag * dt).exp();
             after += out * pay_out;
         } else {
             if guided {
@@ -867,6 +884,17 @@ impl Planted {
     /// hangs now.
     pub fn grab(&mut self, body: Vec3) -> bool {
         if self.on_bear && !self.hanging && self.line.pin().y > body.y + 0.3 {
+            self.hanging = true;
+            return true;
+        }
+        false
+    }
+
+    /// A bear that lets go of the wall below its spike hangs at once: it does
+    /// not have to fall first, which it never does on rock that is steep but
+    /// not a wall.
+    pub fn rest(&mut self, body: Vec3) -> bool {
+        if self.on_bear && !self.hanging && self.line.pin().y > body.y - 0.05 {
             self.hanging = true;
             return true;
         }
@@ -1330,6 +1358,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_bear_that_pulls_itself_up_in_a_swing_does_not_whirl() {
+        let p = RopeParams::default();
+        let hit = Hit {
+            point: Vec3::ZERO,
+            normal: Vec3::NEG_Y,
+            id: 0,
+        };
+        let mut body = Vec3::new(2.0, -3.0, 0.0);
+        let mut line = Line::new(&hit, body, &p);
+        let mut v = Vec3::new(0.0, 0.0, 4.0);
+        let mut fastest: f32 = 0.0;
+        for i in 0..900 {
+            let reel = if line.free() > p.close { 1.1 } else { 0.0 };
+            let s = line.swing(body, v, reel, Vec3::ZERO, 1.0 / 60.0, &p);
+            body += s.travel / 60.0;
+            v = s.after;
+            if line.free() < 0.9 {
+                fastest = fastest.max(v.length());
+            }
+            if i > 700 {
+                assert!(v.length() < 1.5, "{} m/s at step {i}", v.length());
+            }
+        }
+        assert!(line.free() < 0.7 && fastest < 7.0, "{fastest} m/s");
+    }
+
+    #[test]
     fn a_body_that_a_rock_holds_back_does_not_shoot_away() {
         let p = RopeParams::default();
         let (mut line, body) = hanging(8.0, 0.0, &p);
@@ -1529,6 +1584,26 @@ pub(crate) mod tests {
         // A bear that already swings goes on that way.
         let on = catch(10.0, Vec3::X * 4.0, Vec3::Y, Vec3::Z, &p).velocity;
         assert!(on.x > 5.0 && on.z == 0.0, "{on}");
+    }
+
+    #[test]
+    fn a_bear_that_lets_go_below_its_spike_hangs_at_once() {
+        let p = RopeParams::default();
+        let mut rope = Rope::default();
+        let hit = Hit {
+            point: Vec3::Y * 5.0,
+            normal: Vec3::new(0.0, 0.5, 0.866),
+            id: 0,
+        };
+        let body = Vec3::new(0.0, 4.88, 0.2);
+        rope.plant(hit, 1.0, body, &p);
+        let Rope::Planted(planted) = &mut rope else {
+            panic!("no spike");
+        };
+        // From over the spike, it falls first.
+        assert!(!planted.rest(body + Vec3::Y));
+        assert!(planted.rest(body) && planted.hanging);
+        assert!(!planted.rest(body));
     }
 
     #[test]

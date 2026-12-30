@@ -701,7 +701,9 @@ impl BfBear {
             self.rope.reel.max(self.rope.lift)
         };
         let up = (planted.line.pin() - body).normalize_or(Vec3::Y);
-        let reel = if reel > 0.0 && self.roof_above(up) {
+        // In the free air, the bear stops a little below its spike.
+        let at_top = self.rope.wall.is_none() && planted.line.free() <= p.close;
+        let reel = if reel > 0.0 && (at_top || self.roof_above(up)) {
             0.0
         } else {
             reel
@@ -711,6 +713,9 @@ impl BfBear {
         push += to_glam(self.fall_push(delta, to_godot(velocity))) / delta.max(1e-4);
         let s = planted.line.swing(body, velocity, reel, push, delta, &p);
         self.rope.tight = s.tight;
+        // A slide counts steep rock as a floor. A bear that hangs does not.
+        let floor = self.max_slope_degrees.to_radians();
+        self.base_mut().set_floor_max_angle(floor);
         self.base_mut().set_velocity(to_godot(s.travel));
         self.base_mut().move_and_slide();
 
@@ -1166,15 +1171,22 @@ impl BfBear {
         }
 
         // A bear that hangs and touches the ground ends its swing in `hang`.
-        let on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
+        let mut on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
         let climbs = matches!(self.mode, Mode::Climb(_));
         let let_go = self.rope.climbed && !climbs && self.let_go_was_down;
         self.rope.climbed = climbs;
+        if let (true, Rope::Planted(planted)) = (let_go && !tumbles, &mut self.rope.rope) {
+            if planted.rest(body) {
+                self.mode = Mode::Walk;
+                self.start_swing();
+                self.event("rope_rest");
+                on_floor = false;
+            }
+        }
         self.rope.rests = (self.rope.rests || let_go) && !climbs && !on_floor && !self.swimming;
         // A bear that wants to rest hangs, and does not slide down the rock.
         let slides = matches!(self.mode, Mode::Slide(_)) && self.rope.rests;
-        let firm =
-            !tumbles && !slides && (self.mode != Mode::Walk || on_floor || self.swimming);
+        let firm = !tumbles && !slides && (self.mode != Mode::Walk || on_floor || self.swimming);
         self.pull_at_the_end(delta, body, on_floor || self.swimming);
         if firm || tumbles || self.rope.rope.hangs() {
             self.rope.leapt = None;

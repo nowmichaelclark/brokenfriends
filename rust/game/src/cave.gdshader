@@ -640,6 +640,15 @@ void fragment() {
 		g = mix(near_tone, g, own_rock);
 	}
 	float tone = luma(base) / max(luma(rock_base), 0.001);
+	// The open front of a mouth is the same cliff: the beds of the land go on
+	// in it until the light ends.
+	if (planet > 0.5 && bed_map_m > 0.0 && inside < 0.98 && ground.a > 0.8) {
+		float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
+			+ 0.8 * sin(world_pos.z * 0.19 + world_pos.x * 0.05) - dot(bed_lean, world_pos.xz) - bed_low;
+		float bed_px = (abs(dFdx(world_pos.y)) + abs(dFdy(world_pos.y))) / bed_map_m * 2048.0;
+		vec3 bed = textureLod(bed_map, vec2(0.5, bed_at / bed_map_m), log2(max(bed_px, 1.0))).rgb;
+		base = mix(base, bed * 0.9, 0.8 * (1.0 - inside) * smoothstep(0.8, 2.0, ground.a));
+	}
 	// The families go in thick layers of rock: in height a family
 	// changes only at the edge of a layer (a line on a wall, as in real
 	// rock); across a layer it changes slowly, over `family_cell_m`.

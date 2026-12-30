@@ -217,6 +217,10 @@ pub fn stamina_drain(angle: f32, moving: bool, sliding: bool, p: &ClimbParams) -
 /// than the second one it climbs, in degrees.
 const SCRAMBLE_DEGREES: (f32, f32) = (63.0, 70.0);
 
+/// On a real wall, a bear in a hurry climbs a little faster: this part of a
+/// scramble (about 0.95 m/s).
+const WALL_HURRY: f32 = 0.22;
+
 /// Tells how much of a scramble the bear can do, from 0 to 1, on a face of
 /// this angle with this much stamina. It slows down before it is tired.
 pub fn scramble_share(angle: f32, grip: f32, stamina: f32, p: &ClimbParams) -> f32 {
@@ -226,7 +230,7 @@ pub fn scramble_share(angle: f32, grip: f32, stamina: f32, p: &ClimbParams) -> f
     if grip < p.firm_grip {
         0.0
     } else {
-        slope * strength
+        slope.max(WALL_HURRY) * strength
     }
 }
 
@@ -629,7 +633,7 @@ mod tests {
         assert!((slope - 1.8).abs() < 0.1, "{slope}");
         assert!(burst > 1.85 && burst < 2.6, "{burst}");
         let (wall, _) = scramble_on(75.0, 1.5, 1.0);
-        assert!((wall - 0.7).abs() < 0.05, "{wall}");
+        assert!((wall - 0.94).abs() < 0.05, "{wall}");
         let (weak, _) = scramble_on(56.0, 1.5, 0.06);
         assert!((weak - 0.7).abs() < 0.05, "{weak}");
     }

@@ -66,7 +66,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     after that, the bear cannot grab a wall. It keeps most of a fast fall.
     A tired bear only hops.
   - **Scramble.** With the jog button, the bear gallops up firm rock of 50 to
-    about 68 degrees at up to 1.8 m/s, and slows down before it is tired.
+    about 68 degrees at up to 1.8 m/s (0.95 on a wall), until it tires.
   - **Tired.** The paws hold up to 56 degrees and slip slowly on steeper
     rock (`slide_rest_degrees`). There the strength comes back slowly. It climbs on
     at 60%, or from 30% after a new push of the stick.

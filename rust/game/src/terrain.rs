@@ -423,6 +423,8 @@ pub struct BfTerrain {
     shade: Option<Gd<Node3D>>,
     /// See `set_relief`.
     relief: Relief,
+    /// See `relief_texture`.
+    relief_texture: Option<Gd<ImageTexture>>,
     /// See `sun_texture`.
     sun_texture: Option<(Gd<ImageTexture>, f32)>,
     /// See `bed_texture`.
@@ -855,8 +857,11 @@ impl BfTerrain {
         }
         // The shader has none of it on a steep slope.
         let high = |dx: f32, dz: f32| zone.heights.sample_world(x + dx, z + dz);
-        let up = 1.0 / (high(1.0, 0.0) - high(0.0, 0.0)).hypot(high(0.0, 1.0) - high(0.0, 0.0)).hypot(1.0);
-        let t = ((up - 0.5) / 0.36).clamp(0.0, 1.0);
+        let up = 1.0
+            / (high(1.0, 0.0) - high(0.0, 0.0))
+                .hypot(high(0.0, 1.0) - high(0.0, 0.0))
+                .hypot(1.0);
+        let t = ((up - 0.5) / 0.26).clamp(0.0, 1.0);
         let part = t * t * (3.0 - 2.0 * t);
         const FOOT_M: f32 = 0.08;
         let at = |dx: f32, dz: f32| self.relief.at(x + dx, z + dz);
@@ -1016,6 +1021,12 @@ impl BfTerrain {
     /// metres and the lean of the layers (x, z). `None`: a world with no layers.
     pub fn bed_texture(&self) -> Option<&(Gd<ImageTexture>, [f32; 4])> {
         self.bed_texture.as_ref()
+    }
+
+    /// The shape of the ground of the rock (`ground_relief.rs`): the walls of the
+    /// caves have it too.
+    pub fn relief_texture(&self) -> Option<&Gd<ImageTexture>> {
+        self.relief_texture.as_ref()
     }
 
     /// The ripples of the sand and the way of the wind, in a land that is all
@@ -1207,6 +1218,7 @@ impl BfTerrain {
         // `relief_m` is 0 in a world with no geology.
         give("relief_m", 0.0.to_variant());
         self.relief = Relief::default();
+        self.relief_texture = None;
         if !relief.shows() || !self.relief_on {
             return;
         }
@@ -1221,7 +1233,8 @@ impl BfTerrain {
         if let (Some(mut tile), Some(mask)) = maps {
             tile.generate_mipmaps();
             let of = |i: &Gd<Image>| ImageTexture::create_from_image(i).to_variant();
-            give("relief_map", of(&tile));
+            self.relief_texture = ImageTexture::create_from_image(&tile);
+            give("relief_map", self.relief_texture.to_variant());
             give("relief_mask", of(&mask));
             give("relief_deep_m", RELIEF_DEEP_M.to_variant());
             give("relief_slope", RELIEF_SLOPE.to_variant());

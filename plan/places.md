@@ -28,6 +28,16 @@ them.
 - It looks at the bare ground of each seed first, and then builds the 24
   nearest zones with their water. There is no rendering.
 
+## The ground close by
+
+The height map has one sample for each metre. `rust/worldgen/src/ground_relief.rs`
+holds the shape between the samples, from 0.3 to 3 m, and the rock makes it: mud
+plates that curl up, salt ridges, thin steps of sandstone, deep clefts between
+blocks of limestone, lumps of old lava, cups in ice. The terrain shader moves the
+ground near the eye down by it, up to 0.36 m, and never up. So the collision stays
+as it was, and the drawn bear goes down with the ground (`BfTerrain::relief_under`).
+Cliffs and cave walls have the same tile as light only.
+
 ## Scale
 
 - Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and

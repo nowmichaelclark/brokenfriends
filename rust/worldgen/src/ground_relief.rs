@@ -234,7 +234,7 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>) -> Vec<u8> {
         }
         let bare = zone.bare.get(i).map_or(0.0, |b| f32::from(*b) / 255.0);
         let sand = zone.dunes.get(i).map_or(0.0, |d| f32::from(*d) / 255.0);
-        (0.45 + 0.55 * bare) * (1.0 - sand)
+        (0.7 + 0.3 * bare) * (1.0 - sand)
     };
     // The least of the square and of the squares beside it, so that a shore has
     // none of it.

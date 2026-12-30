@@ -195,7 +195,7 @@ impl Flow {
     ) {
         let s = size as isize;
         let place = |i: usize| ((i % size) as isize, (i / size) as isize);
-        let mut own: Vec<usize> = Vec::new();
+        let (mut own, mut other): (Vec<usize>, Vec<usize>) = Default::default();
         for k in 0..self.order.len() {
             let i = self.order[k] as usize;
             let mine = self.area[i];
@@ -244,10 +244,17 @@ impl Flow {
             if soon {
                 continue;
             }
-            // The way to the other river goes down all the time.
-            let (gx, gz) = place(goal);
+            // The way to the other river goes down all the time. It can come to
+            // it farther down.
+            other.clear();
+            let mut at = goal;
+            for _ in 0..3 * BESIDE_MOST {
+                other.push(at);
+                at = self.receiver[at] as usize;
+            }
             let mut way = vec![i];
-            while way[way.len() - 1] != goal && way.len() < 3 * BESIDE_MOST as usize {
+            let mut there = false;
+            while !there && way.len() < 3 * BESIDE_MOST as usize {
                 let from = way[way.len() - 1];
                 let (x, z) = place(from);
                 let next = NEIGHBOURS
@@ -255,17 +262,21 @@ impl Flow {
                     .map(|(dx, dz, _)| (x + dx, z + dz))
                     .filter(|(nx, nz)| *nx >= 0 && *nz >= 0 && *nx < s && *nz < s)
                     .map(|(nx, nz)| {
-                        let far = (nx - gx) * (nx - gx) + (nz - gz) * (nz - gz);
-                        (far, (nz * s + nx) as usize)
+                        let far = other.iter().map(|o| {
+                            let (gx, gz) = place(*o);
+                            (nx - gx) * (nx - gx) + (nz - gz) * (nz - gz)
+                        });
+                        (far.min().unwrap_or(0), (nz * s + nx) as usize)
                     })
                     .filter(|(_, j)| surface[*j] < surface[from] && !own.contains(j) && on(*j))
                     .min();
-                let Some((_, j)) = next else {
+                let Some((far, j)) = next else {
                     break;
                 };
                 way.push(j);
+                there = far == 0;
             }
-            if way[way.len() - 1] != goal {
+            if !there {
                 continue;
             }
             for w in way.windows(2) {
@@ -552,7 +563,7 @@ mod tests {
             .map(|i| {
                 let (x, z) = ((i % n) as f32, (i / n) as f32);
                 let ditch = (x - 36.0).abs().min((x - 42.0).abs()).min(3.0);
-                100.0 - z + 0.1 * ditch + 0.001 * (x - 36.0).abs()
+                100.0 - 0.05 * z + 0.024 * ditch + 0.0001 * (x - 36.0).abs()
             })
             .collect();
         let mut f = super::flow(&surface, n);

@@ -23,6 +23,10 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 // has them (the numbers too), so the ground of a mouth does not show as a ring.
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float ground_tile_m = 9.0;
+// The shape of the ground of this rock (`ground_relief.rs`), 16 m wide: the
+// height, the slopes and the light. The walls have it as light only.
+uniform float relief_on = 0.0;
+uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
 uniform float ground_gain = 1.2;
 // The mean of the tile (`grain_flat` of the terrain).
 uniform float ground_flat = 0.72;
@@ -852,6 +856,21 @@ void fragment() {
 				part *= mix(1.0, textureLod(ground_tile, at.yx * 5.3, max(lv + 2.4, 0.0)).r / ground_flat, 0.7 * (1.0 - smoothstep(-0.6, 0.6, lv)));
 			}
 			stone *= mix(1.0, clamp(part, 0.45, 1.5), 0.75 * tiled);
+			if (relief_on > 0.0) {
+				// Plates, clefts and steps of the size of the bear. Where the tile
+				// turns to the next side of the rock, it fades out.
+				bool flat_on = way.y > max(way.x, way.z);
+				bool to_x = way.x > way.z;
+				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
+				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second);
+				vec2 on = flat_on ? world_pos.xz : (to_x ? world_pos.zy : world_pos.xy);
+				vec4 shape = textureLod(relief_map, on / 16.0, max(lv + 0.6, 0.0));
+				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
+				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
+					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));
+				NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
+				stone *= mix(1.0, shape.a, k);
+			}
 		}
 		// The colour of a crust or a sinter runs over into the last triangle of
 		// the rock. As a tone it made a bright fringe there.

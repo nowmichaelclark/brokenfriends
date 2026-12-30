@@ -229,7 +229,7 @@ void vertex() {
 	v_relief = vec2(0.0);
 	if (relief_m > 0.0 && scale <= 2.0) {
 		// On a steep slope the tile is drawn out, so it goes away there.
-		float part = textureLod(relief_mask, UV2, 0.0).r * smoothstep(0.5, 0.86, w_normal.y);
+		float part = textureLod(relief_mask, UV2, 0.0).r * smoothstep(0.5, 0.76, w_normal.y);
 		vec2 to_eye = v_vertex.xz - CAMERA_POSITION_WORLD.xz;
 		float near = 1.0 - smoothstep(24.0 * 24.0, 44.0 * 44.0, dot(to_eye, to_eye));
 		float low = 1.0 - textureLod(relief_map, v_vertex.xz / relief_m, 2.0).r;
@@ -317,6 +317,17 @@ void fragment() {
 		vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * v_relief.x;
 		NORMAL = normalize(NORMAL - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
 		colour.rgb *= mix(1.0, shape.a, v_relief.x);
+	}
+	if (relief_m > 0.0 && wall > 0.02 && level < 4.5) {
+		// A cliff has it as light only: it lies on the wall.
+		vec3 out_to = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
+		bool to_x = abs(out_to.x) > abs(out_to.z);
+		vec4 shape = textureLod(relief_map, (to_x ? v_vertex.zy : v_vertex.xy) / relief_m, max(level, 0.0));
+		// Between the two sides it fades out.
+		float part = wall * smoothstep(0.0, 0.2, abs(abs(out_to.x) - abs(out_to.z)));
+		vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * 0.8 * part;
+		NORMAL = normalize(NORMAL - (to_x ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[0].xyz) * lean.x - VIEW_MATRIX[1].xyz * lean.y);
+		colour.rgb *= mix(1.0, shape.a, part);
 	}
 	// A wall has less of it.
 	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);

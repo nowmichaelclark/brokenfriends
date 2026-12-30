@@ -72,6 +72,29 @@ pub fn tight(surface: &mut impl Surface, a: Pin, b: Pin, radius: f32) -> Vec<Vec
     hull.into_iter().skip(1).map(|(_, at)| at).collect()
 }
 
+/// Makes each corner of the line round, as a thick rope is.
+fn round(line: &[Vec3]) -> Vec<Vec3> {
+    let mut out = Vec::with_capacity(line.len() * 3);
+    out.extend(line.first());
+    for w in line.windows(3) {
+        let (a, at, b) = (w[0], w[1], w[2]);
+        let (back, on) = (a - at, b - at);
+        if back.angle_between(-on) < 0.1 {
+            out.push(at);
+            continue;
+        }
+        let from = at + back * (ROUND_M / back.length().max(1e-3)).min(0.45);
+        let to = at + on * (ROUND_M / on.length().max(1e-3)).min(0.45);
+        for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            out.push(from.lerp(at, t).lerp(at.lerp(to, t), t));
+        }
+    }
+    if line.len() > 1 {
+        out.extend(line.last());
+    }
+    out
+}
+
 /// A loose rope from `a` to `b`: it hangs down in the middle, and it lies on
 /// the ground where it comes to it. Gives the points after `a`, without `b`.
 pub fn loose(surface: &mut impl Surface, a: Vec3, b: Vec3, radius: f32) -> Vec<Vec3> {
@@ -100,10 +123,13 @@ pub struct Laid {
     last: Option<Pin>,
 }
 
-/// Half the thickness of the rope for the way that it lies, in metres.
-const LIES_AT: f32 = 0.008;
+/// How far the middle of the rope is over the rock, in metres: more than half
+/// its thickness, because the rope is drawn wider at a distance.
+const LIES_AT: f32 = 0.022;
 /// The rope looks for rock this far after its last bend, in metres.
 const AFTER_BEND: f32 = 1.5;
+/// A corner of the rope starts to turn this far before it, in metres.
+const ROUND_M: f32 = 0.16;
 
 impl Laid {
     /// Gives the points of the rope up to the last one before the bear, and
@@ -148,11 +174,10 @@ impl Laid {
                 at: last.at + way.normalize_or(-Vec3::Y) * far,
                 out: last.out,
             };
-            let mut after = tight(surface, last, end, LIES_AT);
-            after.pop();
-            line.extend(after);
+            // The end of this part shows which way the last corner turns.
+            line.extend(tight(surface, last, end, LIES_AT));
         }
-        (line, false)
+        (round(&line), false)
     }
 }
 
@@ -197,6 +222,16 @@ mod tests {
         let (a, b) = (pin(-2.0, 0.01, Vec3::Y), pin(2.0, 0.01, Vec3::Y));
         let line = tight(&mut rock, a, b, 0.01);
         assert!(line.iter().all(|p| p.y.abs() < 0.05), "{line:?}");
+    }
+
+    #[test]
+    fn a_corner_of_the_rope_is_round() {
+        let line = round(&[Vec3::NEG_X, Vec3::ZERO, Vec3::NEG_Y]);
+        for w in line.windows(3) {
+            let turn = (w[1] - w[0]).angle_between(w[2] - w[1]);
+            assert!(turn < 0.7, "{turn} at {}", w[1]);
+        }
+        assert_eq!((line[0], line[line.len() - 1]), (Vec3::NEG_X, Vec3::NEG_Y));
     }
 
     #[test]

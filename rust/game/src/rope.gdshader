@@ -65,6 +65,8 @@ void fragment() {
 	float around = TAU * UV.x * 3.0;
 	float wave = mix(sin(around + TAU * UV.y * fine),
 			sin(around + TAU * UV.y * fine * 0.5), smoothstep(0.3, 0.7, fract(step_up)));
+	// Strands that are smaller than a pixel would show as dots.
+	wave = mix(wave, 0.0, clamp(3.0 * fwidth(UV.y * fine) - 0.6, 0.0, 1.0));
 	float groove = smoothstep(-1.0, 0.2, wave);
 	float distant = clamp((wider - 1.0) * 0.7, 0.0, 1.0);
 	vec3 rope = mix(rope_colour, far_colour, distant) * mix(0.45, 1.08, groove);

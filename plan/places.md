@@ -36,7 +36,9 @@ plates that curl up, salt ridges, thin steps of sandstone, deep clefts between
 blocks of limestone, lumps of old lava, cups in ice. The terrain shader moves the
 ground near the eye down by it, up to 0.36 m, and never up. So the collision stays
 as it was, and the drawn bear goes down with the ground (`BfTerrain::relief_under`).
-Cliffs and cave walls have the same tile as light only.
+A cliff near the eye has it too. Cave walls and far ground have it as light only.
+Hard rock splits along long straight joints with short ones between them, and in
+parts it is whole. Only mud, salt and lava have cells. Turf hides most of it.
 
 ## Scale
 

@@ -7,7 +7,7 @@ use crate::bear_looks::{self, FurLayers};
 use crate::bear_shape::{self, PartId, Recipe, Seam, Skin};
 use crate::lost_limb::PartLook;
 use crate::ragdoll::RagdollPart;
-use crate::rope_pose::{RopeMove, RopePose};
+use crate::rope_pose::{input_on_rope, RopeMove, RopePose};
 use crate::tumble::{self, BodyDef};
 use crate::verlet::{Thread, ThreadParams, LIMB_JOINT};
 use godot::classes::base_material_3d::{Flags, ShadingMode};
@@ -952,6 +952,7 @@ impl BfBearModel {
         let params = self.anim_params();
         // The feet turn in the shader, together with the bend of the limbs.
         self.anim.flow.flat_feet = f32::from(self.limb_bend_deg > 0.0);
+        let input = &input_on_rope(*input, self.rope_move.is_some());
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         let air = input.view.state == crate::flow::MoveState::Air;

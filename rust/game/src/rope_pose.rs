@@ -3,7 +3,7 @@
 //! legs swing, and both fade in and out. Thus a bear that takes the rope or
 //! leaps off it never jumps to a different pose.
 
-use crate::anim::{Pose, Rig};
+use crate::anim::{AnimInput, Pose, Rig};
 use crate::spring::SecondOrder;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 
@@ -21,6 +21,8 @@ const RUNS_THROUGH: f32 = 2.2;
 
 /// The time that the pose takes to come and to go, in seconds.
 const FADE_IN_S: f32 = 0.32;
+/// The paws are on the rope before the body and the legs have their swing.
+const PAWS_IN_S: f32 = 0.15;
 const FADE_OUT_S: f32 = 0.3;
 
 /// The gravity that a load of 1 stands for, in m/s each second.
@@ -97,6 +99,15 @@ impl Default for RopePose {
             time: 0.0,
         }
     }
+}
+
+/// What `anim.rs` reads of a bear that hangs: water below it is no reason to
+/// dive. The dive starts when the bear lets go.
+pub fn input_on_rope(mut input: AnimInput, hangs: bool) -> AnimInput {
+    if hangs {
+        input.view.water = f32::INFINITY;
+    }
+    input
 }
 
 /// Where a paw is on the rope: how far over `PAST_FACE`, and how far away
@@ -195,7 +206,7 @@ impl RopePose {
         dt: f32,
     ) {
         let to = if now.is_some() {
-            dt / FADE_IN_S
+            dt / PAWS_IN_S
         } else {
             -dt / FADE_OUT_S
         };

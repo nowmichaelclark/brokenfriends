@@ -182,9 +182,11 @@ pub struct FlowParams {
     pub slide_steer: f32,
     /// The paws hold a slide on firm ground at this speed, in m/s.
     pub slide_hold_speed: f32,
-    /// How strongly the paws slow a slide above that speed, or when the
-    /// stick points back, in m/s each second on firm ground.
+    /// How strongly the paws slow a slide above that speed, in m/s each
+    /// second on firm ground.
     pub slide_brake: f32,
+    /// The same when the stick points back.
+    pub slide_back_brake: f32,
     /// The part of the lost speed that a slide keeps where the ground bends
     /// up (0 to 1).
     pub slide_bend_keep: f32,
@@ -215,6 +217,7 @@ impl Default for FlowParams {
             slide_steer: 2.6,
             slide_hold_speed: 5.0,
             slide_brake: 12.0,
+            slide_back_brake: 24.0,
             slide_bend_keep: 0.6,
             roll_length: 1.0,
             roll_time: (0.3, 0.46),
@@ -390,14 +393,14 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
     } else {
         0.0
     };
-    let mut brake = back;
+    let mut force = back * p.slide_back_brake;
     if !i.tuck {
         let hold = p.slide_hold_speed + 6.0 * (0.7 - grip).max(0.0);
-        brake = brake.max(((speed - hold) / 1.5).clamp(0.0, 1.0));
+        force = force.max(((speed - hold) / 1.5).clamp(0.0, 1.0) * p.slide_brake);
     }
-    brake *= i.paws.clamp(0.0, 1.0);
-    // The paws also have to hold the bear against the slope.
-    slow += brake * p.slide_brake * (0.3 + 0.7 * grip);
+    force *= i.paws.clamp(0.0, 1.0) * (0.3 + 0.7 * grip);
+    slow += force;
+    let brake = (force / p.slide_brake.max(0.1)).clamp(0.0, 1.0);
     v *= (speed - slow * i.dt).max(0.0) / speed;
     // The stick turns the way along the ground.
     if i.wish.length() > 0.1 && back < 0.7 && level.length() > 0.2 {
@@ -410,6 +413,22 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
         }
     }
     (v, brake)
+}
+
+/// One step over the lip of a steep face, before the seat touches it: the
+/// speed turns from the edge down along the face (`to` is its normal). `gap`
+/// is the distance between the body and the face, in metres.
+pub fn over_the_lip(v: Vec3, to: Vec3, gap: f32, gravity: f32, dt: f32) -> Vec3 {
+    let ahead = Vec3::new(to.x, 0.0, to.z);
+    let down = (ahead - to * ahead.dot(to)).normalize_or(Vec3::NEG_Y);
+    // The part across the face stays.
+    let across = to.cross(Vec3::Y).normalize_or_zero();
+    let side = across * v.dot(across);
+    let flat = v - side;
+    let speed = (flat - to * flat.dot(to)).length().max(1.0) + gravity * dt;
+    let pull = to * (gap * 9.0).clamp(0.0, 3.0);
+    let k = 1.0 - (-18.0 * dt).exp();
+    v.lerp(down * speed + side - pull, k)
 }
 
 /// The velocity of a slide on the next piece of ground (`to` is its normal).
@@ -746,6 +765,22 @@ mod tests {
         // The stick back slows it more.
         let back = slide(55.0, 1.0, false, 1.0, Vec2::new(0.0, -1.0), 2.0).length();
         assert!(back < 2.0, "{back}");
+    }
+
+    #[test]
+    fn a_run_over_a_lip_turns_down_the_face() {
+        let a = 65f32.to_radians();
+        let face = Vec3::new(0.0, a.cos(), a.sin());
+        let (mut v, mut at) = (Vec3::new(0.0, 0.0, RUN), Vec3::ZERO);
+        // The distance from the face, along its normal.
+        let mut far = 0.0f32;
+        for _ in 0..20 {
+            v = over_the_lip(v, face, at.dot(face), 14.0, DT);
+            at += v * DT;
+            far = far.max(at.dot(face));
+        }
+        assert!(far < 0.25 && at.dot(face) < 0.03, "{far} {at}");
+        assert!(v.length() > RUN, "{v}");
     }
 
     #[test]

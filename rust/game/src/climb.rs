@@ -254,13 +254,9 @@ pub fn carry_onto_wall(velocity: Vec3, normal: Vec3, p: &ClimbParams) -> Vec2 {
     let into = (-velocity.dot(normal)).max(0.0);
     let along = p.carry_along.clamp(0.0, 1.0);
     let rise = velocity.dot(up);
-    // A fast fall goes on down until the paws hold. The push into the wall
-    // helps a bear that goes up or falls slowly.
-    let vertical = if rise > -1.0 {
-        (rise.max(0.0) * along + into * p.carry_up.clamp(0.0, 1.0)).min(CARRY_UP_MAX)
-    } else {
-        rise * along
-    };
+    // The push into the wall lifts the bear. A fast fall goes on down until
+    // the paws hold.
+    let vertical = (rise * along + into * p.carry_up.clamp(0.0, 1.0)).min(CARRY_UP_MAX);
     Vec2::new(velocity.dot(right) * along, vertical)
 }
 

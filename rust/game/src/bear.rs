@@ -277,8 +277,13 @@ pub struct BfBear {
 
     /// A bear that moves faster than this speed cannot grab a wall, in m/s.
     #[export]
-    #[init(val = 6.0)]
+    #[init(val = 8.5)]
     max_grab_speed: f32,
+
+    /// A grab uses this much stamina for each m/s above 3.5 m/s (0 to 1).
+    #[export]
+    #[init(val = 0.03)]
+    grab_speed_stamina: f32,
 
     /// The height of the jump off a wall in metres.
     #[export]
@@ -625,6 +630,17 @@ pub struct BfBear {
     #[init(val = FlowParams::default().slide_brake)]
     slide_brake: f32,
 
+    /// How strongly the paws brake with the stick back, in m/s each second.
+    #[export]
+    #[init(val = FlowParams::default().slide_back_brake)]
+    slide_back_brake: f32,
+
+    /// A bear that goes over a steep edge slower than this sits down and
+    /// slides. A faster one flies, in m/s.
+    #[export]
+    #[init(val = 4.2)]
+    lip_max_speed: f32,
+
     /// The part of the speed that a slide keeps where the ground bends up.
     #[export]
     #[init(val = FlowParams::default().slide_bend_keep)]
@@ -665,6 +681,12 @@ pub struct BfBear {
     #[export]
     #[init(val = 2.0)]
     recover_walk_speed: f32,
+
+    /// A tumble after a fall goes on with this part of the speed along the
+    /// ground (0 to 1).
+    #[export]
+    #[init(val = 0.75)]
+    tumble_keep: f32,
 
     /// The part of the speed of a tumble that the bear keeps.
     #[export]
@@ -722,11 +744,15 @@ pub struct BfBear {
     presses: Presses,
     /// The player holds the jog button.
     jog_down: bool,
+    /// The speed along the ground that the ragdoll gets after its first hit.
+    tumble_way: Option<Vector2>,
     /// The way of the mantle that runs now.
     mantle_path: Path,
     /// What the animation reads about the movement.
     view: MoveView,
     view_yaw: f32,
+    /// The bear is in the air after a leap out of the water.
+    leaps: bool,
     /// The time in which a leap keeps the bear out of the water.
     leap_left: f32,
 
@@ -1775,6 +1801,15 @@ impl BfBear {
             } else {
                 self.walk_speed
             };
+        // A leap out of the water has no ground to push against.
+        if on_floor || self.water_state != WaterState::Dry {
+            self.leaps = false;
+        }
+        let speed = if self.leaps {
+            speed.min(self.under_jog_speed * 1.2)
+        } else {
+            speed
+        };
         let mut target = (wish.x * speed, wish.y * speed);
         // The wind carries the bear: it is a part of the speed that the
         // bear goes to. An obstacle that threw the bear gives the speed
@@ -1862,6 +1897,9 @@ impl BfBear {
             return;
         }
         self.stay_above_ground();
+        if on_floor && !self.base().is_on_floor() && self.try_lip() {
+            return;
+        }
 
         // Turn the body to the move direction.
         if wish != Vector2::ZERO {
@@ -1975,6 +2013,9 @@ impl BfBear {
         } else {
             to_glam(velocity)
         };
+        // The paws work to stop a fast bear.
+        let hard = (speed.length() - 3.5).max(0.0) * self.grab_speed_stamina.max(0.0);
+        self.stamina = (self.stamina - hard).max(0.02);
         let climb = Climb::start(&mut surface, hit, speed, &p);
         self.base_mut().set_velocity(Vector3::ZERO);
         self.set_centre(climb.centre);
@@ -2161,6 +2202,9 @@ impl BfBear {
         self.diving = false;
         self.float_time = 0.0;
         self.settle = Settle::default();
+        let level = Vector2::new(velocity.x, velocity.z) * self.tumble_keep.clamp(0.0, 1.0);
+        self.tumble_way =
+            (self.flow_tumble && velocity.y < -3.0 && level.length() > 0.8).then_some(level);
         self.timers = JumpTimers::default();
         self.push_time = 0.0;
         self.event(&format!("tumble:{cause}:{:.1}m/s", velocity.length()));
@@ -2177,6 +2221,17 @@ impl BfBear {
             return;
         };
         let hits = ragdoll.step(delta, gravity);
+        // The first hit on the ground stops the bodies. The tumble goes on the
+        // way that the bear had.
+        if self.settle.time >= 0.06 {
+            if let Some(way) = self.tumble_way.take() {
+                let now = ragdoll
+                    .torso()
+                    .map_or(Vector3::ZERO, |t| t.get_linear_velocity());
+                let want = Vector3::new(way.x, now.y.max(way.length() * 0.35), way.y);
+                ragdoll.push(want - now);
+            }
+        }
         ragdoll.wind(wind, drag);
         let Some(torso) = ragdoll.torso() else {
             self.get_up(false);
@@ -2238,6 +2293,7 @@ impl BfBear {
         self.set_capsule(true);
         self.mode = Mode::Walk;
         self.timers = JumpTimers::default();
+        self.air_time = 0.0;
         self.regrab_left = self.regrab_time;
         self.base_mut().set_velocity(Vector3::ZERO);
         let Some(torso) = torso else {

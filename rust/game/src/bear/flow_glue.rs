@@ -5,9 +5,9 @@
 
 use super::*;
 use crate::flow::{
-    along_rock, face_rest, landing, leap_from_fall, over_the_lip, sand_slide_ends, sand_takes,
-    slide_bend, slide_ends, slide_step, slope_speed, steer, Balance, FlowParams, Footing, Landing,
-    MoveState, Path, Rates, Roll, SlideInput, Step as Footstep, Touch,
+    along_rock, crack_way, face_rest, landing, leap_from_fall, over_the_lip, sand_slide_ends,
+    sand_takes, slide_bend, slide_ends, slide_step, slope_speed, steer, Balance, FlowParams,
+    Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep, Touch,
 };
 use crate::knock::{self, ground, Knock, Reach};
 use godot::classes::{CapsuleShape3D, KinematicCollision3D, PhysicsShapeQueryParameters3D};
@@ -31,6 +31,10 @@ pub(super) struct Slide {
     loose: f32,
     /// The hit of the ground in this step, in m/s.
     bump: f32,
+    /// How long rock on both sides holds the seat, in seconds.
+    wedged: f32,
+    /// The way along the crack that holds the seat.
+    crack: Vec3,
 }
 
 /// The steepest ground that a slide stays on. A steeper face is a fall.
@@ -40,6 +44,11 @@ const OFF_GROUND_S: f32 = 0.07;
 /// A sliding bear that is this near to the face still brakes and steers, in
 /// metres.
 const SLIDE_NEAR_M: f32 = 0.35;
+/// A sliding bear that is slower than this between rocks sits fast, in m/s.
+const WEDGED_SPEED: f32 = 0.15;
+/// After this time in a crack, the bear crawls the way of the stick, in
+/// seconds.
+const WEDGED_S: f32 = 0.25;
 /// How far the snap holds a slide on the ground, in metres.
 const SLIDE_SNAP_M: f32 = 0.16;
 /// The snap of Godot for the other movements, in metres.
@@ -403,6 +412,8 @@ impl BfBear {
             tuck: self.dive_down,
             loose: 0.0,
             bump: 0.0,
+            wedged: 0.0,
+            crack: Vec3::ZERO,
         });
         self.thrown = None;
         self.push_time = 0.0;
@@ -505,7 +516,14 @@ impl BfBear {
         }
         slide.time += delta;
 
-        let before = slide.velocity - pull;
+        // A bear that sits fast in a crack crawls out of it.
+        let crawl = if slide.wedged > WEDGED_S {
+            slide.velocity = Vec3::ZERO;
+            slide.crack * self.walk_speed
+        } else {
+            Vec3::ZERO
+        };
+        let before = slide.velocity - pull + crawl;
         {
             let mut base = self.base_mut();
             base.set_floor_max_angle(SLIDE_MAX_DEGREES.to_radians());
@@ -521,6 +539,25 @@ impl BfBear {
             .is_on_wall()
             .then(|| to_glam(self.base().get_wall_normal()));
         self.stay_above_ground();
+        let went = to_glam(self.base().get_global_position()).distance(feet);
+        let slow = slide.wedged > WEDGED_S || went < WEDGED_SPEED * delta;
+        let crack = if slow && on_floor && wish.length() > 0.3 {
+            // A low roof counts as a ceiling, thus all the hits.
+            let wish = Vec2::new(wish.x, wish.y);
+            let base = self.base_mut();
+            (0..base.get_slide_collision_count())
+                .filter_map(|i| base.get_slide_collision(i))
+                .find_map(|c| crack_way(normal, to_glam(c.get_normal()), wish))
+        } else {
+            None
+        };
+        slide.wedged = match crack {
+            Some(way) => {
+                slide.crack = way;
+                (slide.wedged + delta).min(2.0 * WEDGED_S)
+            }
+            None => (slide.wedged - delta).max(0.0),
+        };
         // Godot sets the speed down to 0 on a floor, so the hit comes from
         // the normals.
         let hit = |n: Vec3| (-before.dot(n)).max(0.0);
@@ -554,7 +591,7 @@ impl BfBear {
         if on_floor {
             slide.off = 0.0;
             slide.lip = false;
-            let beside = wall.map_or(before, |n| before + n * hit(n)) + pull;
+            let beside = wall.map_or(before, |n| before + n * hit(n)) + pull - crawl;
             slide.bump = hardest;
             slide.velocity = slide_bend(beside, slide.normal, normal, &p);
             slide.normal = normal;

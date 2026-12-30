@@ -12,7 +12,7 @@ use crate::anim::limb::Limb;
 use crate::anim::{Pose, Rig};
 use crate::spring::SecondOrder;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3, Vec3A};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 /// The time that the whole move takes to go away, in seconds.
 const FADE_OUT_S: f32 = 0.28;
@@ -30,22 +30,25 @@ const CHEST: Vec3 = Vec3::new(0.0, 0.0, 0.085);
 
 /// What the bear does with the stake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThrowStage {
-    /// From the button to the stake leaving the paw. While the player aims,
-    /// `part` stays at 0.6: the arm is up and back.
-    WindUp,
-    /// The stake flies to its place.
-    Flies,
+pub enum Act {
+    /// The arm goes back, and up and over. The stake leaves the paw at the
+    /// end. While the player aims, `part` stays at 0.6: the arm is up and
+    /// back.
+    Wind,
+    /// The stake is on its way to its place.
+    Fly,
     /// Both paws pull. The stake comes loose at the end.
     Yank,
-    /// The stake flies back. The paw has it at the end.
-    Returns,
+    /// The stake flies back.
+    Back,
+    /// The paw has the stake, and the arm goes with it.
+    Catch,
 }
 
 /// The throw in this step. All places and directions are in the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ThrowMove {
-    pub stage: ThrowStage,
+pub struct ThrowView {
+    pub act: Act,
     /// How far the stage is (0 to 1), and how long all of it takes.
     pub part: f32,
     pub seconds: f32,
@@ -59,8 +62,10 @@ pub struct ThrowMove {
     pub air: bool,
     /// The bear holds a wall: the other paw stays there.
     pub wall: bool,
-    /// The next throw follows the catch at once.
-    pub again: bool,
+    /// This wind-up comes straight out of a catch.
+    pub chain: bool,
+    /// The arm that throws and catches: 0 is left, 1 is right.
+    pub arm: usize,
     /// The arms that the bear has: left, right.
     pub arms: [bool; 2],
 }
@@ -70,7 +75,7 @@ pub struct ThrowMove {
 pub struct ThrowPose {
     /// How much of the pose shows (0 to 1).
     fade: f32,
-    last: Option<ThrowMove>,
+    last: Option<ThrowView>,
     /// The time in this stage, in seconds.
     age: f32,
     /// The arm that throws: 0 is left, 1 is right.
@@ -166,7 +171,7 @@ impl ThrowPose {
     /// `None` when there is no throw: the pose goes away by itself.
     pub fn step(
         &mut self,
-        now: Option<ThrowMove>,
+        now: Option<ThrowView>,
         model: &Affine3A,
         pose: &mut Pose,
         rig: &Rig,
@@ -183,12 +188,11 @@ impl ThrowPose {
         }
         self.age += dt;
         if let Some(m) = now {
-            let stage = self.last.map(|l| l.stage);
-            if !was || stage != Some(m.stage) {
+            let stage = self.last.map(|l| l.act);
+            if !was || stage != Some(m.act) {
                 self.age = 0.0;
             }
-            // The right paw throws. The left one does it with no right arm.
-            self.arm = usize::from(m.arms[1] || !m.arms[0]);
+            self.arm = m.arm.min(1);
         }
         let step = if now.is_some() {
             dt / 0.06
@@ -200,7 +204,7 @@ impl ThrowPose {
         let Some(m) = now.or(self.last) else {
             return;
         };
-        let fresh = now.is_some() && before.is_none_or(|b| !was || b.stage != m.stage);
+        let fresh = now.is_some() && before.is_none_or(|b| !was || b.act != m.act);
         self.last = Some(m);
         self.pose_the_bear(now.is_some(), fresh, &m, model, pose, rig, dt);
         if self.fade <= 0.0 {
@@ -231,7 +235,7 @@ impl ThrowPose {
         &mut self,
         on: bool,
         fresh: bool,
-        m: &ThrowMove,
+        m: &ThrowView,
         model: &Affine3A,
         pose: &mut Pose,
         rig: &Rig,
@@ -261,7 +265,8 @@ impl ThrowPose {
         let s = self.shift.value() * w;
         // An upside-down bear comes upright for the throw.
         let upright = Quat::IDENTITY.slerp(old_body.inverse(), 0.75 * w * (1.0 - self.stands));
-        let by = Quat::from_rotation_y(b.y) * Quat::from_rotation_x(b.x) * Quat::from_rotation_z(b.z);
+        let by =
+            Quat::from_rotation_y(b.y) * Quat::from_rotation_x(b.x) * Quat::from_rotation_z(b.z);
         let pivot = rig.hip_pivot * self.stands;
         let around = heart + old_body * pivot;
         let by = by * upright;
@@ -283,7 +288,7 @@ impl ThrowPose {
         }
 
         // The head looks at the target, or at the stake that comes back.
-        let at = if m.stage == ThrowStage::Returns {
+        let at = if matches!(m.act, Act::Back | Act::Catch) {
             to_model * (m.stake - model.transform_point3(heart))
         } else {
             there
@@ -301,11 +306,14 @@ impl ThrowPose {
         for (ear, lie) in pose.ears.iter_mut().enumerate() {
             let out = [1.0, -1.0][ear];
             let back = (-late.x * 0.045 + late.y * out * 0.03).clamp(-0.5, 0.5);
-            *lie = *lie * Quat::from_rotation_x(back * w);
+            *lie *= Quat::from_rotation_x(back * w);
         }
 
-        let has = (m.stage == ThrowStage::WindUp && on)
-            || (!on && m.stage == ThrowStage::Returns && self.fade > 0.35);
+        let has = if on {
+            matches!(m.act, Act::Wind | Act::Catch)
+        } else {
+            matches!(m.act, Act::Back | Act::Catch) && self.fade > 0.35
+        };
         if has && m.arms[self.arm] {
             let limb = pose.body * pose.limbs[self.arm];
             let rest = rig.limb_tip[self.arm];
@@ -313,7 +321,7 @@ impl ThrowPose {
             let along = limb.transform_vector3(rest).normalize_or(-Vec3::Y);
             // On the circle the stake goes with the arm. Then it points at
             // the target, as a spear does.
-            let aims = if m.stage == ThrowStage::WindUp {
+            let aims = if m.act == Act::Wind {
                 smooth((m.part - 0.4) / 0.35)
             } else {
                 0.0
@@ -328,7 +336,7 @@ impl ThrowPose {
         &mut self,
         on: bool,
         fresh: bool,
-        m: &ThrowMove,
+        m: &ThrowView,
         (side, big, turn, up): (f32, f32, f32, f32),
         dt: f32,
     ) {
@@ -338,8 +346,8 @@ impl ThrowPose {
         let (goal, shift, f, zeta) = if !on {
             (Vec3::ZERO, Vec3::ZERO, 3.0, 0.8)
         } else {
-            match m.stage {
-                ThrowStage::WindUp if p < READY_AT => (
+            match m.act {
+                Act::Wind if p < READY_AT - 0.08 => (
                     Vec3::new(
                         -0.22 - 0.2 * up.max(0.0),
                         turn * 0.7 + side * TURN_AWAY,
@@ -349,17 +357,17 @@ impl ThrowPose {
                     quick(1.1),
                     0.85,
                 ),
-                ThrowStage::WindUp => (
+                Act::Wind => (
                     Vec3::new(
                         0.62 * level - 0.12 * up,
                         turn - side * TURN_INTO,
                         -side * 0.2,
                     ) * Vec3::new(big, 1.0, big),
                     Vec3::new(0.0, 0.02 * up.max(0.0) - 0.01, 0.03 * level) * big,
-                    quick(1.5),
+                    quick(1.0),
                     0.7,
                 ),
-                ThrowStage::Flies => {
+                Act::Fly => {
                     let k = 1.0 - smooth((self.age - 0.08) / 0.3);
                     (
                         Vec3::new(
@@ -373,32 +381,52 @@ impl ThrowPose {
                     )
                 }
                 // First the bear reaches up along the rope, then it pulls.
-                ThrowStage::Yank if p < 0.3 => (
+                Act::Yank if p < 0.3 => (
                     Vec3::new(0.2 * level + 0.05, turn * 0.7, 0.0),
                     Vec3::new(0.0, 0.02 * up, 0.015),
                     quick(1.0),
                     0.8,
                 ),
-                ThrowStage::Yank => (
-                    Vec3::new(-0.7 * big, turn * 0.7, if big > 1.0 { side * 0.35 } else { 0.0 }),
+                Act::Yank => (
+                    Vec3::new(
+                        -0.42 * big - 0.22 * self.stands,
+                        turn * 0.7,
+                        if big > 1.0 { side * 0.35 } else { 0.0 },
+                    ),
                     Vec3::new(0.0, -0.02, -0.035) * big,
                     quick(0.9),
                     0.65,
                 ),
-                ThrowStage::Returns => (
-                    Vec3::new(-0.3 + 0.35 * smooth(p), turn * 0.5 - side * 0.35 * smooth(p), 0.0),
+                Act::Catch => (
+                    Vec3::new(0.10, turn * 0.5 - side * 0.1, side * 0.08),
+                    Vec3::new(0.0, -0.012, -0.01),
+                    4.5,
+                    0.6,
+                ),
+                Act::Back => (
+                    Vec3::new(
+                        -0.3 + 0.35 * smooth(p),
+                        turn * 0.5 - side * 0.35 * smooth(p),
+                        0.0,
+                    ),
                     Vec3::ZERO,
                     3.6,
                     0.7,
                 ),
             }
         };
-        if fresh && m.stage == ThrowStage::WindUp && m.again {
+        if fresh && m.act == Act::Catch {
             // The catch pushes the bear, and its shoulder goes back with it.
-            self.body.kick(Vec3::new(-2.5, side * 6.0, side * 1.5) * big);
+            self.body
+                .kick(Vec3::new(-2.5, side * 6.0, side * 1.5) * big);
         }
         self.body.tune(f, zeta, 0.0);
-        self.body.update(dt, goal);
+        let was = self.body.value();
+        let way = self.body.update(dt, goal) - was;
+        let most = 21.0 * dt;
+        if way.length() > most {
+            self.body.follow(dt, was + way.clamp_length_max(most), 21.0);
+        }
         self.shift.tune(f, zeta, 0.0);
         self.shift.update(dt, shift);
     }
@@ -409,7 +437,7 @@ impl ThrowPose {
         &mut self,
         on: bool,
         fresh: bool,
-        m: &ThrowMove,
+        m: &ThrowView,
         (side, one_arm, d): (f32, bool, Vec3),
         old: &Pose,
         rig: &Rig,
@@ -419,14 +447,14 @@ impl ThrowPose {
         let other = 1 - arm;
         let p = m.part;
         let u = circle(d, side);
-        let on_circle = on && matches!(m.stage, ThrowStage::WindUp | ThrowStage::Flies);
-        if on_circle && fresh && m.stage == ThrowStage::WindUp {
+        let on_circle = on && matches!(m.act, Act::Wind | Act::Fly);
+        if on_circle && fresh && m.act == Act::Wind {
             let a = self.ends[arm].value().normalize_or(-Vec3::Y);
             let v = self.ends[arm].speed();
             let mut at = a.dot(u).atan2(a.dot(d));
             // The arm goes down, back and up. An arm that is up in front
             // already goes straight back over the shoulder.
-            if at < 0.0 || (m.again && at < 1.2) {
+            if at < 0.0 || (m.chain && at < 1.2) {
                 at += TAU;
             }
             self.from = at;
@@ -435,8 +463,8 @@ impl ThrowPose {
             self.round.kick(v.dot(u * at.cos() - d * at.sin()));
         }
         if on_circle {
-            let at = if m.stage == ThrowStage::WindUp {
-                let goal = if m.again {
+            let at = if m.act == Act::Wind {
+                let goal = if m.chain {
                     // One motion with no stop.
                     self.from * (1.0 - p.powf(1.35))
                 } else if p < READY_AT {
@@ -454,8 +482,8 @@ impl ThrowPose {
                 self.round.tune(2.0, 0.8, 0.0);
                 self.round.update(dt, -0.12)
             };
-            let long = match m.stage {
-                ThrowStage::WindUp => 0.95 + 0.2 * smooth((p - READY_AT) / 0.3),
+            let long = match m.act {
+                Act::Wind => 0.95 + 0.2 * smooth((p - READY_AT) / 0.3),
                 _ => 1.0 + 0.15 * (1.0 - smooth(self.age / 0.2)),
             };
             self.beside *= (-dt / 0.05).exp();
@@ -463,7 +491,11 @@ impl ThrowPose {
             let dir = beside_the_body(dir.normalize_or(d), side);
             let now = self.ends[arm].value().length();
             let long = now + (long - now) * (1.0 - (-dt / 0.03).exp());
-            self.ends[arm].follow(dt, dir * long, 90.0);
+            // A target behind the bear can turn the circle over: the arm goes
+            // there fast, and does not jump.
+            let was = self.ends[arm].value();
+            let way = (dir * long - was).clamp_length_max(36.0 * dt);
+            self.ends[arm].follow(dt, was + way, 90.0);
         }
 
         // The places of the paws in the other moves, relative to the body.
@@ -474,25 +506,43 @@ impl ThrowPose {
         let mut go = |arm: usize, goal: Vec3, f: f32, zeta: f32| {
             let goal = goal.clamp_length(0.6, 1.22);
             self.ends[arm].tune(f, zeta, 0.0);
-            self.ends[arm].update(dt, goal);
+            // An arm that goes to the other side of its shoulder goes around
+            // it, in front of the body, and not through it.
+            let was = self.ends[arm].value();
+            let goal = if was.dot(goal) < -0.2 {
+                let out = Vec3::new([0.5, -0.5][arm], 0.1, 0.6);
+                (was.normalize_or_zero() + goal.normalize_or_zero() + out).normalize_or(out)
+            } else {
+                goal
+            };
+            let way = self.ends[arm].update(dt, goal) - was;
+            let most = 36.0 * dt;
+            if way.length() > most {
+                self.ends[arm].follow(dt, was + way.clamp_length_max(most), 36.0);
+            }
         };
         if !on {
             for arm in 0..2 {
                 let rest = rig.limb_tip[arm];
-                go(arm, old.limbs[arm].transform_vector3(rest) / long(arm), 5.0, 0.8);
+                go(
+                    arm,
+                    old.limbs[arm].transform_vector3(rest) / long(arm),
+                    5.0,
+                    0.8,
+                );
             }
             return;
         }
-        match m.stage {
-            ThrowStage::WindUp if p < READY_AT => {
+        match m.act {
+            Act::Wind if p < READY_AT => {
                 // The other arm points at the target.
                 let aim = d + Vec3::new(0.25 * out, 0.1, 0.0);
                 go(other, aim.normalize_or(d) * 1.1, quick(1.1), 0.8);
             }
-            ThrowStage::WindUp => {
+            Act::Wind => {
                 go(other, Vec3::new(0.75 * out, -0.5, -0.35), quick(1.1), 0.7);
             }
-            ThrowStage::Flies => {
+            Act::Fly => {
                 let hold = at_the_place(other, CHEST + Vec3::new(0.0, 0.04, 0.02));
                 let goal = if self.age < 0.12 {
                     Vec3::new(0.7 * out, -0.4, -0.3)
@@ -501,7 +551,7 @@ impl ThrowPose {
                 };
                 go(other, goal, 4.0, 0.7);
             }
-            ThrowStage::Yank => {
+            Act::Yank => {
                 for arm in 0..2 {
                     let s = [1.0, -1.0][arm];
                     let (goal, f) = if p < 0.3 {
@@ -510,13 +560,23 @@ impl ThrowPose {
                     } else {
                         // Down and past the hip.
                         let pull = Vec3::new(0.055 * s, -0.10, 0.06) - d * 0.03;
-                        let one = if one_arm { Vec3::new(0.0, -0.02, -0.05) } else { Vec3::ZERO };
+                        let one = if one_arm {
+                            Vec3::new(0.0, -0.02, -0.05)
+                        } else {
+                            Vec3::ZERO
+                        };
                         (CHEST + pull + one, quick(1.0))
                     };
                     go(arm, at_the_place(arm, goal), f, 0.75);
                 }
             }
-            ThrowStage::Returns => {
+            Act::Catch => {
+                // The stake pulls the paw along, down past the hip.
+                let along = Vec3::new(0.35 * side, -0.75, 0.55).lerp(d, 0.35 * (1.0 - p));
+                go(arm, along.normalize_or(d) * 0.98, 6.5, 0.7);
+                go(other, Vec3::new(0.8 * out, -0.1, 0.35), 4.0, 0.6);
+            }
+            Act::Back => {
                 // The paw goes out to meet the stake, and gives in with it.
                 let long = 1.2 - 0.25 * smooth((p - 0.75) / 0.25);
                 let meet = (d + Vec3::new(0.2 * side, 0.0, 0.1)).normalize_or(d);
@@ -531,7 +591,7 @@ impl ThrowPose {
     fn legs(
         &mut self,
         on: bool,
-        m: &ThrowMove,
+        m: &ThrowView,
         (side, big, fall): (f32, f32, f32),
         old: &Pose,
         pose: &Pose,
@@ -556,25 +616,34 @@ impl ThrowPose {
             let (goal, f) = if !on {
                 (old.limbs[i].transform_vector3(rest) / long, 4.0)
             } else {
-                match m.stage {
-                    ThrowStage::WindUp if m.part < READY_AT => (
-                        if same { ahead(-0.75 * big, 0.2, 0.95) } else { ahead(1.15, 0.15, 0.8) },
-                        7.0,
+                match m.act {
+                    Act::Wind if m.part < READY_AT => (
+                        if same {
+                            ahead(-0.75 * big, 0.2, 0.95)
+                        } else {
+                            ahead(1.15, 0.15, 0.8)
+                        },
+                        5.8,
                     ),
-                    ThrowStage::WindUp => (
-                        if same { ahead(0.75, 0.15, 0.85) } else { ahead(-0.65 * big, 0.25, 1.1) },
-                        7.0,
+                    Act::Wind => (
+                        if same {
+                            ahead(0.75, 0.15, 0.85)
+                        } else {
+                            ahead(-0.65 * big, 0.25, 1.1)
+                        },
+                        5.8,
                     ),
-                    ThrowStage::Flies => (
-                        if same { ahead(0.45, 0.2, 0.9) } else { ahead(-0.35, 0.25, 1.05) },
+                    Act::Fly => (
+                        if same {
+                            ahead(0.45, 0.2, 0.9)
+                        } else {
+                            ahead(-0.35, 0.25, 1.05)
+                        },
                         3.0,
                     ),
-                    ThrowStage::Yank if m.part < 0.3 => (ahead(-0.35, 0.15, 1.12), 8.0),
-                    ThrowStage::Yank => (
-                        ahead(1.35 + 0.15 * out * side, 0.22, 0.66),
-                        6.5,
-                    ),
-                    ThrowStage::Returns => (
+                    Act::Yank if m.part < 0.3 => (ahead(-0.35, 0.15, 1.12), 8.0),
+                    Act::Yank => (ahead(1.35 + 0.15 * out * side, 0.22, 0.66), 6.5),
+                    Act::Back | Act::Catch => (
                         if same {
                             ahead(-0.3 - falls, 0.3 + falls, 1.0)
                         } else {
@@ -621,7 +690,9 @@ impl ThrowPose {
         let k = if legs { 0.0 } else { k };
         // On the way out the arm goes in front of the body.
         let (a, b) = (base.length(), mine.length());
-        let dir = base.normalize_or(-Vec3::Y).lerp(mine.normalize_or(-Vec3::Y), k);
+        let dir = base
+            .normalize_or(-Vec3::Y)
+            .lerp(mine.normalize_or(-Vec3::Y), k);
         let dir = dir.normalize_or(Vec3::Z);
         let stretch = (a + (b - a) * k).clamp(0.55, 1.25);
         self.limbs[i].follow(side, dir, stretch, dt);
@@ -629,7 +700,8 @@ impl ThrowPose {
         let turn = self.limbs[i].aim(side, unit, dir, dt);
         let theirs = turn_of(&old.limbs[i]);
         let turn = theirs.slerp(turn, self.weight());
-        let turn = (Quat::from_rotation_arc((turn * unit).normalize_or(dir), dir) * turn).normalize();
+        let turn =
+            (Quat::from_rotation_arc((turn * unit).normalize_or(dir), dir) * turn).normalize();
         let longer = Mat3::IDENTITY
             + Mat3::from_cols(unit * unit.x, unit * unit.y, unit * unit.z) * (stretch - 1.0);
         pose.limbs[i] = Affine3A::from_mat3_translation(
@@ -647,4 +719,182 @@ impl ThrowPose {
 /// The index of the arm on this side.
 fn self_arm(side: f32) -> usize {
     usize::from(side < 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bear_shape::{define, Recipe};
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn rig() -> Rig {
+        let parts = define(&Recipe::default());
+        Rig::from_points(parts.iter().map(|d| (d.id, d.joint, d.tip))).unwrap()
+    }
+
+    fn rest(rig: &Rig) -> Pose {
+        Pose {
+            body: Affine3A::from_translation(rig.body_joint),
+            head: Quat::IDENTITY,
+            ears: [Quat::IDENTITY; 2],
+            limbs: rig.limb_joint.map(Affine3A::from_translation),
+            hump: Vec3::ZERO,
+            ends: [Quat::IDENTITY; 4],
+        }
+    }
+
+    fn throws(target: Vec3, arms: [bool; 2], air: bool) -> ThrowView {
+        ThrowView {
+            act: Act::Wind,
+            part: 0.0,
+            seconds: 0.25,
+            target,
+            stake: target,
+            velocity: Vec3::ZERO,
+            air,
+            wall: false,
+            chain: false,
+            // Far back on the left side, the left arm throws.
+            arm: usize::from(arms[1] && !(arms[0] && target.z < -1.0)),
+            arms,
+        }
+    }
+
+    /// A throw, a hang, a yank, a catch and the next throw. Gives the pose
+    /// and the stage of each step.
+    fn two_throws(first: ThrowView) -> Vec<(Option<ThrowView>, Pose, ThrowPose)> {
+        let rig = rig();
+        let mut s = ThrowPose::default();
+        let mut out = Vec::new();
+        let mut run = |stage: Option<Act>, again: bool, seconds: f32| {
+            let steps = (seconds / DT).round() as usize;
+            for i in 1..=steps {
+                let now = stage.map(|stage| ThrowView {
+                    act: stage,
+                    part: i as f32 / steps as f32,
+                    seconds,
+                    chain: again,
+                    ..first
+                });
+                let mut pose = rest(&rig);
+                s.step(now, &Affine3A::IDENTITY, &mut pose, &rig, DT);
+                assert!(pose.limbs.iter().all(|l| l.is_finite()));
+                assert!(pose.body.is_finite() && pose.head.is_finite());
+                out.push((now, pose, s));
+            }
+        };
+        run(None, false, 0.1);
+        for again in [false, true] {
+            run(Some(Act::Wind), again, 0.25);
+            run(Some(Act::Fly), again, 0.15);
+            run(None, again, 0.4);
+            run(Some(Act::Yank), again, 0.18);
+            run(Some(Act::Back), again, 0.2);
+            run(Some(Act::Catch), again, 0.06);
+        }
+        run(None, false, 0.6);
+        out
+    }
+
+    fn end(rig: &Rig, pose: &Pose, limb: usize) -> Vec3 {
+        (pose.body * pose.limbs[limb]).transform_point3(rig.limb_tip[limb])
+    }
+
+    fn targets() -> [Vec3; 5] {
+        [
+            Vec3::new(0.0, 0.5, 5.0),
+            Vec3::new(0.5, 5.0, 0.8),
+            Vec3::new(4.0, 2.0, 0.0),
+            Vec3::new(-4.0, 2.0, 0.5),
+            Vec3::new(1.0, 2.0, -4.0),
+        ]
+    }
+
+    #[test]
+    fn the_arm_that_throws_points_where_the_stake_goes() {
+        let rig = rig();
+        for target in targets() {
+            for arms in [[true, true], [true, false], [false, true]] {
+                // A right arm alone does not reach far back on the left side:
+                // the movement turns the bear.
+                if target.z < -1.0 && !arms[0] {
+                    continue;
+                }
+                let all = two_throws(throws(target, arms, true));
+                // The steps where a stake leaves the paw.
+                let leaves = all.windows(2).filter(|w| {
+                    w[0].0.is_some_and(|m| m.act == Act::Wind)
+                        && w[1].0.is_some_and(|m| m.act == Act::Fly)
+                });
+                let mut count = 0;
+                for w in leaves {
+                    let (_, pose, s) = &w[0];
+                    let arm = s.arm();
+                    assert!(arms[arm]);
+                    let joint = (pose.body * pose.limbs[arm]).translation;
+                    let way = end(&rig, pose, arm) - Vec3::from(joint);
+                    let to = target - Vec3::from(joint);
+                    let off = way.angle_between(to).to_degrees();
+                    assert!(off < 38.0, "{target}, {arms:?}: {off} degrees");
+                    count += 1;
+                }
+                assert_eq!(count, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_jumps_and_the_pose_goes_away() {
+        let rig = rig();
+        for target in targets() {
+            for (arms, air) in [
+                ([true, true], true),
+                ([true, true], false),
+                ([false, true], true),
+            ] {
+                let all = two_throws(throws(target, arms, air));
+                for (i, w) in all.windows(2).enumerate() {
+                    for limb in 0..4 {
+                        let way = end(&rig, &w[1].1, limb) - end(&rig, &w[0].1, limb);
+                        let far = way.length();
+                        assert!(
+                            far < 0.15,
+                            "{target}, air {air}, step {i}, limb {limb}: {far} m"
+                        );
+                    }
+                }
+                let still = rest(&rig);
+                let (_, last, s) = all.last().unwrap();
+                assert_eq!(s.weight(), 0.0);
+                for limb in 0..4 {
+                    let far = end(&rig, last, limb).distance(end(&rig, &still, limb));
+                    assert!(far < 0.01, "limb {limb} is {far} m from its rest");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn on_the_ground_the_feet_stay() {
+        let rig = rig();
+        let still = rest(&rig);
+        for (_, pose, _) in two_throws(throws(Vec3::new(0.0, 2.0, 5.0), [true; 2], false)) {
+            for foot in 2..4 {
+                let far = end(&rig, &pose, foot).distance(end(&rig, &still, foot));
+                assert!(far < 0.03, "{far} m");
+            }
+        }
+    }
+
+    #[test]
+    fn the_stake_is_in_the_paw_in_the_wind_up_and_then_it_is_not() {
+        for (now, _, s) in two_throws(throws(Vec3::new(0.0, 3.0, 4.0), [true; 2], true)) {
+            match now.map(|m| m.act) {
+                Some(Act::Wind | Act::Catch) => assert!(s.stake_in_paw().is_some()),
+                Some(_) => assert!(s.stake_in_paw().is_none()),
+                None => {}
+            }
+        }
+    }
 }

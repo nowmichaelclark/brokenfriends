@@ -70,6 +70,8 @@ mod swim_film;
 mod tear;
 mod terrain;
 mod test_runner;
+#[allow(dead_code)] // The rope uses it when its rules have the throw.
+mod throw_pose;
 mod tumble;
 mod under_water;
 mod verlet;

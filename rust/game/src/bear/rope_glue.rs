@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::rope::{
-    button, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
+    button, catch, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
     stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
     RopeProfile, NOTHING,
 };
@@ -677,6 +677,11 @@ impl BfBear {
             self.rope.reel.max(self.rope.lift)
         };
         let up = (planted.line.pin() - body).normalize_or(Vec3::Y);
+        let reel = if reel > 0.0 && self.roof_above(up) {
+            0.0
+        } else {
+            reel
+        };
         let mut push = Vec3::new(wish.x, 0.0, wish.y) * (p.push * can.push_part * up.y.max(0.0));
         push += to_glam(self.wind) * 1.5;
         push += to_glam(self.fall_push(delta, to_godot(velocity))) / delta.max(1e-4);
@@ -685,8 +690,10 @@ impl BfBear {
         self.base_mut().set_velocity(to_godot(s.travel));
         self.base_mut().move_and_slide();
 
+        let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
+        let caught = catch(s.jerk, s.after, up, ahead, &p);
         // The rock takes the part of the speed that goes into it.
-        let mut after = s.after;
+        let mut after = caught.velocity;
         let mut hurts = false;
         let stick = Vec2::new(wish.x, wish.y);
         let mut wall = None;
@@ -731,6 +738,18 @@ impl BfBear {
             return;
         }
         self.rope_jerk(s.jerk);
+        if caught.stamina > 0.0 {
+            self.event(&format!("rope_fast_catch:{:.1}m/s", s.jerk));
+            self.stamina = (self.stamina - caught.stamina).max(0.0);
+        }
+        if caught.lost {
+            self.event("rope_lost");
+            if let Some(mut surface) = self.surface() {
+                self.rope.rope.let_go(&mut surface, &p);
+            }
+            self.leave_rope(after);
+            return;
+        }
         if hurts {
             // The rope holds the ragdoll too (`rope_after`).
             self.start_tumble(to_godot(s.after), "rope_wall");
@@ -772,6 +791,20 @@ impl BfBear {
             }
         }
         self.try_grab(delta, wish);
+    }
+
+    /// Tells if a roof is right over a bear that goes up its rope. Then it
+    /// stops, so that it never gets pushed into the rock.
+    fn roof_above(&mut self, up: Vec3) -> bool {
+        const NEAR_M: f32 = 0.08;
+        let from = self.base().get_global_transform();
+        let hit = godot::classes::KinematicCollision3D::new_gd();
+        self.base_mut()
+            .test_move_ex(from, to_godot(up * NEAR_M))
+            .collision(&hit)
+            .done()
+            && (0..hit.get_collision_count())
+                .any(|i| hit.get_normal_ex().collision_index(i).done().y < -0.4)
     }
 
     /// A rope that stops a long fall pulls at the arms that hold it. The seams

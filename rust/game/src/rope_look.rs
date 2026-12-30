@@ -160,6 +160,23 @@ pub struct BfRope {
     #[init(val = RopeParams::default().slack_speed)]
     slack_speed: f32,
 
+    /// A rope that takes away more speed than this at once costs stamina, in
+    /// m/s.
+    #[export]
+    #[init(val = RopeParams::default().soft_catch)]
+    soft_catch_speed: f32,
+
+    /// A rope that takes away this speed at once pulls out of the paws, in
+    /// m/s.
+    #[export]
+    #[init(val = RopeParams::default().grip_speed)]
+    grip_speed: f32,
+
+    /// The stamina for each m/s over `soft_catch_speed` (1 is all of it).
+    #[export]
+    #[init(val = RopeParams::default().catch_stamina)]
+    catch_stamina: f32,
+
     /// A leap off the rope adds a jump of this height, in metres.
     #[export]
     #[init(val = RopeParams::default().leap_height)]
@@ -337,6 +354,9 @@ impl BfRope {
             kick_speed: self.kick_speed.max(0.0),
             slack_speed: self.slack_speed.max(1.0),
             wall_speed: self.wall_speed.max(1.0),
+            soft_catch: self.soft_catch_speed.max(0.0),
+            grip_speed: self.grip_speed.max(self.soft_catch_speed + 1.0),
+            catch_stamina: self.catch_stamina.max(0.0),
             lift_speed: self.lift_speed.max(0.0),
             lift_clear: self.lift_clear_m.max(0.2),
             skim_part: self.skim_part.clamp(0.0, 1.0),

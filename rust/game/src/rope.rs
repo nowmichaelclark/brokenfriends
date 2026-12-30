@@ -89,6 +89,13 @@ pub struct RopeParams {
     pub wall_speed: f32,
     /// The same for a bear whose player does not push the stick to the wall.
     pub slack_speed: f32,
+    /// A rope that takes away at most this speed at once costs nothing, in
+    /// m/s.
+    pub soft_catch: f32,
+    /// A rope that takes away this speed at once pulls out of the paws, in m/s.
+    pub grip_speed: f32,
+    /// The stamina for each m/s over `soft_catch` (1 is all of it).
+    pub catch_stamina: f32,
     /// A leap off the rope adds a jump of this height.
     pub leap_height: f32,
     /// The gravity in m/s each second.
@@ -135,6 +142,9 @@ impl Default for RopeParams {
             kick_speed: 2.6,
             wall_speed: 12.0,
             slack_speed: 8.0,
+            soft_catch: 5.0,
+            grip_speed: 17.0,
+            catch_stamina: 0.06,
             leap_height: 0.35,
             gravity: 14.0,
             push: 3.0,
@@ -1002,6 +1012,51 @@ pub fn ground_place(
     })
 }
 
+/// What a rope does that stops a fall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Catch {
+    /// The velocity after it.
+    pub velocity: Vec3,
+    /// The stamina that it costs (0 to 1).
+    pub stamina: f32,
+    /// The paws do not hold the rope: the bear falls on.
+    pub lost: bool,
+}
+
+/// The rope took the speed `jerk` away in one step, and `after` is left.
+/// `along` is the way up the rope. A part of the fall goes into a swing: to
+/// the side that the bear moves to, or to `ahead`. A fast fall costs stamina,
+/// and a very fast one pulls the rope out of the paws.
+pub fn catch(jerk: f32, after: Vec3, along: Vec3, ahead: Vec3, p: &RopeParams) -> Catch {
+    let over = jerk - p.soft_catch;
+    if over <= 0.0 {
+        return Catch {
+            velocity: after,
+            stamina: 0.0,
+            lost: false,
+        };
+    }
+    if jerk >= p.grip_speed {
+        return Catch {
+            // The rope burns through the paws and takes half of the speed.
+            velocity: after - along * (0.5 * jerk),
+            stamina: 1.0,
+            lost: true,
+        };
+    }
+    let across = |v: Vec3| v - along * v.dot(along);
+    let side = if across(after).length() > 1.0 {
+        across(after)
+    } else {
+        across(ahead)
+    };
+    Catch {
+        velocity: after + side.normalize_or_zero() * (0.45 * over),
+        stamina: (over * p.catch_stamina).min(1.0),
+        lost: false,
+    }
+}
+
 /// The highest speed into the rock `normal` that a bear on the rope takes with
 /// no tumble. The feet take more if the player pushes the stick to the wall
 /// in time (`wish`), and a bear with no legs has no feet for it.
@@ -1454,6 +1509,26 @@ pub(crate) mod tests {
         assert_eq!(takes_hit(n, Vec2::Y, 0, &p), p.slack_speed);
         // The ground is not a wall.
         assert_eq!(takes_hit(Vec3::Y, Vec2::Y, 2, &p), p.slack_speed);
+    }
+
+    #[test]
+    fn a_fast_catch_swings_and_costs_and_a_very_fast_one_is_lost() {
+        let p = RopeParams::default();
+        let down = |jerk| catch(jerk, Vec3::ZERO, Vec3::Y, Vec3::Z, &p);
+        // A step over an edge costs nothing.
+        assert_eq!(down(3.0).stamina, 0.0);
+        assert_eq!(down(3.0).velocity, Vec3::ZERO);
+        let fast = down(13.0);
+        assert!(fast.velocity.z > 3.0 && fast.velocity.y == 0.0, "{fast:?}");
+        assert!(fast.stamina > 0.3 && fast.stamina < 0.7, "{fast:?}");
+        assert!(!fast.lost);
+        // The swing gets no more speed than the rope took.
+        assert!(fast.velocity.length() < 13.0);
+        let lost = down(25.0);
+        assert!(lost.lost && lost.velocity.y < -10.0 && lost.velocity.y > -25.0);
+        // A bear that already swings goes on that way.
+        let on = catch(10.0, Vec3::X * 4.0, Vec3::Y, Vec3::Z, &p).velocity;
+        assert!(on.x > 5.0 && on.z == 0.0, "{on}");
     }
 
     #[test]

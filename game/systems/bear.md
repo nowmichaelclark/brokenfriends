@@ -137,9 +137,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     A limb is stiff: it turns at its joint and becomes shorter, and the
     model shows that as a bend. A foot turns at its end, so its sole is
     flat on a slope. The body comes down until both legs reach. A step
-    that ends higher or lower than expected makes the bear stumble. On
-    sand, the feet sink and the steps are higher. On low grip, the feet
-    slide and the steps are shorter and faster.
+    that ends too high or too low makes the bear stumble. In sand, the
+    steps are higher. On low grip, they are short and fast.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads a turn and stays level. The paws,
     the ears and the hump stay behind and swing back (`spring.rs`).
@@ -157,8 +156,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     8 cm further, the limb steps: a fan of rays looks for the best new
     hold. The hands step in turn, each with the foot of the other side.
     Over an edge, the hands push and one knee goes first.
-  - **Cost.** One step takes about 7 microseconds in the cloud
-    and 2 ray casts at most on the ground (`anim_us`).
+  - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
+    and at most 2 ray casts on the ground.
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:

@@ -54,6 +54,7 @@ mod rock_check;
 mod rocks;
 mod rope;
 mod rope_film;
+mod rope_lie;
 mod rope_look;
 mod rope_pose;
 mod scatter;

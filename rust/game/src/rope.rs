@@ -256,6 +256,8 @@ pub fn hold_of(grip: f32, p: &RopeParams) -> Hold {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bend {
     at: Vec3,
+    /// The way out of the rock there.
+    out: Vec3,
     /// The rope between this bend and the one before it.
     rope: f32,
 }
@@ -318,6 +320,11 @@ impl Line {
     /// The fixed places of the rope, from the spike to the last bend.
     pub fn pins(&self) -> impl Iterator<Item = Vec3> + '_ {
         std::iter::once(self.spike).chain(self.bends.iter().map(|b| b.at))
+    }
+
+    /// The way out of the rock at each bend, from the first one on.
+    pub fn outs(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.bends.iter().map(|b| b.out)
     }
 
     /// The bear pays out the rope or takes it in, so that it is just
@@ -486,7 +493,8 @@ impl Line {
             if rope < p.skin {
                 return;
             }
-            self.bends.push(Bend { at, rope });
+            let out = (near.normal + far.normal).normalize_or(near.normal);
+            self.bends.push(Bend { at, out, rope });
             // The rope can be a little too short now. The next step of
             // the swing puts the body back on its length.
             self.out = self.out.max(self.used() + p.shortest.min(at.distance(to)));
@@ -977,7 +985,7 @@ pub fn stamina_on_rope(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::climb::{Climb, ClimbParams, Step};
 
@@ -985,14 +993,14 @@ mod tests {
 
     /// A test world: `depth` gives how deep a place is in the rock
     /// (negative in the air). The grip is the same at all places.
-    struct Rock<F: Fn(Vec3) -> f32> {
+    pub(crate) struct Rock<F: Fn(Vec3) -> f32> {
         depth: F,
         grip: f32,
         casts: usize,
     }
 
     impl<F: Fn(Vec3) -> f32> Rock<F> {
-        fn new(depth: F) -> Self {
+        pub(crate) fn new(depth: F) -> Self {
             Rock {
                 depth,
                 grip: 1.0,
@@ -1335,7 +1343,11 @@ mod tests {
         // The rope goes 2 m to the side, around a rock that is gone now.
         let at = Vec3::new(2.0, -2.0, 0.0);
         let rope = at.distance(line.spike);
-        line.bends.push(Bend { at, rope });
+        line.bends.push(Bend {
+            at,
+            out: Vec3::Y,
+            rope,
+        });
         line.out = rope + at.distance(body);
         line.wrap(&mut rock, body, body, &p);
         assert!(line.bends.is_empty());

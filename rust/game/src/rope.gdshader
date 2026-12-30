@@ -15,11 +15,18 @@ uniform float loops = 8.0;
 uniform float radius = 0.0055;
 // Turns of the strands in one metre.
 uniform float twist = 34.0;
+// The rope is never thinner than this part of its distance to the camera.
+// 0: it has only its true thickness.
+uniform float least_width = 0.0;
+uniform vec3 bear_at = vec3(0.0);
+// The colour of a rope that is far away, light against brown ground and rock.
+uniform vec3 far_colour : source_color = vec3(0.98, 0.86, 0.60);
 
 // How much of the bear shows: it goes when the camera is very near.
 instance uniform float shown : hint_range(0.0, 1.0) = 1.0;
 
 varying float metal;
+varying float wider;
 
 void vertex() {
 	float loop = COLOR.g * 8.0;
@@ -28,6 +35,18 @@ void vertex() {
 	VERTEX += swing * COLOR.r;
 	if (metal < 0.5) {
 		VERTEX -= NORMAL * radius * (1.0 - there);
+	}
+	wider = 1.0;
+	if (least_width > 0.0 && metal < 0.5) {
+		vec3 place = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		float far = distance(place, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+		wider = clamp(0.5 * least_width * far / radius, 1.0, 12.0);
+		VERTEX += NORMAL * radius * (wider - 1.0);
+		// A rope that lies on rock comes a little to the camera, thus the
+		// rock does not hide it. Not at the bear, which holds it.
+		vec3 to_camera = (MAIN_CAM_INV_VIEW_MATRIX[3].xyz - place) / max(far, 0.01);
+		float free = smoothstep(0.3, 1.2, distance(place, bear_at));
+		VERTEX += to_camera * min(0.04 * far, 0.3) * free;
 	}
 	if (there <= 0.0) {
 		VERTEX = vec3(0.0);
@@ -40,10 +59,21 @@ void fragment() {
 		discard;
 	}
 	// Three strands that turn around each other.
-	float wave = sin(TAU * (UV.x * 3.0 + UV.y * twist));
+	// A wider rope has longer strands, thus they show at each distance.
+	float step_up = log2(max(wider, 1.0));
+	float fine = twist * exp2(-floor(step_up));
+	float around = TAU * UV.x * 3.0;
+	float wave = mix(sin(around + TAU * UV.y * fine),
+			sin(around + TAU * UV.y * fine * 0.5), smoothstep(0.3, 0.7, fract(step_up)));
 	float groove = smoothstep(-1.0, 0.2, wave);
-	vec3 rope = rope_colour * mix(0.45, 1.08, groove);
+	float distant = clamp((wider - 1.0) * 0.7, 0.0, 1.0);
+	vec3 rope = mix(rope_colour, far_colour, distant) * mix(0.45, 1.08, groove);
+	// A dark edge, which shows the rope against snow and sky.
+	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
+	rope *= mix(1.0, mix(0.22, 1.0, smoothstep(0.35, 0.62, facing)), distant);
 	ALBEDO = mix(rope, spike_colour, metal);
+	// A little light of its own, for dark caves.
+	EMISSION = rope * 0.32 * distant * (1.0 - metal);
 	ROUGHNESS = mix(0.95, 0.42, metal);
 	METALLIC = 0.7 * metal;
 	SPECULAR = mix(0.2, 0.5, metal);

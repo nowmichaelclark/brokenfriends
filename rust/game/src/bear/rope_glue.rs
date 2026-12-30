@@ -8,6 +8,7 @@ use crate::rope::{
     button, find_target, ground_place, hold_of, quick_target, rope_profile, stamina_on_rope,
     throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
+use crate::rope_lie::Laid;
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
 use godot::classes::Node3D as GdNode3D;
@@ -69,6 +70,8 @@ pub(super) struct RopeKit {
     last: Option<Vec3>,
     /// The last place of the spike in a surface, for the way back.
     spike: Option<Vec3>,
+    /// How the drawn rope lies on the rock.
+    laid: Laid,
     node: Option<Gd<BfRope>>,
 }
 
@@ -844,6 +847,10 @@ impl BfBear {
             }),
             ..RopeShow::default()
         };
+        let mut surface = match self.rope.rope {
+            Rope::Planted(_) => self.surface(),
+            _ => None,
+        };
         match &self.rope.rope {
             Rope::Coiled => {}
             Rope::Flying { to, left, .. } => {
@@ -864,7 +871,11 @@ impl BfBear {
                 show.spike_dir = way / far;
             }
             Rope::Planted(planted) => {
-                show.pins = planted.line.pins().collect();
+                let tight = planted.hanging && self.rope.tight;
+                (show.pins, show.laid) = match &mut surface {
+                    Some(surface) => self.rope.laid.lay(surface, planted, body, tight),
+                    None => (planted.line.pins().collect(), false),
+                };
                 show.out = Some(if planted.on_bear {
                     planted.line.out()
                 } else {

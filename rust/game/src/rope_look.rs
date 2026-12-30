@@ -39,6 +39,8 @@ pub struct RopeShow {
     pub tight: bool,
     /// The place that a throw goes to, its normal, and if it holds well.
     pub mark: Option<(Vec3, Vec3, bool)>,
+    /// The points already lie on the ground: no more sag.
+    pub laid: bool,
     /// How near the spike is to coming out (0 to 1).
     pub loose: f32,
     /// How much rope is in use, in metres. `None`: the bear wears all of it.
@@ -203,6 +205,12 @@ pub struct BfRope {
     #[init(val = 0.011)]
     thickness_m: f32,
 
+    /// A planted rope is never drawn thinner than this part of its distance
+    /// to the camera, thus the player always sees it. 0: its true thickness.
+    #[export]
+    #[init(val = 0.0075)]
+    least_width: f32,
+
     /// The length of the spike in metres.
     #[export]
     #[init(val = 0.11)]
@@ -223,6 +231,7 @@ pub struct BfRope {
     shake: f32,
     shake_time: f32,
     tube: Option<Gd<MeshInstance3D>>,
+    tube_material: Option<Gd<ShaderMaterial>>,
     spike: Option<Gd<MeshInstance3D>>,
     mark: Option<Gd<MeshInstance3D>>,
     mark_material: Option<Gd<StandardMaterial3D>>,
@@ -303,10 +312,12 @@ impl BfRope {
     }
 
     fn make_nodes(&mut self) {
-        let material = self.rope_material();
+        let mut material = self.rope_material();
+        material.set_shader_parameter("least_width", &self.least_width.to_variant());
         let mut tube = MeshInstance3D::new_alloc();
         tube.set_name("Tube");
-        tube.set_material_override(&material.upcast::<Material>());
+        tube.set_material_override(&material);
+        self.tube_material = Some(material);
         self.base_mut().add_child(&tube);
         self.tube = Some(tube);
 
@@ -474,13 +485,22 @@ impl BfRope {
         let line = curve(
             &pins,
             free,
-            if self.show.tight { 0.0 } else { 0.06 },
+            if self.show.tight || self.show.laid {
+                0.0
+            } else {
+                0.06
+            },
             self.shake,
             self.shake_time,
         );
         let mesh = array_mesh(WornMesh::plain(&line, 0.5 * self.thickness_m.max(0.002)));
         if let Some(tube) = &mut self.tube {
             tube.set_mesh(&mesh);
+            if let Some(material) = &mut self.tube_material {
+                let end = line[line.len() - 1];
+                let end = Vector3::new(end.x, end.y, end.z);
+                material.set_shader_parameter("bear_at", &end.to_variant());
+            }
         }
         // The spike points into the rock. A loose one wiggles.
         let wiggle = self.show.loose * self.show.loose * 0.25 * (self.shake_time * 31.0).sin();

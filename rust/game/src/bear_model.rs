@@ -14,7 +14,7 @@ use godot::classes::base_material_3d::{Flags, ShadingMode};
 use godot::classes::image::Format;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
-    ArrayMesh, DirectionalLight3D, INode3D, Image, ImageTexture, ImmediateMesh, Material,
+    ArrayMesh, DirectionalLight3D, INode3D, Image, ImageTexture, ImmediateMesh, Material, Mesh,
     MeshInstance3D, Node3D, Shader, ShaderMaterial, StandardMaterial3D,
 };
 use godot::prelude::*;
@@ -56,6 +56,17 @@ uniform vec3 own_colour = vec3(1.0, 0.78, 0.54);
 uniform float relief_m = 0.0006;
 // The seam down the middle of the belly and the back: how dark it is.
 uniform float seam_line = 0.0;
+// The seams that the bear tore: the hole on the body, the end of the limb,
+// and the stitches after it is sewn on again. 0 costs nothing.
+uniform int wounds = 0;
+// The middle of the hole and its radius. A limb has the radius 0: there, all
+// behind the ring is open.
+uniform vec4 wound_at[4];
+uniform vec4 wound_out[4];
+// x: how far the seam is open (1 is a hole). y: 1 with the big stitches.
+uniform vec2 wound_state[4];
+uniform vec3 cotton_colour : source_color = vec3(0.93, 0.89, 0.80);
+uniform vec3 stitch_colour : source_color = vec3(0.20, 0.09, 0.06);
 // The shadow looks this far toward the sun, in metres. The cells of the
 // shadow map are large for a small bear, so its own shadow is only dark
 // marks where two parts meet. The folds of the mesh give the soft shade.
@@ -188,6 +199,48 @@ float dither(vec2 pixel) {
     return (float(v) + 0.5) / 16.0;
 }
 
+// How much a thin line covers a pixel. `d` is the distance to its middle.
+float line(float d, float half_width, float pixel) {
+    return 1.0 - smoothstep(half_width - pixel, half_width + pixel, abs(d));
+}
+
+// One seam. Gives the cotton (x), the stitches (y) and the dark cloth (z).
+vec3 wound(vec3 p, vec4 at, vec3 out_dir, vec2 state) {
+    vec3 rel = p - at.xyz;
+    float along = dot(rel, out_dir);
+    float m = at.w > 0.0 ? length(rel) - at.w : along;
+    float pixel = max(fwidth(m), 0.0003);
+    if (abs(m) > 0.02 + pixel && m > 0.0) {
+        return vec3(0.0);
+    }
+    vec3 u = normalize(cross(out_dir, abs(out_dir.y) < 0.8 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    float a = atan(dot(rel, u), dot(rel, cross(out_dir, u))) / 6.2832 + 0.5;
+    float r = max(length(rel - out_dir * along), 0.01);
+    float rag = 0.0035 * sin(a * 31.4) + 0.0020 * sin(a * 69.1 + 1.0);
+    if (state.y > 0.5) {
+        // Big crossed stitches, sewn by a bear.
+        float t = (fract(a * 7.0) - 0.5) * 6.2832 * r / 7.0;
+        float reach = 1.0 - smoothstep(0.0095, 0.0105 + pixel, abs(m));
+        float cross_a = line((t - m * 0.8) * 0.78, 0.0015, pixel);
+        float cross_b = line((t + m * 0.8) * 0.78, 0.0015, pixel);
+        return vec3(0.0, max(cross_a, cross_b) * reach, line(m, 0.0010, pixel) * 0.6);
+    }
+    float t = (fract(a * 11.0) - 0.5) * 6.2832 * r / 11.0;
+    if (state.x >= 1.0) {
+        // Open: cotton, a dark edge, and the ends of the old thread.
+        float e = m - rag;
+        float ends = line(t + e * 0.4 * sin(a * 40.0), 0.0010, pixel)
+            * step(0.0, e) * (1.0 - smoothstep(0.007, 0.010, e));
+        return vec3(1.0 - smoothstep(-pixel, pixel, e), ends,
+            1.0 - smoothstep(0.0, 0.0045, abs(e)));
+    }
+    // It strains: a gap that the thread still holds.
+    float gap = state.x * 0.0085 * (0.65 + 0.35 * sin(a * 18.8 + 2.0));
+    float hold = line(t, 0.0011, pixel) * (1.0 - smoothstep(gap + 0.003, gap + 0.0045, abs(m)));
+    return vec3(1.0 - smoothstep(gap - pixel, gap + pixel, abs(m)), hold,
+        (1.0 - smoothstep(0.0, 0.004, abs(abs(m) - gap))) * 0.8);
+}
+
 void fragment() {
 #ifdef LONG_FUR
     // The layers of long fur make no shadow: it would sparkle on the fur.
@@ -246,6 +299,17 @@ void fragment() {
 #endif
     // Wet cloth is darker.
     colour *= mix(1.0, wet_dark, wet);
+
+    if (wounds > 0) {
+        vec3 torn = vec3(0.0);
+        for (int i = 0; i < wounds; i++) {
+            torn = max(torn, wound(obj_pos, wound_at[i], wound_out[i].xyz, wound_state[i]));
+        }
+        colour *= 1.0 - 0.6 * torn.z;
+        colour = mix(colour, cotton_colour * (0.80 + 0.35 * t.g), torn.x);
+        colour = mix(colour, stitch_colour, torn.y);
+        fur *= 1.0 - torn.x;
+    }
 
     // The edges are softly darker in the sun, so the bear is round and shows
     // on pale ground. No line of light: it would show where two parts meet.
@@ -349,6 +413,11 @@ pub struct BfBearModel {
     #[export]
     #[init(val = 0.25)]
     worn_amount: f32,
+
+    /// The thread that sews a limb on again.
+    #[export]
+    #[init(val = Color::from_rgb(0.20, 0.09, 0.06))]
+    stitch_colour: Color,
 
     /// The contrast between light and dark fibres (0 to 1).
     #[export]
@@ -825,6 +894,12 @@ pub struct BfBearModel {
     bodies: Vec<BodyDef>,
     /// The look of each limb, in the order of `LIMBS`.
     limb_looks: [LimbLook; 4],
+    /// The limbs that the bear sewed on again. Their stitches stay.
+    sewn: [bool; 4],
+    /// The stuffing that looks out: 4 places on the body, 4 ends of a limb.
+    /// Rust makes one when a seam gives.
+    tufts: [Option<Gd<MeshInstance3D>>; 8],
+    tuft_look: Option<(Gd<Mesh>, Gd<Material>)>,
     /// The thread of each dangling limb.
     threads: [Option<Thread>; 4],
     /// The lines of the threads. Rust makes it when a limb dangles.
@@ -896,6 +971,9 @@ impl BfBearModel {
     pub fn set_shown(&mut self, shown: f32) {
         for (_, node, _) in &mut self.parts {
             node.set_instance_shader_parameter("shown", &shown.to_variant());
+        }
+        for tuft in self.tufts.iter_mut().flatten() {
+            tuft.set_layer_mask(u32::from(shown > 0.5));
         }
         // The threads are thin lines with a plain material.
         if let Some(mut node) = self
@@ -1066,6 +1144,155 @@ impl BfBearModel {
                 node.set_visible(*look != LimbLook::Gone);
             }
         }
+        self.show_wounds();
+    }
+
+    /// The bear sewed a limb on: the big stitches stay until it tears again
+    /// or the bear is new.
+    pub fn set_sewn(&mut self, limb: usize, sewn: bool) {
+        if let Some(s) = self.sewn.get_mut(limb) {
+            if *s != sewn {
+                *s = sewn;
+                self.show_wounds();
+            }
+        }
+    }
+
+    /// The place of the seam of a limb on the body and the way out of it, in
+    /// the space of the body.
+    fn socket(&self, limb: usize) -> Option<(Vector3, Vector3)> {
+        let joint = to_vector(self.rig?.limb_joint[limb]);
+        let side = if limb.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let out = if limb < 2 {
+            Vector3::new(side, 0.15, 0.0)
+        } else {
+            Vector3::new(side * 0.35, -1.0, 0.15)
+        };
+        Some((joint, out.normalized()))
+    }
+
+    /// Gives the materials and the tufts the state of each seam.
+    fn show_wounds(&mut self) {
+        let mut on_body: Vec<(Vector4, Vector4, Vector2)> = Vec::new();
+        for (i, &id) in LIMBS.iter().enumerate() {
+            let look = self.limb_looks[i];
+            let open = matches!(look, LimbLook::Gone | LimbLook::Dangling);
+            if open {
+                self.sewn[i] = false;
+            }
+            let Some((joint, out)) = self.socket(i) else {
+                return;
+            };
+            let radius = if i < 2 { SOCKET_ARM_M } else { SOCKET_LEG_M };
+            if open {
+                let at = Vector4::new(joint.x, joint.y, joint.z, radius);
+                on_body.push((
+                    at,
+                    Vector4::new(out.x, out.y, out.z, 0.0),
+                    Vector2::new(1.0, 0.0),
+                ));
+            }
+            let strain = match look {
+                LimbLook::On { loose } => loose.clamp(0.0, 0.99),
+                _ => 1.0,
+            };
+            let mut on_limb = Vec::new();
+            if let (Some(rig), true) = (self.rig, strain > 0.01 || self.sewn[i]) {
+                let along = to_vector(rig.limb_tip[i]).normalized_or_zero();
+                let ring = match (open, i < 2) {
+                    (true, _) => LIMB_END_M,
+                    (false, true) => RING_ARM_M,
+                    (false, false) => RING_LEG_M,
+                };
+                let at = along * ring;
+                on_limb.push((
+                    Vector4::new(at.x, at.y, at.z, 0.0),
+                    Vector4::new(along.x, along.y, along.z, 0.0),
+                    Vector2::new(strain, f32::from(strain < 0.01)),
+                ));
+            }
+            if let Some((_, _, material)) = self.parts.iter_mut().find(|p| p.0 == id) {
+                give_wounds(material, &on_limb);
+            }
+            self.show_tuft(i, open);
+        }
+        if let Some((_, _, material)) = self.parts.iter_mut().find(|p| p.0 == PartId::Body) {
+            give_wounds(material, &on_body);
+        }
+    }
+
+    /// The place and size of the tuft on the body (0 to 3) or at the end of a
+    /// limb (4 to 7), in the space of the part.
+    fn tuft_place(&self, k: usize) -> Option<Transform3D> {
+        let (joint, out) = self.socket(k % 4)?;
+        let (at, way, size) = if k < 4 {
+            let size = if k < 2 { 0.034 } else { 0.040 };
+            let deep = if k < 2 { TUFT_ARM_M } else { TUFT_LEG_M };
+            (joint + out * deep, out, size)
+        } else {
+            let along = to_vector(self.rig?.limb_tip[k % 4]).normalized_or_zero();
+            let size = if k < 6 { 0.030 } else { 0.036 };
+            (along * -0.018, -along, size)
+        };
+        let turn = Quaternion::from_rotation_arc(Vector3::UP, way);
+        let basis = Basis::from_quaternion(turn) * Basis::from_scale(Vector3::ONE * size);
+        Some(Transform3D::new(basis, at))
+    }
+
+    fn show_tuft(&mut self, limb: usize, open: bool) {
+        for k in [limb, limb + 4] {
+            if let (None, true) = (&self.tufts[k], open) {
+                let id = if k < 4 { PartId::Body } else { LIMBS[limb] };
+                let (Some(look), Some(mut parent)) = (self.tuft_look(k), self.part(id)) else {
+                    continue;
+                };
+                let mut node = MeshInstance3D::new_alloc();
+                node.set_name("Tuft");
+                node.set_mesh(&look.mesh);
+                node.set_material_override(&look.material);
+                node.set_transform(look.local);
+                parent.add_child(&node);
+                self.tufts[k] = Some(node);
+            }
+            if let Some(node) = &mut self.tufts[k] {
+                node.set_visible(open);
+            }
+        }
+    }
+
+    /// The look of a tuft, also for the ragdoll and a lost limb.
+    fn tuft_look(&mut self, k: usize) -> Option<PartLook> {
+        let local = self.tuft_place(k)?;
+        let (mesh, material) = self
+            .tuft_look
+            .get_or_insert_with(|| {
+                let mut shader = Shader::new_gd();
+                shader.set_code(crate::bear_puffs::COTTON_SHADER);
+                let mut material = ShaderMaterial::new_gd();
+                material.set_shader(&shader);
+                (tuft_mesh().upcast(), material.upcast())
+            })
+            .clone();
+        Some(PartLook {
+            mesh,
+            material,
+            local,
+        })
+    }
+
+    /// The tuft of a limb that comes off in a tumble, for the ragdoll.
+    pub fn body_tuft(&mut self, limb: usize) -> Option<PartLook> {
+        self.tuft_look(limb)
+    }
+
+    /// The seam of a limb now, in the world: its place and the way out.
+    pub fn seam_place(&self, limb: usize) -> Option<(Vector3, Vector3)> {
+        let (joint, out) = self.socket(limb)?;
+        let body = self.part(PartId::Body)?.get_global_transform();
+        Some((
+            body * (joint + out * 0.03),
+            (body.basis * out).normalized_or_zero(),
+        ))
     }
 
     /// The work after the pose: torn limbs droop, dangling limbs hang on
@@ -1246,6 +1473,20 @@ impl BfBearModel {
                     }
                 }
             }
+            for (k, tuft) in self.tufts.iter().enumerate() {
+                let here = if k < 4 { PartId::Body } else { LIMBS[k - 4] } == def.id;
+                if let Some(tuft) = tuft.as_ref().filter(|t| here && t.is_visible()) {
+                    if let (Some(mesh), Some(material)) =
+                        (tuft.get_mesh(), tuft.get_material_override())
+                    {
+                        looks.push(PartLook {
+                            mesh,
+                            material,
+                            local: tuft.get_transform(),
+                        });
+                    }
+                }
+            }
             let dangling_socket = match (limb, self.rig, body_global) {
                 (Some(i), Some(rig), Some(b)) if self.limb_looks[i] == LimbLook::Dangling => {
                     Some(b * to_vector(rig.limb_joint[i]))
@@ -1277,7 +1518,7 @@ impl BfBearModel {
 
     /// The body and the look of one limb, and its transform in the
     /// world, for a lost limb.
-    pub fn limb_part(&self, limb: usize) -> Option<(BodyDef, PartLook, Transform3D)> {
+    pub fn limb_part(&mut self, limb: usize) -> Option<(BodyDef, Vec<PartLook>, Transform3D)> {
         let id = *LIMBS.get(limb)?;
         self.straighten(limb);
         let def = *self.bodies.iter().find(|b| b.id == id)?;
@@ -1285,7 +1526,12 @@ impl BfBearModel {
         let global = self.part(id)?.get_global_transform();
         let basis = global.basis.orthonormalized();
         look.local = Transform3D::new(basis.inverse() * global.basis, Vector3::ZERO);
-        Some((def, look, Transform3D::new(basis, global.origin)))
+        let mut looks = vec![look];
+        if let Some(mut tuft) = self.tuft_look(limb + 4) {
+            tuft.local = looks[0].local * tuft.local;
+            looks.push(tuft);
+        }
+        Some((def, looks, Transform3D::new(basis, global.origin)))
     }
 
     fn part_look(&self, id: PartId) -> Option<PartLook> {
@@ -1484,6 +1730,7 @@ impl BfBearModel {
             ("tiles_per_metre", self.fur_tiles_per_metre.to_variant()),
             ("sheen", self.sheen.to_variant()),
             ("own_light", self.own_light.to_variant()),
+            ("stitch_colour", colour(self.stitch_colour)),
             ("own_colour", colour(self.own_colour)),
             ("own_shape", self.own_shape.to_variant()),
             ("underside", self.underside.to_variant()),
@@ -1654,6 +1901,105 @@ fn bend_limb(
 
 /// The room between the body and the middle of a limb on its thread.
 const THREAD_ROOM_M: f32 = 0.024;
+
+/// The radius of the hole on the body, from the joint, in metres.
+const SOCKET_ARM_M: f32 = 0.040;
+const SOCKET_LEG_M: f32 = 0.052;
+/// How far from the joint the stuffing looks out of the hole, in metres.
+const TUFT_ARM_M: f32 = 0.024;
+const TUFT_LEG_M: f32 = 0.024;
+/// Where the ring of the seam shows on a limb, along it from the joint.
+const RING_ARM_M: f32 = 0.018;
+const RING_LEG_M: f32 = 0.042;
+/// The end of a limb that came off is open behind this place.
+const LIMB_END_M: f32 = -0.004;
+
+/// Gives a material its seams. An empty list costs nothing in the shader.
+fn give_wounds(material: &mut Gd<ShaderMaterial>, wounds: &[(Vector4, Vector4, Vector2)]) {
+    material.set_shader_parameter("wounds", &(wounds.len() as i32).to_variant());
+    if wounds.is_empty() {
+        return;
+    }
+    let mut list = wounds.to_vec();
+    list.resize(4, (Vector4::ZERO, Vector4::ZERO, Vector2::ZERO));
+    let at: PackedVector4Array = list.iter().map(|w| w.0).collect();
+    let out: PackedVector4Array = list.iter().map(|w| w.1).collect();
+    let state: PackedVector2Array = list.iter().map(|w| w.2).collect();
+    material.set_shader_parameter("wound_at", &at.to_variant());
+    material.set_shader_parameter("wound_out", &out.to_variant());
+    material.set_shader_parameter("wound_state", &state.to_variant());
+}
+
+/// A tuft of stuffing: a ball of lumps, 1 m in radius, with its middle at
+/// the origin and its top along +Y.
+fn tuft_mesh() -> Gd<ArrayMesh> {
+    use glam::Vec3;
+    const ROWS: usize = 7;
+    const TURNS: usize = 12;
+    // The lumps stand at the points of a spiral on the ball.
+    let lumps: Vec<Vec3> = (0..11)
+        .map(|i| {
+            let y = 1.0 - 2.0 * (i as f32 + 0.5) / 11.0;
+            let (sin, cos) = (i as f32 * 2.4).sin_cos();
+            let r = (1.0 - y * y).sqrt();
+            Vec3::new(cos * r, y, sin * r)
+        })
+        .collect();
+    let out = |way: Vec3| -> f32 {
+        let near = lumps.iter().map(|l| l.dot(way)).fold(-1.0, f32::max);
+        // 1 on the top of a lump, 0 in the fold between two.
+        ((near - 0.80) / 0.20).clamp(0.0, 1.0)
+    };
+    let place = |way: Vec3| way * (0.72 + 0.28 * out(way).sqrt());
+    let mut positions = PackedVector3Array::new();
+    let mut normals = PackedVector3Array::new();
+    let mut colours = PackedColorArray::new();
+    let mut indices = PackedInt32Array::new();
+    for row in 0..=ROWS {
+        let tilt = row as f32 / ROWS as f32 * std::f32::consts::PI;
+        for turn in 0..=TURNS {
+            let a = turn as f32 / TURNS as f32 * std::f32::consts::TAU;
+            let way = |tilt: f32, a: f32| {
+                Vec3::new(tilt.sin() * a.cos(), tilt.cos(), tilt.sin() * a.sin())
+            };
+            let here = way(tilt, a);
+            let e = 0.12;
+            let du = place(way(tilt + e, a)) - place(way(tilt - e, a));
+            let (side, _) = here.any_orthonormal_pair();
+            let dv = if tilt.sin() > 0.1 {
+                place(way(tilt, a + e)) - place(way(tilt, a - e))
+            } else {
+                side
+            };
+            let n = dv.cross(du).normalize_or(here);
+            let n = if n.dot(here) < 0.0 { -n } else { n };
+            let n = (n + here * 0.6).normalize();
+            let shade = 0.72 + 0.28 * out(here);
+            let [r, g, b] = crate::bear_puffs::STUFFING.map(|c| c.powf(2.2) * shade);
+            positions.push(to_vector(place(here)));
+            normals.push(to_vector(n));
+            colours.push(Color::from_rgb(r, g, b));
+        }
+    }
+    let w = TURNS as i32 + 1;
+    for row in 0..ROWS as i32 {
+        for turn in 0..TURNS as i32 {
+            let a = row * w + turn;
+            for i in [a, a + w, a + 1, a + 1, a + w, a + w + 1] {
+                indices.push(i);
+            }
+        }
+    }
+    let mut arrays = VarArray::new();
+    arrays.resize(ArrayType::MAX.ord() as usize, &Variant::nil());
+    arrays.set(ArrayType::VERTEX.ord() as usize, &positions.to_variant());
+    arrays.set(ArrayType::NORMAL.ord() as usize, &normals.to_variant());
+    arrays.set(ArrayType::COLOR.ord() as usize, &colours.to_variant());
+    arrays.set(ArrayType::INDEX.ord() as usize, &indices.to_variant());
+    let mut mesh = ArrayMesh::new_gd();
+    mesh.add_surface_from_arrays(PrimitiveType::TRIANGLES, &arrays);
+    mesh
+}
 
 /// The part of a limb that bends. The end after it is straight. The
 /// shader uses the same number.

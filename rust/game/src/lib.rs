@@ -13,6 +13,7 @@ mod autoplay;
 mod bear;
 mod bear_looks;
 mod bear_model;
+mod bear_puffs;
 mod bear_shape;
 mod bear_sight;
 mod bear_studio;

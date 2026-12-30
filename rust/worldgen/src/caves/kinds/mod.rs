@@ -825,6 +825,8 @@ pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
         .collect();
     plates.sort_unstable();
     plates.dedup_by_key(|p| (p.0, p.1));
+    let ways = dig::all_ways(&caves.systems);
+    let mut any = false;
     for (i, j, system) in &plates {
         let (x, z) = (*i as f32 * PLATE_STEP_M, *j as f32 * PLATE_STEP_M);
         let e = 2.0;
@@ -844,27 +846,37 @@ pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
         ];
         let thick = 0.5 * CRUST_M + 0.4;
         let y = ground.sample_world(x, z);
-        // No corner of it looks out of a round slope.
-        let out = |a: f32, b: f32| {
-            let q = [0, 1, 2]
-                .map(|k| [x, y, z][k] + (along[k] * a + side[k] * b) * PLATE_HALF_M + 0.2 * up[k]);
-            q[1] - ground.sample_world(q[0], q[2])
-        };
-        let over = [-1.0, -0.5, 0.0, 0.5, 1.0]
-            .iter()
-            .flat_map(|a| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|b| out(*a, b)))
-            .fold(0.0f32, f32::max);
-        let down = thick - 0.2 + (over + 0.1) * up[1];
-        caves.systems[*system as usize].stones.push(Stone {
-            shape: StoneShape::Block {
-                c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * down),
-                axes: [along, side, up],
-                half: [PLATE_HALF_M, PLATE_HALF_M, thick],
-            },
-            skin: Skin::default(),
+        // On a broken slope a wide plate lies deep, down in the way itself.
+        // There a smaller one does it.
+        let plate = [1.0f32, 0.7, 0.45].iter().find_map(|part| {
+            let half = PLATE_HALF_M * part;
+            // No corner of it looks out of a round slope.
+            let out = |a: f32, b: f32| {
+                let q = [0, 1, 2]
+                    .map(|k| [x, y, z][k] + (along[k] * a + side[k] * b) * half + 0.2 * up[k]);
+                q[1] - ground.sample_world(q[0], q[2])
+            };
+            let over = [-1.0, -0.5, 0.0, 0.5, 1.0]
+                .iter()
+                .flat_map(|a| [-1.0, -0.5, 0.0, 0.5, 1.0].map(|b| out(*a, b)))
+                .fold(0.0f32, f32::max);
+            let down = thick - 0.2 + (over + 0.1) * up[1];
+            let stone = Stone {
+                shape: StoneShape::Block {
+                    c: [0, 1, 2].map(|k| [x, y, z][k] - up[k] * down),
+                    axes: [along, side, up],
+                    half: [half, half, thick],
+                },
+                skin: Skin::default(),
+            };
+            (!dig::closes(&stone, &ways)).then_some(stone)
         });
+        if let Some(plate) = plate {
+            caves.systems[*system as usize].stones.push(plate);
+            any = true;
+        }
     }
-    !plates.is_empty()
+    any
 }
 
 /// Finds the places where cave air comes through the ground with no mouth

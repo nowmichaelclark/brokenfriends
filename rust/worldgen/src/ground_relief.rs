@@ -10,12 +10,12 @@
 
 use crate::geology::Rock;
 use crate::highlands::Zone;
-use crate::noise::hash01;
+use crate::noise::{fbm, hash01};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
 /// The side of the tile in pixels, and how much ground it covers in metres.
-pub const RELIEF_PX: usize = 512;
+pub const RELIEF_PX: usize = 1024;
 pub const RELIEF_M: f32 = 16.0;
 /// The lowest place of the tile is this far under the height map, in metres.
 pub const RELIEF_DEEP_M: f32 = 0.36;
@@ -117,11 +117,18 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let ridge = smooth(0.42, 0.05, c.edge + 0.25 * soft(p, 31, 42));
             -0.2 + 0.2 * ridge + 0.05 * (c.own[0] - 1.0) + 0.5 * rough
         }
-        // Blisters.
+        // Blisters that burst along a crack, with thin crust between them.
         Some(Rock::Gypsum) => {
             let c = net(p, 8, 0.0, 51);
-            let dome = smooth(0.0, 0.8, c.edge);
-            -0.28 + (0.12 + 0.16 * c.own[0]) * dome + 0.5 * rough
+            let up = 0.1 + 0.2 * c.own[0];
+            let dome = up * smooth(0.0, 0.55, c.edge + 0.2 * soft(p, 29, 52));
+            let turn = (c.own[1] - 0.5) * 6.0;
+            let along = (c.from[0] + turn * c.from[1]).abs() / (1.0 + turn * turn).sqrt();
+            let split = 0.6 * up * (1.0 - smooth(0.04, 0.2, along));
+            let plate = net(p, 27, 0.0, 53);
+            -0.31 + dome - split * smooth(0.1, 0.4, c.edge)
+                + 0.04 * (plate.own[0] - 0.5)
+                + 0.4 * rough
         }
         // Cups with sharp rims, that the sun melts.
         Some(Rock::Ice) => {
@@ -129,34 +136,47 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let cup = smooth(0.0, 0.55, c.edge);
             -(0.12 + 0.14 * c.own[0]) * cup + 0.3 * rough - 0.02
         }
-        // The thin beds come out one over the other.
+        // The beds come out one over the other, and each one is broken in flags.
         Some(Rock::Sandstone) => {
-            let t = 3.4 * (0.5 + soft(p, 4, 71) + 0.35 * soft(p, 11, 72));
-            let step = t.floor() + smooth(0.0, 0.16, t - t.floor());
-            0.095 * (step - 3.6) + 0.5 * rough
+            let c = net(p, 9, 0.45, 71);
+            let flag = 0.3 * (c.own[0] - 0.5) + 0.05 * smooth(0.3, 0.0, c.edge);
+            let t = 3.0 * (0.5 + 1.1 * soft(p, 4, 72) + 0.3 * soft(p, 13, 73)) + flag;
+            let step = t.floor() + smooth(0.0, 0.09, t - t.floor());
+            let joint = 0.09 * (1.0 - smooth(0.04, 0.16, c.edge));
+            0.13 * (step - 2.7) - joint + 0.5 * rough
         }
         // Sharp pieces that lean.
         Some(Rock::Quartzite) => {
             let c = net(p, 12, 0.35, 81);
-            block(&c, 0.24, 0.22, (0.14, 0.22)) - 0.05 + 0.3 * rough
+            let small = net(p, 31, 0.2, 82);
+            block(&c, 0.24, 0.22, (0.14, 0.22)) - 0.05 + 0.045 * (small.own[0] - 0.5) + 0.3 * rough
         }
         // Round sheets that peel off, one over the other.
         Some(Rock::Granite) => {
             let c = net(p, 5, 0.2, 91);
             let round = 0.1 * smooth(0.0, 0.9, c.edge);
-            block(&c, 0.22, 0.06, (0.1, 0.3)) + round - 0.12 + 0.6 * rough
+            // On a sheet lies a part of the one that was over it.
+            let sheet = smooth(0.0, 0.03, soft(p, 7, 92) + 0.3 * soft(p, 19, 93) - 0.06);
+            block(&c, 0.2, 0.06, (0.1, 0.3)) + round + 0.09 * sheet - 0.2 + 0.6 * rough
         }
         // Flat blocks with deep clefts between them, and pans on them.
         Some(Rock::Limestone | Rock::Marble) => {
             let c = net(p, 8, 0.75, 111);
             let pan = smooth(0.12, 0.3, soft(p, 17, 112));
-            block(&c, 0.08, 0.04, (0.24, 0.26)) - 0.07 * pan + 0.3 * rough - 0.03
+            // Rain cuts small channels to the clefts.
+            let runs = net(p, 34, 0.0, 113);
+            let run = 0.05 * smooth(0.12, 0.0, runs.edge) * smooth(0.75, 0.3, c.edge);
+            block(&c, 0.08, 0.04, (0.24, 0.26)) - 0.07 * pan - run + 0.3 * rough - 0.03
         }
-        // Lumps of old lava.
+        // Lumps of old lava, with cinders on them.
         Some(Rock::Basalt) => {
             let c = net(p, 11, 0.1, 101);
-            let lump = smooth(0.0, 0.7, c.edge);
-            -0.26 + (0.12 + 0.14 * c.own[0]) * lump + 0.6 * rough
+            let lump = 1.0 - (1.0 - (c.edge / 0.55).min(1.0)).powi(2);
+            let cinder = net(p, 41, 0.0, 102);
+            -0.31
+                + (0.13 + 0.15 * c.own[0]) * lump
+                + 0.06 * (cinder.own[0] - 0.5) * smooth(0.0, 0.12, cinder.edge)
+                + 0.6 * rough
         }
         // A crust in broken slabs.
         Some(Rock::Ironstone) => {
@@ -164,6 +184,14 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             block(&c, 0.16, 0.12, (0.1, 0.2)) - 0.04 + 0.5 * rough
         }
         None => -0.05 + rough,
+    };
+    // Clods and small stones lie on it in patches.
+    let h = if rock.is_some_and(|r| r != Rock::Ice) {
+        let c = net(p, 53, 0.0, 7);
+        let lies = smooth(0.0, 0.2, soft(p, 6, 8) + 0.5 * soft(p, 15, 9));
+        h + lies * (0.075 * c.own[0] * c.own[0] * smooth(0.0, 0.09, c.edge) - 0.02)
+    } else {
+        h
     };
     h.clamp(-RELIEF_DEEP_M, 0.0)
 }
@@ -185,19 +213,47 @@ fn heights(rock: Option<Rock>) -> &'static [f32] {
     })
 }
 
-/// The tile of a rock, RGBA: the height, the slope to +X and to +Z, and how
-/// much light comes into it.
-pub fn tile(rock: Option<Rock>) -> Vec<u8> {
+/// The tone of the ground of a rock, as one byte for each pixel: a tile that is
+/// 1/2, 1/4... as wide as the one here.
+pub struct Tone<'a> {
+    pub bytes: &'a [u8],
+    pub px: usize,
+    pub m: f32,
+}
+
+impl Tone<'_> {
+    /// The tone at a place in metres, from 0 to 1, as light (not as sRGB).
+    fn at(&self, x: f32, z: f32) -> f32 {
+        let k = self.px as f32 / self.m;
+        let (u, v) = (x * k - 0.5, z * k - 0.5);
+        let (i, j) = (u.floor(), v.floor());
+        let (s, t) = (u - i, v - j);
+        let on = |c: f32| (c as i32).rem_euclid(self.px as i32) as usize;
+        let one = |a: f32, b: f32| f32::from(self.bytes[on(j + b) * self.px + on(i + a)]) / 255.0;
+        let top = one(0.0, 0.0) * (1.0 - s) + one(1.0, 0.0) * s;
+        let low = one(0.0, 1.0) * (1.0 - s) + one(1.0, 1.0) * s;
+        let c = top + (low - top) * t;
+        // The curve of sRGB, near enough for a tone over 0.3.
+        c * c * (0.305_306_01 * c + 0.682_171_1) + 0.012_522_878 * c
+    }
+}
+
+/// The tile of a rock for the pixels, RGBA: the tone of the ground, the slope to
+/// +X and to +Z, and how much light comes into it.
+pub fn tile(rock: Option<Rock>, tone: &Tone) -> Vec<u8> {
     let h = heights(rock);
     let n = RELIEF_PX;
     let m = RELIEF_M / n as f32;
     let at = |x: usize, z: usize| h[(z % n) * n + x % n];
     let mean = |x: usize, z: usize, r: usize| {
-        let ring = [(0, r), (r, 0), (2 * r, r), (r, 2 * r)];
-        let sum: f32 = (ring.iter())
+        let d = (r * 7).div_ceil(10);
+        let (lo, hi) = (r - d, r + d);
+        let sides = [(0, r), (r, 0), (2 * r, r), (r, 2 * r)];
+        let corners = [(lo, lo), (hi, lo), (lo, hi), (hi, hi)];
+        let sum: f32 = (sides.iter().chain(&corners))
             .map(|(a, b)| at(x + n + a - r, z + n + b - r))
             .sum();
-        0.25 * sum
+        0.125 * sum
     };
     (0..n * n)
         .into_par_iter()
@@ -208,14 +264,36 @@ pub fn tile(rock: Option<Rock>) -> Vec<u8> {
             let lean = |d: f32| ((0.5 + 0.5 * d / RELIEF_SLOPE).clamp(0.0, 1.0) * 255.0) as u8;
             let y = at(x, z);
             // A place under its neighbours sees less of the sky.
-            let low = (mean(x, z, 5) - y).max(0.0) + (mean(x, z, 14) - y).max(0.0);
-            let light = 1.0 - (3.2 * low).min(0.62);
+            let low = [4, 9, 16].map(|r| (mean(x, z, r) - y).max(0.0));
+            let low = 0.7 * (low[0] + low[1] + low[2]);
+            let light = 1.0 - (4.6 * low).min(0.62);
+            let tone = tone.at((x as f32 + 0.5) * m, (z as f32 + 0.5) * m);
             [
-                ((1.0 + y / RELIEF_DEEP_M) * 255.0) as u8,
+                (tone * 255.0) as u8,
                 lean(dx),
                 lean(dz),
                 (light * 255.0) as u8,
             ]
+        })
+        .collect()
+}
+
+/// The side in pixels of the tile for the vertices.
+pub const LOW_PX: usize = 256;
+
+/// The tile of a rock for the vertices: 255 is the ground of the height map, and 0
+/// is `RELIEF_DEEP_M` under it.
+pub fn low_tile(rock: Option<Rock>) -> Vec<u8> {
+    let h = heights(rock);
+    let k = RELIEF_PX / LOW_PX;
+    (0..LOW_PX * LOW_PX)
+        .map(|i| {
+            let (x, z) = (i % LOW_PX * k, i / LOW_PX * k);
+            let sum: f32 = (0..k * k)
+                .map(|j| h[(z + j / k) * RELIEF_PX + x + j % k])
+                .sum();
+            let y = sum / (k * k) as f32;
+            ((1.0 + y / RELIEF_DEEP_M) * 255.0) as u8
         })
         .collect()
 }
@@ -234,7 +312,20 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>) -> Vec<u8> {
         }
         let bare = zone.bare.get(i).map_or(0.0, |b| f32::from(*b) / 255.0);
         let sand = zone.dunes.get(i).map_or(0.0, |d| f32::from(*d) / 255.0);
-        (0.7 + 0.3 * bare) * (1.0 - sand)
+        // Soil and dust lie over it in patches.
+        let at = |c: usize| (c as f32 - 0.5 * n as f32) * zone.heights.spacing;
+        let (x, z) = (at(i % n), at(i / n));
+        let soil = fbm(x / 47.0, z / 47.0, zone.seed ^ 0x5011, 2, 2.0, 0.5).value;
+        let open = 0.45 + 0.55 * smooth(-0.16, 0.12, soil);
+        // None of it stays on a steep slope.
+        let high = |dx: isize, dz: isize| {
+            let (x, z) = ((i % n) as isize, (i / n) as isize);
+            zone.heights
+                .get((x + dx).min(n as isize - 1), (z + dz).min(n as isize - 1))
+        };
+        let here = high(0, 0);
+        let slope = (high(1, 0) - here).hypot(high(0, 1) - here) / zone.heights.spacing;
+        open.max(bare).max(smooth(0.5, 0.85, slope)) * (1.0 - sand)
     };
     // The least of the square and of the squares beside it, so that a shore has
     // none of it.
@@ -311,9 +402,8 @@ impl Relief {
         self.side
     }
 
-    /// How far the ground near the eye is under the height map here, in metres
-    /// (0 and less).
-    pub fn at(&self, x: f32, z: f32) -> f32 {
+    /// How much of the shape shows here, from 0 to 1.
+    pub fn part(&self, x: f32, z: f32) -> f32 {
         if self.side == 0 {
             return 0.0;
         }
@@ -321,10 +411,14 @@ impl Relief {
             let c = v / self.cell_m + 0.5 * self.side as f32;
             (c as isize).clamp(0, self.side as isize - 1) as usize
         };
-        let part = f32::from(self.mask[cell(z) * self.side + cell(x)]) / 255.0;
+        f32::from(self.mask[cell(z) * self.side + cell(x)]) / 255.0
+    }
+
+    /// The tile at a place on it, in metres (0 and less).
+    pub fn tile_at(&self, u: f32, v: f32) -> f32 {
         let px = |v: f32| (v / RELIEF_M * RELIEF_PX as f32).floor() as isize;
         let on = |v: f32| px(v).rem_euclid(RELIEF_PX as isize) as usize;
-        part * heights(self.rock)[on(z) * RELIEF_PX + on(x)]
+        heights(self.rock)[on(v) * RELIEF_PX + on(u)]
     }
 }
 

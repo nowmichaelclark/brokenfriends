@@ -22,9 +22,9 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 // The ground tile and the big shadows of the hills, as `terrain_light.gdshader`
 // has them (the numbers too), so the ground of a mouth does not show as a ring.
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform float ground_tile_m = 9.0;
+uniform float ground_tile_m = 8.0;
 // The shape of the ground of this rock (`ground_relief.rs`), 16 m wide: the
-// height, the slopes and the light. The walls have it as light only.
+// grain, the slopes and the light. The walls have it as light only.
 uniform float relief_on = 0.0;
 uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
 uniform float ground_gain = 1.2;
@@ -851,7 +851,12 @@ void fragment() {
 			vec3 way = abs(nw);
 			vec2 at = (way.y > max(way.x, way.z) ? world_pos.xz : (way.x > way.z ? world_pos.zy : world_pos.xy)) / ground_tile_m;
 			float lv = log2(max(dist, 0.3) * 0.05);
-			float part = textureLod(ground_tile, at, max(lv, 0.0)).r / ground_flat;
+			// The grain and the shape of the rock are in one tile (16 m wide).
+			vec4 shape = vec4(1.0);
+			if (relief_on > 0.0) {
+				shape = textureLod(relief_map, at * 0.5, max(lv + 1.0, 0.0));
+			}
+			float part = (relief_on > 0.0 ? shape.r : textureLod(ground_tile, at, max(lv, 0.0)).r) / ground_flat;
 			if (lv < 0.6) {
 				part *= mix(1.0, textureLod(ground_tile, at.yx * 5.3, max(lv + 2.4, 0.0)).r / ground_flat, 0.7 * (1.0 - smoothstep(-0.6, 0.6, lv)));
 			}
@@ -863,8 +868,6 @@ void fragment() {
 				bool to_x = way.x > way.z;
 				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
 				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second);
-				vec2 on = flat_on ? world_pos.xz : (to_x ? world_pos.zy : world_pos.xy);
-				vec4 shape = textureLod(relief_map, on / 16.0, max(lv + 0.6, 0.0));
 				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
 				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
 					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));

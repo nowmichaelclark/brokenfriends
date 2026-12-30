@@ -98,21 +98,26 @@ uniform float grain_flat = 0.72;
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
 uniform float grain_px = 28.4;
-// The shape of the ground between the samples (`ground_relief.rs`): the tile and
-// its side in metres (0: none), its deepest place, its steepest slope, and the
-// map of how much of it shows, as wide as the zone.
+// The shape of the ground between the samples (`ground_relief.rs`): the side of
+// the tile in metres (0: none), the tile for the pixels (grain, two slopes,
+// light), the one for the vertices (how high it is), its deepest place, its
+// steepest slope, and the map of how much of it shows, as wide as the zone.
 uniform float relief_m = 0.0;
 uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
+uniform sampler2D relief_low : filter_linear_mipmap, repeat_enable;
 uniform sampler2D relief_mask : hint_default_black, filter_linear, repeat_disable;
 uniform float relief_deep_m = 0.36;
+uniform float sky_side = 1.0;
 uniform float relief_slope = 2.0;
 group_uniforms;
 
 varying vec3 v_vertex;
 // The height in the beds of the rock: they lean, and the lean changes.
 varying float v_bed;
-// How much of the relief shows, and how far the ground went down for it.
+// How much of the relief shows (on the ground, on a wall), and how far the
+// ground went back for it, in the world.
 varying vec2 v_relief;
+varying vec3 v_back;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -227,14 +232,27 @@ void vertex() {
 	}
 
 	v_relief = vec2(0.0);
-	if (relief_m > 0.0 && scale <= 2.0) {
-		// On a steep slope the tile is drawn out, so it goes away there.
-		float part = textureLod(relief_mask, UV2, 0.0).r * smoothstep(0.5, 0.76, w_normal.y);
+	v_back = vec3(0.0);
+	if (relief_m > 0.0) {
+		// On a steep slope the tile lies on the wall.
+		float part = scale > 2.0 ? 1.0 : textureLod(relief_mask, UV2, 0.0).r;
+		float on_top = smoothstep(0.6, 0.68, w_normal.y);
+		// Between two sides of the rock it fades out.
+		float side = smoothstep(0.0, 0.25, abs(abs(w_normal.x) - abs(w_normal.z)) / max(length(w_normal.xz), 0.01));
+		v_relief = vec2(part * on_top, part * side * (1.0 - on_top));
 		vec2 to_eye = v_vertex.xz - CAMERA_POSITION_WORLD.xz;
 		float near = 1.0 - smoothstep(24.0 * 24.0, 44.0 * 44.0, dot(to_eye, to_eye));
-		float low = 1.0 - textureLod(relief_map, v_vertex.xz / relief_m, 2.0).r;
-		v_relief = vec2(part, low * relief_deep_m * part * near);
-		v_vertex.y -= v_relief.y;
+		if (near > 0.0 && scale <= 2.0) {
+			float deep = near * relief_deep_m;
+			if (v_relief.x > 0.0) {
+				v_back.y = deep * v_relief.x * (1.0 - textureLod(relief_low, v_vertex.xz / relief_m, 2.4).r);
+			}
+			if (v_relief.y > 0.0) {
+				vec2 on = abs(w_normal.x) > abs(w_normal.z) ? v_vertex.zy : v_vertex.xy;
+				v_back += w_normal * (0.8 * deep * v_relief.y * (1.0 - textureLod(relief_low, on / relief_m, 2.6).r));
+			}
+			v_vertex -= v_back;
+		}
 	}
 
 	v_bed = 0.0;
@@ -266,7 +284,7 @@ void fragment() {
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
 		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	// The simple ground that throws the shadows has no relief.
-	LIGHT_VERTEX = VERTEX + face * lift_m + VIEW_MATRIX[1].xyz * v_relief.y;
+	LIGHT_VERTEX = VERTEX + face * lift_m + mat3(VIEW_MATRIX) * v_back;
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
 	if (ripple_wind != vec2(0.0)) {
@@ -283,8 +301,9 @@ void fragment() {
 	float wall = 1.0 - smoothstep(0.52, 0.76, dot(n, VIEW_MATRIX[1].xyz));
 	vec3 wide_x = dFdx(v_vertex);
 	vec3 wide_y = dFdy(v_vertex);
-	wide_x.y *= step(0.5, wall);
-	wide_y.y *= step(0.5, wall);
+	float drawn_up = step(dot(n, VIEW_MATRIX[1].xyz), 0.62);
+	wide_x.y *= drawn_up;
+	wide_y.y *= drawn_up;
 	float bed_at = v_bed - dot(strata_lean, v_vertex.xz) - strata_low;
 	float bed_wide = fwidth(bed_at);
 	// The tile is one flat tone far away: no read there. A whole level is half
@@ -293,13 +312,33 @@ void fragment() {
 	float grain = grain_flat;
 	float near = 1.0 - smoothstep(3.4, 4.4, level);
 	if (near > 0.0) {
-		vec2 on = v_vertex.xz;
-		if (wall > 0.5) {
-			vec3 out_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
-			on = out_to.x > out_to.z ? v_vertex.zy : v_vertex.xy;
+		// The smooth normal picks the side that the tile lies on, so it goes on from
+		// one triangle to the next. Where that draws it out in streaks (a steep
+		// triangle with a flat smooth normal), the face picks it.
+		vec3 out_to = abs((INV_VIEW_MATRIX * vec4(n, 0.0)).xyz);
+		vec3 flat_to = abs((INV_VIEW_MATRIX * vec4(face, 0.0)).xyz);
+		float held = out_to.y > 0.62 ? flat_to.y : (out_to.x > out_to.z ? flat_to.x : flat_to.z);
+		out_to = held < 0.36 ? flat_to : out_to;
+		bool flat_on = out_to.y > 0.62;
+		bool to_x = !flat_on && out_to.x > out_to.z;
+		vec2 on = flat_on ? v_vertex.xz : (to_x ? v_vertex.zy : v_vertex.xy);
+		if (relief_m > 0.0) {
+			// The grain and the shape of the ground are in one tile: one read.
+			vec4 shape = textureLod(relief_map, on / relief_m, max(level + 1.0, 0.0));
+			grain = mix(grain, shape.r, near);
+			float part = near * (v_relief.x + v_relief.y);
+			vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * part;
+			vec3 along = to_x ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[0].xyz;
+			vec3 up = flat_on ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[1].xyz;
+			NORMAL = normalize(NORMAL - along * lean.x - up * lean.y);
+			colour.rgb *= mix(1.0, shape.a, part);
+			// The light of the sky is one flat colour, so in the shade no shape shows.
+			// One side of the sky gets a little more.
+			colour.rgb *= clamp(1.0 + sky_side * dot(NORMAL - n, mat3(VIEW_MATRIX) * vec3(0.55, 0.62, 0.56)), 0.5, 1.45);
+		} else {
+			float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
+			grain = mix(grain, own, near);
 		}
-		float own = textureLod(_texture_array_albedo, vec3(on * _texture_uv_scale_array[0], 0.0), max(round(level), 0.0)).r;
-		grain = mix(grain, own, near);
 		// The eye of the bear is 0.5 m over the ground, where one pixel of the
 		// tile is as large as a thumb. The same tile, small and turned, gives
 		// the grit between them.
@@ -311,23 +350,6 @@ void fragment() {
 				grain *= mix(1.0, grit / grain_flat, grit_part * (1.0 - smoothstep(-2.8, -1.6, level)));
 			}
 		}
-	}
-	if (v_relief.x > 0.02 && level < 5.0) {
-		vec4 shape = textureLod(relief_map, v_vertex.xz / relief_m, max(level, 0.0));
-		vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * v_relief.x;
-		NORMAL = normalize(NORMAL - VIEW_MATRIX[0].xyz * lean.x - VIEW_MATRIX[2].xyz * lean.y);
-		colour.rgb *= mix(1.0, shape.a, v_relief.x);
-	}
-	if (relief_m > 0.0 && wall > 0.02 && level < 4.5) {
-		// A cliff has it as light only: it lies on the wall.
-		vec3 out_to = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
-		bool to_x = abs(out_to.x) > abs(out_to.z);
-		vec4 shape = textureLod(relief_map, (to_x ? v_vertex.zy : v_vertex.xy) / relief_m, max(level, 0.0));
-		// Between the two sides it fades out.
-		float part = wall * smoothstep(0.0, 0.2, abs(abs(out_to.x) - abs(out_to.z)));
-		vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * 0.8 * part;
-		NORMAL = normalize(NORMAL - (to_x ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[0].xyz) * lean.x - VIEW_MATRIX[1].xyz * lean.y);
-		colour.rgb *= mix(1.0, shape.a, part);
 	}
 	// A wall has less of it.
 	grain = mix(1.0 + (grain * grain_gain - 1.0) * grain_more, grain * grain_gain, wall);

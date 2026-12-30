@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 /// The side of the tile in pixels, and how much ground it covers in metres.
 pub const GROUND_PX: i32 = 256;
-pub const GROUND_M: f32 = 9.0;
+pub const GROUND_M: f32 = 8.0;
 
 /// The mean of the tile, as a byte.
 const MEAN: f32 = 221.0;

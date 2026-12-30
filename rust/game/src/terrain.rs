@@ -266,10 +266,10 @@ pub struct BfTerrain {
     #[init(val = true)]
     relief_on: bool,
 
-    /// How many times the mesh near the eye is halved for it: 2 gives a point
-    /// for each 0.25 m, up to 24 m away.
+    /// How many times the mesh near the eye is halved for it: 1 gives a point
+    /// for each 0.5 m. 2 costs 3.5% more time for a picture.
     #[export]
-    #[init(val = 2)]
+    #[init(val = 1)]
     relief_rings: i32,
 
     /// If this is on, the ground casts sun shadows on the bear and on other
@@ -473,6 +473,20 @@ impl INode3D for BfTerrain {
             if *arg == "--bf-caves=off" {
                 self.caves_enabled = false;
             }
+            // For speed tests: 0 is no relief at all.
+            if let Some(n) = arg.to_string().strip_prefix("--bf-relief-rings=") {
+                self.relief_rings = n.parse().unwrap_or(self.relief_rings);
+                self.relief_on = self.relief_rings > 0;
+            }
+            if let Some(n) = arg.to_string().strip_prefix("--bf-terrain-mesh=") {
+                self.mesh_size = n.parse().unwrap_or(self.mesh_size);
+            }
+            // The look tour goes to a seed of its own: with this one first, it
+            // makes no other zone before it.
+            let first = arg.to_string();
+            if let Some(seed) = first.strip_prefix("--bf-first-seed=") {
+                self.seed = seed.parse().unwrap_or(self.seed);
+            }
             match arg.to_string().strip_prefix("--bf-recipe=") {
                 Some("plain") => self.recipe_seeded = false,
                 Some("seeded") => self.recipe_seeded = true,
@@ -568,7 +582,12 @@ impl BfTerrain {
             let edge = caves.as_ref().map(|w| w.edge.bytes.as_slice());
             let shade = ground_shade(&zone.heights, edge);
             let relief = Relief::new(&zone, ground_relief::mask(&zone, edge));
-            let relief_tile = ground_relief::tile(relief.rock());
+            let tone = ground_relief::Tone {
+                bytes: ground_tile::tile(relief.rock()),
+                px: GROUND_PX as usize,
+                m: GROUND_M,
+            };
+            let relief_tile = ground_relief::tile(relief.rock(), &tone);
             // Alpha is the edge value of the cave mouths
             // (`bf_worldgen::caves::mouths`): the light shader cuts the ground
             // where it is under one half. The sand of the dunes takes up to 90
@@ -846,26 +865,39 @@ impl BfTerrain {
     }
 
     /// How far the drawn ground is under the collision at the feet of the bear, in
-    /// metres (0 and less, `ground_relief.rs`). 0 where the feet are not on the
-    /// ground of the terrain.
-    pub fn relief_under(&self, x: f32, y: f32, z: f32) -> f32 {
+    /// metres (`ground_relief.rs`): the way from the one to the other. Zero where
+    /// the bear is not on the ground of the terrain.
+    pub fn relief_under(&self, x: f32, y: f32, z: f32) -> Vector3 {
         let Some(zone) = &self.zone else {
-            return 0.0;
+            return Vector3::ZERO;
         };
-        if (y - zone.heights.sample_world(x, z)).abs() > 0.2 {
-            return 0.0;
-        }
-        // The shader has none of it on a steep slope.
+        // The same numbers as in the vertex shader of the terrain.
         let high = |dx: f32, dz: f32| zone.heights.sample_world(x + dx, z + dz);
-        let up = 1.0
-            / (high(1.0, 0.0) - high(0.0, 0.0))
-                .hypot(high(0.0, 1.0) - high(0.0, 0.0))
-                .hypot(1.0);
-        let t = ((up - 0.5) / 0.26).clamp(0.0, 1.0);
-        let part = t * t * (3.0 - 2.0 * t);
+        let here = high(0.0, 0.0);
+        let n = Vector3::new(here - high(1.0, 0.0), 1.0, here - high(0.0, 1.0)).normalized();
+        if (y - here).abs() * n.y > 0.35 {
+            return Vector3::ZERO;
+        }
+        let smooth = |a: f32, b: f32, v: f32| {
+            let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let part = self.relief.part(x, z);
+        let on_top = smooth(0.6, 0.68, n.y);
+        let turn = (n.x.abs() - n.z.abs()).abs() / n.x.hypot(n.z).max(0.01);
+        let side = smooth(0.0, 0.25, turn);
         const FOOT_M: f32 = 0.08;
-        let at = |dx: f32, dz: f32| self.relief.at(x + dx, z + dz);
-        0.25 * part * (at(FOOT_M, 0.0) + at(-FOOT_M, 0.0) + at(0.0, FOOT_M) + at(0.0, -FOOT_M))
+        let mean = |u: f32, v: f32| {
+            let at = |du: f32, dv: f32| self.relief.tile_at(u + du, v + dv);
+            0.25 * (at(FOOT_M, 0.0) + at(-FOOT_M, 0.0) + at(0.0, FOOT_M) + at(0.0, -FOOT_M))
+        };
+        let (u, v) = if n.x.abs() > n.z.abs() {
+            (z, y)
+        } else {
+            (x, y)
+        };
+        Vector3::new(0.0, part * on_top * mean(x, z), 0.0)
+            + n * (0.8 * part * side * (1.0 - on_top) * mean(u, v))
     }
 
     /// Tells if a point is in the air of a cave, under the ground (S-164).
@@ -1208,7 +1240,7 @@ impl BfTerrain {
 
     /// Gives the shape of the ground near the eye to the light terrain shader.
     fn set_relief(&mut self, terrain: &Gd<Node3D>, (relief, tile): (Relief, Vec<u8>)) {
-        use ground_relief::{RELIEF_DEEP_M, RELIEF_M, RELIEF_PX, RELIEF_SLOPE};
+        use ground_relief::{LOW_PX, RELIEF_DEEP_M, RELIEF_M, RELIEF_PX, RELIEF_SLOPE};
         let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
             return;
         };
@@ -1229,13 +1261,16 @@ impl BfTerrain {
         let maps = (
             picture(RELIEF_PX, Format::RGBA8, &tile),
             picture(relief.side(), Format::R8, relief.mask()),
+            picture(LOW_PX, Format::R8, &ground_relief::low_tile(relief.rock())),
         );
-        if let (Some(mut tile), Some(mask)) = maps {
+        if let (Some(mut tile), Some(mask), Some(mut low)) = maps {
             tile.generate_mipmaps();
+            low.generate_mipmaps();
             let of = |i: &Gd<Image>| ImageTexture::create_from_image(i).to_variant();
             self.relief_texture = ImageTexture::create_from_image(&tile);
             give("relief_map", self.relief_texture.to_variant());
             give("relief_mask", of(&mask));
+            give("relief_low", of(&low));
             give("relief_deep_m", RELIEF_DEEP_M.to_variant());
             give("relief_slope", RELIEF_SLOPE.to_variant());
             give("relief_m", RELIEF_M.to_variant());

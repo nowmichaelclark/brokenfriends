@@ -106,3 +106,16 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   `bear_shape::Recipe` (`--bf-bear-sizes=`). Neither needs a new build.
 - **Limits.** It needs a window. About 5 min for each body in a cloud
   container. It gives no speed numbers.
+
+## Bear sight
+
+- **Start.** `godot --path game --resolution 1280x720 --fixed-fps 60 -- --bf-test=bear-sight --bf-sight-seed=1 --bf-sight-out=DIR`
+  (`rust/game/src/bear_sight.rs`). It finds places on a zone: each kind of
+  ground in the sun and in the shade, the foot of a wall, a rise against the
+  sky, caves and deep water. It takes a picture of each from the follow camera.
+- **The report** gives how much the bear differs from the picture around it,
+  and the part of its outline that is lost.
+- **Compare.** `--bf-sight-sets=sheen:0;fur_colour:#945e3c` tries other values
+  of `BfBearModel` at the same places. `--bf-sight-places=slope,sky` takes only
+  some places.
+- **Limits.** It needs a window. About 2 min for each seed in a cloud container.

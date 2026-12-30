@@ -1063,7 +1063,7 @@ impl BfBearCourse {
         };
         let target = self.side_target(a, &bear);
         // The camera follows softly, so the bounce of the body shows.
-        let k = Vector3::new(0.25, 0.14, 0.25);
+        let k = Vector3::new(0.5, 0.14, 0.5);
         a.side_at += (target - a.side_at) * k;
         let far = (target - a.side_at).length();
         if far > 0.2 {

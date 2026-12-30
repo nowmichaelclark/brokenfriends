@@ -5,7 +5,7 @@
 #   tools/bear-course.sh OUT                      scores only (about 1.5 min)
 #   tools/bear-course.sh OUT --compare OLD_OUT    the same, beside an old run
 #   tools/bear-course.sh OUT --film [--cases wall,jump_jog]   clips too
-#   options: --seeds 1,7,42   --cases NAME,NAME (the start of a name)
+#   options: --seeds 1,7,42 (a film: 1)  --cases NAME,NAME (the start of a name)
 #            --script "wall|r|f+jog @climb; f 1"  one case of your own
 #            --every 2 (film each 2nd step)  --jobs 3  --world (the zone
 #            behind the stage)
@@ -15,12 +15,13 @@
 # normal speed and, in NAME-slow.mp4, 4 times slower.
 # The cases and the script language: rust/game/src/playtest/course.rs.
 # First: tools/cloud-setup.sh (or --build after a Rust change). Without a
-# screen, --film starts xvfb-run itself. One second of film takes about 4 s.
+# screen, --film starts xvfb-run itself. The stage takes about 8 min
+# to film and the real places of one zone about 15 min.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,21p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,22p' "$0"; exit 2; }
 out="$1"; shift
-seeds="1,7,42"; cases=""; script=""; film=0; every=2; jobs=3; compare=""; extra=()
+seeds=""; cases=""; script=""; film=0; every=2; jobs=3; compare=""; extra=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) seeds="$2"; shift 2 ;;
@@ -36,11 +37,13 @@ while [ $# -gt 0 ]; do
 done
 godot="${GODOT:-$here/tools/.cache/godot-4.7.1}"
 [ -x "$godot" ] || godot="$(command -v godot)"
+# A film of a real zone is slow to draw, so it uses one zone.
+if [ -z "$seeds" ]; then seeds="1,7,42"; [ "$film" = 0 ] || seeds=1; fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 first="${seeds%%,*}"
 stage="walk,jog,shift,turn,weave,circle jump,gap,drop hill,side,steps,steep,slick wall no_,one_ chain_circuit,chain_flat"
-real="beach,swim_turn,jetty,dive,chain_water,water real"
+real="beach,swim_turn,jetty dive,chain_water,water real_hill,real_cliff real_edge,real_rough"
 
 # One line for each part of the run: a name, a seed and the cases.
 parts=()

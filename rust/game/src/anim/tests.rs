@@ -1059,3 +1059,51 @@ fn a_gallop_up_a_slope_holds_it_and_never_jumps() {
         }
     }
 }
+
+#[test]
+fn a_bear_with_no_limbs_rolls_and_comes_upright() {
+    for speed in [0.8, 1.6, 2.6] {
+        let mut w = Walker::new(Plane::flat());
+        w.limbs = without(&[0, 1, 2, 3]);
+        w.view.limb_near = Some(Vec3::new(1.0, 0.0, 9.0));
+        w.run(0.1, 1.0);
+        let mut turned = 0.0;
+        let mut seen = Smooth::default();
+        // The two ends of the egg, from the joint of the body.
+        let ends = [Vec3::new(0.0, -0.05, 0.0), Vec3::new(0.0, 0.17, 0.0)];
+        for step in 0..300 {
+            w.view.state = if step < 180 {
+                MoveState::Ball
+            } else {
+                MoveState::Stand
+            };
+            let now = if step < 180 { speed } else { 0.0 };
+            w.view.wish = Vec2::new(0.0, f32::from(step < 180));
+            let last = w.pose.body.matrix3 * Vec3::Y;
+            w.step(now, true);
+            seen.see(&w.rig, &w.pose);
+            let up = w.pose.body.matrix3 * Vec3::Y;
+            if step < 180 {
+                turned += last.angle_between(up);
+            }
+            for end in ends {
+                let at = w.pose.body.transform_point3(end);
+                assert!(at.y > 0.0, "{speed} m/s, step {step}: {end} is at {at}");
+            }
+        }
+        // It rolls as far as the ground goes by, and then it sits.
+        let round = turned / (3.0 * speed / 0.105);
+        assert!((0.75..1.35).contains(&round), "{speed} m/s: {round}");
+        assert!(seen.body < 0.75, "{speed} m/s: {} in one step", seen.body);
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+        assert!(up.y > 0.85, "{speed} m/s: up is {up}");
+        // It sees the limb, on its left side.
+        w.run(0.0, 1.0);
+        let nose = w.pose.body.matrix3 * (w.pose.head * Vec3::Z);
+        assert!(nose.x > 0.03, "{speed} m/s: it looks to {nose}");
+        // Then it goes on as a worm.
+        w.run(0.1, 2.0);
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+        assert!(up.z > 0.7, "{speed} m/s: up is {up}");
+    }
+}

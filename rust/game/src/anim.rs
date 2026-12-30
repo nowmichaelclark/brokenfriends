@@ -49,6 +49,7 @@
 #![allow(clippy::needless_range_loop)]
 
 mod arms;
+mod ball;
 mod body;
 mod bonk;
 mod feet;
@@ -60,6 +61,7 @@ mod tests;
 mod wall;
 
 use self::arms::{Air, WallAhead};
+use self::ball::Ball;
 use self::body::{slope_height, smooth_noise, BodyNow};
 use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
@@ -681,6 +683,7 @@ pub struct BearAnim {
     /// How far ahead of the hips the feet go now, in model space.
     brace_shift: Vec3,
     /// A hit on a wall, and a limb that is gone.
+    ball: Ball,
     bonk: Bonk,
     /// The life in a bear that does nothing.
     rest: Rest,
@@ -766,6 +769,7 @@ impl Default for BearAnim {
             trips: 0.0,
             rough: 0.0,
             brace_shift: Vec3::ZERO,
+            ball: Ball::default(),
             bonk: Bonk::default(),
             rest: Rest::default(),
             slip: 0.0,
@@ -1081,6 +1085,7 @@ impl BearAnim {
         }
         self.changes(p, &now, grounded, before, new_gait, homes, ground);
         self.bonk(&now, ground);
+        self.roll_ball(&now, p.lie_angle);
 
         // The stride wheel turns with the distance on the ground.
         let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
@@ -1219,11 +1224,12 @@ impl BearAnim {
         } else {
             give.max(-0.02)
         };
-        let pull = self.pull(gait_weight * self.lie);
+        let pull = self.pull(gait_weight * self.lie * (1.0 - self.ball.weight));
         let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35)
             + life.breath
             + on_wall.squash
-            + pull.squash;
+            + pull.squash
+            + self.ball.squash(p.lie_angle);
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
             + Vec3::new(0.0, pull.up, pull.ahead);
 
@@ -1261,7 +1267,9 @@ impl BearAnim {
                 let size = p.twist * (1.0 + (self.flow.run_twist - 1.0) * running);
                 -walk_weight * size * leg_wave(self.phase, self.duty)
             }
-            Gait::Wriggle => gait_weight * p.wriggle_yaw * wave.sin(),
+            Gait::Wriggle => {
+                gait_weight * (1.0 - self.ball.weight) * p.wriggle_yaw * wave.sin() + self.ball.sway
+            }
             _ => pull.yaw,
         };
         // A quick turn: the body comes a moment later than the way it looks.
@@ -1274,6 +1282,7 @@ impl BearAnim {
         };
         // A roll along the length of a body that lies.
         let spin = self.lie
+            * (1.0 - self.ball.weight)
             * gait_weight
             * match gait {
                 Gait::Wriggle => p.wriggle_roll * (wave + 1.0).sin(),
@@ -1292,7 +1301,8 @@ impl BearAnim {
         let body_turn = (lean
             * Quat::from_rotation_y(twist + self.yaw + life.turn - over)
             * Quat::from_rotation_z(-0.6 * over)
-            * Quat::from_rotation_x(tip + self.roll.angle)
+            * Quat::from_rotation_z(-0.8 * self.ball.sway)
+            * Quat::from_rotation_x(tip + self.roll.angle + self.ball.angle)
             * Quat::from_rotation_z(roll)
             * Quat::from_rotation_y(spin))
         .normalize()
@@ -1311,7 +1321,12 @@ impl BearAnim {
         let from_pivot = (middle - rig.body_joint - rig.hip_pivot) * scale;
         let swim_place = middle + swim.shift - body_turn * from_pivot - rig.hip_pivot;
         let body_place = body_place.lerp(swim_place, swim.weight);
-        let body_place = self.ball_place(rig, body_place, body_turn, tip + self.roll.angle);
+        let body_place = self.ball_place(
+            rig,
+            body_place,
+            body_turn,
+            tip + self.roll.angle + self.ball.angle,
+        );
         // The movement turns the whole bear onto a slope or a wall quickly.
         // The body takes a moment to come along, so nothing jerks.
         let up = self.up.update(dt, turn * Vec3::Y).normalize_or(Vec3::Y);

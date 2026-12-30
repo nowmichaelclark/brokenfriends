@@ -27,6 +27,9 @@ const TUMBLE_ON_ROPE_S: f32 = 0.9;
 const PAWS_BEFORE_S: f32 = 0.12;
 /// A bear in the air can take the rope again in this time after a swing.
 const NEXT_SWING_S: f32 = 1.5;
+/// A bear that pulls at the end of its rope for this long pulls the spike
+/// out: the rope never holds it for ever.
+const PULL_OUT_S: f32 = 1.5;
 
 /// The rope buttons of one physics step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -84,6 +87,13 @@ pub(super) struct RopeKit {
     wall: Option<Vec3>,
     /// The time since the bear let go or took the rope.
     since: f32,
+    /// The bear let go of a wall with its rope on it: it wants to hang and
+    /// rest. It takes the wall again only after a new push of the stick.
+    rests: bool,
+    /// The bear held a wall in the last step.
+    climbed: bool,
+    /// How long the bear pulls at the end of its rope, in seconds.
+    strain: f32,
     /// The time in the air since the bear last hung on the rope. `None`: it
     /// stood or swam since then.
     off_for: Option<f32>,
@@ -790,7 +800,12 @@ impl BfBear {
                 wish = Vector2::new(-n.x, -n.z).normalized_or_zero();
             }
         }
-        self.try_grab(delta, wish);
+        if wish == Vector2::ZERO {
+            self.rope.rests = false;
+        }
+        if !self.rope.rests {
+            self.try_grab(delta, wish);
+        }
     }
 
     /// Tells if a roof is right over a bear that goes up its rope. Then it
@@ -1110,7 +1125,15 @@ impl BfBear {
 
         // A bear that hangs and touches the ground ends its swing in `hang`.
         let on_floor = !self.rope.rope.hangs() && self.base().is_on_floor();
-        let firm = !tumbles && (self.mode != Mode::Walk || on_floor || self.swimming);
+        let climbs = matches!(self.mode, Mode::Climb(_));
+        let let_go = self.rope.climbed && !climbs && self.let_go_was_down;
+        self.rope.climbed = climbs;
+        self.rope.rests = (self.rope.rests || let_go) && !climbs && !on_floor && !self.swimming;
+        // A bear that wants to rest hangs, and does not slide down the rock.
+        let slides = matches!(self.mode, Mode::Slide(_)) && self.rope.rests;
+        let firm =
+            !tumbles && !slides && (self.mode != Mode::Walk || on_floor || self.swimming);
+        self.pull_at_the_end(delta, body, on_floor || self.swimming);
         if firm || tumbles || self.rope.rope.hangs() {
             self.rope.leapt = None;
         }
@@ -1153,6 +1176,9 @@ impl BfBear {
             }
         }
         if let Some(event) = caught {
+            if slides {
+                self.mode = Mode::Walk;
+            }
             self.start_swing();
             let pull = self.base().get_velocity().length();
             self.rope_event(event, pull);
@@ -1168,6 +1194,27 @@ impl BfBear {
             model.set_throw(throw);
         }
         self.show_rope();
+    }
+
+    /// A bear on the ground or in the water that pulls at the end of its rope
+    /// pulls the spike out after a moment.
+    fn pull_at_the_end(&mut self, delta: f32, body: Vec3, stands: bool) {
+        let pulls = match &self.rope.rope {
+            Rope::Planted(planted) if planted.on_bear && !planted.hanging && stands => {
+                let away = body - planted.line.pin();
+                let away = Vec2::new(away.x, away.z).normalize_or_zero();
+                let wish = Vec2::new(self.last_wish.x, self.last_wish.y);
+                planted.line.out() > self.rope.p.length - 0.1 && wish.dot(away) > 0.4
+            }
+            _ => false,
+        };
+        let step = if pulls { delta } else { -delta };
+        self.rope.strain = (self.rope.strain + step).max(0.0);
+        if self.rope.strain > PULL_OUT_S {
+            self.rope.strain = 0.0;
+            self.event("rope_pulled_out");
+            self.rope_back();
+        }
     }
 
     /// A ragdoll at the end of the rope: the rope holds its body. After a

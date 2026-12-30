@@ -56,7 +56,9 @@ void fragment() {
 	vec3 eye = CAMERA_POSITION_WORLD;
 	// Where the ray starts: on the near plane.
 	vec3 start = eye + dir * (near_m / max(-dir_view.z, 0.2));
-	float lap = (ripple_at(start.xz * 3.0, 0.05) - 0.5) * 0.03;
+	// The line laps only up from the surface: a lower line would leave a
+	// strip of the under side of the water with no colour.
+	float lap = 0.004 + 0.026 * smoothstep(0.3, 0.7, ripple_at(start.xz * 3.0, 0.05));
 	if (start.y > level + lap) {
 		discard;
 	}

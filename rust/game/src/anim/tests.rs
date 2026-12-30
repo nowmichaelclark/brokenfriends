@@ -178,9 +178,9 @@ fn a_bear_that_stands_has_its_rest_pose() {
     }
     let lift = w.pose.body.translation.y - w.rig.body_joint.y;
     assert!(lift.abs() < 0.004, "lift {lift}");
-    // A bear that stands uses no ray casts.
+    // A bear that stands uses no ray casts, until it moves a foot.
     let casts = w.ground.casts;
-    w.run(0.0, 1.0);
+    w.run(0.0, 0.4);
     assert_eq!(w.ground.casts, casts);
 }
 

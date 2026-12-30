@@ -197,7 +197,7 @@ impl BearAnim {
         let t = self.roll.angle / TAU;
         let first = SIDE[2 + leg] == self.roll.side;
         // The last push off the ground, the tuck, and the reach for it.
-        let push = (Vec2::new(if first { -0.2 } else { -0.7 }, 0.08), 1.05);
+        let push = (Vec2::new(if first { 0.1 } else { -0.35 }, 0.08), 1.0);
         let tuck = (Vec2::new(1.75, 0.08), 0.68);
         // One foot takes the ground, and the other one is still tucked in.
         let out = if first {
@@ -207,7 +207,7 @@ impl BearAnim {
         };
         let mix =
             |a: (Vec2, f32), b: (Vec2, f32), k: f32| (a.0.lerp(b.0, k), a.1 + (b.1 - a.1) * k);
-        let g = mix(push, tuck, smooth((t - 0.08) / 0.22));
+        let g = mix(push, tuck, smooth((t - 0.03) / 0.22));
         mix(g, out, smooth((t - 0.70) / 0.2))
     }
 

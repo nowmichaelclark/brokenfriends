@@ -394,9 +394,16 @@ impl BearAnim {
                 let from = now.origin + now.turn * ahead;
                 let hit = ground.cast(from, from - Vec3::Y * 0.5);
                 self.holds[arm].pos = now.origin + now.turn * self.limbs[arm].tip;
-                self.edge_hand[arm] = hit
-                    .map(|h| h.point + Vec3::Y * 0.012)
-                    .filter(|at| (at.y - self.holds[arm].pos.y).abs() > 0.02);
+                let hit = hit.map(|h| h.point + Vec3::Y * 0.012);
+                // A bear that leaped up is over the edge already.
+                let joint = rig.body_joint + rig.limb_joint[arm];
+                let low = hit.is_some_and(|at| {
+                    let to = now.to_model * (at - now.origin) - joint;
+                    to.length() > 1.35 * rig.limb_tip[arm].length()
+                });
+                self.edge_off[arm] = low;
+                let off = |at: &Vec3| (at.y - self.holds[arm].pos.y).abs() > 0.02;
+                self.edge_hand[arm] = hit.filter(off).filter(|_| !low);
             }
         }
         self.edge_time += now.dt;
@@ -410,7 +417,8 @@ impl BearAnim {
             if i < 2 {
                 if let Some(to) = self.edge_hand[i] {
                     let pos = &mut self.holds[i].pos;
-                    *pos = pos.lerp(to, blend(30.0, now.dt));
+                    let way = (to - *pos) * blend(24.0, now.dt);
+                    *pos += way.clamp_length_max(3.5 * now.dt);
                 }
                 let at = now.to_model * (self.holds[i].pos - now.origin);
                 let far = (at - joint).length() / length;

@@ -386,6 +386,22 @@ impl Checks<'_> {
                 }
             }
             if p[1] > g(p) {
+                // A tip that looks out of a cliff seems to hang in the air.
+                if t > 0.55 {
+                    return false;
+                }
+                // A crystal grows away from its wall. One that comes up along a
+                // steep wall looks as if it hangs before it.
+                let slope = [
+                    0.5 * (g([p[0] + 1.0, 0.0, p[2]]) - g([p[0] - 1.0, 0.0, p[2]])),
+                    0.5 * (g([p[0], 0.0, p[2] + 1.0]) - g([p[0], 0.0, p[2] - 1.0])),
+                ];
+                let up = 1.0 / (1.0 + slope[0] * slope[0] + slope[1] * slope[1]).sqrt();
+                let d = crate::rocks::sdf::sub(b, a);
+                let out = up * (d[1] - slope[0] * d[0] - slope[1] * d[2]);
+                if up < 0.62 && out < 0.55 * crate::rocks::sdf::length(d) {
+                    return false;
+                }
                 return self.keep.room(p[0], p[2]) > (r * 0.6).min(6.0);
             }
         }

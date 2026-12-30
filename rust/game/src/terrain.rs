@@ -72,7 +72,8 @@ fn grain_bytes() -> PackedByteArray {
 
 /// How crisp the edge of a bed or a block of the ground is, in a world with
 /// geology (`edge_part` in terrain_light.gdshader).
-const EDGE_PART: f32 = 0.8;
+/// With more, the slopes near the bear were flat triangles, like folded paper.
+const EDGE_PART: f32 = 0.3;
 
 /// Gives the grain texture of the ground, with mipmaps. The cave walls
 /// use it too (S-164), so the rim at a mouth looks like the ground.

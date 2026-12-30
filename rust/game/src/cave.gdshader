@@ -777,7 +777,7 @@ void fragment() {
 		vec4 coat = skin_coat[skin];
 		// The water that left the coat ran through this rock, so the coat has some
 		// of its colour. Cream on pink was a pattern of camouflage.
-		coat.rgb = mix(coat.rgb, rock_hard[side] * dot(coat.rgb, vec3(1.0)) / max(dot(rock_hard[side], vec3(1.0)), 0.05), 0.5);
+		coat.rgb = mix(coat.rgb, rock_hard[side] * dot(coat.rgb, vec3(1.0)) / max(dot(rock_hard[side], vec3(1.0)), 0.05), rock_form[side].x == 5.0 ? 0.92 : 0.6);
 		float drip = 0.55;
 		if (look.w + worn.z + coat.a > 0.01) {
 			drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
@@ -802,10 +802,12 @@ void fragment() {
 			float worn_off = 1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y);
 			// Round the crust the rock is only stained: the mineral soaked into it.
 			// A crust with a sharp edge alone was paint in a camouflage pattern.
-			float stain = smoothstep(-0.2, 0.12, e) * worn_off;
-			vec3 soaked = mix(coat.rgb * dot(stone, vec3(0.42)), stone, 0.35) * 1.15;
-			stone = mix(stone, soaked, 0.62 * stain);
-			float on = smoothstep(0.07, 0.2, e) * worn_off;
+			float stain = smoothstep(-0.95, 0.0, e) * worn_off;
+			// The stain is nearly as pale as the crust, or each gap in the crust is a
+			// dark spot, as on a giraffe.
+			vec3 soaked = mix(coat.rgb * mix(dot(stone, vec3(0.42)), 0.8, 0.75), stone, 0.2);
+			stone = mix(stone, soaked, stain);
+			float on = smoothstep(0.02, 0.3, e) * worn_off;
 			// From afar the knobs were soft blots.
 			float lit = mix(0.72 + 0.56 * knob, 0.86 + 0.2 * g, smoothstep(4.0, 16.0, dist));
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);

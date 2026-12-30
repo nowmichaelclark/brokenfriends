@@ -25,6 +25,10 @@ pub struct Duct {
     pub lean: [f32; 2],
     /// The edge between the wall and the roof is this round, in metres.
     pub round: f32,
+    /// The way of a crack (x, z): the outline is a block between two sets of
+    /// cracks with its corners off, not a circle. Its length is how much longer
+    /// the block is that way. (0, 0): a circle.
+    pub facet: [f32; 2],
 }
 
 impl Duct {
@@ -63,6 +67,20 @@ impl Duct {
         (p[1] - floor).clamp(0.0, high)
     }
 
+    /// How far a point is from the line, as the outline counts it.
+    #[inline]
+    fn from_line(&self, x: f32, z: f32) -> f32 {
+        let [jx, jz] = self.facet;
+        if jx == 0.0 && jz == 0.0 {
+            return (x * x + z * z).sqrt();
+        }
+        let l2 = jx * jx + jz * jz;
+        let l = l2.sqrt();
+        let along = (x * jx + z * jz).abs() / l2;
+        let over = (z * jx - x * jz).abs() / l;
+        along.max(over).max(0.62 * (along + over))
+    }
+
     /// The distance to the walls and the roof, and to the floor plane.
     /// Negative inside.
     #[inline]
@@ -78,7 +96,7 @@ impl Duct {
         let qz = z - (self.a[2] + (self.b[2] - self.a[2]) * t);
         let u = (p[1] - floor) / high.max(0.1);
         let k = self.round;
-        let wall = (qx * qx + qz * qz).sqrt() - half * self.part(u) + k;
+        let wall = self.from_line(qx, qz) - half * self.part(u) + k;
         let roof = p[1] - floor - high + k;
         let d = if wall > 0.0 && roof > 0.0 {
             (wall * wall + roof * roof).sqrt() - k
@@ -112,6 +130,9 @@ impl Duct {
     /// The box round the solid.
     pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
         let w = self.half[0].max(self.half[1]) * self.prof.iter().copied().fold(0.0, f32::max);
+        // The corners of a block lie farther out than its sides.
+        let long = self.facet[0].hypot(self.facet[1]);
+        let w = if long > 0.0 { 1.2 * long * w } else { w };
         let h = self.high[0].max(self.high[1]);
         let mut lo = [0.0f32; 3];
         let mut hi = [0.0f32; 3];
@@ -226,6 +247,7 @@ mod tests {
             prof: [1.0; 4],
             lean: [0.0; 2],
             round: 0.5,
+            facet: [0.0; 2],
         };
         let at = |p: [f32; 3]| {
             let (w, f) = d.parts(p);
@@ -248,6 +270,7 @@ mod tests {
             prof: [1.0, 0.8, 0.5, 0.2],
             lean: [0.2, -0.1],
             round: 0.7,
+            facet: [0.0; 2],
         };
         let lip = d.lip();
         let base = |p: [f32; 3]| {

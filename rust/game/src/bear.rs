@@ -33,6 +33,13 @@ use godot::prelude::*;
 const RADIUS: f32 = 0.11;
 /// The distance from the feet to the centre of the bear in metres.
 const HALF_HEIGHT: f32 = 0.20;
+/// Ground this far above the bear is not the ground under it: the bear is in
+/// the rock of a cave wall (`open_ground`), in metres.
+const ROCK_OVER_M: f32 = 3.0;
+/// This near to its last place in the open, the bear is only at the wall.
+const IN_THE_WALL_M: f32 = 0.6;
+/// Farther away than this, something put the bear at a new place.
+const LOST_M: f32 = 6.0;
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
@@ -833,6 +840,8 @@ pub struct BfBear {
 
     /// The way from the body to the drawn bear just after a step.
     step_gap: Vec3,
+    /// The last place in the open, not in the rock (`open_ground`).
+    open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
     last_relief: f32,
     /// How fast a swimming bear turns now, in rad/s.
@@ -2049,6 +2058,9 @@ impl BfBear {
             } else {
                 "wall"
             };
+            if what == "wall" && hit <= self.tuck_save_speed && self.catch_wall(delta, wish) {
+                return;
+            }
             self.start_tumble(velocity, what);
             return;
         }
@@ -2190,6 +2202,24 @@ impl BfBear {
         self.swimming = false;
         self.diving = false;
         self.event("grab");
+    }
+
+    /// A bear that flies fast into a wall, with the stick to it, catches it
+    /// with its paws. Gives false if it cannot.
+    fn catch_wall(&mut self, delta: f32, wish: Vector2) -> bool {
+        if !self.flow_climb {
+            return false;
+        }
+        let wait = std::mem::replace(&mut self.regrab_left, 0.0);
+        let most = self.max_grab_speed;
+        self.max_grab_speed = most.max(self.tuck_save_speed);
+        self.try_grab(delta, wish);
+        self.max_grab_speed = most;
+        let caught = matches!(self.mode, Mode::Climb(_));
+        if !caught {
+            self.regrab_left = wait;
+        }
+        caught
     }
 
     /// One step on a wall.
@@ -2438,7 +2468,11 @@ impl BfBear {
             return;
         }
         let velocity = torso.get_linear_velocity();
-        let ground = self.ground_height(at);
+        let (place, ground) = self.open_ground(at);
+        if place != at {
+            self.get_up(false);
+            return;
+        }
         let mut feet = at - Vector3::new(0.0, HALF_HEIGHT, 0.0);
         if let Some(ground) = ground {
             feet.y = feet.y.max(ground);
@@ -2488,7 +2522,11 @@ impl BfBear {
             glam::Mat3::from_cols(to_glam(b.col_a()), to_glam(b.col_b()), to_glam(b.col_c()));
         self.yaw = get_up_yaw(basis);
         // The feet go on the ground below the body.
-        let at = torso.origin;
+        let (at, ground) = self.open_ground(torso.origin);
+        if at != torso.origin {
+            let far = at.distance_to(torso.origin);
+            self.event(&format!("back_on_ground:{far:.2}m"));
+        }
         let mut feet = Vector3::new(at.x, at.y - HALF_HEIGHT, at.z);
         if let Some(mut surface) = self.surface().filter(|_| !afloat) {
             let from = to_glam(at) + Vec3::Y * 0.3;
@@ -2496,7 +2534,7 @@ impl BfBear {
                 feet = to_godot(hit.point);
             }
         }
-        if let Some(ground) = self.ground_height(at) {
+        if let Some(ground) = ground {
             feet.y = feet.y.max(ground);
         }
         self.base_mut()
@@ -2556,6 +2594,26 @@ impl BfBear {
             .try_to::<f32>()
             .ok()
             .filter(|h| h.is_finite())
+    }
+
+    /// Gives the place of the bear and the ground under it. The wall of a
+    /// cave is a mesh, and a bear that is close to it can be a few centimetres
+    /// in the rock of the field. The ground there is the hill above the cave,
+    /// up to 200 m higher, so it does not count (`None`). A bear that is deep
+    /// in the rock gets its last place in the open.
+    fn open_ground(&mut self, at: Vector3) -> (Vector3, Option<f32>) {
+        let Some(ground) = self.ground_height(at) else {
+            return (at, None);
+        };
+        if ground - at.y < ROCK_OVER_M {
+            self.open_at = Some(at);
+            return (at, Some(ground));
+        }
+        match self.open_at {
+            Some(open) if open.distance_to(at) < IN_THE_WALL_M => (at, None),
+            Some(open) if open.distance_to(at) < LOST_M => (open, None),
+            _ => (at, Some(ground)),
+        }
     }
 
     /// Gives `BfTerrain::relief_under` for a point, or zero without a terrain.
@@ -3108,7 +3166,14 @@ impl BfBear {
     /// collision of an area.
     fn stay_above_ground(&mut self) {
         let mut position = self.base().get_global_position();
-        let Some(ground) = self.ground_height(position) else {
+        let (place, ground) = self.open_ground(position);
+        if place != position {
+            let far = place.distance_to(position);
+            self.event(&format!("back_on_ground:{far:.2}m"));
+            self.base_mut().set_global_position(place);
+            self.base_mut().set_velocity(Vector3::ZERO);
+        }
+        let Some(ground) = ground else {
             return;
         };
         // On a cell that twists, the collision can be below the bilinear

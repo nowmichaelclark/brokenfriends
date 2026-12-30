@@ -2,7 +2,8 @@
 
 Hard hits, seams that give and lost limbs (Mikey, 2026-12-30: "it's no fun
 if the bear can't fail"). Comic and soft, as a stuffed toy, never grim. The
-rules of the seams and the tumble are in `bear.md`. This is only the look.
+rules of the seams and the tumble are in `bear.md`. This is only the look, and
+all its numbers are first guesses.
 
 - **Dust and stuffing** (`bear_puffs.rs`, `BfBearPuffs`, the node `Puffs` of
   the bear). It reads the velocity and `MoveView::state` in each step. Speed

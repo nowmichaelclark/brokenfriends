@@ -68,7 +68,7 @@ use self::body::{slope_height, smooth_noise, BodyNow};
 use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
 use self::life::{Life, Rest};
-use self::limb::{angles_near, Limb};
+use self::limb::{angles_near, turn_toward, Limb};
 use self::seat::Somersault;
 use self::wall::{Hold, HoldState, OnWall};
 use crate::anim_swim::{between_arms, SwimAnim, SwimAnimParams, SwimMove};
@@ -94,6 +94,9 @@ const SIDE: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
 /// If the bear moves more than this distance in one step, it is a jump
 /// to a new place (for example a restart). The animation starts again.
 const TELEPORT_M: f32 = 1.0;
+/// A limb that comes to a slope turns no faster than this, in radians each
+/// second.
+const LIMB_TURN: f32 = 27.0;
 
 /// The height of the middle of the bear above its feet, in metres: half of
 /// its height (`HALF_HEIGHT` of the bear).
@@ -1406,7 +1409,14 @@ impl BearAnim {
                             }
                         }
                     }
-                    let dir = (body.to_local * to).normalize_or(rest_dir);
+                    let mut dir = (body.to_local * to).normalize_or(rest_dir);
+                    if self.was_climbing && (self.gallops || self.grab_time < 0.25) {
+                        // The bear comes to a slope fast, and its body turns at
+                        // once. The limb gets there a moment later.
+                        let last = self.limbs[i].now() * rest_dir;
+                        let past = Vec3::new(SIDE[i] * 0.6, 0.0, 0.8);
+                        dir = turn_toward(last, dir, past, LIMB_TURN * dt);
+                    }
                     let length = (to.length() / rest_length).clamp(limits.0, limits.1);
                     self.limbs[i].follow(SIDE[i], dir, length, dt);
                     (dir, length)

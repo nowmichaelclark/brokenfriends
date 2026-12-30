@@ -192,6 +192,18 @@ pub fn on_the_way(k: f32) -> bool {
     (0.005..0.995).contains(&k)
 }
 
+/// A direction that goes from `last` to `dir`, but no more than `most` radians
+/// now. A half turn goes by the side `past`.
+pub fn turn_toward(last: Vec3, dir: Vec3, past: Vec3, most: f32) -> Vec3 {
+    let far = last.angle_between(dir);
+    if far <= most {
+        return dir;
+    }
+    let by = if far > 2.8 { past } else { dir };
+    let across = (by - last * last.dot(by)).normalize_or(past);
+    (last * most.cos() + across * most.sin()).normalize_or(dir)
+}
+
 /// The part `k` of the way from the turn `from` to `to`. It goes on the way that
 /// the signs of the two give, also when that is not the short one.
 /// `near_turn` keeps the sign, so a target that moves past a half turn does not
@@ -274,6 +286,20 @@ mod tests {
                 assert!(step < 0.05, "step {i}: a turn of {step}");
             }
             last = Some(now);
+        }
+    }
+
+    #[test]
+    fn a_limb_that_comes_to_a_slope_turns_step_by_step() {
+        let past = Vec3::new(0.6, 0.0, 0.8);
+        for goal in [Vec3::Y, Vec3::X, Vec3::new(0.0, 0.6, -0.8), Vec3::NEG_Y] {
+            let mut dir = Vec3::NEG_Y;
+            for _ in 0..12 {
+                let next = turn_toward(dir, goal, past, 0.4);
+                assert!(next.is_normalized() && next.angle_between(dir) < 0.41);
+                dir = next;
+            }
+            assert!(dir.angle_between(goal) < 1e-2, "{dir} is not {goal}");
         }
     }
 

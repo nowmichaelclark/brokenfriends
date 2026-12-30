@@ -495,7 +495,8 @@ fn a_bear_without_legs_lies_and_pulls_with_its_arms() {
     for _ in 0..240 {
         w.step(speed, true);
         // The body lies on its belly, low on the ground.
-        let up = w.pose.body.matrix3 * Vec3::Y;
+        // It gets longer and shorter, so only its way counts.
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
         assert!(up.z > 0.85, "the body points ahead: {up}");
         let hips = w.pose.body.transform_point3(w.rig.hip_pivot);
         assert!(hips.y < 0.1, "hips at {hips}");

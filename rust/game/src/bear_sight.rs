@@ -17,6 +17,8 @@
 //! is always the bear of the game. A value is a number or a colour (#7a5530). `--bf-sight-places=slope,sky` takes only
 //! some places (the start of a name). `--bf-sight-at=x,y,z,heading;...` adds
 //! places of your own, also in the air: the bear is there for 0.2 s.
+//! `--bf-sight-near=1` also takes a near picture of each. Use
+//! `--bf-recipe=seeded` for the worlds of play: each has its own colours.
 
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::bear_model::BfBearModel;
@@ -33,6 +35,8 @@ use godot::prelude::*;
 
 /// Below this colour difference, a part of the outline is lost.
 const LOST_DE: f32 = 7.0;
+/// The part of the view that a near picture shows.
+const NEAR_LENS: f32 = 0.34;
 /// The parts of the outline that the check looks at.
 const SECTORS: usize = 24;
 /// The step of the search for places, in metres, and its reach.
@@ -298,6 +302,17 @@ impl BfBearSight {
             let file = format!("{}/{}-{}-{k}.png", a.out, a.seed, place.name);
             let _ = image.save_png(&GString::from(file.as_str()));
             seen.push(image);
+            // The same view through a long lens.
+            let camera = tree.get_root().get_camera_3d();
+            if let (true, Some(mut camera)) = (arg("near").is_some(), camera) {
+                let wide = camera.get_fov();
+                camera.set_fov(wide * NEAR_LENS);
+                if let Some(image) = shot(&tree) {
+                    let file = format!("{}/{}-{}-{k}-near.png", a.out, a.seed, place.name);
+                    let _ = image.save_png(&GString::from(file.as_str()));
+                }
+                camera.set_fov(wide);
+            }
             for (n, v) in &old {
                 model.set(n.as_str(), v);
             }

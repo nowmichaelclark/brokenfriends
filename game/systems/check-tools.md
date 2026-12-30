@@ -118,6 +118,9 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
 - **Compare.** `--bf-sight-sets=sheen:0;fur_colour:#945e3c` tries other values
   of `BfBearModel` at the same places. `--bf-sight-places=slope,sky` takes only
   some places. `--bf-sight-at=X,Y,Z,HEADING` adds a place of your own.
+- **Use `--bf-recipe=seeded`** for a check of colours: each seed has its own
+  ground and smog. Without it, all seeds have the plain ones.
+  `--bf-sight-near=1` adds a near picture of each place.
 - **Limits.** The numbers see only the outline, not the light and dark sides
   that make the bear easy to find, so look at the pictures too. It needs a
   window. About 2 min for each seed in a cloud container.

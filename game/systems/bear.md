@@ -107,10 +107,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     folds are darker: the mesh holds that, so it costs nothing.
   - **It shows on each ground.** The sun gives the bear a light side and a
     dark side (`light_wrap`, `underside`). The edges are softly darker
-    (`sheen`), more so far from the camera. Where the sun does not come, it has a little warm light of its
-    own, from above (`own_light`, `own_shape`). Keep that light low: at 0.7 the bear is
-    nearly white on a dark cliff. There is no line of light at the edges,
-    because it would show where two parts meet. `--bf-test=bear-sight`
+    (`sheen`), more so far from the camera. Where the sun does not come, it
+    has a little warm light of its own, from above (`own_light`, `own_shape`;
+    keep it low). There is no line of light at the edges. `fur_colour` is a
+    deeper honey than you see: the picture bleaches it. `--bf-test=bear-sight`
     measures it (`check-tools.md`).
   - **Shadows.** The shadow map is too coarse for the shadow of the bear on itself.
     Things nearer than `shadow_out_m` (0.3 m) toward the sun make no

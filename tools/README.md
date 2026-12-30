@@ -34,7 +34,7 @@ something without Mikey (R29).
 | Get build | Get the build that Mikey plays | `tools/get-build.sh` | Needs `gh`. |
 | Wait for CI | Wake when the runs of a push end | `tools/wait-ci.sh [commit]`, in the background | Exit 1: red. |
 | Preview images | See a zone as maps, with no Godot | `cargo run --release -p bf-worldgen --example preview -- --seed 1` | Maps. |
-| Playtest recorder | Read what happened in a play | The zip is in `playtests/` (`plan/diagnostics.md`) | Checks the bear and the speed, not the picture. |
+| Playtest recorder | Read what happened in a play | The zip is in `playtests/` (`plan/diagnostics.md`) | No picture checks. |
 | Camera probes | Find where the camera goes into the ground or a shape, or a shape hides the bear | Always on in the recorder (`camera_clip`, "Camera" in `report.md`); autoplay table, `--bf-camera-limit=N` | `in_shape` on Terrain3D can be 1 cm that the eye does not see. |
 | Look tour | A picture of each kind of thing (also `cave_rim`, `rock_<kind>[_foot|_far]`; `--leak`: sky through rock), or of one place (S-245) | `tools/look-tour.sh` (`--seeds`, `--kinds`, `--out`); `--at seed,x,z,yaw,pitch[,height]`, `--bear x,z`, `--mark ZIP,N`; `--hide fog,dust,Water` (parts off) | Needs a window and a GPU. |
 | Look review | List the views that changed since Mikey's approved set, then read the faults (`.claude/skills/fix/review.md`) | `tools/look-review.sh TOUR --ref release`; `--self-test TOUR` | Misses a change under 50 px. |
@@ -44,7 +44,7 @@ something without Mikey (R29).
 | Water view | See and time water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. |
 | Cave tour | See and time the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Swim check | Bear in water: float, wet, exit, dry, dive | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. No fall within 16 m of a river place. Exit 1 on a fault. |
-| Swim film | Swim clips | `tools/swim-film.sh` | |
+| Swim film, bear course | Swim clips; score, film each move | `tools/swim-film.sh`; `tools/bear-course.sh` | |
 | Mouth, drop, camera | Mouth; shaft drops; close camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera`, `=hill-camera` | 1;3;1;1 min |
 | Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | |

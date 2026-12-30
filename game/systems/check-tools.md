@@ -93,3 +93,25 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   the side of the hill, and only those.
 - **Limits.** The bear stands or hangs still. The bot (`tools/bot-run.sh`)
   tests the camera in motion.
+
+## Bear course (Mikey, 2026-12-30)
+
+- **Start.** `tools/bear-course.sh OUT` (scores), `--compare OLD_OUT` (two
+  builds side by side), `--film` (clips). `BfBearCourse`
+  (`rust/game/src/bear_course.rs`) is the node. The cases, the stage and the
+  script language are in `rust/game/src/playtest/course.rs`.
+- **Cases.** 70 short runs. A built stage over the zone has a flat floor,
+  drops, a gap, steps, slopes, a wall and a face with little grip. The water
+  cases use the largest lake with a built jetty, and `real_...` cases use
+  the ground of seeds 1, 7 and 42. Some bears have lost limbs, and the
+  `chain_...` cases join many moves.
+- **Input.** Events of a gamepad, with a fixed camera look. A step of a
+  script ends when the bear is there (`@climb`, `@land`), so a faster bear
+  still gets the same course. Try your own: `--script "wall|r|f+jog @climb; f 1"`.
+- **Numbers.** The head of `tools/bear_course_table.py` explains each one:
+  sudden moves of a part, sliding soles, limbs in the ground, the answer to
+  the input, the speed before and after, time without control.
+- **Limits.** It reads the nodes by their names (`Body`, `LeftLeg`). The
+  places of the real cases move when the zones change, so compare those only
+  between builds with the same zones. The numbers do not say that a move
+  feels good.

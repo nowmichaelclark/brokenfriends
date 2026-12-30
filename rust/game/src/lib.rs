@@ -11,6 +11,7 @@ mod anim_swim;
 mod atmosphere;
 mod autoplay;
 mod bear;
+mod bear_course;
 mod bear_model;
 mod bear_shape;
 mod camera_probe;

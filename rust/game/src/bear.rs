@@ -840,6 +840,9 @@ pub struct BfBear {
 
     /// The way from the body to the drawn bear just after a step.
     step_gap: Vec3,
+    /// The stick when the player took it, and `turned_alone` of the camera
+    /// then.
+    stick_from: Option<(Vector2, f32)>,
     /// The last place in the open, not in the rock (`open_ground`).
     open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
@@ -1741,6 +1744,12 @@ impl BfBear {
             Mode::Climb(climb) if climb.velocity().y < 0.1 => Some(climb.normal),
             _ => None,
         }
+    }
+
+    /// Tells if the bear holds on to a wall or a rope, so that rock can be
+    /// behind the camera.
+    pub fn holds_on(&self) -> bool {
+        self.is_climbing()
     }
 
     /// Tells if the bear is on a wall now.
@@ -3100,7 +3109,7 @@ impl BfBear {
     }
 
     /// Reads the keys and the gamepad.
-    fn read_input(&self) -> Controls {
+    fn read_input(&mut self) -> Controls {
         if let Some((wish, jog)) = self.test_input {
             return Controls {
                 wish,
@@ -3142,8 +3151,22 @@ impl BfBear {
             stick = stick.normalized();
         }
 
-        // "Up" on the stick is "away from the camera".
-        let yaw = camera.get_global_rotation().y;
+        // "Up" on the stick is "away from the camera". When the camera turns
+        // by itself, a stick that the player holds keeps its way in the
+        // world, until the player lets it go or moves it to another side.
+        let mut yaw = camera.get_global_rotation().y;
+        let alone = camera
+            .clone()
+            .try_cast::<crate::follow_camera::BfFollowCamera>()
+            .map_or(0.0, |c| c.bind().turned_alone());
+        self.stick_from = match self.stick_from {
+            _ if stick == Vector2::ZERO => None,
+            Some((from, turned)) if from.angle_to(stick).abs() < 0.9 => Some((from, turned)),
+            _ => Some((stick, alone)),
+        };
+        if let Some((_, turned)) = self.stick_from {
+            yaw -= alone - turned;
+        }
         let (sin, cos) = yaw.sin_cos();
         let wish = Vector2::new(
             stick.x * cos + stick.y * sin,

@@ -3,9 +3,11 @@
 //! legs swing, and both fade in and out. Thus a bear that takes the rope or
 //! leaps off it never jumps to a different pose.
 
+use crate::anim::limb::{on_the_way, roll_between};
 use crate::anim::{AnimInput, Pose, Rig};
 use crate::spring::SecondOrder;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
+use std::f32::consts::TAU;
 
 /// The rope goes past the face of the bear at this place, relative to the
 /// body joint: in front of the chest, on the right side of the snout.
@@ -80,6 +82,8 @@ pub struct RopePose {
     /// How much of the walk on a wall shows (0 to 1), and the last wall.
     feet: f32,
     wall: Vec3,
+    /// The way of each limb from the pose below.
+    round: [Round; 4],
     /// The lean of the body: ahead, and around itself.
     lean: SecondOrder<Vec2>,
     /// How far the body drops along the rope under a load, in metres.
@@ -106,6 +110,7 @@ impl Default for RopePose {
             goals: [Vec3::Z; 2],
             feet: 0.0,
             wall: Vec3::Z,
+            round: [Round::default(); 4],
             lean: SecondOrder::new(1.7, 0.5, 0.8, Vec2::ZERO),
             drop: SecondOrder::new(2.6, 0.4, 0.0, 0.0),
             look: SecondOrder::new(2.2, 0.7, 0.8, Vec2::ZERO),
@@ -152,7 +157,7 @@ fn turn_of(part: &Affine3A) -> Quat {
 /// How far a direction is ahead (0 is down, a half turn is up) and to the
 /// side.
 fn ahead_and_side(dir: Vec3) -> Vec2 {
-    let ahead = (dir.z.atan2(-dir.y) + 2.2).rem_euclid(std::f32::consts::TAU) - 2.2;
+    let ahead = (dir.z.atan2(-dir.y) + 2.2).rem_euclid(TAU) - 2.2;
     Vec2::new(ahead, dir.x.clamp(-1.0, 1.0).asin())
 }
 
@@ -170,26 +175,37 @@ fn aim(rest: Vec3, dir: Vec3) -> Quat {
     (Quat::from_rotation_arc((first * rest).normalize_or(-Vec3::Y), dir) * first).normalize()
 }
 
-/// Puts the end of a limb nearer to `target` (relative to its joint).
-fn reach(limb: &mut Affine3A, rest: Vec3, target: Vec3, k: f32) {
+/// How far a limb went round, in radians.
+#[derive(Clone, Copy, Debug, Default)]
+struct Round {
+    ahead: Option<f32>,
+    roll: Option<f32>,
+}
+
+/// Puts the end of a limb nearer to `target` (relative to its joint). `round`
+/// is how far ahead the limb was in the last step, and how far it rolled. Both
+/// count on past a half turn: thus a limb that goes round behind its joint does
+/// not change its way.
+fn reach(limb: &mut Affine3A, rest: Vec3, target: Vec3, k: f32, round: &mut Round) {
     let long = rest.length().max(1e-4);
     let now = limb.transform_vector3(rest);
     let (a, b) = (now.normalize_or(-Vec3::Y), target.normalize_or(-Vec3::Y));
     // The arms go up in front of the body, never through it.
-    let (a, b) = (ahead_and_side(a), ahead_and_side(b));
+    let (mut a, b) = (ahead_and_side(a), ahead_and_side(b));
+    if let Some(last) = round.ahead.filter(|_| on_the_way(k)) {
+        a.x += ((last - a.x) / TAU).round() * TAU;
+    }
+    round.ahead = Some(a.x);
     let dir = from_ahead_and_side(a.lerp(b, k));
     let stretch = now.length() + (target.length() - now.length()) * k;
     let stretch = (stretch / long).clamp(0.55, 1.2);
     let d = rest / long;
     let longer = Mat3::IDENTITY + Mat3::from_cols(d * d.x, d * d.y, d * d.z) * (stretch - 1.0);
-    let old = turn_of(limb);
-    let turn = old.slerp(aim(d, dir), k).normalize();
     // The end must be at its place, also in the middle of the fade.
-    let turn = Quat::from_rotation_arc((turn * d).normalize_or(dir), dir) * turn;
-    *limb = Affine3A::from_mat3_translation(
-        Mat3::from_quat(turn.normalize()) * longer,
-        limb.translation.into(),
-    );
+    let turns = (turn_of(limb), aim(d, dir));
+    let turn = roll_between(turns, d, dir, k, &mut round.roll);
+    *limb =
+        Affine3A::from_mat3_translation(Mat3::from_quat(turn) * longer, limb.translation.into());
 }
 
 impl RopePose {
@@ -268,7 +284,8 @@ impl RopePose {
             let joint = rig.limb_joint[arm];
             // The rope does not go behind the head.
             let target = Vec3::new(paw.x, paw.y, paw.z.max(0.06)) - joint;
-            reach(&mut pose.limbs[arm], rig.limb_tip[arm], target, k);
+            let round = &mut self.round[arm];
+            reach(&mut pose.limbs[arm], rig.limb_tip[arm], target, k, round);
         }
 
         // The legs: in the air, the bear swings them as a child on a swing. At
@@ -311,6 +328,7 @@ impl RopePose {
                 rest,
                 dir * (rest.length() * long),
                 self.life,
+                &mut self.round[i],
             );
         }
 
@@ -604,6 +622,35 @@ mod tests {
                 }
             }
             last = Some(ends);
+        }
+    }
+
+    #[test]
+    fn an_arm_that_goes_round_does_not_jump_at_the_grab() {
+        let rig = rig();
+        for (way, start) in [(1.0, 0.0), (-1.0, 0.0), (1.0, 2.0), (-1.0, 2.0)] {
+            let mut s = RopePose::default();
+            let mut last: Option<[Vec3; 2]> = None;
+            for i in 0..60 {
+                let mut pose = rest(&rig);
+                // The arms go round on the pose below, as in a throw.
+                let at = start + way * 0.2 * i as f32;
+                for arm in 0..2 {
+                    let joint = pose.limbs[arm].translation;
+                    let turn = Quat::from_rotation_x(at);
+                    pose.limbs[arm] = Affine3A::from_rotation_translation(turn, joint.into());
+                }
+                let now = (i >= 5).then_some(hangs(0.0, Vec3::new(0.0, -2.0, 3.0)));
+                s.step(now, true, Quat::IDENTITY, &mut pose, &rig, 1.0 / 60.0);
+                let ends = [0, 1].map(|i| pose.limbs[i].transform_point3(rig.limb_tip[i]));
+                if let Some(last) = last {
+                    for arm in 0..2 {
+                        let step = ends[arm].distance(last[arm]);
+                        assert!(step < 0.09, "way {way}, step {i}, arm {arm}: {step} m");
+                    }
+                }
+                last = Some(ends);
+            }
         }
     }
 

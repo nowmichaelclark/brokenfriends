@@ -1219,8 +1219,13 @@ impl BearAnim {
         } else {
             give.max(-0.02)
         };
-        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath + on_wall.squash;
-        let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07);
+        let pull = self.pull(gait_weight * self.lie);
+        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35)
+            + life.breath
+            + on_wall.squash
+            + pull.squash;
+        let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
+            + Vec3::new(0.0, pull.up, pull.ahead);
 
         let goal = self.lean_goal(p, &now, &on_wall) + self.bonk.trip_lean();
         let tilt = self
@@ -1257,7 +1262,7 @@ impl BearAnim {
                 -walk_weight * size * leg_wave(self.phase, self.duty)
             }
             Gait::Wriggle => gait_weight * p.wriggle_yaw * wave.sin(),
-            _ => 0.0,
+            _ => pull.yaw,
         };
         // A quick turn: the body comes a moment later than the way it looks.
         self.yaw_spring.shift(-turned * self.flow.turn_lag);
@@ -1282,6 +1287,7 @@ impl BearAnim {
         // A roll goes over one shoulder.
         let ball = self.roll.ball;
         let over = self.roll.side * ball * 0.38 * (0.5 * self.roll.angle).sin();
+        let pitch = pitch + pull.pitch;
         let tip = pitch + self.lie * p.lie_angle;
         let body_turn = (lean
             * Quat::from_rotation_y(twist + self.yaw + life.turn - over)

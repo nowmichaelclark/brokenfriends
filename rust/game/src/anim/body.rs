@@ -43,7 +43,44 @@ fn soft(value: f32, most: f32) -> f32 {
     most * (value / most).tanh()
 }
 
+/// How a bear on its belly works to come ahead, in model space.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Pull {
+    /// How far it is ahead of its even way, and up, in metres.
+    pub ahead: f32,
+    pub up: f32,
+    /// How much shorter the body is.
+    pub squash: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
 impl BearAnim {
+    /// A bear on its belly comes ahead in pulls: it gets long as a paw goes
+    /// out, and short as the paw pulls. `weight` is 1 in a full crawl.
+    pub(super) fn pull(&self, weight: f32) -> Pull {
+        if weight < 0.01 {
+            return Pull::default();
+        }
+        // 0 in the middle of a pull of the left paw (or of the one paw).
+        let mid = TAU * (self.phase - 0.5 * self.duty);
+        let (each, ahead, squash, yaw) = match self.gait {
+            Gait::ArmCrawl => (2.0 * mid, 0.013, 0.07, 0.24),
+            Gait::OneArmDrag { arm } => (mid - PI * arm as f32, 0.026, 0.13, 0.0),
+            Gait::Wriggle => (2.0 * mid, 0.012, 0.13, 0.0),
+            _ => return Pull::default(),
+        };
+        Pull {
+            ahead: weight * ahead * each.sin(),
+            // The chest comes up with the weight on the paw.
+            up: weight * 0.35 * ahead * (1.0 + each.cos()),
+            squash: weight * squash * (each - 0.5).sin(),
+            // The shoulder of the paw that goes out leads.
+            yaw: weight * yaw * mid.sin(),
+            pitch: weight * -0.10 * each.cos(),
+        }
+    }
+
     /// The lean that the body goes to, as (pitch, roll).
     pub(super) fn lean_goal(&self, p: &AnimParams, now: &Now, on_wall: &OnWall) -> Vec2 {
         let f = &self.flow;

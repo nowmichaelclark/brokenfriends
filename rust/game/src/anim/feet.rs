@@ -282,7 +282,7 @@ impl BearAnim {
         let hop = match self.gait {
             Gait::Hop { .. } => p.hop_height * self.moving,
             // A paw goes over the ground, and does not wipe it.
-            gait if gait.lies() => 0.05 * self.moving,
+            gait if gait.lies() => 0.075 * self.moving,
             _ => 0.0,
         };
         let mut slip_sum = 0.0;

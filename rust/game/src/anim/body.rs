@@ -65,19 +65,19 @@ impl BearAnim {
         // 0 in the middle of a pull of the left paw (or of the one paw).
         let mid = TAU * (self.phase - 0.5 * self.duty);
         let (each, ahead, squash, yaw) = match self.gait {
-            Gait::ArmCrawl => (2.0 * mid, 0.013, 0.07, 0.24),
-            Gait::OneArmDrag { arm } => (mid - PI * arm as f32, 0.026, 0.13, 0.0),
-            Gait::Wriggle => (2.0 * mid, 0.012, 0.13, 0.0),
+            Gait::ArmCrawl => (2.0 * mid, 0.018, 0.12, 0.36),
+            Gait::OneArmDrag { arm } => (mid - PI * arm as f32, 0.032, 0.17, 0.0),
+            Gait::Wriggle => (2.0 * mid, 0.016, 0.17, 0.0),
             _ => return Pull::default(),
         };
         Pull {
             ahead: weight * ahead * each.sin(),
             // The chest comes up with the weight on the paw.
-            up: weight * 0.35 * ahead * (1.0 + each.cos()),
+            up: weight * 0.40 * ahead * (1.0 + each.cos()),
             squash: weight * squash * (each - 0.5).sin(),
             // The shoulder of the paw that goes out leads.
             yaw: weight * yaw * mid.sin(),
-            pitch: weight * -0.10 * each.cos(),
+            pitch: weight * -0.17 * each.cos(),
         }
     }
 

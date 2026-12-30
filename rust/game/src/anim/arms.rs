@@ -131,7 +131,7 @@ impl BearAnim {
         a.y += (sway * f.balance_out + hop * p.hop_arms_out) * (1.0 + 0.35 * noise(3.1, 3.0));
         a.x += sway * 0.55 * noise(2.6, 11.0) + hop * 0.3 * p.hop_arms_out;
         // A bear that is about to fall over swings its arms around.
-        let falls = 1.0 - now.view.balance.clamp(0.0, 1.0);
+        let falls = (1.0 - now.view.balance.clamp(0.0, 1.0)).max(self.trips);
         let round = TAU * 2.3 * self.time + 2.1 * arm as f32;
         a += falls * Vec2::new(0.95 * round.sin(), 0.55 * round.cos());
         // A lean to one side lifts the arm of the other side.

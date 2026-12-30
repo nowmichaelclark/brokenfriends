@@ -61,7 +61,9 @@ impl BearAnim {
                 // A bear that is about to fall over tips that way.
                 let v = &now.view;
                 let tip = now.to_model * Vec3::new(v.tip.x, 0.0, v.tip.y);
-                let tip = tip * (0.7 * (1.0 - v.balance.clamp(0.0, 1.0)));
+                let tip = tip * (0.7 * (1.0 - v.balance.clamp(0.0, 1.0)).max(self.trips));
+                // In a stumble, the feet run after the weight.
+                let tip = tip + now.velocity_m.normalize_or_zero() * (0.30 * self.trips);
                 Vec2::new(
                     tip.z
                         + p.idle_slump * (1.0 - self.moving)

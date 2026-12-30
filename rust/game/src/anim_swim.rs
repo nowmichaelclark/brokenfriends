@@ -178,6 +178,26 @@ fn raise(side: f32, out: f32, ahead: f32) -> Quat {
     Quat::from_rotation_z(side * out) * Quat::from_rotation_x(-ahead)
 }
 
+/// The turns of an arm between two poses. An arm goes from behind to over the
+/// head in front of the body, never on the shortest way, because that way can
+/// change its side in one step.
+pub fn between_arms(side: f32, from: Quat, to: Quat, k: f32) -> Quat {
+    let angles = |q: Quat| {
+        let d = q * -Vec3::Y;
+        let ahead = d.z.atan2(-d.y);
+        let ahead = if ahead < -1.9 { ahead + TAU } else { ahead };
+        (ahead, (d.x * side).clamp(-1.0, 1.0).asin())
+    };
+    // `raise` with the sideways turn inside, so both angles are exact.
+    let turn = |(ahead, out): (f32, f32)| {
+        Quat::from_rotation_x(-ahead) * Quat::from_rotation_z(side * out)
+    };
+    let (a, b) = (angles(from), angles(to));
+    let rest_a = turn(a).inverse() * from;
+    let rest_b = turn(b).inverse() * to;
+    (turn((mix(a.0, b.0, k), mix(a.1, b.1, k))) * rest_a.slerp(rest_b, k)).normalize()
+}
+
 /// An arm in the dog paddle. `pitch` is how far the body tips forward: the
 /// arc is fixed in the water, not in the body.
 fn paddle_arm(side: f32, u: f32, size: f32, pitch: f32, p: &SwimAnimParams) -> (Quat, f32) {
@@ -416,7 +436,11 @@ impl SwimAnim {
             );
             let dive = arrow_limb(i);
             *limb = (
-                stroke.0.slerp(dive.0, arrow).normalize(),
+                if i < 2 {
+                    between_arms(side, stroke.0, dive.0, arrow)
+                } else {
+                    stroke.0.slerp(dive.0, arrow).normalize()
+                },
                 mix(stroke.1, dive.1, arrow),
             );
         }

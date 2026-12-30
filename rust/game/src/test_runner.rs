@@ -144,7 +144,10 @@ impl INode for BfTestRunner {
                     || name == "cost-check"
                     || name == "giant-check"
                     || name == "smoke-cave"
+                    || name == "bear-studio"
+                    || name == "bear-sight"
                     || name == "swim-film"
+                    || name == "rope"
                     || name == "bear-course"
                     || name == "bear-trip"
                 {

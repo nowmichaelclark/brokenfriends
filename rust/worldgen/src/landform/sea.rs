@@ -44,6 +44,8 @@ pub fn share(kind: Kind, geo: &Geology) -> f32 {
         | Kind::Inverted => (0.3, 0.5),
         // The bay that the ice ends in. It is always there.
         Kind::IceFront => return 0.3 + 0.06 * hash01(2, 0x5EA, geo.seed),
+        // Its form is made round its sea (`coasts.rs`).
+        Kind::Coast => return 0.45,
         // These have their own water, or a great river that needs its fall.
         _ => return 0.0,
     };
@@ -58,7 +60,8 @@ pub fn share(kind: Kind, geo: &Geology) -> f32 {
 
 /// Puts a share of the land under one level, and shapes the shore. Gives the
 /// level.
-pub fn flood(map: &mut HeightMap, share: f32, geo: &Geology) -> f32 {
+/// `at` is the level, for a land that is made round its sea.
+pub fn flood(map: &mut HeightMap, share: f32, at: Option<f32>, geo: &Geology) -> f32 {
     let (n, m) = (map.size, map.spacing);
     let half = n as f32 * 0.5;
     let step = ((8.0 / m) as usize).max(1);
@@ -73,8 +76,9 @@ pub fn flood(map: &mut HeightMap, share: f32, geo: &Geology) -> f32 {
     }
     all.sort_by(f32::total_cmp);
     let cut = ((all.len() as f32 * share) as usize).clamp(1, all.len() - 1);
-    let level = all[cut];
-    let mean = all[..cut].iter().map(|h| level - h).sum::<f32>() / cut as f32;
+    let level = at.unwrap_or(all[cut]);
+    let under = at.map_or(cut, |v| all.partition_point(|h| *h < v).max(1));
+    let mean = all[..under].iter().map(|h| level - h).sum::<f32>() / under as f32;
     // A flat plain gets a deeper floor.
     let more = (MEAN_M / mean.max(0.3)).clamp(1.0, 5.0);
     map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {

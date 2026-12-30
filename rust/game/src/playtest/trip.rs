@@ -564,7 +564,8 @@ pub struct Pilot {
     /// The way must be found again.
     pub lost: bool,
     resting: bool,
-    walk_until: f32,
+    /// Walk until this time.
+    pub walk_until: f32,
     /// Since when the rope is out and the bear does not hang on it.
     loose: f32,
     /// When the player last asked for another way.

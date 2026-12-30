@@ -70,6 +70,15 @@ pub struct ClimbParams {
     pub drain_per_second: f32,
     /// The part of the drain on the least steep surface (0 to 1).
     pub gentle_drain_factor: f32,
+    /// The part of the speed into the wall that carries the bear up it after
+    /// a grab (0 to 1).
+    pub carry_up: f32,
+    /// The part of the speed along the wall that stays after a grab (0 to 1).
+    pub carry_along: f32,
+    /// How fast the paws stop that speed on firm ground, in m/s each second.
+    pub carry_brake: f32,
+    /// How fast the climb gets to its speed, in m/s each second.
+    pub climb_acceleration: f32,
 }
 
 impl Default for ClimbParams {
@@ -92,6 +101,10 @@ impl Default for ClimbParams {
             let_go_slide_speed: 1.5,
             drain_per_second: 1.0 / 30.0,
             gentle_drain_factor: 0.3,
+            carry_up: 0.6,
+            carry_along: 0.8,
+            carry_brake: 11.0,
+            climb_acceleration: 9.0,
         }
     }
 }
@@ -222,6 +235,29 @@ pub struct Climb {
     pub hop_speed: f32,
     /// How fast the hop speed goes down, in m/s each second.
     hop_decay: f32,
+    /// The way of the hop on the wall (right, up), 1 long.
+    pub hop_way: Vec2,
+    /// The speed that the bear brought to the wall (right, up), in m/s. The
+    /// paws stop it.
+    pub carry: Vec2,
+    /// The speed of the climb from the stick (right, up), in m/s.
+    pub pull: Vec2,
+}
+
+/// The fastest that a grab carries the bear up the wall, in m/s.
+const CARRY_UP_MAX: f32 = 2.4;
+
+/// Gives the speed on the wall (right, up) that a bear keeps when it grabs
+/// it with this velocity. The speed into the wall goes up it.
+pub fn carry_onto_wall(velocity: Vec3, normal: Vec3, p: &ClimbParams) -> Vec2 {
+    let (right, up) = wall_axes(normal);
+    let into = (-velocity.dot(normal)).max(0.0);
+    let along = p.carry_along.clamp(0.0, 1.0);
+    let rise = velocity.dot(up);
+    // The push into the wall lifts the bear. A fast fall goes on down until
+    // the paws hold.
+    let vertical = (rise * along + into * p.carry_up.clamp(0.0, 1.0)).min(CARRY_UP_MAX);
+    Vec2::new(velocity.dot(right) * along, vertical)
 }
 
 impl Climb {
@@ -241,6 +277,15 @@ impl Climb {
             travel: 0.0,
             hop_speed: 0.0,
             hop_decay: 0.0,
+            hop_way: Vec2::Y,
+            // On a slippery wall, the slide has the speed down already.
+            carry: if grip >= p.firm_grip {
+                carry_onto_wall(velocity, hit.normal, p)
+            } else {
+                let c = carry_onto_wall(velocity, hit.normal, p);
+                Vec2::new(c.x, c.y.max(0.0))
+            },
+            pull: Vec2::ZERO,
         }
     }
 
@@ -249,12 +294,19 @@ impl Climb {
         self.hop_speed > 0.0
     }
 
-    /// Starts a hop up the wall. The bear goes `height` metres up in
-    /// `time` seconds. A hop in progress is not changed.
-    pub fn hop(&mut self, height: f32, time: f32) {
+    /// Starts a hop on the wall. The bear goes `height` metres in `time`
+    /// seconds, the way of the stick (right, up): up with no stick, and
+    /// never down. A hop in progress is not changed.
+    pub fn hop(&mut self, way: Vec2, height: f32, time: f32) {
         if self.is_hopping() {
             return;
         }
+        let way = Vec2::new(way.x, way.y.max(0.0));
+        self.hop_way = if way.length() > 0.3 {
+            way.normalize()
+        } else {
+            Vec2::Y
+        };
         let time = time.max(0.05);
         // The speed goes down in a straight line to 0.
         self.hop_speed = 2.0 * height.max(0.0) / time;
@@ -265,6 +317,13 @@ impl Climb {
     pub fn slide_velocity(&self) -> Vec3 {
         let (_, up) = wall_axes(self.normal);
         -up * self.slide_speed
+    }
+
+    /// Gives the velocity of the bear on the wall, in the world.
+    pub fn velocity(&self) -> Vec3 {
+        let (right, up) = wall_axes(self.normal);
+        let v = self.pull + self.carry + self.hop_way * self.hop_speed;
+        right * v.x + up * (v.y - self.slide_speed)
     }
 
     /// Moves the bear for one step. `input` is (right, up) on the wall,
@@ -288,8 +347,12 @@ impl Climb {
             };
         }
 
-        let velocity = (right * input.x + up * input.y) * p.climb_speed - up * self.slide_speed
-            + up * self.hop_speed;
+        // The stick, and the speed that the bear brought to the wall.
+        let want = input * p.climb_speed;
+        self.pull += (want - self.pull).clamp_length_max(p.climb_acceleration * dt);
+        let velocity = self.velocity();
+        let hold_back = p.carry_brake * self.grip.clamp(0.2, 1.0) * dt;
+        self.carry -= self.carry.clamp_length_max(hold_back);
         self.hop_speed = (self.hop_speed - self.hop_decay * dt).max(0.0);
         let moved = velocity * dt;
         let dist = moved.length();
@@ -548,6 +611,45 @@ mod tests {
     }
 
     #[test]
+    fn a_run_into_a_wall_goes_on_up_it() {
+        let p = ClimbParams::default();
+        let mut ground = Ground::new(ramp(80.0, 3.0), 1.0);
+        let from = Vec3::new(-1.0, 1.5, 0.0);
+        let hit = ground.cast(from, from + Vec3::X * 4.0).expect("the ramp");
+        let rise = |velocity: Vec3, ground: &mut Ground<_>| {
+            let mut climb = Climb::start(ground, hit, velocity, &p);
+            let start = climb.centre;
+            for _ in 0..60 {
+                assert_eq!(climb.step(ground, Vec2::ZERO, DT, &p), Step::Hold);
+            }
+            assert!(climb.velocity().length() < 1e-3);
+            climb.centre - start
+        };
+        let run = rise(Vec3::new(3.2, 0.0, 0.0), &mut ground);
+        assert!((0.1..0.3).contains(&run.y), "{run}");
+        // A fast fall skids down before the paws hold, and a run past the
+        // wall goes on to the side.
+        let fall = rise(Vec3::new(0.2, -4.0, 0.0), &mut ground);
+        assert!((-0.6..-0.2).contains(&fall.y), "{fall}");
+        let past = rise(Vec3::new(1.0, 0.0, 2.0), &mut ground);
+        assert!(past.z > 0.05, "{past}");
+    }
+
+    #[test]
+    fn a_hop_goes_the_way_of_the_stick() {
+        let p = ClimbParams::default();
+        let mut ground = Ground::new(ramp(80.0, 5.0), 1.0);
+        let mut climb = on_ramp(&mut ground, 2.0);
+        let start = climb.centre;
+        climb.hop(Vec2::new(1.0, 0.0), 0.35, 0.25);
+        while climb.is_hopping() {
+            climb.step(&mut ground, Vec2::ZERO, DT, &p);
+        }
+        let way = climb.centre - start;
+        assert!(way.z.abs() > 0.3 && way.y.abs() < 0.02, "{way}");
+    }
+
+    #[test]
     fn a_move_to_the_side_keeps_the_height() {
         let p = ClimbParams::default();
         let mut ground = Ground::new(ramp(80.0, 3.0), 1.0);
@@ -558,7 +660,8 @@ mod tests {
         }
         assert!((climb.centre.y - start.y).abs() < 0.005);
         let moved = (climb.centre.z - start.z).abs();
-        assert!((moved - 2.0 * p.climb_speed).abs() < 0.02, "moved {moved}");
+        // The start takes a moment (`climb_acceleration`).
+        assert!((moved - 2.0 * p.climb_speed).abs() < 0.04, "moved {moved}");
         assert!((climb.travel - moved).abs() < 0.02);
     }
 
@@ -668,11 +771,11 @@ mod tests {
         let mut ground = Ground::new(ramp(90.0 - 1e-3, 30.0), 1.0);
         let mut climb = on_ramp(&mut ground, 1.0);
         let start = climb.centre.y;
-        climb.hop(0.35, 0.25);
+        climb.hop(Vec2::Y, 0.35, 0.25);
         assert!(climb.is_hopping());
         // A second hop in the air does not stack.
         let speed = climb.hop_speed;
-        climb.hop(5.0, 0.25);
+        climb.hop(Vec2::Y, 5.0, 0.25);
         assert_eq!(climb.hop_speed, speed);
         // The stick is neutral. Only the hop moves the bear.
         for _ in 0..60 {

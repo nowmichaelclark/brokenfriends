@@ -7,13 +7,14 @@
 #   tools/bear-trip.sh OUT --seeds 9 --list        the caves and trips of a zone
 #   options: --seconds 150  --jobs 2  --film (clips; --from 20 --to 40 only
 #            this part)  --cost (processor time of the bear, camera and rope)
+#            --fetch (the player goes back for a lost limb)
 #
 # OUT gets report.md (tools/bear_trip_table.py explains the numbers) and a
 # folder for each trip with its trace and film.mp4. First: tools/cloud-setup.sh.
 # A trip takes about 1.5 min, a film of 60 s about 15 min on a cloud computer.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,15p' "$0"; exit 2; }
 out="$1"; shift
 seeds=1; styles="reckless,careful"; jobs=2; film=0; args=(); name=trip
 while [ $# -gt 0 ]; do
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
     --nth) name="trip$2"; args+=("--bf-trip-nth=$2"); shift 2 ;;
     --seconds|--from|--to) args+=("--bf-trip-${1#--}=$2"); shift 2 ;;
     --film) film=1; args+=("--bf-trip-film=3"); shift ;;
+    --fetch) args+=("--bf-trip-fetch=1"); shift ;;
     --cost) args+=("--bf-trip-cost=1"); shift ;;
     --list) name=list; styles=careful; args+=("--bf-trip-list=1"); shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;

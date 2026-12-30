@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 bf-worldgen = { path = "../worldgen" }
-bentfables.workspace = true
+bentplayer.workspace = true
 dlcore.workspace = true
 fast-surface-nets = "0.2"
 glam.workspace = true

@@ -88,6 +88,17 @@ struct Active {
     span: (f32, f32),
     label: Option<Gd<Label>>,
     cost: bool,
+    /// The player goes back for a lost limb (`--bf-trip-fetch=1`).
+    fetch: Option<Fetch>,
+}
+
+/// The way back to a lost limb.
+#[derive(Clone, Copy, Default)]
+struct Fetch {
+    /// A limb came off and the player did not go for it yet.
+    lost: bool,
+    /// Since when the player goes for it, and when it last looked for a way.
+    since: Option<(f32, f32)>,
 }
 
 /// The bear trip test.
@@ -235,6 +246,7 @@ impl BfBearTrip {
             span: (number("from", 0.0), number("to", 1e6)),
             label: None,
             cost: arg("cost").is_some(),
+            fetch: arg("fetch").map(|_| Fetch::default()),
         });
         Ok(())
     }
@@ -557,8 +569,75 @@ impl BfBearTrip {
         a.pilot.go(way, pos, a.t);
     }
 
+    /// The lost limb nearest to `pos`, and how far away it is.
+    fn lost_limb(&self, pos: Vector3) -> Option<(Vector3, f32)> {
+        let nodes = self
+            .base()
+            .get_tree()
+            .get_nodes_in_group(crate::lost_limb::LOST_LIMB_GROUP);
+        nodes
+            .iter_shared()
+            .filter_map(|n| n.try_cast::<Node3D>().ok())
+            .map(|n| n.get_global_position())
+            .map(|p| (p, p.distance_to(pos)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Goes back for a lost limb and stands still on it. Gives true while the
+    /// player does this.
+    fn fetch(&mut self, a: &mut Active, terrain: &Gd<BfTerrain>, bear: &Gd<BfBear>) -> bool {
+        let Some(mut f) = a.fetch else {
+            return false;
+        };
+        let pos = bear.get_global_position();
+        let near = self.lost_limb(pos);
+        let mut goes = false;
+        match (f.since, near) {
+            (None, Some((_, d))) if f.lost && bear.is_on_floor() => {
+                f.lost = false;
+                if d < 30.0 {
+                    let _ = writeln!(a.file, "event\t{:.3}\tfetch:{d:.1}m", a.t);
+                    f.since = Some((a.t, -9.0));
+                    goes = true;
+                }
+            }
+            (Some((since, _)), None) => {
+                let _ = writeln!(a.file, "event\t{:.3}\tfetch_done:{:.1}s", a.t, a.t - since);
+                f.since = None;
+            }
+            (Some((since, _)), Some((_, d))) if a.t - since > 40.0 => {
+                let _ = writeln!(a.file, "event\t{:.3}\tfetch_gave_up:{d:.1}m", a.t);
+                f.since = None;
+            }
+            (Some((since, asked)), Some((limb, _))) => {
+                goes = true;
+                let flat = Vector2::new(limb.x - pos.x, limb.z - pos.z).length();
+                if flat < 0.25 {
+                    a.pilot.look_until = a.t + 0.1;
+                } else if flat < 2.0 {
+                    a.pilot.walk_until = a.t + 0.1;
+                }
+                if a.t - asked > 2.0 {
+                    f.since = Some((since, a.t));
+                    a.pilot.push = None;
+                    a.pilot.go(vec![p3(pos), p3(limb)], p3(pos), a.t);
+                }
+            }
+            _ => {}
+        }
+        let was = a.fetch.is_some_and(|f| f.since.is_some());
+        a.fetch = Some(f);
+        if was && !goes {
+            self.next_leg(a, terrain, bear);
+        }
+        goes
+    }
+
     /// Goes from stop to stop. Gives false at the end of the trip.
     fn legs(&mut self, a: &mut Active, terrain: &Gd<BfTerrain>, bear: &Gd<BfBear>) -> bool {
+        if self.fetch(a, terrain, bear) {
+            return true;
+        }
         let pos = p3(bear.get_global_position());
         let Some(stop) = a.stops.get(a.stop).cloned() else {
             return false;
@@ -650,6 +729,11 @@ impl BfBearTrip {
                 "rope_home" | "rope_pull_back" | "rope_loose" | "rope_no_hold" => {
                     a.rope_out = false;
                 }
+                "limb_lost" => {
+                    if let Some(f) = &mut a.fetch {
+                        f.lost = true;
+                    }
+                }
                 "restart" | "death" => {
                     // The bear starts again at the start of the zone: the
                     // player goes on from the last place.
@@ -666,7 +750,7 @@ impl BfBearTrip {
         }
         let pos = bear.get_global_position();
         let vel = bear.get_velocity();
-        let (state, stamina, diving, limbs, seam, water, slope) = {
+        let (state, stamina, diving, wall, limbs, seam, water, slope) = {
             let b = bear.bind();
             let s = b.recorder_state();
             let read = |k: &str| s.get(k).and_then(|v| v.try_to::<f64>().ok());
@@ -674,6 +758,7 @@ impl BfBearTrip {
                 s.get("state").map_or(String::new(), |v| v.to_string()),
                 b.stamina_part(),
                 b.is_diving(),
+                b.held_wall().map(|n| [n.x, n.y, n.z]),
                 s.get("limbs").map_or(4, |v| v.to::<i64>()),
                 read("seam_min").unwrap_or(1.0),
                 s.get("water_state")
@@ -707,12 +792,9 @@ impl BfBearTrip {
                 }
             };
         }
-        let front = self.ray_hit(bear, middle, middle + along * 2.0);
-        let wall_near = front.map_or(9.0, |(p, _)| (p - middle).length());
-        // The wall that the bear holds, while it does not climb up.
-        let wall = front
-            .filter(|_| state == "climb" && vel.y < 0.1)
-            .map(|(_, n)| p3(n));
+        let wall_near = self
+            .ray(bear, middle, middle + along * 2.0)
+            .map_or(9.0, |p| (p - middle).length());
         let (eye, far, seen) = self.sight(bear, middle);
         if a.tick.is_multiple_of(30) {
             a.options = self.options(terrain, bear, middle);

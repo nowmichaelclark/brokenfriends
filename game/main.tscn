@@ -29,6 +29,8 @@ far = 3000.0
 [node name="Bear" type="BfBear" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 600, 0)
 
+[node name="Rope" type="BfRope" parent="."]
+
 [node name="FollowCamera" type="BfFollowCamera" parent="."]
 near = 0.03
 far = 3000.0
@@ -59,6 +61,8 @@ mouse_filter = 2
 
 [node name="SwimFilm" type="BfSwimFilm" parent="."]
 
+[node name="RopeFilm" type="BfRopeFilm" parent="."]
+
 [node name="BearCourse" type="BfBearCourse" parent="."]
 
 [node name="BearTrip" type="BfBearTrip" parent="."]
@@ -78,6 +82,10 @@ mouse_filter = 2
 [node name="SmokeCaveCheck" type="BfSmokeCaveCheck" parent="."]
 
 [node name="CostCheck" type="BfCostCheck" parent="."]
+
+[node name="BearStudio" type="BfBearStudio" parent="."]
+
+[node name="BearSight" type="BfBearSight" parent="."]
 
 [node name="Autoplay" type="BfAutoplay" parent="."]
 

@@ -22,6 +22,16 @@ Each DIR has a trace.tsv. The numbers of a trip:
 - tumbles, limbs, deaths: and for each lost limb what came before it.
 - camera %: the part of the time in which the camera does not see the bear, and
   near %, in which it is nearer than 0.7 m.
+
+Below the table, for each trip:
+
+- hard falls: each stop of a fall of more than 11 m/s, and what came of it. A
+  slide, a jump or the rope that takes such a fall for nothing is a fault.
+- sticks: the times over 0.7 s in which a bear on its seat does not slide,
+  though the ground is steep.
+- whirls: the time in which the bear flies round its stake on a short rope.
+- flips: the time with four or more changes of the movement in one second, on
+  the same spot.
 """
 import json
 import math
@@ -170,6 +180,33 @@ def score(trip):
     return out
 
 
+def speed3(r):
+    return math.hypot(r["vx"], r["vy"], r["vz"])
+
+
+def faults(rows):
+    """Falls that cost nothing, and times in which the rules fight the player."""
+    falls, i, n = [], 0, len(rows)
+    while i < n - 40:
+        a, b = rows[i], rows[i + 1]
+        if a["vy"] < -11 and b["vy"] > a["vy"] + 7:
+            then = [r["state"] for r in rows[i + 1 : i + 31]]
+            end = "tumble" if "tumble" in then else "swim" if "swim" in then[:6] else then[0]
+            falls.append((a["t"], round(-a["vy"], 1), end))
+            i += 30
+        i += 1
+    seat = [r["state"] == "seat_slide" and speed3(r) < 0.3 for r in rows]
+    sticks = [(a, b) for a, b in spans(seat, rows) if b - a > 0.7]
+    whirl, flips = 0.0, 0.0
+    for i in range(0, n - 60, 30):
+        q = rows[i : i + 60]
+        room = max(max(r[k] for r in q) - min(r[k] for r in q) for k in "xyz")
+        if all(r["state"] == "rope" for r in q) and room < 1.2:
+            whirl += 0.5 * (sum(map(speed3, q)) / 60 > 3)
+        flips += 0.5 * (room < 0.8 and sum(a["state"] != b["state"] for a, b in zip(q, q[1:])) >= 4)
+    return {"falls": falls, "sticks": sticks, "whirl_s": whirl, "flips_s": flips}
+
+
 def show(x):
     return ", ".join(f"{a:.0f}-{b:.0f}" for a, b in x[:6]) or "-"
 
@@ -195,6 +232,7 @@ def main():
         if not s:
             table.append(f"| {name} | no trace |")
             continue
+        s.update(faults(trip["rows"]))
         every[name] = {**s, "world": trip["world"], "plan": trip["plan"]}
         table.append(
             f"| {name} | {s['seconds']:.0f} | {s['stops']} | {s['moves_pct']:.0f} | {s['mps']:.1f} | "
@@ -210,6 +248,8 @@ def main():
         more.append(f"\nTumbles: {', '.join(f'{t:.1f} {e}' for t, e in s['tumbles']) or '-'}. Deaths: {', '.join(f'{t:.1f} {e}' for t, e in s['deaths']) or '-'}. Tired: {len(s['tired'])}. Lowest seam {s['seam_low']:.2f}, limbs at the end {s['limbs_end']}.")
         for t, c, before in s["lost"]:
             more.append(f"\nLost {c} at {t:.1f} s: {before}")
+        ends = ", ".join(f"{t:.1f} s {v} m/s {e}" for t, v, e in s["falls"]) or "-"
+        more.append(f"\nHard falls: {ends}. Sticks: {show(s['sticks'])}. Whirls {s['whirl_s']:.0f} s, flips {s['flips_s']:.0f} s.")
         if s["cost_us"]:
             more.append(f"\nCost for each step in microseconds (mean, worst 1%): {s['cost_us']}")
     head = [
@@ -220,7 +260,16 @@ def main():
         "| Trip | s | stops | moves % | m/s | dead stops | stuck s | dull s | dull % | empty % | moves | throws | no target | tumbles | limbs lost | deaths | camera blind % | near % |",
         "|" + "---|" * 18,
     ]
-    text = "\n".join(head + table + more) + "\n"
+    ends = Counter(e for s in every.values() for _, _, e in s["falls"])
+    total = [
+        f"\nAll {len(every)} trips, {sum(s['seconds'] for s in every.values()) / 60:.0f} min: "
+        f"{sum(len(s['tumbles']) for s in every.values())} tumbles, "
+        f"{sum(c for s in every.values() for _, c, _ in s['lost'])} limbs lost, hard falls that end in "
+        + (", ".join(f"{e} {c}" for e, c in ends.most_common()) or "nothing")
+        + f"; sticks {sum(b - a for s in every.values() for a, b in s['sticks']):.0f} s, "
+        f"whirls {sum(s['whirl_s'] for s in every.values()):.0f} s, flips {sum(s['flips_s'] for s in every.values()):.0f} s."
+    ]
+    text = "\n".join(head + table + total + more) + "\n"
     if out:
         open(out, "w", encoding="utf-8").write(text)
     else:

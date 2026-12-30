@@ -264,7 +264,7 @@ void fragment() {
 		float body = max(1.0 - dot(corner, corner), 0.0);
 		float puff = big.g * 0.45 + small.r * 0.55;
 		float thin = 1.0 - 0.6 * smoothstep(-0.4, 0.9, corner.y);
-		alpha = body * sqrt(body) * smoothstep(0.62 - 0.5 * body, 1.12 - 0.5 * body, puff) * thin * fade;
+		alpha = body * body * smoothstep(0.5 - 0.5 * body, 1.3 - 0.5 * body, puff) * 1.15 * thin * fade;
 	}
 	if (alpha < 0.01) {
 		discard;

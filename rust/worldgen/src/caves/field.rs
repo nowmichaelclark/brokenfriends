@@ -1278,17 +1278,14 @@ impl Caves {
         } else {
             0.0
         };
-        // Hard rock breaks at its cracks and beds at a mouth too: with no grain
-        // there, each mouth was a smooth hole, as if from a drill.
-        let hard = matches!(
-            s.grain,
-            Grain::Slabs | Grain::Blocks | Grain::Columns | Grain::Beds
-        );
-        let mut part = if hard {
-            MOUTH_GRAIN + (1.0 - MOUTH_GRAIN) * mouth
-        } else {
-            mouth
+        // Rock breaks at its cracks and beds at a mouth too: with no grain there,
+        // each mouth was a smooth hole, as if from a drill. Rock that water or
+        // lava shaped is smoother.
+        let keep = match s.grain {
+            Grain::Slabs | Grain::Blocks | Grain::Columns | Grain::Beds => MOUTH_GRAIN,
+            _ => 0.6 * MOUTH_GRAIN,
         };
+        let mut part = keep + (1.0 - keep) * mouth;
         for y in &s.shores {
             part = part.min(smoothstep(SHORE_M.0, SHORE_M.1, (p[1] - y).abs()));
         }

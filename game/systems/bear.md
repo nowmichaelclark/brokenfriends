@@ -3,10 +3,9 @@
 This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
 
 - **`BfBear`** is the teddy bear, a `CharacterBody3D`, 0.40 m tall.
-  Its collision shape is a capsule. It walks, jogs and
-  jumps. When a new zone shows, the bear goes to the
-  flattest place near the centre. If the
-  bear is below the ground, the code puts it back.
+  Its collision shape is a capsule. When a new zone shows, the bear goes to
+  the flattest place near the centre. If the bear is below the ground, the
+  code puts it back.
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
   each movement into the next.
   - **Turns and air.** A turn at a run takes the speed around. The air

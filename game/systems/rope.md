@@ -1,0 +1,31 @@
+# The rope with a spike
+
+The spec is `plan/rope.md`. Tuning values: the node `Rope` (`BfRope`) in
+`main.tscn`, group `bf_rope`. Values that nobody signed are in
+`game/assumed.md`.
+
+| File (`rust/game/src/`) | Has |
+|---|---|
+| `rope.rs` | The rules, plain Rust with tests: throw, hold, bends, swing, catch, top. |
+| `bear/rope_glue.rs` | The buttons, the rays, the moves of the body, the events. |
+| `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and mark. |
+| `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
+| `rope_pose.rs` | Paws on the rope and swinging legs, over the pose of `anim.rs`. |
+| `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
+| `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
+
+- **One distance, no chain.** The body hangs on its last bend. The height of
+  the swing sets its speed. A bend comes where the line meets rock.
+- **States:** `Coiled`, `Flying`, `Planted` (`hanging` or not, `on_bear` or
+  not), `Returning`. The bear hangs in `Mode::Walk` with `hangs_on_rope()`.
+- **Hooks in `bear.rs`:** `rope_buttons` before the mode, `hang` in place of
+  `walk`, `rope_after` after the mode, `rope_tether` before a move.
+- **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
+  It is a child of the body part. The ragdoll gets a copy.
+- **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,
+  `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,
+  `rope_kick`, `rope_leap`, `rope_let_go`, `rope_pull_back`, `rope_home`,
+  `rope_loose`, `rope_from_tumble`, `tired:rope`, `tumble:rope_wall`.
+- **Replays** have the rope buttons (`r`, `u`, `d` on the tape).
+- **Check:** `tools/rope-film.sh check --seed 1 --place 52.0,363.9,68.0
+  --heading -45 --script "jog 0.8;jog+leap 0.3;jog+plant 1!rope_take;up 12!rope_top"`.

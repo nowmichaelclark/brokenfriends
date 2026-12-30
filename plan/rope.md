@@ -4,16 +4,16 @@ Status: draft, 2026-12-30. Mikey asked for a long rope with a spike. The
 spike can be planted in floors, walls and other surfaces. The bear swings
 from the rope and climbs it. Later, the other end can hold other things.
 The rest of this page is a proposal. The three questions at the end are
-Mikey's.
+Mikey's. He did not answer them yet: the picks are defaults behind tuning
+values.
 
-The rules are in `rust/game/src/rope.rs`, as plain Rust with unit tests.
-The bear does not use them yet. The rope goes into the game after swimming
-and diving are on `main`.
+It is built. `game/systems/rope.md` says how it works and which file has
+what.
 
 ## What it is
 
-The bear carries a coil of rope with a spike at one end. The other end is
-tied around its belly. The rope is 15 m long, 37 times the height of the
+The bear carries a rope with a spike at one end. The other end is tied
+around its belly. The rope is 15 m long, 37 times the height of the
 bear (question 2).
 
 The knot at the belly gives three things:
@@ -24,19 +24,30 @@ The knot at the belly gives three things:
 - Later, the player can take this end off the belly and tie it to a
   different thing.
 
+## How the bear wears it
+
+From Mikey's drawing (2026-12-30): the rope lies as a sash. Loops go over
+the right shoulder and across the chest, and come together at the left side.
+The spike is on the other diagonal, tucked below the loops, and the rope is
+tied to its ring. The green and the purple of the drawing are only labels.
+
+The bear takes the spike out to use it. A loop goes for each 5 m of rope
+that is out, and it comes back with the rope.
+
 ## What the player does
 
 | Button | Does |
 |---|---|
 | X, short press | Plants the spike by hand: in the ground at the feet, or in the wall that the bear holds. In the air, it throws. |
 | X, hold and release | Shows a mark on the place that the spike goes to. The release throws it (question 1). |
-| X, spike is planted | Pulls the spike out. It comes back in half a second at most, from any distance. |
+| X, spike is planted | Pulls the spike out. It comes back in a quarter of a second at most. |
 | RT, on the rope | Climbs up the rope. |
 | LT, on the rope | Goes down the rope, faster than up. |
 | Left stick, on the rope | Pushes the swing. Push with each swing to go wider. |
-| A, on the rope | With a wall at the feet: kicks off the wall and stays on the rope. In free air: jumps off the rope with the speed of the swing. |
+| A, on the rope | With a wall at the feet: kicks off the wall and stays on the rope. In free air: leaps off with the speed of the swing and takes the spike along. |
+| A, in the air | With the spike planted above: takes the rope. |
 | B, on a wall | Lets go of the wall, as today (R21). With a planted spike, the rope catches the bear. |
-| B, on the rope | Lets go of the rope. The spike and the rope stay. |
+| B, on the rope | Lets go of the rope. The spike and the rope stay, and the bear can take the rope again. |
 
 On the keyboard, the rope button is R, up is E and down is Q.
 
@@ -45,16 +56,16 @@ spike back. A bear that presses X in a swing falls with its speed and has
 the spike again. Then a second press throws it at the next place. This makes
 a chain of swings.
 
-**Check with the swim work:** RT, LT and X have no use in the game today. If
-diving takes one of them, that is fine, because the bear does not dive and
-hang at the same time.
+**Into a swing at once.** X in the air throws the spike up over the way of
+the bear, or back at the rock that it falls past. When the spike holds, the
+bear is in the swing.
 
 ## Plant
 
 - **By hand.** The spike goes in at the place that the paws reach: 0.35 m.
   It works on the ground, on a wall during a climb, and on the bed of a
   lake.
-- **By a throw.** The spike flies in a straight line at 25 m/s, as far as
+- **By a throw.** The spike flies in a straight line at 40 m/s, as far as
   the rope is long. The aim is the direction of the camera. If the spike
   holds at the middle of the screen, it goes there. If not, the game looks
   up to 15 degrees around the aim. It takes the best place: a firm one first,
@@ -81,8 +92,12 @@ goes away or breaks, a spike in it comes out too.
 - **The rope pays out.** While the bear walks, climbs or swims, the rope
   follows it with no pull. At 15 m it stops the bear.
 - **The rope catches.** When the bear falls 0.3 m below its last step and
-  there is no ground within 1 m below it, the rope stops. Now the bear hangs.
-  A normal jump does not stop the rope.
+  there is no ground to stand on within 1 m below it, the rope stops. Now the
+  bear hangs. A normal jump does not stop the rope. If the spike is above the
+  bear, the rope stops at the top of the jump, so a run goes into a swing.
+- **Over the ground.** In a swing, the bear pulls itself up at 5 m/s, so that
+  the lowest place of the swing is 0.6 m over the ground. On a slope, it does
+  this for a third of its rope and then lands. LT turns it off.
 - **Swing.** The rope is one distance to its last bend. The height of the
   swing sets its speed. A small drag makes a swing of 60 degrees lose about
   30% of its height in 10 s. The lab compared this with chains of points
@@ -91,7 +106,7 @@ goes away or breaks, a spike in it comes out too.
 - **Bends.** Where the rope meets rock, it gets a bend. The bend goes when the
   way is free again. The rope then takes in the slack, so the bear does not
   drop.
-- **Climb.** Up is 0.7 m/s, the same as on a wall. Down is 1.6 m/s. A shorter
+- **Climb.** Up is 1.1 m/s, a little faster than on a wall. Down is 1.6 m/s. A shorter
   rope makes a swing wider and faster.
 - **The top.** At the top of the rope, the bear looks for a place to stand
   behind the edge or beside the spike. It moves there as it does from a wall
@@ -102,9 +117,9 @@ goes away or breaks, a spike in it comes out too.
   The stick can brake and turn it. This is the rule "air that keeps speed" of
   the hub page `Approaches to movement`, but only after the rope. Each other
   jump stays as it is.
-- **A hard hit.** A hit of 8 m/s against a wall starts a tumble, as today. In
-  the first version the bear then falls off the rope. A ragdoll on the rope
-  comes later.
+- **A hard hit.** The feet take a wall up to 12 m/s. Faster, the bear
+  tumbles, and the rope holds the ragdoll. After 0.9 s, the bear has the rope
+  in its paws again.
 
 ## What a spike in the floor gives
 
@@ -173,27 +188,19 @@ velocity, so a different thing can be there. Three ideas to start from:
 - The bear pulls a lost limb or a rock.
 - A rolling stone pulls the bear.
 
-## Build order, after swimming
+## What is left
 
-1. The rope on the bear (`bear.rs`): the button, the spike by hand, and all of
-   "Walk, fall and hang" with no bends. The rope is a thin line.
-2. The throw with its mark, and the bends against the real ground and caves.
-3. The poses (R18): paws on the rope, feet on the wall, the coil on the back.
-   The rope hangs in a curve when it is loose (`verlet.rs`, only for the
-   look).
-4. The camera on the rope. It must show the way that the bear swings.
-5. Checks: a bot task goes down a cliff and up again. Clips show a cave and a
-   cliff on seeds 1, 7 and 42.
-
-Each number on this page becomes an `#[export]` field.
+1. The camera on the rope. It must show the way that the bear swings.
+2. A bot task that goes down a cliff and up again (a scripted check exists:
+   `tools/rope-film.sh check`).
+3. The sound of the rope and the spike.
 
 ## What is not known
 
-- Nobody has played any of this. All numbers are first guesses.
-- The tests use simple rocks made of formulas. In the game, the rays hit
-  Jolt shapes. The walls of a cave are solid only within 20 m of the bear.
-  A rope of 15 m stays inside that.
-- The cost: 1 to 5 rays in a normal step and about 12 for a new bend. The cost
+- Nobody has played any of this. The numbers come from scripted runs.
+- The walls of a cave are solid only within 20 m of the bear. A rope of 15 m
+  stays inside that.
+- The cost: 3 to 7 rays in a normal step and about 12 for a new bend. The cost
   in the game is not measured.
 - A bend does not slide along the rock. A rope that goes sideways over a face
   makes a zigzag.

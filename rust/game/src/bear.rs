@@ -4,8 +4,8 @@ use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
-    find_grab, slope_angle, stamina_drain, wall_axes, wall_input, Climb, ClimbParams, Hit, Step,
-    Surface,
+    find_grab, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input, Climb,
+    ClimbParams, Hit, Step, Surface,
 };
 use crate::flow::{Balance, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
@@ -665,6 +665,12 @@ pub struct BfBear {
     #[init(val = KnockParams::default().head)]
     knock_head: f32,
 
+    /// After a slam into a wall, the bear is flat on it for this time, in
+    /// seconds.
+    #[export]
+    #[init(val = 0.1)]
+    knock_flat_seconds: f32,
+
     /// A landing at this speed with no roll makes the bear stagger, in m/s (7.6
     /// is a fall of 1.5 m).
     #[export]
@@ -979,6 +985,17 @@ pub struct BfBear {
     #[init(val = ClimbParams::default().carry_brake)]
     climb_carry_brake: f32,
 
+    /// With the jog button, the bear scrambles up a slope of up to about 65
+    /// degrees on all fours, at this speed in m/s. 0 turns it off.
+    #[export]
+    #[init(val = ClimbParams::default().scramble_speed)]
+    scramble_speed: f32,
+
+    /// A scramble uses all of the stamina in this time, in seconds.
+    #[export]
+    #[init(val = 18.0)]
+    scramble_seconds: f32,
+
     /// How fast the climb gets to its speed, in m/s each second.
     #[export]
     #[init(val = ClimbParams::default().climb_acceleration)]
@@ -1035,6 +1052,8 @@ pub struct BfBear {
     speed_before: Vec3,
     /// The bonk that goes on.
     stagger: Option<Stagger>,
+    /// The bear is flat on a wall after a slam.
+    flat: Option<knock_glue::Flat>,
     /// The last place in the open, not in the rock (`open_ground`).
     open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
@@ -2153,6 +2172,9 @@ impl BfBear {
             self.swim(delta, wish, jog);
             return;
         }
+        if self.stays_flat(delta) {
+            return;
+        }
         let Some(wish) = self.staggers(delta, wish) else {
             return;
         };
@@ -2174,7 +2196,9 @@ impl BfBear {
 
         // A jog uses stamina. A tired bear walks.
         let jogging = jog && wish != Vector2::ZERO && !self.exhausted && self.stamina > 0.0;
-        if jogging && on_floor {
+        // Pushing at a rock without a step costs nothing.
+        let runs = Vector2::new(velocity.x, velocity.z).length() > 0.3;
+        if jogging && on_floor && runs {
             self.stamina -= delta / self.jog_stamina_seconds.max(0.1);
             if self.stamina <= 0.0 {
                 self.stamina = 0.0;
@@ -2330,8 +2354,7 @@ impl BfBear {
         // Turn the body to the move direction.
         if wish != Vector2::ZERO {
             let wanted = wish.x.atan2(wish.y);
-            let step = self.turn_speed_degrees.to_radians() * delta;
-            self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
+            self.turn_to(wanted, delta);
         }
 
         // A landing after a long time in the air is an event.
@@ -2551,8 +2574,21 @@ impl BfBear {
 
         let moving = input.length() > 0.05;
         let sliding = climb.slide_speed > 0.01;
+        let share = if self.flow_climb && self.jog_down && moving && input.y > -0.3 {
+            let limbs = match self.limbs.count() {
+                4 => 1.0,
+                3 => 0.7,
+                _ => 0.0,
+            };
+            limbs * scramble_share(climb.angle, climb.grip, self.stamina, &p)
+        } else {
+            0.0
+        };
+        climb.set_scramble(if p.scramble_speed > 0.0 { share } else { 0.0 }, delta);
         let factor = gait.climb.stamina_factor;
-        self.stamina -= stamina_drain(climb.angle, moving, sliding, &p) * factor * delta;
+        let drain = stamina_drain(climb.angle, moving, sliding, &p);
+        let drain = drain + (p.scramble_drain - drain).max(0.0) * climb.scramble;
+        self.stamina -= drain * factor * delta;
         if self.stamina <= 0.0 {
             self.stamina = 0.0;
             self.exhausted = true;
@@ -3325,6 +3361,8 @@ impl BfBear {
             } else {
                 1000.0
             },
+            scramble_speed: self.scramble_speed.max(0.0),
+            scramble_drain: 1.0 / self.scramble_seconds.max(0.1),
             ..ClimbParams::default()
         }
     }

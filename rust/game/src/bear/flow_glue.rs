@@ -711,9 +711,12 @@ impl BfBear {
         }
     }
 
-    /// Turns the body toward an angle around Y, as fast as in a walk.
+    /// Turns the body toward an angle around Y, as fast as in a walk. A belly
+    /// on the ground turns slowly.
     pub(super) fn turn_to(&mut self, wanted: f32, delta: f32) {
-        let step = self.turn_speed_degrees.to_radians() * delta;
+        let crawls = self.limbs.legs() == 0 && !self.is_ball() && self.base().is_on_floor();
+        let part = if crawls { 0.33 } else { 1.0 };
+        let step = self.turn_speed_degrees.to_radians() * part * delta;
         self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
     }
 
@@ -1169,6 +1172,7 @@ impl BfBear {
             _ => state,
         };
         let limb_near = self.near_limb;
+        let flat = self.flat.is_some();
         let last_relief = std::mem::replace(&mut self.last_relief, relief);
         let view = &mut self.view;
         view.enter(state, delta);
@@ -1188,7 +1192,9 @@ impl BfBear {
         view.land_age += delta;
         view.hit_age += delta;
         view.bonk = bonk;
+        view.flat = flat;
         view.limb_near = limb_near;
+        view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.1);
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;

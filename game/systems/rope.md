@@ -15,6 +15,8 @@ materials are guesses.
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
 | `rope_lie.rs` | How the drawn rope lies on rock and ground. |
 | `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
+| `rope_throw.rs` | The times of a real throw and yank, and how far a bear that falls reaches. |
+| `throw_pose.rs` | The pose of the throw, the yank and the catch, over the pose on the rope. |
 | `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
 | `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
 
@@ -22,6 +24,12 @@ materials are guesses.
   the swing sets its speed. A bend comes where the line meets rock.
 - **States:** `Coiled`, `Flying`, `Planted` (`hanging` or not, `on_bear` or
   not), `Returning`. The bear hangs in `Mode::Walk` with `hangs_on_rope()`.
+- **A real throw** (`real_throw`, on by default; off: the spike goes and
+  comes at once): wind-up, flight, yank, way back, catch. A press before the
+  catch counts for `keep_press_seconds`, and no press makes a step shorter.
+  The bear falls in this time, so the rope gives `spare_rope_m` more for the
+  catch and pulls it in again. Farther away, or with no rock there, the
+  throw misses (`rope_miss`), and the bear waits for its spike.
 - **Hooks in `bear.rs`:** `rope_buttons` before the mode, `hang` in place of
   `walk`, `rope_after` after the mode, `rope_tether` before a move. The air
   after a swing is the normal air of `flow.rs`.
@@ -42,7 +50,8 @@ materials are guesses.
 - **A roof** right over the bear stops the pull up the rope.
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
-- **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,
+- **Events:** `rope_plant`, `rope_wind`, `rope_throw:Xm`, `rope_miss`,
+   `rope_no_target`, `rope_no_place`,
   `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,
   `rope_kick`, `rope_leap`, `rope_let_go`, `rope_pull_back`, `rope_home`,
   `rope_loose`, `rope_from_tumble`, `tired:rope`, `tumble:rope_wall`, `bonk:rope`, `slam:rope`,

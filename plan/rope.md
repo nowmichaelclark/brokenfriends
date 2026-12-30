@@ -60,6 +60,24 @@ a chain of swings.
 the bear, or back at the rock that it falls past. When the spike holds, the
 bear is in the swing.
 
+## Throw and yank
+
+Mikey's idea of Dec 30: the bear throws the spike with its arm, yanks it back,
+and swings it up again. The player cannot spam the button, and the bear falls
+a bit between two swings. The first way (the spike goes and comes at once)
+stays as a setting, because we may go back to it.
+
+- **Two presses, as before.** One lets go and yanks. One throws. The second
+  press can come early: the bear throws as soon as the spike is in its paw.
+- **The fall is the price.** From one swing to the next, about 0.5 to 0.9 s
+  go by. A bear that lets go on the way up drops up to 4 m. One that lets go
+  late, or low over the ground, hits the ground.
+- **A throw can miss.** With no rock in reach, the spike flies out and has to
+  come back first. That costs about a second, and nothing saves the bear.
+- **Hard cases.** A wall or a tumble stops a wind-up. The spike comes back
+  around the same corners as the rope. One arm takes 1.5 times as long. A bear
+  with no arms does not throw. The plant by hand on the ground is as before.
+
 ## Plant
 
 - **By hand.** The spike goes in at the place that the paws reach: 0.35 m.

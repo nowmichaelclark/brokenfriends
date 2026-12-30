@@ -3,6 +3,7 @@
 //! them in `bear/rope_glue.rs` and tells this node what to show.
 
 use crate::rope::RopeParams;
+use crate::rope_throw::ThrowParams;
 use crate::worn_rope::{loops_left, WornMesh, WornParams, WornSwing};
 use glam::Vec3;
 use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
@@ -43,6 +44,8 @@ pub struct RopeShow {
     pub laid: bool,
     /// How near the spike is to coming out (0 to 1).
     pub loose: f32,
+    /// The spike is in this paw of the bear: 0 is the left one.
+    pub paw: Option<usize>,
     /// How much rope is in use, in metres. `None`: the bear wears all of it.
     pub out: Option<f32>,
 }
@@ -189,6 +192,54 @@ pub struct BfRope {
     #[init(val = RopeParams::default().return_speed)]
     return_speed: f32,
 
+    /// The bear throws the spike with its arm and has to yank it back before
+    /// the next throw. Off: the spike goes and comes at once, as at first.
+    #[export]
+    #[init(val = true)]
+    real_throw: bool,
+
+    /// With `real_throw`: from the press to the release, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().wind_up)]
+    wind_up_seconds: f32,
+
+    /// The same for a throw straight out of a catch.
+    #[export]
+    #[init(val = ThrowParams::default().chain_wind_up)]
+    chain_wind_up_seconds: f32,
+
+    /// With `real_throw`: the speed of a thrown spike, in m/s.
+    #[export]
+    #[init(val = ThrowParams::default().throw_speed)]
+    real_throw_speed: f32,
+
+    /// The pull before the spike comes out of the rock, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().yank)]
+    yank_seconds: f32,
+
+    /// With `real_throw`: the speed of a spike that comes back, in m/s.
+    #[export]
+    #[init(val = ThrowParams::default().back_speed)]
+    real_return_speed: f32,
+
+    /// From the spike in the paw to the next wind-up, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().catch)]
+    catch_seconds: f32,
+
+    /// A press of the button before the spike is back counts for this long,
+    /// in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().keep_press)]
+    keep_press_seconds: f32,
+
+    /// How much more rope a bear that falls gets for the catch, in metres. It
+    /// pulls this rope in again on its swing.
+    #[export]
+    #[init(val = ThrowParams::default().spare)]
+    spare_rope_m: f32,
+
     /// How far the game looks around the aim for a good place, in degrees.
     #[export]
     #[init(val = RopeParams::default().aim_help.to_degrees())]
@@ -321,6 +372,21 @@ impl BfRope {
             loose_hold_seconds: self.loose_hold_seconds.max(0.1),
             ..RopeParams::default()
         }
+    }
+
+    /// The times of the throw and the yank. `None`: the spike goes and comes
+    /// at once.
+    pub fn throw_params(&self) -> Option<ThrowParams> {
+        self.real_throw.then(|| ThrowParams {
+            wind_up: self.wind_up_seconds.max(0.0),
+            chain_wind_up: self.chain_wind_up_seconds.max(0.0),
+            throw_speed: self.real_throw_speed.max(1.0),
+            yank: self.yank_seconds.max(0.0),
+            back_speed: self.real_return_speed.max(1.0),
+            catch: self.catch_seconds.max(0.0),
+            keep_press: self.keep_press_seconds.max(0.0),
+            spare: self.spare_rope_m.max(0.1),
+        })
     }
 
     /// Tells if the bear can throw the spike.
@@ -488,6 +554,10 @@ impl BfRope {
         self.shake *= (-3.5 * dt).exp();
         self.draw_mark();
         let mut pins = self.show.pins.clone();
+        let paw = self.show.paw.and_then(|arm| self.bear()?.bind().paw(arm));
+        if let Some(paw) = paw {
+            pins = vec![Vec3::new(paw.x, paw.y, paw.z)];
+        }
         let free = pins.len();
         if let Some(&from) = pins.last() {
             match self.show.end {

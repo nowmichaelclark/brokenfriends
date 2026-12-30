@@ -121,7 +121,7 @@ impl BearAnim {
         let mut life = Life {
             breath: -deep * (air - 0.4),
             pitch: stands * r.effort * (0.12 - 0.07 * air) - 0.5 * deep * air
-                + stands * 0.045 * smooth_noise(self.time * 0.33, 84.0),
+                + stands * 0.085 * smooth_noise(self.time * 0.42, 84.0),
             ..Life::default()
         };
 
@@ -141,6 +141,8 @@ impl BearAnim {
         if calm < 0.05 {
             r.stance = [Vec2::ZERO; 2];
             r.weight_left = r.weight_left.max(1.1);
+            // The first small thing comes soon after a stop.
+            r.fidget_left = r.fidget_left.min(0.9);
         }
         let weight = r.weight.update(dt, r.weight_goal * stands);
         life.shift = self.flow.weight_shift * weight;

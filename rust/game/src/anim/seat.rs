@@ -66,7 +66,7 @@ impl Somersault {
             self.speed = (self.angle - last).max(0.0) / dt;
         } else if self.angle != 0.0 {
             // The movement went on: the turn ends by itself.
-            self.angle += self.speed.max(13.0) * dt;
+            self.angle += self.speed.max(16.0) * dt;
         }
         self.active = part.is_some();
         if self.angle >= TAU - 1e-3 || (part.is_none() && self.angle.abs() < 1e-3) {
@@ -87,7 +87,7 @@ impl Somersault {
 
     /// The bear is so far over that its feet can not carry it.
     pub fn is_over(&self) -> bool {
-        self.angle > 0.0 && self.angle < TAU - 0.55
+        self.angle > 0.0 && self.angle < TAU - 0.30
     }
 }
 
@@ -201,9 +201,9 @@ impl BearAnim {
         let tuck = (Vec2::new(1.75, 0.08), 0.68);
         // One foot takes the ground, and the other one is still tucked in.
         let out = if first {
-            (Vec2::new(0.55, 0.10), 0.95)
+            (Vec2::new(0.25, 0.10), 0.98)
         } else {
-            (Vec2::new(1.35, 0.10), 0.74)
+            (Vec2::new(0.95, 0.10), 0.78)
         };
         let mix =
             |a: (Vec2, f32), b: (Vec2, f32), k: f32| (a.0.lerp(b.0, k), a.1 + (b.1 - a.1) * k);

@@ -52,7 +52,7 @@ impl BearAnim {
             // A ball does not lean, and it comes up with its weight ahead.
             AnimMode::Ground if self.roll.angle != 0.0 => {
                 let up = smooth((self.roll.angle - 0.6 * TAU) / (0.3 * TAU));
-                Vec2::new(0.10 + 0.32 * up, 0.0)
+                Vec2::new(0.10 + 0.45 * up, 0.0)
             }
             AnimMode::Ground if self.grounded => {
                 let pull = now.accel_m.clamp_length_max(34.0);

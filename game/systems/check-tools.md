@@ -100,7 +100,8 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   builds side by side), `--film` (clips). `BfBearCourse`
   (`rust/game/src/bear_course.rs`) is the node. The cases, the stage and the
   script language are in `rust/game/src/playtest/course.rs`.
-- **Cases.** 70 short runs. A built stage over the zone has a flat floor,
+- **Cases.** 80 short runs. The ten `rope_...` cases need a build with the
+  rope; other builds skip them. A built stage over the zone has a flat floor,
   drops, a gap, steps, slopes, a wall and a face with little grip. The water
   cases use the largest lake with a built jetty, and `real_...` cases use
   the ground of seeds 1, 7 and 42. Some bears have lost limbs, and the

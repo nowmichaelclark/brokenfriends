@@ -9,12 +9,14 @@
 //!   (`fl`, `fr`, `bl`, `br`) for the stick, from the way of the case, or
 //!   `a45` (an angle in degrees, to the left), `half` (the stick half way),
 //!   `s90` (the stick turns 90 degrees each second), `jog`, `jump`, `drop`
-//!   (the let-go button, that also dives). All buttons are held.
+//!   (the let-go button, that also dives), `rope` (the button of the rope),
+//!   `up` and `down` (along the rope). All buttons are held.
 //! - **Until**: a time in seconds, or `@what/limit` with a time limit.
 //!   `what` is `air`, `land` (on the floor after the air), `climb`, `top`
 //!   (on the feet after a climb), `tumble`, `up` (after a tumble), `swim`,
 //!   `dive`, `surf` (at the surface after a dive), `dry` (on the feet after
-//!   a swim), `floor`, or `z2.5` (2.5 m along the way).
+//!   a swim), `rope` (hangs on it), `rise` (ahead and up in a swing),
+//!   `floor`, or `z2.5` (2.5 m along the way).
 //! - **Label**: a name of the change that starts here, for the table.
 //!
 //! The end of a step waits for what the bear does, not only for a time.
@@ -34,6 +36,8 @@ pub enum Place {
     Jetty,
     /// In the water in front of the jetty: the bear looks at it.
     JettyWater,
+    /// The jetty, with a beam high over the water for the rope.
+    JettyBeam,
     /// A real hill of 25 to 42 degrees, from its foot.
     HillUp,
     /// The same hill, from its top.
@@ -75,10 +79,20 @@ pub enum Piece {
     Slick,
     /// A slope up, a gap, a wall, a slope down and a drop, one after the other.
     Circuit,
+    /// A high beam for the rope, over the flat floor.
+    RopeFlat,
+    /// Two beams, one after the other.
+    RopeTwo,
+    /// From a block under a beam to a face of 55 degrees.
+    RopeSlide,
+    /// A beam before a wall of 5 m.
+    RopeWall,
+    /// A block of 5 m with an edge to hang from.
+    RopeEdge,
 }
 
 /// All pieces, in the order of their lanes.
-pub const PIECES: [Piece; 15] = [
+pub const PIECES: [Piece; 20] = [
     Piece::Flat,
     Piece::Drop(40),
     Piece::Drop(80),
@@ -95,7 +109,15 @@ pub const PIECES: [Piece; 15] = [
     Piece::Circuit,
     // The place where a bear loses its limbs before a case.
     Piece::Drop(1),
+    Piece::RopeFlat,
+    Piece::RopeTwo,
+    Piece::RopeSlide,
+    Piece::RopeWall,
+    Piece::RopeEdge,
 ];
+/// The stage is over the middle of these first pieces, so more pieces at the
+/// end do not move the old ones.
+pub const FIRST_PIECES: usize = 15;
 
 /// The distance between two lanes, in metres.
 pub const LANE_M: f32 = 9.0;
@@ -117,6 +139,8 @@ impl Piece {
             Piece::Side => (SIDE_TOP_M, 0.0),
             Piece::Steep => (STEEP_TOP_M, 0.0),
             Piece::Slick => (0.0, -1.2),
+            Piece::RopeSlide => (5.0, 0.0),
+            Piece::RopeEdge => (5.0, 0.0),
             _ => (0.0, 0.0),
         }
     }
@@ -169,6 +193,18 @@ impl Piece {
                     block(3.2, run, run + 3.0),
                 ]
             }
+            Piece::RopeFlat => vec![beam(4.0, 3.2, 7.0)],
+            Piece::RopeTwo => vec![beam(4.0, 3.2, 7.0), beam(4.6, 10.0, 15.0)],
+            Piece::RopeSlide => {
+                let run = 5.5 / 55f32.to_radians().tan();
+                vec![
+                    block(5.0, -2.0, 2.0),
+                    beam(9.0, 3.4, 6.6),
+                    ramp([5.5, 7.3], [0.0, 7.3 + run], 1.0),
+                ]
+            }
+            Piece::RopeWall => vec![beam(4.4, 3.2, 6.0), block(5.0, 8.2, 11.0)],
+            Piece::RopeEdge => vec![block(5.0, -3.0, 2.0)],
             Piece::Circuit => {
                 let down = 1.2 / 33f32.to_radians().tan();
                 let end = 9.6 + down;
@@ -215,6 +251,15 @@ fn block(top: f32, z0: f32, z1: f32) -> Block {
     }
 }
 
+/// A beam with its lower side at `under`, from `z0` to `z1`.
+fn beam(under: f32, z0: f32, z1: f32) -> Block {
+    Block {
+        size: [WIDE_M, 0.5, z1 - z0],
+        at: [0.0, under + 0.25, 0.5 * (z0 + z1)],
+        ..block(under, z0, z1)
+    }
+}
+
 /// A slope between two points (the height and the place along the way).
 fn ramp(from: [f32; 2], to: [f32; 2], grip: f32) -> Block {
     let (dy, dz) = (to[0] - from[0], to[1] - from[1]);
@@ -256,6 +301,9 @@ pub struct Hold {
     pub jog: bool,
     pub jump: bool,
     pub drop: bool,
+    /// The button of the rope, and the push along it (1 is up).
+    pub rope: bool,
+    pub climb: f32,
 }
 
 /// What a step waits for.
@@ -272,6 +320,8 @@ pub enum Wait {
     Dive,
     Surf,
     Dry,
+    Rope,
+    Rise,
     Floor,
     /// This far along the way, in metres.
     Along(f32),
@@ -327,6 +377,14 @@ fn parse_hold(text: &str) -> Option<Hold> {
                 h.drop = true;
                 None
             }
+            "rope" => {
+                h.rope = true;
+                None
+            }
+            "up" | "down" => {
+                h.climb = if token == "up" { 1.0 } else { -1.0 };
+                None
+            }
             other if other.starts_with('s') => {
                 h.spin = other[1..].parse().ok()?;
                 None
@@ -360,6 +418,8 @@ fn parse_wait(text: &str) -> Option<(Wait, f32)> {
         "dive" => Wait::Dive,
         "surf" => Wait::Surf,
         "dry" => Wait::Dry,
+        "rope" => Wait::Rope,
+        "rise" => Wait::Rise,
         "floor" => Wait::Floor,
         other => Wait::Along(other.strip_prefix('z')?.parse().ok()?),
     };
@@ -412,6 +472,12 @@ pub fn parse_place(text: &str) -> Option<Place> {
         "offshore" => Place::Offshore,
         "jetty" => Place::Jetty,
         "jetty_water" => Place::JettyWater,
+        "jetty_beam" => Place::JettyBeam,
+        "rope_flat" => Place::Stage(Piece::RopeFlat),
+        "rope_two" => Place::Stage(Piece::RopeTwo),
+        "rope_slide" => Place::Stage(Piece::RopeSlide),
+        "rope_wall" => Place::Stage(Piece::RopeWall),
+        "rope_edge" => Place::Stage(Piece::RopeEdge),
         "hill_up" => Place::HillUp,
         "hill_down" => Place::HillDown,
         "hill_side" => Place::HillSide,
@@ -510,6 +576,17 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("real_rough_one_leg", "rough", "r", "f+jog 2.5; l+jog 1.5 #turn90; 0 .8"),
     // Last, so it doesn't change the step cycle of the others.
     ("stand", "flat", "", "f+jog .6; 0 7 #stand"),
+    // The rope: it needs a build that has it (`BfRope`).
+    ("rope_run", "rope_flat", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .15; f+jog+jump .12 #leap; f+jog @land/3; f+jog 1; 0 .6"),
+    ("rope_let_go", "rope_flat", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .1; f+jog+drop .1 #let_go; f+jog @land/3; f+jog 1; 0 .6"),
+    ("rope_pump", "rope_flat", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f 1.2 #swing; b .9 #back; f 1 #ahead; b 1 #back; 0 1 #hang; 0+up 1.2 #up; 0+down 1 #down; 0+drop .1 #let_go; 0 @land/3; 0 .8"),
+    ("rope_two", "rope_two", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .1; f+jog+rope .1 #pull_back; f+jog .1; f+jog+rope @rope/1.5 #throw_again; f @rise/3 #swing; f .15; f+jog+jump .12 #leap; f+jog @land/3; f+jog 1; 0 .6"),
+    ("rope_slide", "rope_slide", "", "f+jog @z1.0/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .75; 0+drop .1 #let_go; f+jog @floor/3; f+jog 1 #run_on; 0 .8"),
+    ("rope_wall", "rope_wall", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @z5.4/3 #swing; f+jog+jump .12 #leap; f @climb/2; f @top/9 #climb; f .6; 0 .5"),
+    ("rope_wall_hold", "rope_wall", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @climb/3 #swing_to_wall; f 1 #climb; 0 .5; b+jump .15 #leap_back; 0 1.5; 0 .5"),
+    ("rope_water", "jetty_beam", "", "f+jog @z1.4/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .1; f+jog+jump .12 #leap; f+jog @swim/3; f 1.2 #swim_on; 0 .8"),
+    ("rope_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+rope .1 #plant; 0 .4; f @rope/3 #over_edge; 0 .8 #hang; 0+down 1.2 #down; 0 .5; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
+    ("rope_edge_jog", "rope_edge", "", "f @z1.3/3; 0+rope .1 #plant; f+jog @rope/3 #over_edge; f 1.2; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
 ];
 
 /// All cases of the course.

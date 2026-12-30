@@ -32,7 +32,7 @@ use crate::overlay::OVERLAY_GROUP;
 use crate::playtest::autoplay::stick_for;
 use crate::playtest::course::{
     cases, find_ground, parse_place, parse_script, Block, Case, CourseStep, Ground, Piece, Place,
-    Wait, PIECES,
+    Wait, FIRST_PIECES, PIECES,
 };
 use crate::swim_check::find_spots;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
@@ -118,6 +118,8 @@ struct Active {
     /// The place of the stage in the world, or `None` before it is made.
     stage: Option<Vector3>,
     jetty: Option<Gd<StaticBody3D>>,
+    /// The beam over the water for the rope.
+    beam: Option<Gd<StaticBody3D>>,
     start: Start,
     step: usize,
     step_time: f32,
@@ -146,6 +148,8 @@ struct Seen {
     tumble: bool,
     swim: bool,
     dive: bool,
+    /// The bear went down in a swing.
+    low: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -156,6 +160,8 @@ struct Pad {
     jog: bool,
     jump: bool,
     drop: bool,
+    rope: bool,
+    climb: f32,
 }
 
 /// The bear course test.
@@ -279,6 +285,7 @@ impl BfBearCourse {
             phase: Phase::Zone { asked: false },
             stage: None,
             jetty: None,
+            beam: None,
             start: Start {
                 at: Vector3::ZERO,
                 way: Vector2::new(0.0, 1.0),
@@ -401,20 +408,23 @@ impl BfBearCourse {
     /// The zone shows: makes the stage (once) and picks the cases.
     fn zone_ready(&mut self, a: &mut Active, terrain: &Gd<BfTerrain>) {
         let first = a.seed == 0;
+        let rope = self.node("bf_rope").is_some();
         a.cases = a
             .wanted
             .iter()
             .filter(|c| first || c.place.real())
+            // A build with no rope skips the cases of the rope.
+            .filter(|c| rope || !c.name.starts_with("rope_"))
             .cloned()
             .collect();
         a.index = 0;
-        if let Some(mut old) = a.jetty.take() {
+        for mut old in [a.jetty.take(), a.beam.take()].into_iter().flatten() {
             old.queue_free();
         }
         let t = terrain.bind();
         let centre = t.start_point();
         // The stage is over the zone, clear of all ground below it.
-        let wide = PIECES.len() as f32 * crate::playtest::course::LANE_M;
+        let wide = FIRST_PIECES as f32 * crate::playtest::course::LANE_M;
         let corner = Vector2::new(centre.x - wide * 0.5, centre.y - 10.0);
         if a.stage.is_none() {
             let mut top = f32::MIN;
@@ -516,14 +526,14 @@ impl BfBearCourse {
         let t = terrain.bind();
         let water = matches!(
             place,
-            Place::Beach | Place::Offshore | Place::Jetty | Place::JettyWater
+            Place::Beach | Place::Offshore | Place::Jetty | Place::JettyWater | Place::JettyBeam
         );
         if water {
             let spot = find_spots(&t).into_iter().find(|s| s.name() == "lake")?;
             let shore = Vector2::new(spot.shore[0], spot.shore[1]);
             let middle = Vector2::new(spot.x, spot.z);
             let on = |p: Vector2, y: f32| Vector3::new(p.x, y, p.y);
-            if matches!(place, Place::Jetty | Place::JettyWater) {
+            if matches!(place, Place::Jetty | Place::JettyWater | Place::JettyBeam) {
                 drop(t);
                 // The jetty is 3 m long. It ends at the deep place. It goes
                 // far down, so the bear can't swim in under it.
@@ -540,7 +550,19 @@ impl BfBearCourse {
                     let place = Transform3D::new(turn, on(back, spot.level + JETTY_UP_M - 3.0));
                     a.jetty = Some(self.make_block(&block, place));
                 }
-                return Some(if place == Place::Jetty {
+                if place == Place::JettyBeam && a.beam.is_none() {
+                    let block = Block {
+                        size: [2.0, 0.5, 4.0],
+                        at: [0.0; 3],
+                        pitch: 0.0,
+                        roll: 0.0,
+                        grip: 1.0,
+                    };
+                    let turn = Basis::from_axis_angle(Vector3::UP, (-shore.x).atan2(-shore.y));
+                    let over = on(middle - shore * 2.6, spot.level + JETTY_UP_M + 4.2);
+                    a.beam = Some(self.make_block(&block, Transform3D::new(turn, over)));
+                }
+                return Some(if place != Place::JettyWater {
                     Start {
                         at: on(middle + shore * 2.4, spot.level + JETTY_UP_M + 0.01),
                         way: -shore,
@@ -633,13 +655,19 @@ impl BfBearCourse {
         };
         let _ = writeln!(
             a.file,
-            "step\t{}\t{index}\t{label}\t{:.0}\t{:.2}\t{}{}{}",
+            "step\t{}\t{index}\t{label}\t{:.0}\t{:.2}\t{}{}{}{}{}",
             a.tick,
             h.angle,
             h.far,
             if h.jog { "g" } else { "" },
             if h.jump { "j" } else { "" },
             if h.drop { "d" } else { "" },
+            if h.rope { "r" } else { "" },
+            match h.climb {
+                c if c > 0.0 => "u",
+                c if c < 0.0 => "l",
+                _ => "",
+            },
         );
         self.send_step(a, &step);
     }
@@ -658,6 +686,9 @@ impl BfBearCourse {
         s.tumble |= name == "tumble";
         s.swim |= swim;
         s.dive |= dive;
+        let v = bear.get_velocity();
+        let ahead = v.x * a.start.way.x + v.z * a.start.way.y;
+        s.low |= name == "rope" && v.y < -0.3;
         let there = match step.wait {
             Wait::Time => false,
             Wait::Air => s.air,
@@ -671,6 +702,8 @@ impl BfBearCourse {
             Wait::Dive => dive,
             Wait::Surf => swim && !dive,
             Wait::Dry => feet,
+            Wait::Rope => name == "rope",
+            Wait::Rise => name == "rope" && s.low && v.y > 0.5 && ahead > 0.5,
             Wait::Floor => feet,
             Wait::Along(m) => {
                 let from = match a.cases[a.index].place {
@@ -705,6 +738,8 @@ impl BfBearCourse {
                 jog: h.jog,
                 jump: h.jump,
                 drop: h.drop,
+                rope: h.rope,
+                climb: h.climb,
             },
         );
     }
@@ -715,6 +750,16 @@ impl BfBearCourse {
         for (axis, value, old) in [
             (JoyAxis::LEFT_X, pad.stick[0], a.sent.stick[0]),
             (JoyAxis::LEFT_Y, pad.stick[1], a.sent.stick[1]),
+            (
+                JoyAxis::TRIGGER_RIGHT,
+                pad.climb.max(0.0),
+                a.sent.climb.max(0.0),
+            ),
+            (
+                JoyAxis::TRIGGER_LEFT,
+                (-pad.climb).max(0.0),
+                (-a.sent.climb).max(0.0),
+            ),
         ] {
             if (value - old).abs() > 1e-4 {
                 let mut e = InputEventJoypadMotion::new_gd();
@@ -727,6 +772,7 @@ impl BfBearCourse {
         for (button, down, old) in [
             (JoyButton::A, pad.jump, a.sent.jump),
             (JoyButton::B, pad.drop, a.sent.drop),
+            (JoyButton::X, pad.rope, a.sent.rope),
             (JoyButton::RIGHT_SHOULDER, pad.jog, a.sent.jog),
         ] {
             if down != old {
@@ -1161,7 +1207,14 @@ impl BfBearCourse {
             } else {
                 "no stick".to_string()
             };
-            for (on, name) in [(h.jog, " jog"), (h.jump, " JUMP"), (h.drop, " DROP")] {
+            for (on, name) in [
+                (h.jog, " jog"),
+                (h.jump, " JUMP"),
+                (h.drop, " DROP"),
+                (h.rope, " ROPE"),
+                (h.climb > 0.0, " up"),
+                (h.climb < 0.0, " down"),
+            ] {
                 if on {
                     keys.push_str(name);
                 }

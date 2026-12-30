@@ -5,6 +5,7 @@
 #   tools/bear-course.sh OUT                      scores only (about 1.5 min)
 #   tools/bear-course.sh OUT --compare OLD_OUT    the same, beside an old run
 #   tools/bear-course.sh OUT --film [--cases wall,jump_jog]   clips too
+#   tools/bear-course.sh OUT --film --cases rope_    the rope, in a build that has it
 #   options: --seeds 1,7,42 (a film: 1)  --cases NAME,NAME (the start of a name)
 #            --script "wall|r|f+jog @climb; f 1"  one case of your own
 #            --every 2 (film each 2nd step)  --jobs 3  --world (the zone
@@ -19,7 +20,7 @@
 # to film and the real places of one zone about 15 min.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,22p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,23p' "$0"; exit 2; }
 out="$1"; shift
 seeds=""; cases=""; script=""; film=0; every=2; jobs=3; compare=""; extra=()
 while [ $# -gt 0 ]; do

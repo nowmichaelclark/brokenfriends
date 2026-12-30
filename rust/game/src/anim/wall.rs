@@ -42,6 +42,10 @@ pub(super) struct OnWall {
     pub back: f32,
     /// The hand that reaches now, for the eyes.
     pub look: Option<Vec3>,
+    /// In a gallop up a slope: how far the chest rocks to the slope, and how
+    /// much shorter the body is.
+    pub rock: f32,
+    pub squash: f32,
 }
 
 /// After a fan of rays finds no hold, a limb tries again after this time.
@@ -49,6 +53,19 @@ const HOLD_RETRY_S: f32 = 0.15;
 
 /// A bear that goes up a wall faster than this leaps: all limbs let go.
 const LEAP_SPEED: f32 = 1.15;
+
+/// A gallop starts above this speed along the slope, and ends below the
+/// second one.
+const GALLOP_SPEEDS: (f32, f32) = (0.9, 0.75);
+
+/// When each limb takes hold in a gallop, as a part of the stride: the two
+/// paws one just after the other, and then the two feet.
+const GALLOP_BEAT: [f32; 4] = [0.0, 0.14, 0.52, 0.64];
+
+/// A limb holds the slope for this part of the stride in a gallop.
+const GALLOP_DUTY: f32 = 0.40;
+/// The most speed of a paw in a gallop as it reaches, in m/s to the body.
+const GALLOP_REACH: f32 = 2.0;
 
 /// The bear steps onto an edge up to this height, in metres. A higher one
 /// needs the hands.
@@ -116,6 +133,23 @@ impl BearAnim {
         } else if along.length() < 0.8 {
             self.runs_up = false;
         }
+        // A gallop: the wheel turns with the way along the slope.
+        let speed = along.length();
+        let least = if self.gallops {
+            GALLOP_SPEEDS.1
+        } else {
+            GALLOP_SPEEDS.0
+        };
+        let galloped = self.gallops;
+        self.gallops = now.view.scramble && speed > least && !start;
+        let stride = 0.17 + 0.105 * speed;
+        let turns = if self.gallops {
+            speed * dt / stride
+        } else {
+            0.0
+        };
+        self.gallop = (self.gallop + turns).fract();
+        let leaps = leaps && !self.gallops;
         let mut on = OnWall::default();
         for i in 0..4 {
             if !now.limbs.has(i) {
@@ -123,6 +157,25 @@ impl BearAnim {
             }
             let home = rig.wall_home(p, i);
             let home_world = origin + turn * home;
+            if self.gallops {
+                if !galloped {
+                    // From a climb: each limb goes on from where it is.
+                    let from = self.holds[i].pos - home_world;
+                    if let HoldState::Reach { to, .. } = self.holds[i].state {
+                        self.holds[i].state = HoldState::Reach { from, to, u: 0.0 };
+                    }
+                }
+                let beat = (self.gallop - GALLOP_BEAT[i] + 1.0).fract();
+                let target = {
+                    let joint = rig.body_joint + rig.limb_joint[i];
+                    self.gallop_limb(i, beat, stride, turns, (home, joint), p, now, ground)
+                };
+                if i < 2 && beat > GALLOP_DUTY {
+                    on.look = Some(target);
+                }
+                on.targets[i] = Some(target);
+                continue;
+            }
             let step_time = if i < 2 {
                 p.hand_step_time
             } else {
@@ -289,6 +342,21 @@ impl BearAnim {
             on.targets[i] = Some(to_model * (hold.pos - origin));
         }
 
+        if self.gallops {
+            // The back bends when the feet come up below the belly, and it is
+            // long when they push. The chest goes down to the slope with the
+            // paws, and up when they fly ahead.
+            let wave = |at: f32| (TAU * (self.gallop - at)).cos();
+            let hard = smooth((speed - 0.6) / 1.2);
+            on.rock = 0.20 * hard * wave(0.12);
+            on.twist = 0.20 * hard * wave(0.57);
+            on.squash = 0.13 * hard * wave(0.40);
+            let up = 0.014 * hard * wave(0.72);
+            on.hang = Vec3::new(0.0, up, self.flow.hug + 0.004 + 0.012 * hard * wave(0.30));
+            on.roll = 0.15 * hard * wave(0.05) * dir.y + 0.12 * -dir.x;
+            return on;
+        }
+
         // The body hangs from the hands: it follows them a little, it hangs
         // lower while a hand steps, and the shoulders follow the line of the
         // hands. It turns to the wall with the hand that reaches.
@@ -340,6 +408,110 @@ impl BearAnim {
         }
         .clamp(-0.35, 0.35);
         on
+    }
+
+    /// Moves one limb in a gallop up a slope. `beat` is the time since it
+    /// took hold, as a part of the stride. Gives its end in model space.
+    #[allow(clippy::too_many_arguments)]
+    fn gallop_limb(
+        &mut self,
+        i: usize,
+        beat: f32,
+        stride: f32,
+        turns: f32,
+        (home, joint): (Vec3, Vec3),
+        p: &AnimParams,
+        now: &Now,
+        ground: &mut dyn Ground,
+    ) -> Vec3 {
+        let (origin, turn) = (now.origin, now.turn);
+        let along = Vec2::new(now.velocity_m.x, now.velocity_m.y);
+        let home_world = origin + turn * home;
+        let joint = origin + turn * joint;
+        let mut hold = self.holds[i];
+        let flies = beat > GALLOP_DUTY;
+        // A turn or a late step leaves a hold behind: the paw drags, so that
+        // the limb never gets too long.
+        let near = |at: Vec3| {
+            let off = (now.to_model * (at - home_world)).truncate();
+            let too_far = off - off.clamp_length_max(0.42 * stride);
+            at - turn * too_far.extend(0.0)
+        };
+        // The next hold is ahead of the home by half of the way that the body
+        // makes over it.
+        let ahead = along.normalize_or_zero() * (0.5 * GALLOP_DUTY * stride);
+        // A long reach, from the pose of a climb, takes more steps.
+        let most = |from: Vec3| {
+            let far = (now.to_model * from - ahead.extend(0.0)).length();
+            GALLOP_REACH * now.dt / far.max(0.1)
+        };
+        // How much of the stride is left until it takes hold again.
+        let left = (1.0 - beat).max(0.0);
+        hold.state = match hold.state {
+            HoldState::Reach { from, to, u } if !flies => {
+                // A limb that is late takes its hold soon.
+                let to = near(to);
+                let u = u + (turns / 0.17).min(most(from));
+                if u >= 1.0 {
+                    hold.pos = to;
+                    HoldState::Held
+                } else {
+                    HoldState::Reach { from, to, u }
+                }
+            }
+            HoldState::Free { .. } if !flies => HoldState::Free { retry: 0.0 },
+            HoldState::Held if !flies => HoldState::Held,
+            HoldState::Reach { from, to, u }
+                if (now.to_model * (to - home_world)).truncate().dot(along) > 0.0 =>
+            {
+                let part = (1.0 - u) * (turns / (left + turns).max(1e-3));
+                let u = u + part.min(most(from));
+                HoldState::Reach { from, to, u }
+            }
+            _ => {
+                let seconds = left * stride / along.length().max(0.1);
+                let want = home + (ahead + along * seconds).extend(0.0);
+                let to = self.find_hold(ground, p, now, want, i);
+                HoldState::Reach {
+                    from: hold.pos - home_world,
+                    to: to.unwrap_or(origin + turn * want),
+                    u: 0.0,
+                }
+            }
+        };
+        match hold.state {
+            HoldState::Reach { from, to, u } => {
+                let out = turn * -Vec3::Z;
+                let lift = if i < 2 { 0.050 } else { 0.042 };
+                // A limb that is in the air already goes no further out.
+                let is_out = (home_world + from - to).dot(out).max(0.0);
+                let lift = (lift - is_out).max(0.0);
+                let mut way = (home_world + from).lerp(to, smooth(u));
+                if i < 2 {
+                    way = around(
+                        home_world + from - joint,
+                        to - joint,
+                        smooth(u),
+                        turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8),
+                    ) + joint;
+                }
+                hold.pos = way + out * lift * (PI * u).sin();
+            }
+            HoldState::Free { .. } => {
+                hold.pos += (home_world - hold.pos) * blend(20.0, now.dt) + now.step;
+            }
+            HoldState::Held => {
+                hold.pos = near(hold.pos);
+            }
+        }
+        // A bear that jumps onto the slope: each limb swings on for a moment.
+        let t = self.grab_time;
+        if t > 0.35 {
+            hold.speed = Vec3::ZERO;
+        }
+        let swing = hold.speed * (t * (-t / 0.05).exp());
+        self.holds[i] = hold;
+        now.to_model * (hold.pos + swing - origin)
     }
 
     /// Looks for a place to hold near `want` (model space) with a fan of

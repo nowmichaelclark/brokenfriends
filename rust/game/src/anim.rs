@@ -49,6 +49,8 @@
 #![allow(clippy::needless_range_loop)]
 
 mod arms;
+mod ball;
+mod blocked;
 mod body;
 mod bonk;
 mod feet;
@@ -60,6 +62,8 @@ mod tests;
 mod wall;
 
 use self::arms::{Air, WallAhead};
+use self::ball::Ball;
+use self::blocked::Blocked;
 use self::body::{slope_height, smooth_noise, BodyNow};
 use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
@@ -627,6 +631,9 @@ pub struct BearAnim {
     arm_swing: f32,
     /// The hands and the feet on a wall, in the order of [`LIMBS`].
     holds: [Hold; 4],
+    /// The bear gallops up a slope, and the place on its stride (0 to 1).
+    gallops: bool,
+    gallop: f32,
     /// The bear was on a wall in the last step.
     was_climbing: bool,
     /// The time since the bear took hold of the wall.
@@ -678,7 +685,9 @@ pub struct BearAnim {
     /// How far ahead of the hips the feet go now, in model space.
     brace_shift: Vec3,
     /// A hit on a wall, and a limb that is gone.
+    ball: Ball,
     bonk: Bonk,
+    blocked: Blocked,
     /// The life in a bear that does nothing.
     rest: Rest,
     /// The smoothed slip of the feet (0 to 1).
@@ -733,6 +742,8 @@ impl Default for BearAnim {
                 state: HoldState::Free { retry: 0.0 },
                 speed: Vec3::ZERO,
             }; 4],
+            gallops: false,
+            gallop: 0.0,
             was_climbing: false,
             grab_time: 0.0,
             runs_up: false,
@@ -761,7 +772,9 @@ impl Default for BearAnim {
             trips: 0.0,
             rough: 0.0,
             brace_shift: Vec3::ZERO,
+            ball: Ball::default(),
             bonk: Bonk::default(),
+            blocked: Blocked::default(),
             rest: Rest::default(),
             slip: 0.0,
             tilt: SecondOrder::new(p.tilt_frequency, p.tilt_damping, 0.0, Vec2::ZERO),
@@ -1076,6 +1089,7 @@ impl BearAnim {
         }
         self.changes(p, &now, grounded, before, new_gait, homes, ground);
         self.bonk(&now, ground);
+        self.roll_ball(&now, p.lie_angle);
 
         // The stride wheel turns with the distance on the ground.
         let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
@@ -1149,7 +1163,7 @@ impl BearAnim {
         self.look_down(&now, ground);
         self.look_ahead(rig, &now, ground);
         // Paws that a hit throws around do not reach for the wall.
-        self.wall.near *= 1.0 - self.bonk.loose;
+        self.wall.near *= 1.0 - self.bonk.busy();
         let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * blend(rate, dt);
         let lies = f32::from(gait.lies() && mode_ground);
         ease(&mut self.lie, lies, 5.0);
@@ -1214,10 +1228,16 @@ impl BearAnim {
         } else {
             give.max(-0.02)
         };
-        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath;
-        let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07);
+        let pull = self.pull(gait_weight * self.lie * (1.0 - self.ball.weight));
+        let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35)
+            + life.breath
+            + on_wall.squash
+            + pull.squash
+            + self.ball.squash(p.lie_angle);
+        let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
+            + Vec3::new(0.0, pull.up, pull.ahead);
 
-        let goal = self.lean_goal(p, &now, &on_wall) + self.bonk.trip_lean();
+        let goal = self.slam_lean(self.lean_goal(p, &now, &on_wall));
         let tilt = self
             .tilt
             .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
@@ -1251,8 +1271,10 @@ impl BearAnim {
                 let size = p.twist * (1.0 + (self.flow.run_twist - 1.0) * running);
                 -walk_weight * size * leg_wave(self.phase, self.duty)
             }
-            Gait::Wriggle => gait_weight * p.wriggle_yaw * wave.sin(),
-            _ => 0.0,
+            Gait::Wriggle => {
+                gait_weight * (1.0 - self.ball.weight) * p.wriggle_yaw * wave.sin() + self.ball.sway
+            }
+            _ => pull.yaw,
         };
         // A quick turn: the body comes a moment later than the way it looks.
         self.yaw_spring.shift(-turned * self.flow.turn_lag);
@@ -1264,6 +1286,7 @@ impl BearAnim {
         };
         // A roll along the length of a body that lies.
         let spin = self.lie
+            * (1.0 - self.ball.weight)
             * gait_weight
             * match gait {
                 Gait::Wriggle => p.wriggle_roll * (wave + 1.0).sin(),
@@ -1277,16 +1300,24 @@ impl BearAnim {
         // A roll goes over one shoulder.
         let ball = self.roll.ball;
         let over = self.roll.side * ball * 0.38 * (0.5 * self.roll.angle).sin();
+        let pitch = pitch + pull.pitch;
         let tip = pitch + self.lie * p.lie_angle;
+        let ends = Quat::from_rotation_z(roll) * Quat::from_rotation_y(spin);
+        // The way around of a roll stays out of the change into the water:
+        // that change takes the shorter side, and the shorter side flips in
+        // the middle of a roll.
+        let around =
+            ends.inverse() * Quat::from_rotation_x(self.roll.angle + self.ball.angle) * ends;
         let body_turn = (lean
             * Quat::from_rotation_y(twist + self.yaw + life.turn - over)
             * Quat::from_rotation_z(-0.6 * over)
-            * Quat::from_rotation_x(tip + self.roll.angle)
-            * Quat::from_rotation_z(roll)
-            * Quat::from_rotation_y(spin))
-        .normalize()
-        .slerp(swim.body, swim.weight)
-        .normalize();
+            * Quat::from_rotation_z(-0.8 * self.ball.sway)
+            * Quat::from_rotation_x(tip)
+            * ends)
+            .normalize()
+            .slerp(swim.body, swim.weight)
+            * around;
+        let body_turn = body_turn.normalize();
         // A squash makes the body shorter and wider. The hips come down
         // by the same part, so the feet stay on the ground.
         let scale = Vec3::new(1.0 + 0.5 * squash, 1.0 - squash, 1.0 + 0.5 * squash);
@@ -1300,7 +1331,12 @@ impl BearAnim {
         let from_pivot = (middle - rig.body_joint - rig.hip_pivot) * scale;
         let swim_place = middle + swim.shift - body_turn * from_pivot - rig.hip_pivot;
         let body_place = body_place.lerp(swim_place, swim.weight);
-        let body_place = self.ball_place(rig, body_place, body_turn, tip + self.roll.angle);
+        let body_place = self.ball_place(
+            rig,
+            body_place,
+            body_turn,
+            tip + self.roll.angle + self.ball.angle,
+        );
         // The movement turns the whole bear onto a slope or a wall quickly.
         // The body takes a moment to come along, so nothing jerks.
         let up = self.up.update(dt, turn * Vec3::Y).normalize_or(Vec3::Y);
@@ -1402,7 +1438,7 @@ impl BearAnim {
                     } else if self.roll.angle != 0.0 {
                         self.ball_leg(i - 2)
                     } else {
-                        self.leg_goal(i - 2, rig, &body)
+                        self.slam_leg(i - 2, self.leg_goal(i - 2, rig, &body))
                     };
                     let feel = if self.roll.ball > 0.0 { 5.8 } else { 4.2 };
                     self.limbs[i].swing(SIDE[i], angles, length, (feel, 0.62), dt)
@@ -1447,6 +1483,7 @@ impl BearAnim {
 
         self.get_up(dt, &now);
         let look = self.head_goal(p, &now, &body, &life, on_wall.look);
+        let look = self.blocked_look(&now, look);
         // In water, the head looks at once where the stick points.
         let ahead = Vec3::new(0.0, 0.45 * now.view.side, 0.0);
         let look = look.lerp(swim.head + ahead, swim.weight);

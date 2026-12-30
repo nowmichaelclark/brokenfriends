@@ -2,11 +2,12 @@
 
 use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
+use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
-    find_grab, slope_angle, stamina_drain, wall_axes, wall_input, Climb, ClimbParams, Hit, Step,
-    Surface,
+    find_grab, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input, Climb,
+    ClimbParams, Hit, Step, Surface,
 };
-use crate::flow::{Balance, FlowParams, MoveView, Path, Presses, Roll};
+use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
 use crate::knock::{KnockParams, Stagger};
 use crate::limbs::{profile, GaitProfile, GaitTuning, LimbSet};
@@ -41,6 +42,13 @@ const ROCK_OVER_M: f32 = 1.0;
 const IN_THE_WALL_M: f32 = 0.6;
 /// Farther away than this, something put the bear at a new place.
 const LOST_M: f32 = 6.0;
+/// Tells if a point is in the air: over the ground, or in a cave. Then the floor
+/// is below it. This is a few numbers, and the search for the floor of a high
+/// cave (`floor_at`) is hundreds.
+pub(crate) fn in_the_air(t: &crate::terrain::BfTerrain, at: Vector3) -> bool {
+    at.y > t.height_at(at.x, at.z) || t.in_cave(at.x, at.y, at.z)
+}
+
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
@@ -48,6 +56,7 @@ pub const GRIP_META: &str = "bf_grip";
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
 
+mod ball_glue;
 mod flow_glue;
 mod knock_glue;
 mod rope_glue;
@@ -361,6 +370,13 @@ pub struct BfBear {
     #[init(val = 0.3)]
     regrab_stamina_part: f32,
 
+    /// A bear whose strength ran out on a wall climbs on by itself at this part
+    /// of it. A new push of the stick or a jump does it from
+    /// `regrab_stamina_part`.
+    #[export]
+    #[init(val = 0.6)]
+    rested_part: f32,
+
     /// With this grip or more, the bear does not slide on a wall (0 to 1).
     #[export]
     #[init(val = 0.7)]
@@ -511,9 +527,25 @@ pub struct BfBear {
     #[init(val = TearParams::default().thread_wear_per_m)]
     thread_wear_per_m: f32,
 
-    /// The bear sews a lost limb on again when it is this near to it, in metres.
+    /// A bear with no limbs rolls like a ball. Without this, it wriggles.
     #[export]
-    #[init(val = 0.25)]
+    #[init(val = true)]
+    ball_rolls: bool,
+
+    /// How fast the stick rolls the ball on level ground, in m/s.
+    #[export]
+    #[init(val = crate::ball::BallParams::default().speed)]
+    ball_speed: f32,
+
+    /// The hop of the ball, as a part of the jump of the bear.
+    #[export]
+    #[init(val = crate::ball::BallParams::default().hop)]
+    ball_hop: f32,
+
+    /// The bear sews a lost limb on again when it is this near to it, in metres:
+    /// from its body to the nearest part of the limb.
+    #[export]
+    #[init(val = 0.45)]
     sew_distance_m: f32,
 
     /// The bear must stand still on a lost limb this long to sew it on, in seconds.
@@ -546,6 +578,17 @@ pub struct BfBear {
     #[export]
     #[init(val = true)]
     flow_slide: bool,
+
+    /// A run down a dune of loose sand turns into a slide.
+    #[export]
+    #[init(val = true)]
+    sand_slides: bool,
+
+    /// How much faster up the bear leaps out of a fast slide on a dune, in
+    /// m/s.
+    #[export]
+    #[init(val = 1.6)]
+    sand_leap: f32,
 
     /// The let-go button on the ground makes a roll.
     #[export]
@@ -639,6 +682,12 @@ pub struct BfBear {
     #[export]
     #[init(val = KnockParams::default().head)]
     knock_head: f32,
+
+    /// After a slam into a wall, the bear is flat on it for this time, in
+    /// seconds.
+    #[export]
+    #[init(val = 0.1)]
+    knock_flat_seconds: f32,
 
     /// A landing at this speed with no roll makes the bear stagger, in m/s (7.6
     /// is a fall of 1.5 m).
@@ -858,6 +907,23 @@ pub struct BfBear {
     #[init(val = FlowParams::default().slide_back_brake)]
     slide_back_brake: f32,
 
+    /// A tired bear rests on a face up to this steep. On a steeper one its
+    /// paws slip, and at `slide_slip_degrees` they slip at `slide_creep` m/s.
+    #[export]
+    #[init(val = 56.0)]
+    slide_rest_degrees: f32,
+    #[export]
+    #[init(val = 76.0)]
+    slide_slip_degrees: f32,
+    #[export]
+    #[init(val = FlowParams::default().slide_creep)]
+    slide_creep: f32,
+    /// The part of a jump that a tired bear has on a face that it cannot stand
+    /// on.
+    #[export]
+    #[init(val = 0.45)]
+    tired_jump_part: f32,
+
     /// A bear that goes over a steep edge slower than this sits down and
     /// slides. A faster one flies, in m/s.
     #[export]
@@ -937,6 +1003,17 @@ pub struct BfBear {
     #[init(val = ClimbParams::default().carry_brake)]
     climb_carry_brake: f32,
 
+    /// With the jog button, the bear scrambles up a slope of up to about 65
+    /// degrees on all fours, at this speed in m/s. 0 turns it off.
+    #[export]
+    #[init(val = ClimbParams::default().scramble_speed)]
+    scramble_speed: f32,
+
+    /// A scramble uses all of the stamina in this time, in seconds.
+    #[export]
+    #[init(val = 18.0)]
+    scramble_seconds: f32,
+
     /// How fast the climb gets to its speed, in m/s each second.
     #[export]
     #[init(val = ClimbParams::default().climb_acceleration)]
@@ -981,10 +1058,28 @@ pub struct BfBear {
     stick_from: Option<(Vector2, f32)>,
     /// A slam turns the bear this much faster than a fall does.
     slam_spin: f32,
+    /// A rock that took the speed of a bear on its feet a moment ago: its
+    /// normal, and how long the bear still goes along it, in seconds.
+    beside: Option<(Vec3, f32)>,
+    /// A corner with no way on that the bear pushes into.
+    corner: Corner,
+    /// The body of the bear for the test of a place to stand.
+    fit_shape: Option<Gd<CapsuleShape3D>>,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
     stagger: Option<Stagger>,
+    /// The strength ran out on a wall. The bear holds a wall again by itself
+    /// when it is rested, and at once after a new push of the stick.
+    worn_out: bool,
+    /// How long the stick is at rest, in seconds.
+    stick_rest: f32,
+    /// The bear is flat on a wall after a slam.
+    flat: Option<knock_glue::Flat>,
+    /// The bear was in the water a moment ago, in seconds.
+    wet_left: f32,
+    /// How long the bear runs down a dune, in seconds.
+    sand_run: f32,
     /// The last place in the open, not in the rock (`open_ground`).
     open_at: Option<Vector3>,
     /// The height of the relief in the last step (`MoveView::bump`).
@@ -1021,12 +1116,15 @@ pub struct BfBear {
     settle: Settle,
     /// The place of the bear in the last step, for the wear of threads.
     last_feet: Vector3,
+    /// The nearest lost limb of the bear, for the look of its head.
+    near_limb: Option<Vec3>,
+    look_wait: u32,
     /// Counts the steps between two looks for lost limbs to sew.
     sew_wait: u32,
     /// How long the bear stands still on a lost limb, in seconds.
     sew_hold: f32,
-    /// The puff of stuffing from a torn seam.
-    stuffing: Option<Gd<CpuParticles3D>>,
+    /// The dust and the stuffing that fly (`bear_puffs.rs`).
+    puffs: Option<Gd<BfBearPuffs>>,
     /// The collision capsule. It is off while the bear tumbles.
     shape: Option<Gd<CollisionShape3D>>,
 
@@ -1457,6 +1555,13 @@ impl ICharacterBody3D for BfBear {
         self.rise_down = jump_down;
         self.jog_down = jog;
         self.presses.update(delta, jump_pressed, let_go_pressed);
+        // A new push, a jump or a rest ends the wait of a worn out bear.
+        let pushes = wish != Vector2::ZERO;
+        let new_push = pushes && self.stick_rest > 0.08;
+        if new_push || jump_pressed || self.stamina >= self.rested_part.clamp(0.0, 1.0) {
+            self.worn_out = false;
+        }
+        self.stick_rest = if pushes { 0.0 } else { self.stick_rest + delta };
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
         self.leap_left = (self.leap_left - delta).max(0.0);
@@ -1561,6 +1666,7 @@ impl BfBear {
         self.last_feet = position;
         self.stamina = 1.0;
         self.exhausted = false;
+        self.worn_out = false;
         self.wind = Vector3::ZERO;
         self.lift = Vector2::ZERO;
         self.ground_slow = 0.0;
@@ -1588,6 +1694,9 @@ impl BfBear {
     pub fn restore_limbs(&mut self) {
         for i in 0..4 {
             self.set_seam(i, 1.0);
+            if let Some(model) = &mut self.model {
+                model.bind_mut().set_sewn(i, false);
+            }
         }
     }
 
@@ -2097,10 +2206,17 @@ impl BfBear {
             self.swim(delta, wish, jog);
             return;
         }
+        if self.stays_flat(delta) {
+            return;
+        }
         let Some(wish) = self.staggers(delta, wish) else {
             return;
         };
         let jump_pressed = jump_pressed && self.footing() > 0.5;
+        if self.is_ball() {
+            self.roll_as_ball(delta, wish, jump_pressed);
+            return;
+        }
         let max_slope = self.max_slope_degrees.to_radians();
         self.base_mut().set_floor_max_angle(max_slope);
         let on_floor = self.base().is_on_floor();
@@ -2114,7 +2230,9 @@ impl BfBear {
 
         // A jog uses stamina. A tired bear walks.
         let jogging = jog && wish != Vector2::ZERO && !self.exhausted && self.stamina > 0.0;
-        if jogging && on_floor {
+        // Pushing at a rock without a step costs nothing.
+        let runs = Vector2::new(velocity.x, velocity.z).length() > 0.3;
+        if jogging && on_floor && runs {
             self.stamina -= delta / self.jog_stamina_seconds.max(0.1);
             if self.stamina <= 0.0 {
                 self.stamina = 0.0;
@@ -2223,8 +2341,17 @@ impl BfBear {
         if self.try_step(&mut velocity, wish, delta) {
             return;
         }
+        if on_floor && velocity.y < 0.5 {
+            self.go_beside(&mut velocity, delta);
+            self.stands_in_corner(&mut velocity, wish);
+        }
+        let place = self.base().get_global_position();
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
+        if on_floor && self.flow_steps {
+            self.look_beside(to_glam(velocity));
+            self.look_corner(place, wish, speed, delta);
+        }
         // From the air to the ground: the bear runs, rolls, slides or tumbles on.
         let lands = !on_floor && self.base().is_on_floor() && self.air_time > 0.05;
         if lands && self.land(velocity, wish) {
@@ -2261,8 +2388,7 @@ impl BfBear {
         // Turn the body to the move direction.
         if wish != Vector2::ZERO {
             let wanted = wish.x.atan2(wish.y);
-            let step = self.turn_speed_degrees.to_radians() * delta;
-            self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
+            self.turn_to(wanted, delta);
         }
 
         // A landing after a long time in the air is an event.
@@ -2278,16 +2404,15 @@ impl BfBear {
 
         // The stamina comes back on the ground, but not during a jog.
         if self.base().is_on_floor() && !jogging {
-            let gain = delta / self.stamina_recover_seconds.max(0.01);
-            self.stamina = (self.stamina + gain).min(1.0);
-            if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
-                self.exhausted = false;
-            }
+            self.recovers(delta);
         }
         self.try_grab(delta, wish);
         self.try_slide();
         if self.mode == Mode::Walk {
             self.try_tuck(wish);
+        }
+        if self.mode == Mode::Walk && jogging {
+            self.try_sand(delta);
         }
     }
 
@@ -2341,6 +2466,7 @@ impl BfBear {
         let can_grab = wish != Vector2::ZERO
             && self.gait_profile().climb.can_climb
             && !self.exhausted
+            && !self.worn_out
             && self.regrab_left <= 0.0
             && velocity.length() <= self.max_grab_speed.max(timed);
         if !can_grab {
@@ -2484,23 +2610,45 @@ impl BfBear {
             self.event(if sliding_now { "slide" } else { "slide_stop" });
         }
 
-        let moving = input.length() > 0.05;
+        // A push at a place where the climb can't go on costs nothing.
+        let moving = input.length() > 0.05 && climb.blocked == 0.0;
         let sliding = climb.slide_speed > 0.01;
+        let share = if self.flow_climb && self.jog_down && moving && input.y > -0.3 {
+            let limbs = match self.limbs.count() {
+                4 => 1.0,
+                3 => 0.7,
+                _ => 0.0,
+            };
+            limbs * scramble_share(climb.angle, climb.grip, self.stamina, &p)
+        } else {
+            0.0
+        };
+        climb.set_scramble(if p.scramble_speed > 0.0 { share } else { 0.0 }, delta);
         let factor = gait.climb.stamina_factor;
-        self.stamina -= stamina_drain(climb.angle, moving, sliding, &p) * factor * delta;
+        let drain = stamina_drain(climb.angle, moving, sliding, &p);
+        let drain = drain + (p.scramble_drain - drain).max(0.0) * climb.scramble;
+        self.stamina -= drain * factor * delta;
         if self.stamina <= 0.0 {
             self.stamina = 0.0;
             self.exhausted = true;
+            self.worn_out = true;
             self.event("let_go:no_stamina");
             self.let_go(to_godot(climb.slide_velocity()));
             return;
         }
 
+        let blocked = climb.blocked;
         match climb.step(&mut surface, input, delta, &p) {
             Step::Hold => {
                 let settle = (-self.grab_settle_rate.max(1.0) * delta).exp();
                 self.grab_gap *= settle;
                 self.set_centre(climb.centre + self.grab_gap);
+                self.mode = Mode::Climb(climb);
+            }
+            // A roof is over the edge: there is no room to stand.
+            Step::Ground { feet } if self.no_room_up_there(feet) => {
+                climb.stop();
+                climb.blocked = blocked + delta;
                 self.mode = Mode::Climb(climb);
             }
             Step::Ground { feet } => {
@@ -2800,12 +2948,37 @@ impl BfBear {
             .filter(|h| h.is_finite())
     }
 
+    /// Tells if a point is surely over the floor, at a small cost.
+    fn over_the_floor(&self, at: Vector3) -> bool {
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+            .is_some_and(|t| in_the_air(&t.bind(), at))
+    }
+
     /// Gives the place of the bear and the ground under it. The wall of a
     /// cave is a mesh, and a bear that is close to it can be a few centimetres
     /// in the rock of the field. The ground there is the hill above the cave,
     /// up to 200 m higher, so it does not count (`None`). A bear that is deep
     /// in the rock gets its last place in the open.
     fn open_ground(&mut self, at: Vector3) -> (Vector3, Option<f32>) {
+        // The feet of a body with its middle here are over the floor too.
+        let feet = at - Vector3::new(0.0, HALF_HEIGHT, 0.0);
+        if self.over_the_floor(at) && self.over_the_floor(feet) {
+            self.open_at = Some(at);
+            return (at, None);
+        }
+        // Deep in the rock, the way up to the hill is long to search, and the
+        // last place in the open says it all.
+        let up = |i: i32| at + Vector3::new(0.0, 0.1 * ROCK_OVER_M * i as f32, 0.0);
+        if !(0..=10).any(|i| self.over_the_floor(up(i))) {
+            match self.open_at {
+                Some(open) if open.distance_to(at) < IN_THE_WALL_M => return (at, None),
+                Some(open) if open.distance_to(at) < LOST_M => return (open, None),
+                _ => {}
+            }
+        }
         let Some(ground) = self.ground_height(at) else {
             return (at, None);
         };
@@ -2826,6 +2999,16 @@ impl BfBear {
         tree.get_first_node_in_group(TERRAIN_GROUP)
             .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
             .map_or(Vector3::ZERO, |t| t.bind().relief_under(at.x, at.y, at.z))
+    }
+
+    /// The strength of the bear comes back for this long, in seconds of a rest
+    /// on level ground.
+    pub(crate) fn recovers(&mut self, seconds: f32) {
+        let gain = seconds / self.stamina_recover_seconds.max(0.01);
+        self.stamina = (self.stamina + gain).min(1.0);
+        if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
+            self.exhausted = false;
+        }
     }
 
     /// Gives `BfTerrain::floor_slack_at` for a point, or 0 without a terrain.
@@ -2877,6 +3060,15 @@ impl BfBear {
             self.puff(change.limb, amount);
         }
         if change.to == Stage::Detached {
+            // The hole on a body that tumbles shows its stuffing too.
+            let tuft = self
+                .model
+                .as_mut()
+                .and_then(|m| m.bind_mut().body_tuft(change.limb));
+            let torso = self.ragdoll.as_ref().and_then(|r| r.torso());
+            if let (Some(tuft), Some(mut torso)) = (tuft, torso) {
+                lost_limb::add_looks(&mut torso, &[tuft]);
+            }
             self.drop_limb(change.limb);
             self.event(&format!("limb_lost:{name}"));
         }
@@ -2904,10 +3096,10 @@ impl BfBear {
 
     /// Makes a limb that came off into a lost limb in the world.
     fn drop_limb(&mut self, limb: usize) {
-        let Some(model) = self.model.clone() else {
+        let Some(mut model) = self.model.clone() else {
             return;
         };
-        let Some((def, look, transform)) = model.bind().limb_part(limb) else {
+        let Some((def, looks, transform)) = model.bind_mut().limb_part(limb) else {
             return;
         };
         let from_ragdoll = self.ragdoll.as_mut().and_then(|r| r.detach(limb));
@@ -2928,7 +3120,7 @@ impl BfBear {
             limb,
             id: LIMBS[limb],
             def,
-            looks: vec![look],
+            looks,
             transform,
             linear,
             angular,
@@ -2982,12 +3174,38 @@ impl BfBear {
         // A bear that floats beside its limb can sew it on too, but not one
         // that dives.
         let dives = self.diving || (self.swimming && self.dive_down);
-        let still = self.mode == Mode::Walk
-            && self.last_wish == Vector2::ZERO
-            && !dives
-            && (self.base().is_on_floor() || self.swimming);
+        // On a slope, it holds the wall or sits, in place of standing.
+        let rests = match self.mode {
+            Mode::Walk => self.base().is_on_floor() || self.swimming,
+            Mode::Climb(climb) => climb.velocity().length() < 0.1,
+            Mode::Slide(slide) => slide.velocity.length() < 0.3,
+            _ => false,
+        };
+        // On its seat, the stick up the hill holds the bear in its place.
+        let holds = matches!(self.mode, Mode::Slide(_));
+        let still = rests && (holds || self.last_wish == Vector2::ZERO) && !dives;
+        // At the edge of the water, the bear floats in and out. There it sews
+        // while it is slow, and also when the stick pushes to the limb.
+        let wet = self.swimming || self.water_state != WaterState::Dry;
+        let slow = self.view.velocity.length() < 0.8 && self.mode != Mode::Tumble;
+        let still = still || (wet && slow && !dives);
+        self.wet_left = if wet {
+            1.0
+        } else {
+            (self.wet_left - delta).max(0.0)
+        };
+        if lost {
+            self.look_for_limbs(feet);
+        } else {
+            self.near_limb = None;
+        }
         if !(lost && still) {
-            self.sew_hold = 0.0;
+            // One wave does not undo the stitches.
+            self.sew_hold = if lost && self.wet_left > 0.0 {
+                (self.sew_hold - 0.5 * delta).max(0.0)
+            } else {
+                0.0
+            };
             return;
         }
         self.sew_wait = self.sew_wait.saturating_sub(1);
@@ -2998,13 +3216,35 @@ impl BfBear {
         }
     }
 
+    /// Finds the nearest lost limb now and then, for the pose.
+    fn look_for_limbs(&mut self, from: Vector3) {
+        self.look_wait = self.look_wait.saturating_sub(1);
+        if self.look_wait > 0 {
+            return;
+        }
+        self.look_wait = 15;
+        let tree = self.base().get_tree();
+        self.near_limb = tree
+            .get_nodes_in_group(LOST_LIMB_GROUP)
+            .iter_shared()
+            .filter_map(|n| n.try_cast::<BfLostLimb>().ok())
+            .filter(|l| self.seams.stage(l.bind().limb()) == Stage::Detached)
+            .map(|l| l.get_global_position())
+            .min_by(|a, b| a.distance_to(from).total_cmp(&b.distance_to(from)))
+            .filter(|at| at.distance_to(from) < 15.0)
+            .map(to_glam);
+    }
+
     /// Sews on a lost limb of the bear that is near and at rest, after
     /// the bear stood still on it for `sew_seconds`. `dt` is the time
     /// since the last call.
     fn try_sew(&mut self, dt: f32) {
-        // A bear that floats has its limb beside it, not at its feet.
+        // A bear that floats or holds a wall has its limb beside it, not at its
+        // feet.
         let (up, more) = if self.swimming {
-            (HALF_HEIGHT, 1.6)
+            (HALF_HEIGHT, 1.5)
+        } else if self.is_climbing() {
+            (HALF_HEIGHT, 1.0)
         } else {
             (0.1, 1.0)
         };
@@ -3018,11 +3258,15 @@ impl BfBear {
             .find(|l| {
                 let limb = l.bind().limb();
                 self.seams.stage(limb) == Stage::Detached
-                    && (l.bind().is_frozen() || l.bind().is_afloat())
-                    && l.get_global_position().distance_to(centre) <= reach
+                    && (l.bind().is_frozen()
+                        || l.bind().is_afloat()
+                        || l.get_linear_velocity().length() < 0.4)
+                    && l.bind().distance_to(centre) <= reach
             });
         let Some(lost) = found else {
-            self.sew_hold = 0.0;
+            if self.wet_left <= 0.0 {
+                self.sew_hold = 0.0;
+            }
             return;
         };
         self.sew_hold += dt;
@@ -3033,58 +3277,31 @@ impl BfBear {
             if let Some(change) = self.seams.mend(limb) {
                 self.seam_changed(change);
             }
-            self.puff(limb, 10);
+            if let Some(model) = &mut self.model {
+                model.bind_mut().set_sewn(limb, true);
+            }
+            self.puff(limb, 6);
         }
     }
 
-    /// A puff of stuffing at the seam of a limb.
+    /// Stuffing pops out at the seam of a limb (`bear_puffs.rs`).
     fn puff(&mut self, limb: usize, amount: i32) {
-        let at = match (&self.ragdoll, self.model.as_ref()) {
-            (Some(ragdoll), _) => ragdoll.limb_position(limb),
-            (None, Some(model)) => model
-                .bind()
-                .part(LIMBS[limb])
-                .map(|n| n.get_global_position()),
-            _ => None,
-        };
-        let (Some(at), Some(stuffing)) = (at, &mut self.stuffing) else {
+        let place = self.model.as_ref().and_then(|m| m.bind().seam_place(limb));
+        let from_ragdoll = self
+            .ragdoll
+            .as_ref()
+            .and_then(|r| Some((r.limb_position(limb)?, r.torso()?.get_global_position())))
+            .map(|(at, middle)| (at, at - middle));
+        let (Some((at, out)), Some(puffs)) = (from_ragdoll.or(place), &mut self.puffs) else {
             return;
         };
-        stuffing.set_global_position(at);
-        stuffing.set_amount(amount.max(1));
-        stuffing.restart();
+        let power = (amount as f32 / 24.0).sqrt();
+        puffs.bind_mut().stuffing(at, out, amount, power);
     }
 
-    /// Makes the particles of the stuffing: small pale flecks that fall.
-    fn make_stuffing(&mut self) -> Gd<CpuParticles3D> {
-        let mut p = CpuParticles3D::new_alloc();
-        p.set_name("Stuffing");
-        p.set_as_top_level(true);
-        p.set_one_shot(true);
-        p.set_emitting(false);
-        p.set_amount(12);
-        p.set_lifetime(1.2);
-        p.set_explosiveness_ratio(0.9);
-        p.set_use_local_coordinates(false);
-        p.set_direction(Vector3::UP);
-        p.set_spread(70.0);
-        p.set_gravity(Vector3::new(0.0, -2.5, 0.0));
-        p.set_param_min(Parameter::INITIAL_LINEAR_VELOCITY, 0.25);
-        p.set_param_max(Parameter::INITIAL_LINEAR_VELOCITY, 0.8);
-        p.set_param_min(Parameter::DAMPING, 1.5);
-        p.set_param_max(Parameter::DAMPING, 3.0);
-        p.set_param_min(Parameter::SCALE, 0.6);
-        p.set_param_max(Parameter::SCALE, 1.3);
-        let mut quad = QuadMesh::new_gd();
-        quad.set_size(Vector2::new(0.012, 0.012));
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_billboard_mode(BillboardMode::PARTICLES);
-        material.set_albedo(Color::from_rgb(0.86, 0.83, 0.76));
-        material.set_cull_mode(CullMode::DISABLED);
-        quad.set_material(&material.upcast::<Material>());
-        p.set_mesh(&quad);
-        self.base_mut().add_child(&p);
-        p
+    /// What the bear does now (`flow.rs`).
+    pub fn move_view(&self) -> &MoveView {
+        &self.view
     }
 
     /// Keeps an event for the playtest recorder. At most 64 events wait;
@@ -3205,6 +3422,8 @@ impl BfBear {
             } else {
                 1000.0
             },
+            scramble_speed: self.scramble_speed.max(0.0),
+            scramble_drain: 1.0 / self.scramble_seconds.max(0.1),
             ..ClimbParams::default()
         }
     }
@@ -3389,6 +3608,10 @@ impl BfBear {
     /// collision of an area.
     fn stay_above_ground(&mut self) {
         let mut position = self.base().get_global_position();
+        if self.over_the_floor(position) {
+            self.open_at = Some(position);
+            return;
+        }
         let (place, ground) = self.open_ground(position);
         if place != position {
             let far = place.distance_to(position);
@@ -3399,8 +3622,12 @@ impl BfBear {
         let Some(ground) = ground else {
             return;
         };
+        // A bear that stands on something is not below the ground.
+        if position.y >= ground - 0.25 || self.base().is_on_floor() {
+            return;
+        }
         // On a cell that twists, the collision can be below the bilinear
-        // floor. A bear that stands on it is not below the ground.
+        // floor.
         let slack = self.floor_slack(position);
         if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));
@@ -3424,7 +3651,10 @@ impl BfBear {
         shape.set_position(Vector3::new(0.0, HALF_HEIGHT, 0.0));
         self.base_mut().add_child(&shape);
         self.shape = Some(shape);
-        self.stuffing = Some(self.make_stuffing());
+        let mut puffs = BfBearPuffs::new_alloc();
+        puffs.set_name("Puffs");
+        self.base_mut().add_child(&puffs);
+        self.puffs = Some(puffs);
         self.splash = Some(self.make_splash());
         self.bubbles = Some(self.make_bubbles());
         self.rings = Some(self.make_rings());

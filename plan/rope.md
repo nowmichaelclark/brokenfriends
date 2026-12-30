@@ -60,6 +60,32 @@ a chain of swings.
 the bear, or back at the rock that it falls past. When the spike holds, the
 bear is in the swing.
 
+## Throw and yank
+
+Mikey's idea of Dec 30: the bear throws the spike with its arm, yanks it back,
+and swings it up again. The player cannot spam the button, and the bear falls
+a bit between two swings. The first way (the spike goes and comes at once)
+stays as a setting, because we may go back to it.
+
+- **Two presses, as before.** One lets go and yanks. One throws. The second
+  press can come early: the bear throws as soon as the spike is in its paw.
+- **The sign.** A bear in the air that can throw, and a player who aims, always
+  see what a press does now. A whole ring with a dot is on the rock where the
+  spike will hold (orange: it comes out after a while). A broken red ring means
+  that the rock is too far away. If the place is out of view, the ring stays at
+  the edge of the screen on that side. It counts the wind-up, the flight and
+  the fall, so a miss is a mistake of the player. In the first 0.2 s of a jump
+  nothing shows, so a small hop has no sign. A press, a fall faster than 2 m/s
+  or the way off a swing shows it at once. It fades in and out.
+- **The fall is the price.** From one swing to the next, about 0.5 to 0.9 s
+  go by. A bear that lets go on the way up drops up to 4 m. One that lets go
+  late, or low over the ground, hits the ground.
+- **A throw can miss.** With no rock in reach, the spike flies out and has to
+  come back first. That costs about a second, and nothing saves the bear.
+- **Hard cases.** A wall or a tumble stops a wind-up. The spike comes back
+  around the same corners as the rope. One arm takes 1.5 times as long. A bear
+  with no arms does not throw. The plant by hand on the ground is as before.
+
 ## Plant
 
 - **By hand.** The spike goes in at the place that the paws reach: 0.35 m.
@@ -113,6 +139,13 @@ goes away or breaks, a spike in it comes out too.
   today.
 - **A wall.** If the bear pushes into a wall, it grabs the wall as today. The
   rope stays on it as a safety line.
+- **Rest at a wall.** A bear that lets go near its spike hangs at once, also on
+  steep rock. It takes the wall again after a new push of the stick. If it
+  fell off, it rests to about 60% of its strength and then goes on by itself.
+- **Near the spike.** In the free air, the bear stops 0.6 m below its spike,
+  and the swing dies there. It does not whirl.
+- **The spike comes out.** If the bear pulls at the end of its rope for 1.5 s,
+  on the ground or in water, the spike comes out and the bear goes on.
 - **Let go in a swing.** The bear keeps the speed of the swing, as in each
   jump. It stretches, tucks, and opens for the landing.
 - **A hard hit.** The feet take a wall up to 12 m/s. Faster, the bear

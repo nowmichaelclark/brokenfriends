@@ -9,14 +9,18 @@
 //!
 //! `--bf-bear=NAME:NUMBER,...` and `--bf-bear-sizes=FILE.json` change the
 //! bear (`bear_looks.rs`), and `--bf-studio-shots=stand,walk` makes only
-//! some shots (the start of a name). `--bf-studio-film=4` takes 20 pictures
+//! some shots (the start of a name). `--bf-studio-at=play` films on the
+//! real ground with the follow camera, and `near` with the studio camera.
+//! These pictures are not cut to a square. `--bf-studio-film=4` takes 20 pictures
 //! each second for 4 seconds of each shot, for a film.
 //! It needs a window. `tools/bear-studio.sh` runs it and joins the pictures.
 
 use crate::bear::{BfBear, BEAR_GROUP};
+use crate::bear_model::BfBearModel;
 use crate::follow_camera::{BfFollowCamera, FOLLOW_CAMERA_GROUP};
 use crate::overlay::OVERLAY_GROUP;
 use crate::terrain::TERRAIN_GROUP;
+use godot::classes::rendering_server::RenderingInfo;
 use godot::classes::{
     BoxMesh, BoxShape3D, Camera3D, CollisionShape3D, DirectionalLight3D, INode, MeshInstance3D, Os,
     RenderingServer, StandardMaterial3D, StaticBody3D,
@@ -30,6 +34,8 @@ const KEY_DEG: f32 = 40.0;
 /// The steepness of the ramp and the wall, in degrees.
 const RAMP_DEG: f32 = 40.0;
 const WALL_DEG: f32 = 80.0;
+/// How high above the ground the bear starts its flight into the wall.
+const WALL_JUMP_M: f32 = 0.35;
 /// The field of view of the studio camera, in degrees.
 const FOV_DEG: f32 = 30.0;
 
@@ -50,6 +56,9 @@ enum Act {
     RampWalk,
     /// It falls from 3 m: the pose in the air.
     Air,
+    /// It flies into a rock wall at this speed, in m/s: a bonk or a slam.
+    /// Only on the real ground.
+    Wall { speed: f32 },
     /// It tumbles from a small throw, and gets up again.
     Tumble,
     /// It stands or walks, and some limbs are gone.
@@ -59,6 +68,14 @@ enum Act {
     },
     /// The left arm hangs on its thread, and the right leg is loose.
     Torn,
+    /// Two seams strain, but they hold.
+    Strain,
+    /// The bear sewed an arm and a leg on again.
+    Sewn,
+    /// An arm comes off while the bear stands.
+    Rip,
+    /// It is thrown hard into the ground.
+    Slam,
     /// It stands and its fur is wet.
     Wet,
     /// It walks on the real ground, seen from the follow camera.
@@ -227,6 +244,41 @@ fn shots() -> Vec<Shot> {
             wait: 1.6,
             ..shot("torn", Act::Torn, 70.0)
         },
+        Shot {
+            wait: 0.7,
+            ..shot("strain", Act::Strain, 60.0)
+        },
+        Shot {
+            wait: 3.8,
+            ..shot("sewn", Act::Sewn, 60.0)
+        },
+        Shot {
+            wait: 0.55,
+            count: 6,
+            gap: 6,
+            ..shot("rip", Act::Rip, 50.0)
+        },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("slam", Act::Slam, 70.0)
+        },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("bonk", Act::Wall { speed: 6.0 }, 70.0)
+        },
+        Shot {
+            wait: 0.05,
+            count: 8,
+            gap: 5,
+            far: 1.6,
+            ..shot("wreck", Act::Wall { speed: 12.0 }, 70.0)
+        },
         shot("wet", Act::Wet, 35.0),
         Shot {
             wait: 2.0,
@@ -361,7 +413,9 @@ impl BfBearStudio {
                 let to_sun = l.get_global_transform().basis.col_c();
                 to_sun.x.atan2(to_sun.z)
             });
-        self.make_stage(floor, sun);
+        if arg("at").is_none() {
+            self.make_stage(floor, sun);
+        }
         let mut camera = Camera3D::new_alloc();
         camera.set_name("StudioCamera");
         camera.set_fov(FOV_DEG);
@@ -427,27 +481,33 @@ impl BfBearStudio {
             (Vector3::new(6.0, 14.0, 1.0), wall_place(sun)),
             (Vector3::new(0.44, 1.0, 12.0), ramp_place(sun)),
         ];
-        let mut material = StandardMaterial3D::new_gd();
-        material.set_albedo(Color::from_rgb(0.80, 0.78, 0.75));
-        material.set_roughness(1.0);
         for (size, place) in boxes {
-            let mut mesh = BoxMesh::new_gd();
-            mesh.set_size(size);
-            mesh.set_material(&material);
-            let mut view = MeshInstance3D::new_alloc();
-            view.set_mesh(&mesh);
-            let mut form = BoxShape3D::new_gd();
-            form.set_size(size);
-            let mut shape = CollisionShape3D::new_alloc();
-            shape.set_shape(&form);
-            let mut body = StaticBody3D::new_alloc();
-            body.set_meta("bf_grip", &1.0_f32.to_variant());
-            body.set_meta("bf_soft", &0.0_f32.to_variant());
-            body.add_child(&view);
-            body.add_child(&shape);
-            self.base_mut().add_child(&body);
-            body.set_global_transform(place.translated(floor));
+            let grey = Color::from_rgb(0.80, 0.78, 0.75);
+            self.add_box(size, place.translated(floor), grey);
         }
+    }
+
+    /// A solid box in the world that the paws can hold.
+    fn add_box(&mut self, size: Vector3, place: Transform3D, colour: Color) {
+        let mut material = StandardMaterial3D::new_gd();
+        material.set_albedo(colour);
+        material.set_roughness(1.0);
+        let mut mesh = BoxMesh::new_gd();
+        mesh.set_size(size);
+        mesh.set_material(&material);
+        let mut view = MeshInstance3D::new_alloc();
+        view.set_mesh(&mesh);
+        let mut form = BoxShape3D::new_gd();
+        form.set_size(size);
+        let mut shape = CollisionShape3D::new_alloc();
+        shape.set_shape(&form);
+        let mut body = StaticBody3D::new_alloc();
+        body.set_meta("bf_grip", &1.0_f32.to_variant());
+        body.set_meta("bf_soft", &0.0_f32.to_variant());
+        body.add_child(&view);
+        body.add_child(&shape);
+        self.base_mut().add_child(&body);
+        body.set_global_transform(place);
     }
 
     fn step(&mut self) {
@@ -483,16 +543,36 @@ impl BfBearStudio {
             if let Some(image) = tree.get_root().get_texture().and_then(|t| t.get_image()) {
                 // The middle square: the bear fills it.
                 let size = image.get_size();
+                let whole = arg("at").is_some();
                 let side = size.x.min(size.y);
                 let corner = Vector2i::new((size.x - side) / 2, (size.y - side) / 2);
-                let part = image
-                    .get_region(Rect2i::new(corner, Vector2i::new(side, side)))
-                    .unwrap_or(image);
+                let part = if whole {
+                    image
+                } else {
+                    image
+                        .get_region(Rect2i::new(corner, Vector2i::new(side, side)))
+                        .unwrap_or(image)
+                };
                 let _ = part.save_png(&GString::from(file.as_str()));
             }
             a.armed = false;
             a.done += 1;
             if a.done >= s.count {
+                // What the picture cost, for a check of the bits that fly.
+                let seen = |what| server.get_rendering_info(what);
+                let puffs = bear.get_node_or_null("Puffs");
+                let (us, bits) = puffs.map_or((Vector2::ZERO, 0), |mut p| {
+                    let us = p.call("microseconds", &[]);
+                    (us.to::<Vector2>(), p.call("count", &[]).to::<i64>())
+                });
+                godot_print!(
+                    "BfBearStudio: {} draws {} triangles {}, bits {bits}, step idle {:.1} us, busy {:.1} us",
+                    s.name,
+                    seen(RenderingInfo::TOTAL_DRAW_CALLS_IN_FRAME),
+                    seen(RenderingInfo::TOTAL_PRIMITIVES_IN_FRAME),
+                    us.x,
+                    us.y
+                );
                 a.index += 1;
                 a.tick = 0;
                 a.done = 0;
@@ -506,7 +586,9 @@ impl BfBearStudio {
             self.base().get_tree().quit();
             return;
         };
-        let real = matches!(s.act, Act::Follow { .. });
+        let place = arg("at");
+        let follows = matches!(s.act, Act::Follow { .. }) || place.as_deref() == Some("play");
+        let real = follows || place.is_some();
         // The camera stands `KEY_DEG` beside the sun, and the bear turns.
         let key = a.sun + KEY_DEG.to_radians();
         let face = match s.act {
@@ -516,16 +598,26 @@ impl BfBearStudio {
             _ => key - s.yaw.to_radians(),
         };
         let look = Vector2::new(face.sin(), face.cos());
+        let mut put_wall = None;
         if a.fresh {
             a.fresh = false;
             let mut b = bear.bind_mut();
             b.restore_limbs();
             let side = heading(a.sun + std::f32::consts::FRAC_PI_2);
             let at = match s.act {
-                Act::Stand | Act::Torn | Act::Wet | Act::Lost { walk: false, .. } => a.floor,
-                Act::Walk { .. } | Act::Crawl | Act::Tumble | Act::Lost { .. } => {
-                    a.floor - heading(face) * 1.0
-                }
+                Act::Stand
+                | Act::Torn
+                | Act::Strain
+                | Act::Sewn
+                | Act::Rip
+                | Act::Wet
+                | Act::Lost { walk: false, .. } => a.floor,
+                Act::Slam
+                | Act::Wall { .. }
+                | Act::Walk { .. }
+                | Act::Crawl
+                | Act::Tumble
+                | Act::Lost { .. } => a.floor - heading(face) * 1.0,
                 Act::Climb { .. } => {
                     let wall = wall_place(a.sun);
                     let foot = wall * Vector3::new(0.0, 0.0, 0.5);
@@ -542,7 +634,15 @@ impl BfBearStudio {
                 Act::Air => a.floor + side * 1.5 + Vector3::new(0.0, 4.0, 0.0),
                 Act::Follow { .. } => start.unwrap_or(a.floor),
             };
-            b.go_to_facing(at + Vector3::new(0.0, 0.02, 0.0), look);
+            let at = if real { start.unwrap_or(at) } else { at };
+            let up = match s.act {
+                Act::Wall { .. } => WALL_JUMP_M,
+                _ => 0.02,
+            };
+            b.go_to_facing(at + Vector3::new(0.0, up, 0.0), look);
+            if let Act::Wall { .. } = s.act {
+                put_wall = Some(at + heading(face) * 1.4);
+            }
             if s.act == Act::Crawl {
                 b.set_limb("LeftLeg".into(), false);
                 b.set_limb("RightLeg".into(), false);
@@ -555,9 +655,32 @@ impl BfBearStudio {
             b.make_wet(if s.act == Act::Wet { 1.0 } else { 0.0 });
         }
         // A torn seam wears with each metre, also on the way to the stage.
-        if a.tick == if s.act == Act::Torn { 30 } else { 1 } {
+        let act_at = if matches!(s.act, Act::Torn | Act::Strain | Act::Rip) {
+            30
+        } else {
+            1
+        };
+        if a.tick == act_at {
+            let model = bear.get_node_or_null("Model");
             let mut b = bear.bind_mut();
             match s.act {
+                Act::Slam => b.tumble_now(true),
+                Act::Wall { speed } => {
+                    let go = heading(face) * speed + Vector3::new(0.0, 1.0, 0.0);
+                    b.base_mut().set_velocity(go);
+                }
+                Act::Rip => b.set_limb("LeftArm".into(), false),
+                Act::Strain => {
+                    b.damage_seam("LeftArm".into(), 0.8);
+                    b.damage_seam("LeftLeg".into(), 0.55);
+                }
+                Act::Sewn => {
+                    let model = model.and_then(|m| m.try_cast::<BfBearModel>().ok());
+                    if let Some(mut model) = model {
+                        model.bind_mut().set_sewn(0, true);
+                        model.bind_mut().set_sewn(2, true);
+                    }
+                }
                 Act::Tumble => b.tumble_now(false),
                 Act::Torn => {
                     b.damage_seam("LeftArm".into(), 0.93);
@@ -582,7 +705,7 @@ impl BfBearStudio {
             _ => (Vector2::ZERO, false),
         };
         bear.bind_mut().set_test_input(wish, jog);
-        if real {
+        if follows {
             if a.tick == 0 {
                 follow.make_current();
             }
@@ -605,6 +728,15 @@ impl BfBearStudio {
             a.armed = true;
         }
         a.tick += 1;
+        if let Some(at) = put_wall {
+            let turn = Basis::from_axis_angle(Vector3::UP, face);
+            let place = Transform3D::new(turn, at + heading(face) * 0.5);
+            self.add_box(
+                Vector3::new(5.0, 5.0, 1.0),
+                place,
+                Color::from_rgb(0.42, 0.28, 0.18),
+            );
+        }
     }
 }
 

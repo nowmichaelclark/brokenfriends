@@ -30,6 +30,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the slide slowly gets faster. Jump leaves it with its speed. The let-go
     button starts a slide on 16 degrees or more, and makes the bear small and
     fast in it. A slow slide on flatter ground ends in a run.
+  - **Dunes.** A jog down loose sand of 11 degrees or more turns into a slide
+    (`sand_slides`). A jump out of a fast one is long.
   - **Out of a tumble.** After the first hit, the let-go button or the stick
     (slower) puts the bear on its feet, or in a slide on a steep face.
   - **Steps.** The bear walks up a step of 10 cm without a stop. It
@@ -39,6 +41,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     a slope, a hard landing and rough ground cost balance. At zero, the bear
     stumbles for 0.45 s and has less control. A slower run saves it.
     If not, a steep hill makes the bear slide. A walk is always steady.
+  - **Ball** (`ball.rs`, a draft; `ball_rolls`). With no limbs, the stick
+    rolls the bear like a ball at a jog, faster down a hill. Jump is a low
+    hop. The first limb that it sews on ends it.
   - **Slopes.** The bear runs a little faster down and a little slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
@@ -58,7 +63,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
     One hop uses 4% of the stamina.
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
-    after that, the bear cannot grab a wall.
+    after that, the bear cannot grab a wall. It keeps most of a fast fall.
+    A tired bear only hops.
+  - **Scramble.** With the jog button, the bear gallops up firm rock of 50 to
+    about 68 degrees at up to 1.8 m/s (0.95 on a wall), until it tires.
+  - **Tired.** The paws hold up to 56 degrees and slip slowly on steeper
+    rock (`slide_rest_degrees`). There the strength comes back slowly. It climbs on
+    at 60%, or from 30% after a new push of the stick.
   - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. At zero, the bear is tired and walks until 30% is back.
@@ -73,11 +84,10 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     its own grip with the metadata `bf_grip`.
   - **Cost.** A climb step uses 5 or 6 ray casts. A walk step uses 2
     ray casts at most, and only while the player pushes a direction.
-    No physics body moves while the bear climbs.
 - **Wading, swimming and diving** (S-163, S-170) are in `swimming.md`:
   the controls, the strokes, the ragdoll in water and the view under water.
 - **`BfBearModel`** is the visible bear (R17, R35), a child of `BfBear`.
-  Rust makes it when the game starts. No model file is used.
+  Rust makes it when the game starts.
   - **Parts.** Each part is a union of SDF shapes (ellipsoids and
     round cones). An SDF gives the distance to the nearest surface.
     `fast-surface-nets` makes a mesh from it (`bear_shape.rs`).
@@ -87,8 +97,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Details.** The round bear (R35) has a big head, a short snout,
     button eyes, a stitched nose and a mouth of thread. The paws and
     the soles have pale felt pads. The body has a round belly and a
-    hump at the back. The arms reach past the hips. The points of each
-    mesh move onto the true surface, so few triangles look round.
+    hump at the back. The arms reach past the hips.
   - **Seams.** The body has a seam down the belly and the back. Each
     part has a seam position at its joint for tearing (`tear.rs`), with
     no ring that shows.
@@ -98,15 +107,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     folds are darker: the mesh holds that, so it costs nothing.
   - **It shows on each ground.** The sun gives the bear a light side and a
     dark side (`light_wrap`, `underside`). The edges are softly darker
-    (`sheen`), more so far from the camera. So the bear is round on yellow
-    ground. Where the sun does not come, it has a little warm light of its
-    own, from above (`own_light`, `own_shape`). So it shows on dark ground,
-    in caves and in the smog. Keep that light low: at 0.7 the bear is
-    nearly white on a dark cliff. There is no line of light at the edges,
-    because it would show where two parts meet. `--bf-test=bear-sight`
+    (`sheen`), more so far from the camera. Where the sun does not come, it
+    has a little warm light of its own, from above (`own_light`, `own_shape`;
+    keep it low). There is no line of light at the edges. `fur_colour` is a
+    deeper honey than you see: the picture bleaches it. `--bf-test=bear-sight`
     measures it (`check-tools.md`).
-  - **Shadows.** The cells of the shadow map are large for a small bear,
-    so its own shadow was only dark marks at the chin and the shoulders.
+  - **Shadows.** The shadow map is too coarse for the shadow of the bear on itself.
     Things nearer than `shadow_out_m` (0.3 m) toward the sun make no
     shadow on the bear, and that is the bear itself. A rock or a wall
     still does, and the bear makes its full shadow on the ground.
@@ -125,7 +131,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     in locks and a little shiny. Code sets it with
     `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
   - **Cost.** About 10 000 triangles and 8 draw calls (plus the
-    shadow passes). The build takes about 9 ms at the start.
+    shadow passes).
 - **The animation** (R18, `rust/game/src/anim.rs`, `anim/`). The bear
   has no skeleton and no clips. In each physics step, Rust gives each
   part a new transform. The animation only follows the movement code.
@@ -135,10 +141,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     and the player never waits for a pose.
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
     wheel tells each leg when to stand and when to step. One ray finds
-    the ground for each step.
-    A shorter limb shows as a bent one. A foot turns at its end, so its
-    sole is flat on a slope. The body comes down until both legs reach.
-    A bad step makes the bear stumble.
+    the ground for each step. A shorter limb shows as a bent one. The
+    sole turns flat on a slope, and the body comes down until both legs
+    reach. A bad step makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
@@ -151,14 +156,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back. Without
     legs it slides on its belly. A roll is one turn over a shoulder.
+  - **Ball** (`ball.rs`). In `MoveState::Ball`, a bear with no limbs rolls
+    like an egg. Then it swings upright and looks around.
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
     8 cm further, it steps: a fan of rays looks for the best new hold. A
-    hand steps with the foot of the other side.
-    Over an edge, the hands push and one knee goes first.
-  - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
-    and at most 2 ray casts on the ground.
+    hand steps with the foot of the other side. Over an edge, one knee
+    goes first. With `MoveView::scramble`, the bear gallops up.
+  - **Cost.** One step takes 9 to 30 microseconds (`anim_us`, cloud).
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:
@@ -167,22 +173,20 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   |---|---|---|---|
   | 2 | walk; full climb | walk (95%); climb up to 68 degrees | walk (95%); no climb |
   | 1 | hop (60%); jump 60% | hop (51%); climb up to 68 degrees | hop (42%); small jumps; no climb |
-  | 0 | arm-crawl (30%); no jump | one-arm drag (18%) | wriggle (10%); no climb |
+  | 0 | arm-crawl (30%); no jump | one-arm drag (18%) | ball, or wriggle (10%) |
 
   - **Hop.** The one foot stands below the middle of the body. The body
     goes up 3.5 cm in each hop and leans over the leg. The arms go out
     for balance.
   - **Without legs,** the bear tips forward onto its belly and lifts
-    its head. In an arm-crawl, the paws plant in front of the
-    shoulders, pull, and step in turn. A one-arm drag pulls with one
-    paw and rolls a little. A wriggle turns the body from side to side.
+    its head. In an arm-crawl, the paws pull in turn. A drag pulls
+    with one paw. The body gets long and short with each pull, like a
+    worm.
   - **Climb costs.** The climb stamina costs more with fewer limbs: one
     arm x1.6, one leg x1.15, no legs x1.3 (the factors multiply). A
     bear without arms lets go of a wall.
-  - **Debug keys.** 1 to 4 remove or give back the left arm, the right
-    arm, the left leg and the right leg. 0 gives back all limbs. A
-    removed limb falls into the world. Code calls `set_limb("LeftArm", false)` and
-    `restore_limbs()` on `Bear`.
+  - **Debug keys.** 1 to 4 remove or give back a limb. 0 gives back all.
+    Code calls `set_limb("LeftArm", false)` and `restore_limbs()`.
   - **Recorder.** Each sample has the number of limbs and the gait.
     Each change is an event (`limb_off:LeftArm`, `gait:hop`).
 - **Tumbles and torn seams** (R11, R12, `tumble.rs`, `ragdoll.rs`,
@@ -199,29 +203,23 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Seams.** Each limb has a seam health from 0 to 1. A slam takes
     0.35 to 0.85 from the limb that it hits. In a tumble, a hit faster than
     11 m/s takes 0.05 for each m/s more. A frayed or torn seam droops, and its
-    ragdoll joint is looser. Each new stage puffs out stuffing (white
-    flecks). Below 0.1, the limb dangles on a thread (Verlet points)
+    ragdoll joint is looser. `bear-fails.md` has the look.
+    Below 0.1, the limb dangles on a thread (Verlet points)
     and counts as missing for the gait. The thread wears while the
     bear moves, and the limb falls off after 8 m at most.
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
-    A limb that comes off inside the ground (a bear that drags itself up
-    a slope) starts above it. The terrain has collision only near the
-    camera, so a limb that slides when the bear goes far away can fall
-    through. It goes back on the ground and stays there.
-  - **Sew a limb on.** Stand still on a lost limb for 1 s. The seam is
-    new again. A restart (a death or a new zone) gives back all limbs
+    One that falls through the ground far from the camera goes back on it.
+  - **Sew a limb on.** Be still for 1 s, 0.45 m or less from a lost limb.
+    Holding a wall, the seat or a slow swim (0.7 m) counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.
   - **Dev tools.** Key 5 (or the dev menu, Limbs page) throws the bear a
-    little. Key 6 throws it hard into the ground, and this can tear
-    limbs. Code calls `damage_seam("LeftArm", 0.5)` and
-    `seam_health("LeftArm")`.
+    little, and key 6 hard. Code calls `damage_seam("LeftArm", 0.5)`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,
     `seam:<limb>:<stage>`, `limb_lost` and `limb_sewn`. A ragdoll that
     falls 1 m through the ground gives `back_on_ground` and gets up. A
-    bear deep in the rock of a cave goes back to its last open place.
-    The report has a section "Tumbles and limbs". Each sample has
+    bear deep in the rock of a cave goes back to its last open place. Each sample has
     `seam_min`, the lowest seam health.
   - **Cost.** The ragdoll exists only during a tumble: 6 bodies, 5
     joints and the same 8 meshes as the bear. The bear and the rays do

@@ -10,6 +10,16 @@ const ROOF_Y: f32 = -0.5;
 /// A slam turns the bear this much faster than a fall of the same speed.
 const SLAM_SPIN: f32 = 3.0;
 
+/// A bear that is flat on a wall after a slam.
+#[derive(Clone, Debug)]
+pub(super) struct Flat {
+    knock: Knock,
+    velocity: Vec3,
+    normal: Vec3,
+    what: String,
+    left: f32,
+}
+
 impl BfBear {
     pub(super) fn knock_params(&self) -> KnockParams {
         KnockParams {
@@ -118,7 +128,11 @@ impl BfBear {
                 true
             }
             Knock::Slam(_) | Knock::Wreck => {
-                self.start_slam(k, v, n, what);
+                if n.y.abs() < 0.5 && self.knock_flat_seconds > 0.0 {
+                    self.start_flat(k, v, n, what);
+                } else {
+                    self.start_slam(k, v, n, what);
+                }
                 true
             }
         }
@@ -154,6 +168,42 @@ impl BfBear {
         self.thrown = None;
         self.show_hit(Knock::Bonk(power), n);
         self.base_mut().set_velocity(Vector3::ZERO);
+    }
+
+    /// The bear is flat on the wall for a moment, before it comes off.
+    fn start_flat(&mut self, k: Knock, v: Vec3, n: Vec3, what: &str) {
+        if matches!(self.mode, Mode::Slide(_)) {
+            self.leave_snap();
+        }
+        self.mode = Mode::Walk;
+        self.stagger = None;
+        self.show_hit(k, n);
+        self.base_mut().set_velocity(Vector3::ZERO);
+        self.flat = Some(Flat {
+            knock: k,
+            velocity: v,
+            normal: n,
+            what: what.to_string(),
+            left: self.knock_flat_seconds,
+        });
+    }
+
+    /// One step of a bear that is flat on a wall. Gives false if it is not.
+    pub(super) fn stays_flat(&mut self, delta: f32) -> bool {
+        let Some(mut flat) = self.flat.take() else {
+            return false;
+        };
+        flat.left -= delta;
+        self.base_mut().set_velocity(Vector3::ZERO);
+        if flat.left > 0.0 {
+            self.flat = Some(flat);
+        } else {
+            let age = self.view.hit_age;
+            self.start_slam(flat.knock, flat.velocity, flat.normal, &flat.what);
+            // One hit, not two.
+            self.view.hit_age = age;
+        }
+        true
     }
 
     /// The bear bounces off and tumbles, and the hit tears at a limb.

@@ -106,6 +106,21 @@ impl Walker {
     /// One step at a speed along +Z. On the floor, the bear follows
     /// the plane.
     fn step(&mut self, speed: f32, on_floor: bool) {
+        self.step_in(AnimMode::Ground, speed, on_floor);
+    }
+
+    /// One step of a bear that swims at the surface.
+    fn swim(&mut self, speed: f32) {
+        let swim = SwimMove {
+            paddling: true,
+            velocity: Vec3::new(0.0, 0.0, speed),
+            full_speed: speed,
+            ..SwimMove::default()
+        };
+        self.step_in(AnimMode::Swim(swim), speed, false);
+    }
+
+    fn step_in(&mut self, mode: AnimMode, speed: f32, on_floor: bool) {
         self.z += speed * DT;
         if on_floor {
             self.y = self.ground.height(self.z);
@@ -115,7 +130,7 @@ impl Walker {
             model: self.model(),
             on_floor,
             floor_normal: self.ground.normal(),
-            mode: AnimMode::Ground,
+            mode,
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
             view: self.view,
@@ -495,7 +510,8 @@ fn a_bear_without_legs_lies_and_pulls_with_its_arms() {
     for _ in 0..240 {
         w.step(speed, true);
         // The body lies on its belly, low on the ground.
-        let up = w.pose.body.matrix3 * Vec3::Y;
+        // It gets longer and shorter, so only its way counts.
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
         assert!(up.z > 0.85, "the body points ahead: {up}");
         let hips = w.pose.body.transform_point3(w.rig.hip_pivot);
         assert!(hips.y < 0.1, "hips at {hips}");
@@ -603,6 +619,7 @@ struct Climber {
     y: f32,
     travel: f32,
     pose: Pose,
+    view: MoveView,
 }
 
 impl Climber {
@@ -619,6 +636,7 @@ impl Climber {
             limbs,
             y: 0.0,
             travel: 0.0,
+            view: MoveView::default(),
             pose: Pose {
                 body: Affine3A::IDENTITY,
                 head: Quat::IDENTITY,
@@ -650,7 +668,7 @@ impl Climber {
             },
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
-            view: MoveView::default(),
+            view: self.view,
         };
         self.pose = self.anim.update(&self.rig, &self.p, &input, &mut self.wall);
         assert!(self.pose.body.is_finite());
@@ -1022,4 +1040,166 @@ fn a_fall_that_stopped_before_the_ground_is_no_hard_landing() {
         lowest > 0.6 * w.rig.hip_height(),
         "the hips are at {lowest}"
     );
+}
+
+#[test]
+fn a_gallop_up_a_slope_holds_it_and_never_jumps() {
+    for lost in [&[][..], &[0], &[3], &[1, 2], &[2, 3]] {
+        for speed in [1.0, 1.8, 2.6] {
+            let limbs = without(lost);
+            let mut c = Climber::new(limbs);
+            for _ in 0..30 {
+                c.step(0.5);
+            }
+            c.view.scramble = true;
+            let mut held = 0;
+            for step in 0..240 {
+                let from = c.model().translation;
+                let before = [0, 1, 2, 3].map(|limb| c.tip(limb));
+                c.step((0.5 + 0.1 * step as f32).min(speed));
+                let way = Vec3::from(c.model().translation - from);
+                for limb in (0..4).filter(|&limb| limbs.has(limb)) {
+                    let moved = c.tip(limb) - before[limb];
+                    held += usize::from(moved.length() < 0.004);
+                    let far = (moved - way).length();
+                    assert!(
+                        far < 0.07 + 0.026 * speed,
+                        "{lost:?}, {speed} m/s, step {step}, limb {limb}: {far} m"
+                    );
+                }
+            }
+            // A limb that has hold does not slide.
+            let part = held as f32 / (240 * limbs.count()) as f32;
+            assert!(part > 0.1, "{lost:?}, {speed} m/s: {part}");
+        }
+    }
+}
+
+#[test]
+fn a_slam_is_flat_on_the_wall() {
+    let mut w = Walker::new(Plane::flat());
+    let deep = |w: &Walker| w.pose.body.transform_vector3(Vec3::Z).length();
+    let before = deep(&w);
+    w.view.hit_normal = -Vec3::Z;
+    w.view.hit_power = 1.5;
+    w.view.flat = true;
+    for step in 0..6 {
+        w.view.hit_age = step as f32 * DT;
+        w.step(0.0, true);
+    }
+    assert!(deep(&w) < 0.8 * before, "{} of {before}", deep(&w));
+    // The paws are far apart on the wall.
+    let wide = w.tip(0).x - w.tip(1).x;
+    assert!(wide > 0.3, "{wide} m");
+}
+
+#[test]
+fn a_bear_that_cannot_go_on_looks_up_and_shakes_its_head() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..60 {
+        c.step(0.0);
+    }
+    c.view.blocked = true;
+    let (mut up, mut left, mut right) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let mut last = c.pose.head;
+    for step in 0..100 {
+        c.step(0.0);
+        let nose = c.pose.head * Vec3::Z;
+        up = up.max(nose.y);
+        if step > 30 {
+            (left, right) = (left.max(nose.x), right.min(nose.x));
+        }
+        let turn = last.angle_between(c.pose.head);
+        assert!(turn < 0.3, "step {step}: {turn}");
+        last = c.pose.head;
+    }
+    assert!(up > 0.35, "up {up}");
+    assert!(left > 0.25 && right < -0.25, "left {left}, right {right}");
+    // The climb goes on, and the head is free soon.
+    c.view.blocked = false;
+    for _ in 0..30 {
+        c.step(0.7);
+    }
+    assert!((c.pose.head * Vec3::Z).x.abs() < 0.5);
+}
+
+#[test]
+fn a_roll_goes_on_into_the_water_with_no_flip() {
+    // Into the water at each part of a roll, with all limbs and as a ball.
+    for limbs in [LimbSet::ALL, without(&[0, 1, 2, 3])] {
+        let ball = limbs.count() == 0;
+        for at in 1..18 {
+            let mut w = Walker::new(Plane::flat());
+            w.limbs = limbs;
+            w.run(0.5, 0.5);
+            w.view.wish = Vec2::Y;
+            let mut seen = Smooth::default();
+            let steps = if ball { 20 + 2 * at } else { at + 4 };
+            for step in 1..=steps {
+                w.view.state = if ball {
+                    MoveState::Ball
+                } else {
+                    MoveState::Roll
+                };
+                w.view.part = step as f32 / 24.0;
+                w.step(2.0, true);
+            }
+            w.view.state = MoveState::Swim;
+            for _ in 0..90 {
+                w.swim(0.8);
+                seen.see(&w.rig, &w.pose);
+            }
+            assert!(seen.body < 0.6, "ball {ball}, at {at}: {}", seen.body);
+            let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+            assert!(up.y > 0.3 && up.z > 0.0, "ball {ball}, at {at}: up is {up}");
+        }
+    }
+}
+
+#[test]
+fn a_bear_with_no_limbs_rolls_and_comes_upright() {
+    for speed in [0.8, 1.6, 2.6] {
+        let mut w = Walker::new(Plane::flat());
+        w.limbs = without(&[0, 1, 2, 3]);
+        w.view.limb_near = Some(Vec3::new(1.0, 0.0, 9.0));
+        w.run(0.1, 1.0);
+        let mut turned = 0.0;
+        let mut seen = Smooth::default();
+        // The two ends of the egg, from the joint of the body.
+        let ends = [Vec3::new(0.0, -0.05, 0.0), Vec3::new(0.0, 0.17, 0.0)];
+        for step in 0..300 {
+            w.view.state = if step < 180 {
+                MoveState::Ball
+            } else {
+                MoveState::Stand
+            };
+            let now = if step < 180 { speed } else { 0.0 };
+            w.view.wish = Vec2::new(0.0, f32::from(step < 180));
+            let last = w.pose.body.matrix3 * Vec3::Y;
+            w.step(now, true);
+            seen.see(&w.rig, &w.pose);
+            let up = w.pose.body.matrix3 * Vec3::Y;
+            if step < 180 {
+                turned += last.angle_between(up);
+            }
+            for end in ends {
+                let at = w.pose.body.transform_point3(end);
+                assert!(at.y > 0.0, "{speed} m/s, step {step}: {end} is at {at}");
+            }
+        }
+        // It rolls as far as the ground goes by, and then it sits.
+        let round = turned / (3.0 * speed / 0.105);
+        assert!((0.75..1.35).contains(&round), "{speed} m/s: {round}");
+        assert!(seen.body < 0.75, "{speed} m/s: {} in one step", seen.body);
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+        assert!(up.y > 0.85, "{speed} m/s: up is {up}");
+        // It sees the limb, on its left side.
+        w.run(0.0, 1.0);
+        let nose = w.pose.body.matrix3 * (w.pose.head * Vec3::Z);
+        assert!(nose.x > 0.03, "{speed} m/s: it looks to {nose}");
+        // Then it goes on as a worm.
+        w.run(0.1, 2.0);
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
+        assert!(up.z > 0.7, "{speed} m/s: up is {up}");
+    }
 }

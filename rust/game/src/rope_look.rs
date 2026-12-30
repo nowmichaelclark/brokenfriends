@@ -3,15 +3,19 @@
 //! them in `bear/rope_glue.rs` and tells this node what to show.
 
 use crate::rope::RopeParams;
+use crate::rope_sign::{self, on_screen, Says, Sign};
+use crate::rope_throw::ThrowParams;
 use crate::worn_rope::{loops_left, WornMesh, WornParams, WornSwing};
 use glam::Vec3;
-use godot::classes::base_material_3d::{BillboardMode, Flags, ShadingMode, Transparency};
+use godot::classes::base_material_3d::{CullMode, Flags, ShadingMode, Transparency};
+use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
 use godot::classes::{
     ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, Shader, ShaderMaterial,
-    StandardMaterial3D, TorusMesh,
+    StandardMaterial3D,
 };
 use godot::prelude::*;
+use std::f32::consts::FRAC_PI_2;
 
 /// The group that holds the rope node. The bear finds it there.
 pub const ROPE_GROUP: &str = "bf_rope";
@@ -22,6 +26,8 @@ const ROPE_SHADER: &str = include_str!("rope.gdshader");
 const WEAR_RATE: f32 = 14.0;
 /// The longest straight piece of the drawn rope, in metres.
 const PIECE_M: f32 = 0.12;
+/// The sign of the aim is drawn after water and haze.
+const SIGN_PRIORITY: i32 = 100;
 /// The most pieces between two bends.
 const MAX_PIECES: usize = 48;
 
@@ -37,12 +43,14 @@ pub struct RopeShow {
     pub spike_dir: Vec3,
     /// The rope pulls: it is a straight line.
     pub tight: bool,
-    /// The place that a throw goes to, its normal, and if it holds well.
-    pub mark: Option<(Vec3, Vec3, bool)>,
+    /// What a throw does now, and how strong the sign is (0 to 1).
+    pub sign: Option<(Sign, f32)>,
     /// The points already lie on the ground: no more sag.
     pub laid: bool,
     /// How near the spike is to coming out (0 to 1).
     pub loose: f32,
+    /// The spike is in this paw of the bear: 0 is the left one.
+    pub paw: Option<usize>,
     /// How much rope is in use, in metres. `None`: the bear wears all of it.
     pub out: Option<f32>,
 }
@@ -189,6 +197,54 @@ pub struct BfRope {
     #[init(val = RopeParams::default().return_speed)]
     return_speed: f32,
 
+    /// The bear throws the spike with its arm and has to yank it back before
+    /// the next throw. Off: the spike goes and comes at once, as at first.
+    #[export]
+    #[init(val = true)]
+    real_throw: bool,
+
+    /// With `real_throw`: from the press to the release, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().wind_up)]
+    wind_up_seconds: f32,
+
+    /// The same for a throw straight out of a catch.
+    #[export]
+    #[init(val = ThrowParams::default().chain_wind_up)]
+    chain_wind_up_seconds: f32,
+
+    /// With `real_throw`: the speed of a thrown spike, in m/s.
+    #[export]
+    #[init(val = ThrowParams::default().throw_speed)]
+    real_throw_speed: f32,
+
+    /// The pull before the spike comes out of the rock, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().yank)]
+    yank_seconds: f32,
+
+    /// With `real_throw`: the speed of a spike that comes back, in m/s.
+    #[export]
+    #[init(val = ThrowParams::default().back_speed)]
+    real_return_speed: f32,
+
+    /// From the spike in the paw to the next wind-up, in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().catch)]
+    catch_seconds: f32,
+
+    /// A press of the button before the spike is back counts for this long,
+    /// in seconds.
+    #[export]
+    #[init(val = ThrowParams::default().keep_press)]
+    keep_press_seconds: f32,
+
+    /// How much more rope a bear that falls gets for the catch, in metres. It
+    /// pulls this rope in again on its swing.
+    #[export]
+    #[init(val = ThrowParams::default().spare)]
+    spare_rope_m: f32,
+
     /// How far the game looks around the aim for a good place, in degrees.
     #[export]
     #[init(val = RopeParams::default().aim_help.to_degrees())]
@@ -257,8 +313,9 @@ pub struct BfRope {
     tube: Option<Gd<MeshInstance3D>>,
     tube_material: Option<Gd<ShaderMaterial>>,
     spike: Option<Gd<MeshInstance3D>>,
-    mark: Option<Gd<MeshInstance3D>>,
-    mark_material: Option<Gd<StandardMaterial3D>>,
+    /// The ring for a place in reach, and the one for a place too far away.
+    signs: Vec<Gd<MeshInstance3D>>,
+    sign_material: Option<Gd<StandardMaterial3D>>,
     /// The rope that the bear wears: on its body part, and on the ragdoll.
     worn: Option<Gd<MeshInstance3D>>,
     worn_on_ragdoll: Option<Gd<MeshInstance3D>>,
@@ -323,6 +380,21 @@ impl BfRope {
         }
     }
 
+    /// The times of the throw and the yank. `None`: the spike goes and comes
+    /// at once.
+    pub fn throw_params(&self) -> Option<ThrowParams> {
+        self.real_throw.then(|| ThrowParams {
+            wind_up: self.wind_up_seconds.max(0.0),
+            chain_wind_up: self.chain_wind_up_seconds.max(0.0),
+            throw_speed: self.real_throw_speed.max(1.0),
+            yank: self.yank_seconds.max(0.0),
+            back_speed: self.real_return_speed.max(1.0),
+            catch: self.catch_seconds.max(0.0),
+            keep_press: self.keep_press_seconds.max(0.0),
+            spare: self.spare_rope_m.max(0.1),
+        })
+    }
+
     /// Tells if the bear can throw the spike.
     pub fn can_throw(&self) -> bool {
         self.can_throw
@@ -369,25 +441,26 @@ impl BfRope {
         self.base_mut().add_child(&spike);
         self.spike = Some(spike);
 
-        // The mark of the aim: a flat ring on the surface.
-        let mut ring = TorusMesh::new_gd();
-        ring.set_inner_radius(0.075);
-        ring.set_outer_radius(0.1);
-        ring.set_rings(20);
-        ring.set_ring_segments(4);
+        // The sign of the aim: a whole ring and a broken one.
         let mut glow = StandardMaterial3D::new_gd();
         glow.set_shading_mode(ShadingMode::UNSHADED);
         glow.set_transparency(Transparency::ALPHA);
+        glow.set_cull_mode(CullMode::DISABLED);
         glow.set_flag(Flags::DISABLE_DEPTH_TEST, true);
-        glow.set_billboard_mode(BillboardMode::DISABLED);
-        ring.set_material(&glow.clone().upcast::<Material>());
-        let mut mark = MeshInstance3D::new_alloc();
-        mark.set_name("Mark");
-        mark.set_mesh(&ring);
-        mark.set_visible(false);
-        self.base_mut().add_child(&mark);
-        self.mark = Some(mark);
-        self.mark_material = Some(glow);
+        glow.set_flag(Flags::DISABLE_FOG, true);
+        glow.set_render_priority(SIGN_PRIORITY);
+        glow.set_flag(Flags::ALBEDO_FROM_VERTEX_COLOR, true);
+        for (name, parts) in [("SignInReach", 1), ("SignTooFar", 4)] {
+            let mut sign = MeshInstance3D::new_alloc();
+            sign.set_name(name);
+            sign.set_mesh(&ring_mesh(parts));
+            sign.set_material_override(&glow.clone().upcast::<Material>());
+            sign.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            sign.set_visible(false);
+            self.base_mut().add_child(&sign);
+            self.signs.push(sign);
+        }
+        self.sign_material = Some(glow);
     }
 
     fn rope_material(&self) -> Gd<ShaderMaterial> {
@@ -486,8 +559,12 @@ impl BfRope {
     fn draw(&mut self, dt: f32) {
         self.shake_time += dt;
         self.shake *= (-3.5 * dt).exp();
-        self.draw_mark();
+        self.draw_sign();
         let mut pins = self.show.pins.clone();
+        let paw = self.show.paw.and_then(|arm| self.bear()?.bind().paw(arm));
+        if let Some(paw) = paw {
+            pins = vec![Vec3::new(paw.x, paw.y, paw.z)];
+        }
         let free = pins.len();
         if let Some(&from) = pins.last() {
             match self.show.end {
@@ -545,37 +622,50 @@ impl BfRope {
         }
     }
 
-    fn draw_mark(&mut self) {
-        let mark_at = self.show.mark;
-        let camera = self
-            .base()
-            .get_viewport()
-            .and_then(|v| v.get_camera_3d())
-            .map(|c| c.get_global_position());
-        let Some(mark) = &mut self.mark else {
+    fn draw_sign(&mut self) {
+        let sign = self.show.sign;
+        for (i, ring) in self.signs.iter_mut().enumerate() {
+            let far = i == 1;
+            ring.set_visible(sign.is_some_and(|(s, _)| (s.says == Says::TooFar) == far));
+        }
+        let camera = self.base().get_viewport().and_then(|v| v.get_camera_3d());
+        let (Some((sign, strength)), Some(camera)) = (sign, camera) else {
             return;
         };
-        mark.set_visible(mark_at.is_some());
-        let Some((at, normal, firm)) = mark_at else {
-            return;
-        };
-        let place = at + normal * 0.02;
-        let turn = glam::Quat::from_rotation_arc(Vec3::Y, normal.normalize_or(Vec3::Y));
+        let eye = camera.get_global_transform().orthonormalized();
+        let mut place = sign.at + sign.normal * 0.02;
+        let mut basis = eye.basis * Basis::from_euler(EulerOrder::XYZ, Vector3::RIGHT * FRAC_PI_2);
+        if sign.lies {
+            let turn = glam::Quat::from_rotation_arc(Vec3::Y, sign.normal.normalize_or(Vec3::Y));
+            basis = Basis::from_quaternion(Quaternion::new(turn.x, turn.y, turn.z, turn.w));
+        } else if let Some(screen) = camera.get_viewport().map(|v| v.get_visible_rect().size) {
+            let high = (0.5 * camera.get_fov().to_radians()).tan();
+            let wide = high * screen.x / screen.y.max(1.0);
+            let local = eye.affine_inverse() * Vector3::new(place.x, place.y, place.z);
+            let (at, _) = on_screen(Vec3::new(local.x, local.y, local.z), (wide, high));
+            let at = eye * Vector3::new(at.x, at.y, at.z);
+            place = Vec3::new(at.x, at.y, at.z);
+        }
         let place = Vector3::new(place.x, place.y, place.z);
         // The same size on the screen at each distance.
-        let far = camera.map_or(4.0, |c| c.distance_to(place));
-        let size = (far * 0.28).clamp(0.6, 5.0);
-        let basis = Basis::from_quaternion(Quaternion::new(turn.x, turn.y, turn.z, turn.w));
-        mark.set_global_transform(Transform3D::new(
+        let far = eye.origin.distance_to(place);
+        let size = if sign.lies {
+            (far * 0.28).clamp(0.6, 5.0)
+        } else {
+            far * 0.42
+        };
+        let ring = &mut self.signs[usize::from(sign.says == Says::TooFar)];
+        ring.set_global_transform(Transform3D::new(
             basis * Basis::from_scale(Vector3::splat(size)),
             place,
         ));
-        if let Some(material) = &mut self.mark_material {
-            material.set_albedo(if firm {
-                Color::from_rgba(0.98, 0.95, 0.80, 0.9)
-            } else {
-                Color::from_rgba(0.95, 0.55, 0.20, 0.9)
-            });
+        if let Some(material) = &mut self.sign_material {
+            let colour = match sign.says {
+                Says::Holds => Color::from_rgba(1.0, 0.96, 0.78, 0.95),
+                Says::ComesLoose => Color::from_rgba(1.0, 0.60, 0.20, 0.95),
+                Says::TooFar => Color::from_rgba(1.0, 0.36, 0.24, 0.95),
+            };
+            material.set_albedo(colour.with_alpha(colour.a * strength));
         }
     }
 }
@@ -610,6 +700,17 @@ fn curve(pins: &[Vec3], free: usize, sag: f32, shake: f32, time: f32) -> Vec<Vec
         }
     }
     line
+}
+
+fn ring_mesh(parts: usize) -> Gd<ArrayMesh> {
+    let (points, light, indices) = rope_sign::ring(parts);
+    array_mesh(WornMesh {
+        normals: vec![Vec3::Y; points.len()],
+        uvs: vec![glam::Vec2::ZERO; points.len()],
+        colours: light.iter().map(|&l| [l; 3]).collect(),
+        positions: points,
+        indices,
+    })
 }
 
 fn array_mesh(mesh: WornMesh) -> Gd<ArrayMesh> {

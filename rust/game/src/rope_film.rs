@@ -21,13 +21,14 @@
 //!   press), `aim` (hold the rope button; the next step lets it go), `up`,
 //!   `down`, `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
 //!   way of the bear around), `again` (puts the bear back at the start, so
-//!   that one run can try many moves), `turn45` (turns the way by degrees).
+//!   that one run can try many moves), `turn45` (turns the way by degrees),
+//!   `yank_seconds:0.2` (sets a value of `BfRope`).
 //! - The camera is at `yaw` degrees from behind the bear and `pitch` degrees
 //!   up. It keeps the last value, and moves there smoothly.
 //! - `--bf-rope-free=M` looks from a camera of the film, M metres away, and
 //!   not through the camera of the game. It shows the whole swing.
 //! - `--bf-rope-limbs=LeftArm,RightLeg` come off before the start.
-//! - `--bf-rope-trace` prints the state of the bear four times a second.
+//! - `--bf-rope-trace` prints the state of the bear 20 times a second.
 
 use crate::bear::{BfBear, BEAR_GROUP};
 use crate::follow_camera::{BfFollowCamera, FOLLOW_CAMERA_GROUP};
@@ -273,9 +274,10 @@ impl BfRopeFilm {
         let events = bear.bind_mut().take_tap_events();
         if f.trace {
             for e in &events {
-                godot_print!("  {:.2} s event {e}", f.total);
+                let y = bear.get_global_position().y;
+                godot_print!("  {:.2} s event {e} y {y:.2} v {:.1}", f.total, v.length());
             }
-            if f.total - f.last_trace >= 0.25 {
+            if f.total - f.last_trace >= 0.05 {
                 f.last_trace = f.total;
                 let at = bear.get_global_position();
                 godot_print!(
@@ -316,6 +318,18 @@ impl BfRopeFilm {
             f.time = 0.0;
             f.index += 1;
             return true;
+        }
+        if f.time == 0.0 {
+            for (name, value) in step.names.iter().filter_map(|n| n.split_once(':')) {
+                let rope = self.node(crate::rope_look::ROPE_GROUP);
+                if let (Some(mut rope), Ok(value)) = (rope, value.parse::<f32>()) {
+                    let value = match name {
+                        "real_throw" => (value > 0.0).to_variant(),
+                        _ => value.to_variant(),
+                    };
+                    rope.set(name, &value);
+                }
+            }
         }
         if f.time == 0.0 && step.names.iter().any(|n| n == "again") {
             godot_print!("  {:.2} s event again", f.total);

@@ -914,7 +914,7 @@ impl BearAnim {
             AnimMode::Swim(m) => Some(m),
             _ => None,
         };
-        let plunge = self.plunge(&input.view, mode_ground && !input.on_floor);
+        let plunge = self.plunge(&input.view, mode_ground && !input.on_floor, origin, ground);
         let swim = self
             .swim
             .update(&p.swim, swim_move.as_ref(), plunge, turn, input.limbs, dt);

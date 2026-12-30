@@ -113,6 +113,13 @@ goes away or breaks, a spike in it comes out too.
   today.
 - **A wall.** If the bear pushes into a wall, it grabs the wall as today. The
   rope stays on it as a safety line.
+- **Rest at a wall.** A bear that lets go near its spike hangs at once, also on
+  steep rock. It takes the wall again after a new push of the stick. If it
+  fell off, it rests to about 60% of its strength and then goes on by itself.
+- **Near the spike.** In the free air, the bear stops 0.6 m below its spike,
+  and the swing dies there. It does not whirl.
+- **The spike comes out.** If the bear pulls at the end of its rope for 1.5 s,
+  on the ground or in water, the spike comes out and the bear goes on.
 - **Let go in a swing.** The bear keeps the speed of the swing, as in each
   jump. It stretches, tucks, and opens for the landing.
 - **A hard hit.** The feet take a wall up to 12 m/s. Faster, the bear

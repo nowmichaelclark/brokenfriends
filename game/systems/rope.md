@@ -40,6 +40,10 @@ materials are guesses.
   `grip_speed` (17 m/s) the rope pulls out of the paws, and the bear falls on
   with half of its speed (`rope_lost`).
 - **A roof** right over the bear stops the pull up the rope.
+- **Rest:** `rope_rest` is a bear that lets go of a wall near its spike.
+  `rest_until` says when it takes the wall again. `strain` counts the pull at
+  the end of the rope (`rope_pulled_out`). A leap out of the water does not
+  start a hang.
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,

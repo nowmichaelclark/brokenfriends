@@ -33,6 +33,11 @@ materials are guesses.
   tumbles. If the player pushes the stick to the wall, its feet take up to
   `wall_speed` (12 m/s). A jerk of the rope over the `damage_speed` of the
   seams tears at the arms that hold it (`rope_jerk`).
+- **A fast catch costs.** Over `soft_catch_speed` (5 m/s), the rope turns a
+  part of the fall into a swing and takes stamina (`rope_fast_catch`). At
+  `grip_speed` (17 m/s) the rope pulls out of the paws, and the bear falls on
+  with half of its speed (`rope_lost`).
+- **A roof** right over the bear stops the pull up the rope.
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **Events:** `rope_plant`, `rope_throw:Xm`, `rope_no_target`, `rope_no_place`,

@@ -789,7 +789,7 @@ impl Form {
     pub fn far_voxel_m(&self) -> f32 {
         (self.voxel_m * mesh::FAR_VOXEL)
             .min(self.thin_m * 0.85)
-            .min(1.3)
+            .min(1.15)
             .max(self.voxel_m)
     }
 

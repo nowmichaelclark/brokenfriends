@@ -154,12 +154,31 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let part = smooth(-0.1, 0.2, soft(x, y, [4; 2], 54));
             base + (0.11 * dome - 0.07 + 0.05 * (own - 0.5) - 0.1 * crack) * part
         }
-        // Wind cuts snow into streaks, and the ice under it has white cracks.
+        // The sun melts the top of a glacier into a crust of coarse white grains.
+        // Dirt melts round holes into it, the grey bands are old layers of dust,
+        // and the closed cracks are thin blue lines, a few of them only. (Long
+        // streaks and a net of white cracks had made it look like plaster.)
         Some(Rock::Ice) => {
-            let streak = soft(x, y, [6, 38], 61) + 0.6 * soft(x, y, [11, 71], 62);
-            let (e, _) = net(x, y, 3, 63);
-            let crack = 1.0 - smooth(0.0, 0.035, e);
-            0.35 * base + 0.13 * streak + 0.12 * crack
+            let (e, own) = net(x, y, 40, 61);
+            let grain = 0.07 * (own - 0.5) - 0.05 * smooth(0.14, 0.0, e);
+            let dirt = smooth(
+                -0.02,
+                0.3,
+                soft(x, y, [3; 2], 62) + 0.4 * soft(x, y, [9; 2], 64),
+            );
+            let (h, hole) = net(x, y, 17, 65);
+            let pit = if hole > 0.45 {
+                smooth(0.3, 0.5, h)
+            } else {
+                0.0
+            };
+            let (c, side) = net(x, y, 4, 63);
+            let crack = if side > 0.35 {
+                1.0 - smooth(0.0, 0.03, c)
+            } else {
+                0.0
+            };
+            0.35 * base + grain - 0.16 * dirt * (0.5 + 0.5 * pit) - 0.2 * pit * dirt - 0.09 * crack
         }
         // The thin beds of the sandstone come out as lines, like a map.
         Some(Rock::Sandstone) => {
@@ -169,7 +188,7 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let bare = smooth(-0.12, 0.16, soft(x, y, [5; 2], 73));
             // Weak: the shader lays the tile over itself, and strong lines were like
             // the grain of a plank.
-            base * (1.0 - 0.2 * bare) + (0.09 * step - 0.045) * bare
+            base * (1.0 - 0.1 * bare) + (0.04 * step - 0.02) * bare
         }
         // Quartzite breaks into sharp pieces that fit to each other.
         Some(Rock::Quartzite) => {

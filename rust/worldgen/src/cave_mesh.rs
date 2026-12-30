@@ -233,7 +233,7 @@ pub struct ChunkMesh {
     /// own colour of the form (1) and not of the rock family (0).
     pub baked: Vec<[f32; 4]>,
     /// The indices up to here are the walls (Surface Nets). The rest are
-    /// the exact faces of crystals and rimstone.
+    /// the exact faces of broken rock, crystals and rimstone.
     pub wall_indices: usize,
     /// Three indices for each triangle, clockwise seen from the air
     /// (the front face in Godot).
@@ -585,6 +585,8 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     let raw = surface(&field, origin);
     let mut out = apply_ground_rules(input, key, &raw);
     out.wall_indices = out.indices.len();
+    join_skins(&mut out);
+    crate::cave_stones::add(input, &mut out);
     shade_behind_crystals(input, key, &mut out);
     add_crystals(input, key, &mut out);
     add_gours(input, key, &mut out);
@@ -1084,6 +1086,39 @@ fn rock_side(caves: &Caves, pos: [f32; 3], own: bool) -> f32 {
         0.4
     } else {
         0.0
+    }
+}
+
+/// A few corners with another skin than all those round them (where a second cave
+/// comes just as near) were a tile of another colour on the floor. They get the
+/// skin that most of their neighbours have.
+fn join_skins(out: &mut ChunkMesh) {
+    let first = out.uvs.first().map_or(0.0, |u| u[1]);
+    if out.uvs.iter().all(|u| u[1] == first) {
+        return;
+    }
+    for _ in 0..4 {
+        // For each corner: a skin, and how many more corners have it than not.
+        // The count of Boyer and Moore: a true majority always stays.
+        let mut most: Vec<(f32, i32)> = vec![(0.0, 0); out.uvs.len()];
+        for t in out.indices.chunks_exact(3) {
+            for k in 0..3 {
+                let (a, skin) = (t[k] as usize, out.uvs[t[(k + 1) % 3] as usize][1]);
+                let m = &mut most[a];
+                if m.1 == 0 {
+                    *m = (skin, 1);
+                } else if m.0 == skin {
+                    m.1 += 1;
+                } else {
+                    m.1 -= 1;
+                }
+            }
+        }
+        for (uv, (skin, n)) in out.uvs.iter_mut().zip(most) {
+            if n >= 2 {
+                uv[1] = skin;
+            }
+        }
     }
 }
 

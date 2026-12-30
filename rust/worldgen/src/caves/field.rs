@@ -864,6 +864,8 @@ pub(crate) fn make_shapes(
 
 /// The grain comes back over this distance from a mouth, in metres.
 const CALM_M: f32 = 4.0;
+/// The part of the grain that hard rock keeps at a mouth.
+const MOUTH_GRAIN: f32 = 0.7;
 /// The rim of a wide pit is even this far over and under the ground, in metres.
 const EDGE_DEEP_M: f32 = 6.0;
 /// The wall is even this far over and under a shore, and has its whole grain
@@ -1276,7 +1278,17 @@ impl Caves {
         } else {
             0.0
         };
-        let mut part = mouth;
+        // Hard rock breaks at its cracks and beds at a mouth too: with no grain
+        // there, each mouth was a smooth hole, as if from a drill.
+        let hard = matches!(
+            s.grain,
+            Grain::Slabs | Grain::Blocks | Grain::Columns | Grain::Beds
+        );
+        let mut part = if hard {
+            MOUTH_GRAIN + (1.0 - MOUTH_GRAIN) * mouth
+        } else {
+            mouth
+        };
         for y in &s.shores {
             part = part.min(smoothstep(SHORE_M.0, SHORE_M.1, (p[1] - y).abs()));
         }

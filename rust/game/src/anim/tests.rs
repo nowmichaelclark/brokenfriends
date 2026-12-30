@@ -1016,3 +1016,28 @@ fn a_bear_looks_at_the_place_of_a_lost_arm() {
     let nose = w.pose.head * Vec3::Z;
     assert!(nose.x.abs() < 0.8, "it still looks to {nose}");
 }
+
+#[test]
+fn a_fall_that_stopped_before_the_ground_is_no_hard_landing() {
+    let mut w = Walker::new(Plane::flat());
+    w.y = 3.0;
+    // The bear falls fast, and then a rope lets it down slowly.
+    while w.y > 1.0 {
+        w.y -= 9.0 * DT;
+        w.step(0.0, false);
+    }
+    while w.y > 0.0 {
+        w.y = (w.y - 1.0 * DT).max(0.0);
+        w.step(0.0, false);
+    }
+    let hips = |w: &Walker| w.pose.body.transform_point3(w.rig.hip_pivot).y;
+    let mut lowest = 1.0_f32;
+    for _ in 0..40 {
+        w.step(0.0, true);
+        lowest = lowest.min(hips(&w));
+    }
+    assert!(
+        lowest > 0.6 * w.rig.hip_height(),
+        "the hips are at {lowest}"
+    );
+}

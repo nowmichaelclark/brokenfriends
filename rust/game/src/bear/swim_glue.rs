@@ -237,7 +237,9 @@ impl BfBear {
                 wish: [wish.x, wish.y],
                 jog,
                 dive: self.diving.then_some(vertical),
-                speed_scale: swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &p),
+                // A ball drifts to its limbs a little faster than it wriggles.
+                speed_scale: swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &p)
+                    .max(if self.is_ball() { 0.5 } else { 0.0 }),
                 wind: [self.wind.x, self.wind.z],
                 wet: self.wet.mean(),
                 stamina: self.stamina,

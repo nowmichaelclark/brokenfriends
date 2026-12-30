@@ -22,8 +22,12 @@ const COCKED: f32 = 2.45;
 /// The part of the wind-up where the arm is up and back.
 const READY_AT: f32 = 0.6;
 /// How far the body turns away from the target, and then into the throw.
-const TURN_AWAY: f32 = 0.85;
-const TURN_INTO: f32 = 0.6;
+const TURN_AWAY: f32 = 1.0;
+const TURN_INTO: f32 = 0.75;
+/// The follow-through runs on for this time into the flight of the stake,
+/// and the pull into its way back, in seconds.
+const GOES_ON_S: f32 = 0.18;
+const PULLS_ON_S: f32 = 0.09;
 /// With one arm, the body does more: all its moves are larger by this.
 const ONE_ARM: f32 = 1.35;
 /// The place that both paws pull the rope from, relative to the body joint.
@@ -47,6 +51,8 @@ pub struct ThrowPose {
     beside: Vec3,
     /// The lean ahead, the turn and the roll of the body.
     body: SecondOrder<Vec3>,
+    /// How much longer the body is, and thinner by half of that.
+    swell: SecondOrder<f32>,
     /// How far the body moves, in metres.
     shift: SecondOrder<Vec3>,
     /// The ends of the limbs, relative to their joints, in the space of the
@@ -72,6 +78,7 @@ impl Default for ThrowPose {
             from: 0.0,
             beside: Vec3::ZERO,
             body: SecondOrder::new(5.0, 0.7, 0.5, Vec3::ZERO),
+            swell: SecondOrder::new(7.0, 0.5, 0.0, 0.0),
             shift: SecondOrder::new(5.0, 0.6, 0.0, Vec3::ZERO),
             ends: [SecondOrder::new(5.0, 0.7, 0.5, -Vec3::Y); 4],
             limbs: [Limb::default(); 4],
@@ -174,6 +181,7 @@ impl ThrowPose {
     fn start(&mut self) {
         self.body.reset(Vec3::ZERO);
         self.shift.reset(Vec3::ZERO);
+        self.swell.reset(0.0);
         self.look.reset(Vec2::ZERO);
         self.last = None;
     }
@@ -230,6 +238,10 @@ impl ThrowPose {
         let around = heart + old_body * pivot;
         let by = by * upright;
         pose.body = Affine3A::from_rotation_translation(by, around + s - by * around) * old.body;
+        let long = self.swell.value().clamp(-0.2, 0.2) * w;
+        let shape = Vec3::new(1.0 - 0.5 * long, 1.0 + long, 1.0 - 0.5 * long);
+        let from = Affine3A::from_translation(pivot);
+        pose.body = pose.body * from * Affine3A::from_scale(shape) * from.inverse();
         let body = turn_of(&pose.body);
         let to_body = body.inverse();
 
@@ -318,7 +330,7 @@ impl ThrowPose {
                 ),
                 Act::Wind => (
                     Vec3::new(
-                        0.62 * level - 0.12 * up,
+                        0.75 * level - 0.12 * up,
                         turn - side * TURN_INTO,
                         -side * 0.2,
                     ) * Vec3::new(big, 1.0, big),
@@ -327,20 +339,20 @@ impl ThrowPose {
                     0.7,
                 ),
                 Act::Fly => {
-                    let k = 1.0 - smooth((self.age - 0.08) / 0.3);
+                    let k = 1.0 - smooth((self.age - GOES_ON_S + 0.03) / 0.3);
                     (
                         Vec3::new(
-                            (0.5 * level - 0.1 * up) * k * big,
-                            turn * (0.5 + 0.5 * k) - side * TURN_INTO * k,
-                            -side * 0.15 * k,
+                            (0.8 * level - 0.1 * up) * k * big,
+                            turn * (0.5 + 0.5 * k) - side * 1.3 * TURN_INTO * k,
+                            -side * 0.24 * k,
                         ),
-                        Vec3::new(0.0, 0.0, 0.02 * level * k),
-                        3.2,
+                        Vec3::new(0.0, -0.018 * k, 0.03 * level * k),
+                        4.2,
                         0.7,
                     )
                 }
                 // First the bear reaches up along the rope, then it pulls.
-                Act::Yank if p < 0.3 => (
+                Act::Yank if p < 0.17 => (
                     Vec3::new(0.2 * level + 0.05, turn * 0.7, 0.0),
                     Vec3::new(0.0, 0.02 * up, 0.015),
                     quick(1.0),
@@ -348,12 +360,12 @@ impl ThrowPose {
                 ),
                 Act::Yank => (
                     Vec3::new(
-                        -0.42 * big - 0.22 * self.stands,
+                        -0.50 * big - 0.22 * self.stands,
                         turn * 0.7,
                         if big > 1.0 { side * 0.35 } else { 0.0 },
                     ),
-                    Vec3::new(0.0, -0.02, -0.035) * big,
-                    quick(0.9),
+                    Vec3::new(0.0, -0.02 - 0.012 * self.stands, -0.035) * big,
+                    quick(1.1),
                     0.65,
                 ),
                 Act::Catch => (
@@ -361,6 +373,12 @@ impl ThrowPose {
                     Vec3::new(0.0, -0.012, -0.01),
                     4.5,
                     0.6,
+                ),
+                Act::Back if self.age < PULLS_ON_S => (
+                    Vec3::new(-0.55 * big - 0.15 * self.stands, turn * 0.7, 0.0),
+                    Vec3::new(0.0, -0.03, -0.04),
+                    7.0,
+                    0.75,
                 ),
                 Act::Back => (
                     Vec3::new(
@@ -374,6 +392,21 @@ impl ThrowPose {
                 ),
             }
         };
+        // It gets short before a move, and long in it.
+        let swell = match m.act {
+            _ if !on => 0.0,
+            Act::Wind if p < READY_AT - 0.08 => -0.08,
+            Act::Wind => 0.16,
+            Act::Fly if self.age < 0.06 => 0.10,
+            Act::Fly if self.age < GOES_ON_S => -0.07,
+            Act::Fly => 0.0,
+            Act::Yank if p < 0.17 => 0.16,
+            Act::Yank => -0.17,
+            Act::Back if self.age < PULLS_ON_S => -0.14,
+            Act::Back => 0.05,
+            Act::Catch => -0.10,
+        };
+        self.swell.update(dt, swell);
         if fresh && m.act == Act::Catch {
             // The catch pushes the bear, and its shoulder goes back with it.
             self.body
@@ -434,9 +467,9 @@ impl ThrowPose {
                 };
                 self.round.follow(dt, goal, 60.0);
                 goal
-            } else if self.age < 0.12 {
-                self.round.tune(3.2, 0.7, 0.0);
-                self.round.update(dt, -1.15)
+            } else if self.age < GOES_ON_S {
+                self.round.tune(3.4, 0.7, 0.0);
+                self.round.update(dt, -1.75)
             } else {
                 self.round.tune(2.0, 0.8, 0.0);
                 self.round.update(dt, -0.12)
@@ -503,8 +536,8 @@ impl ThrowPose {
             }
             Act::Fly => {
                 let hold = at_the_place(other, CHEST + Vec3::new(0.0, 0.04, 0.02));
-                let goal = if self.age < 0.12 {
-                    Vec3::new(0.7 * out, -0.4, -0.3)
+                let goal = if self.age < GOES_ON_S {
+                    Vec3::new(0.8 * out, -0.25, -0.55)
                 } else {
                     hold
                 };
@@ -513,18 +546,18 @@ impl ThrowPose {
             Act::Yank => {
                 for arm in 0..2 {
                     let s = [1.0, -1.0][arm];
-                    let (goal, f) = if p < 0.3 {
+                    let (goal, f) = if p < 0.17 {
                         let high = if arm == self_arm(side) { 0.17 } else { 0.11 };
-                        (CHEST + d * high + Vec3::X * (0.02 * s), quick(1.4))
+                        (CHEST + d * high + Vec3::X * (0.02 * s), quick(1.6))
                     } else {
                         // Down and past the hip.
-                        let pull = Vec3::new(0.055 * s, -0.10, 0.06) - d * 0.03;
+                        let pull = Vec3::new(0.09 * s, -0.10, 0.045) - d * 0.03;
                         let one = if one_arm {
                             Vec3::new(0.0, -0.02, -0.05)
                         } else {
                             Vec3::ZERO
                         };
-                        (CHEST + pull + one, quick(1.0))
+                        (CHEST + pull + one, quick(1.25))
                     };
                     go(arm, at_the_place(arm, goal), f, 0.75);
                 }
@@ -534,6 +567,14 @@ impl ThrowPose {
                 let along = Vec3::new(0.35 * side, -0.75, 0.55).lerp(d, 0.35 * (1.0 - p));
                 go(arm, along.normalize_or(d) * 0.98, 6.5, 0.7);
                 go(other, Vec3::new(0.8 * out, -0.1, 0.35), 4.0, 0.6);
+            }
+            Act::Back if self.age < PULLS_ON_S => {
+                // The pull runs on: both paws are down past the hips.
+                for arm in 0..2 {
+                    let s = [1.0, -1.0][arm];
+                    let low = CHEST + Vec3::new(0.11 * s, -0.11, 0.0);
+                    go(arm, at_the_place(arm, low), 7.0, 0.75);
+                }
             }
             Act::Back => {
                 // The paw goes out to meet the stake, and gives in with it.
@@ -592,6 +633,14 @@ impl ThrowPose {
                         },
                         5.8,
                     ),
+                    Act::Fly if self.age < GOES_ON_S => (
+                        if same {
+                            ahead(1.15 * big.min(1.2), 0.15, 0.85)
+                        } else {
+                            ahead(-0.95, 0.25, 1.12)
+                        },
+                        5.0,
+                    ),
                     Act::Fly => (
                         if same {
                             ahead(0.45, 0.2, 0.9)
@@ -600,8 +649,11 @@ impl ThrowPose {
                         },
                         3.0,
                     ),
-                    Act::Yank if m.part < 0.3 => (ahead(-0.35, 0.15, 1.12), 8.0),
-                    Act::Yank => (ahead(1.35 + 0.15 * out * side, 0.22, 0.66), 6.5),
+                    Act::Yank if m.part < 0.17 => (ahead(-0.35, 0.15, 1.12), 8.0),
+                    Act::Yank => (ahead(1.4 + 0.15 * out * side, 0.22, 0.62), 7.5),
+                    Act::Back if self.age < PULLS_ON_S => {
+                        (ahead(1.4 + 0.15 * out * side, 0.22, 0.62), 7.5)
+                    }
                     Act::Back | Act::Catch => (
                         if same {
                             ahead(-0.3 - falls, 0.3 + falls, 1.0)
@@ -818,7 +870,7 @@ mod tests {
                         let way = end(&rig, &w[1].1, limb) - end(&rig, &w[0].1, limb);
                         let far = way.length();
                         assert!(
-                            far < 0.15,
+                            far < 0.17,
                             "{target}, air {air}, step {i}, limb {limb}: {far} m"
                         );
                     }

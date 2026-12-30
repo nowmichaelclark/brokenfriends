@@ -7,6 +7,7 @@ use crate::bear_looks::{self, FurLayers};
 use crate::bear_shape::{self, PartId, Recipe, Seam, Skin};
 use crate::lost_limb::PartLook;
 use crate::ragdoll::RagdollPart;
+use crate::rope_pose::{RopeMove, RopePose};
 use crate::tumble::{self, BodyDef};
 use crate::verlet::{Thread, ThreadParams, LIMB_JOINT};
 use godot::classes::base_material_3d::{Flags, ShadingMode};
@@ -743,6 +744,9 @@ pub struct BfBearModel {
     anim_us: f32,
     seams: Vec<(PartId, Option<Seam>)>,
     skins: Vec<(PartId, Skin)>,
+    /// The pose on the rope, over the pose of `anim`.
+    rope: RopePose,
+    rope_move: Option<RopeMove>,
     /// The wet value of each part, in the order of `PartId::ALL`.
     wet: Vec<f32>,
     triangles: usize,
@@ -841,6 +845,26 @@ impl BfBearModel {
         self.skins.iter().find(|s| s.0 == id).map(|s| &s.1)
     }
 
+    /// Tells the pose what the bear does on its rope. `None`: it is off it.
+    pub fn set_rope(&mut self, rope: Option<RopeMove>) {
+        self.rope_move = rope;
+    }
+
+    /// The places of the paws on the rope in this frame, in the world, from
+    /// the highest one down, and how much the pose shows (0 to 1).
+    pub fn paws_on_rope(&self) -> (Vec<Vector3>, f32) {
+        let mut paws = Vec::new();
+        if let (Some(rig), Some(m)) = (self.rig, self.rope_move) {
+            for arm in self.rope.paws_from_top(m.arms) {
+                if let Some(mut part) = self.part(LIMBS[arm]) {
+                    let paw = to_vector(rig.limb_tip[arm]);
+                    paws.push(part.get_global_transform_interpolated() * paw);
+                }
+            }
+        }
+        (paws, self.rope.weight())
+    }
+
     /// Poses the parts for one physics step. The bear calls this.
     pub fn animate(&mut self, input: &AnimInput, ground: &mut dyn Ground) {
         let Some(rig) = self.rig else {
@@ -851,7 +875,10 @@ impl BfBearModel {
         }
         let start = std::time::Instant::now();
         let params = self.anim_params();
-        let pose = self.anim.update(&rig, &params, input, ground);
+        let mut pose = self.anim.update(&rig, &params, input, ground);
+        let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
+        self.rope
+            .step(self.rope_move, turn, &mut pose, &rig, input.dt);
         self.apply_pose(&pose);
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;

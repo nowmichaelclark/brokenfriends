@@ -9,6 +9,7 @@ use crate::rope::{
     stamina_on_rope, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile,
 };
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
+use crate::rope_pose::RopeMove;
 use godot::classes::Node3D as GdNode3D;
 
 /// A bear that moves more than this in one step was put at a new place (a
@@ -69,22 +70,6 @@ pub(super) struct RopeKit {
     node: Option<Gd<BfRope>>,
 }
 
-/// What the pose of a bear on the rope needs to know.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // The rope poses of `anim.rs` read it.
-pub struct RopeMove {
-    /// The way from the bear up along the rope.
-    pub along: Vec3,
-    /// The rope pulls.
-    pub tight: bool,
-    /// The speed up the rope in m/s (negative is down).
-    pub reel: f32,
-    /// The velocity of the bear.
-    pub velocity: Vec3,
-    /// The normal of the wall at its feet.
-    pub wall: Option<Vec3>,
-}
-
 impl BfBear {
     /// The rope buttons of the keyboard and the gamepad: R or X for the
     /// rope, E or the right trigger for up, Q or the left trigger for down.
@@ -117,23 +102,43 @@ impl BfBear {
         to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT
     }
 
-    /// The belly of the visible bear, in this frame. The rope ends there.
-    pub fn belly(&self) -> Vector3 {
-        if let Some(torso) = self.ragdoll.as_ref().and_then(|r| r.torso()) {
-            return torso.get_global_position();
+    /// The body of the visible bear in this frame: the part of the model, or
+    /// the body of the ragdoll.
+    pub fn visible_body(&self) -> Transform3D {
+        if let Some(mut torso) = self.ragdoll.as_ref().and_then(|r| r.torso()) {
+            return torso.get_global_transform_interpolated();
         }
         let part = self
             .model
             .as_ref()
             .and_then(|m| m.bind().part(crate::bear_shape::PartId::Body));
-        let node = match part {
+        let mut node = match part {
             Some(part) => part.upcast::<GdNode3D>(),
             None => self.base().clone().upcast::<GdNode3D>(),
         };
-        let mut node = node;
-        let t = node.get_global_transform_interpolated();
-        // The middle of the body part, a little to the front.
-        t.origin + t.basis * Vector3::new(0.0, 0.03, 0.055)
+        node.get_global_transform_interpolated()
+    }
+
+    /// The body of the ragdoll, while the bear tumbles.
+    pub fn ragdoll_body(&self) -> Option<Gd<godot::classes::RigidBody3D>> {
+        self.ragdoll.as_ref()?.torso()
+    }
+
+    /// The way of the rope over the bear in this frame, from a rope that
+    /// comes from `from`: through the paws that hold it, to the belly.
+    pub fn rope_over_bear(&self, from: Vector3) -> Vec<Vector3> {
+        let belly = self.visible_body() * Vector3::new(-0.01, -0.02, 0.082);
+        let mut way = Vec::new();
+        if let (Some(model), None) = (&self.model, &self.ragdoll) {
+            let (paws, k) = model.bind().paws_on_rope();
+            let far = from.distance_to(belly).max(0.01);
+            for paw in paws {
+                let part = (from.distance_to(paw) / far).clamp(0.0, 1.0);
+                way.push(from.lerp(belly, part).lerp(paw, k));
+            }
+        }
+        way.push(belly);
+        way
     }
 
     /// The body part of the visible bear, and the rope that it wears on it.
@@ -156,17 +161,16 @@ impl BfBear {
     }
 
     /// What the pose of a bear on the rope needs. `None` off the rope.
-    #[allow(dead_code)] // The rope poses of `anim.rs` read it.
-    pub fn rope_move(&self) -> Option<RopeMove> {
+    fn rope_move(&self) -> Option<RopeMove> {
         let Rope::Planted(planted) = &self.rope.rope else {
             return None;
         };
         planted.hanging.then(|| RopeMove {
             along: (planted.line.pin() - self.middle()).normalize_or(Vec3::Y),
-            tight: self.rope.tight,
             reel: self.rope.reel,
             velocity: to_glam(self.base().get_velocity()),
             wall: self.rope.wall,
+            arms: [self.limbs.has(0), self.limbs.has(1)],
         })
     }
 
@@ -782,6 +786,10 @@ impl BfBear {
         }
         if let (true, Some(torso)) = (tumbles, torso) {
             self.hold_ragdoll(delta, torso);
+        }
+        let hold = self.rope_move();
+        if let Some(model) = &mut self.model {
+            model.bind_mut().set_rope(hold);
         }
         self.show_rope();
     }

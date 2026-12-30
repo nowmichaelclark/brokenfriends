@@ -54,6 +54,7 @@ mod rocks;
 mod rope;
 mod rope_film;
 mod rope_look;
+mod rope_pose;
 mod scatter;
 mod smoke_cave_check;
 mod smoke_dose;

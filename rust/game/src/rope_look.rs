@@ -216,8 +216,9 @@ pub struct BfRope {
     spike: Option<Gd<MeshInstance3D>>,
     mark: Option<Gd<MeshInstance3D>>,
     mark_material: Option<Gd<StandardMaterial3D>>,
-    /// The rope that the bear wears: a child of its body part.
+    /// The rope that the bear wears: on its body part, and on the ragdoll.
     worn: Option<Gd<MeshInstance3D>>,
+    worn_on_ragdoll: Option<Gd<MeshInstance3D>>,
     worn_material: Option<Gd<ShaderMaterial>>,
     swing: WornSwing,
     loops: f32,
@@ -361,24 +362,19 @@ impl BfRope {
             .ok()
     }
 
-    /// The belly of the bear in this frame.
-    fn belly(&self) -> Option<Vector3> {
-        let bear = self.bear()?;
-        let belly = bear.bind().belly();
-        Some(belly)
-    }
-
     /// The rope that the bear wears: loops as a sash, and the spike below
-    /// them (`worn_rope.rs`). The mesh is made once. It hangs on the body
-    /// part, thus it follows each movement and each tumble.
+    /// them (`worn_rope.rs`). The mesh is made once. It goes with the body
+    /// part, or with the body of the ragdoll.
     fn wear(&mut self, dt: f32) {
+        let Some(bear) = self.bear() else {
+            return;
+        };
         if self.worn.as_ref().is_none_or(|n| !n.is_instance_valid()) {
             let params = WornParams {
                 radius: 0.5 * self.thickness_m.max(0.002),
                 ..WornParams::default()
             };
-            let Some((mut body, mesh)) = self.bear().and_then(|b| b.bind().worn_rope(&params))
-            else {
+            let Some((mut body, mesh)) = bear.bind().worn_rope(&params) else {
                 return;
             };
             let material = self.rope_material();
@@ -399,7 +395,21 @@ impl BfRope {
         let wanted = loops_left(self.show.out, self.length_m);
         let step = WEAR_RATE * dt;
         self.loops += (wanted - self.loops).clamp(-step, step);
-        let on = node.get_global_transform_interpolated();
+        // The ragdoll has its own body: the same rope goes on it.
+        let torso = bear.bind().ragdoll_body();
+        let has = self
+            .worn_on_ragdoll
+            .as_ref()
+            .is_some_and(|n| n.is_instance_valid());
+        if let (Some(mut torso), Some(mesh), false) = (torso, node.get_mesh(), has) {
+            let mut copy = MeshInstance3D::new_alloc();
+            copy.set_mesh(&mesh);
+            copy.set_material_override(&*material);
+            copy.set_layer_mask(node.get_layer_mask());
+            torso.add_child(&copy);
+            self.worn_on_ragdoll = Some(copy);
+        }
+        let on = bear.bind().visible_body();
         let turn = on.basis.orthonormalized().transposed();
         let middle = Vec3::new(on.origin.x, on.origin.y, on.origin.z);
         let to_body = |w: Vec3| {
@@ -426,25 +436,32 @@ impl BfRope {
         self.shake_time += dt;
         self.shake *= (-3.5 * dt).exp();
         self.draw_mark();
-        let end = match self.show.end {
-            RopeEnd::At(place) => Some(place),
-            RopeEnd::Bear => self.belly().map(|b| Vec3::new(b.x, b.y, b.z)),
-        };
-        let out = !self.show.pins.is_empty() && end.is_some();
+        let mut pins = self.show.pins.clone();
+        let free = pins.len();
+        if let Some(&from) = pins.last() {
+            match self.show.end {
+                RopeEnd::At(place) => pins.push(place),
+                RopeEnd::Bear => {
+                    let from = Vector3::new(from.x, from.y, from.z);
+                    let way = self.bear().map(|b| b.bind().rope_over_bear(from));
+                    pins.extend(way.into_iter().flatten().map(|v| Vec3::new(v.x, v.y, v.z)));
+                }
+            }
+        }
+        let out = pins.len() > free;
         if let Some(tube) = &mut self.tube {
             tube.set_visible(out);
         }
         if let Some(spike) = &mut self.spike {
             spike.set_visible(out);
         }
-        let (true, Some(end)) = (out, end) else {
+        if !out {
             return;
-        };
-        let mut pins = self.show.pins.clone();
+        }
         let top = pins[0];
-        pins.push(end);
         let line = curve(
             &pins,
+            free,
             if self.show.tight { 0.0 } else { 0.06 },
             self.shake,
             self.shake_time,
@@ -504,14 +521,14 @@ impl BfRope {
 }
 
 /// The line that the rope is drawn along: through all pins, with a sag in
-/// the last part and a shake that goes away.
-fn curve(pins: &[Vec3], sag: f32, shake: f32, time: f32) -> Vec<Vec3> {
+/// the free part (the one that ends at pin `free`) and a shake that goes
+/// away.
+fn curve(pins: &[Vec3], free: usize, sag: f32, shake: f32, time: f32) -> Vec<Vec3> {
     let mut line = vec![pins[0]];
-    let last = pins.len() - 2;
     for (i, w) in pins.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let long = a.distance(b);
-        let bent = i == last && (sag > 0.0 || shake > 1e-4);
+        let bent = i + 1 == free && (sag > 0.0 || shake > 1e-4);
         let n = if bent {
             ((long / PIECE_M).ceil() as usize).clamp(1, MAX_PIECES)
         } else {
@@ -569,7 +586,7 @@ mod tests {
             Vec3::new(1.0, 4.0, 0.0),
             Vec3::new(3.0, 1.0, 0.0),
         ];
-        let line = curve(&pins, 0.06, 0.02, 0.3);
+        let line = curve(&pins, 2, 0.06, 0.02, 0.3);
         for pin in pins {
             let near = line
                 .iter()
@@ -578,10 +595,10 @@ mod tests {
             assert!(near < 1e-3, "{pin}: {near}");
         }
         // A tight rope with no shake is straight.
-        assert_eq!(curve(&pins, 0.0, 0.0, 0.3).len(), pins.len());
+        assert_eq!(curve(&pins, 2, 0.0, 0.0, 0.3).len(), pins.len());
         // A loose rope sags.
         let level = [Vec3::ZERO, Vec3::X * 4.0];
-        let low = curve(&level, 0.06, 0.0, 0.0)
+        let low = curve(&level, 1, 0.06, 0.0, 0.0)
             .iter()
             .map(|p| p.y)
             .fold(f32::MAX, f32::min);

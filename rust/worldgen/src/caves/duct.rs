@@ -69,7 +69,7 @@ impl Duct {
 
     /// How far a point is from the line, as the outline counts it.
     #[inline]
-    fn from_line(&self, x: f32, z: f32) -> f32 {
+    fn off_line(&self, x: f32, z: f32) -> f32 {
         let [jx, jz] = self.facet;
         if jx == 0.0 && jz == 0.0 {
             return (x * x + z * z).sqrt();
@@ -96,7 +96,7 @@ impl Duct {
         let qz = z - (self.a[2] + (self.b[2] - self.a[2]) * t);
         let u = (p[1] - floor) / high.max(0.1);
         let k = self.round;
-        let wall = self.from_line(qx, qz) - half * self.part(u) + k;
+        let wall = self.off_line(qx, qz) - half * self.part(u) + k;
         let roof = p[1] - floor - high + k;
         let d = if wall > 0.0 && roof > 0.0 {
             (wall * wall + roof * roof).sqrt() - k

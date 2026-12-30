@@ -1712,10 +1712,10 @@ impl BfBear {
         }
     }
 
-    /// The normal of the wall that the bear holds.
-    pub fn wall_normal(&self) -> Option<Vec3> {
+    /// The normal of the wall that the bear holds, while it does not climb up.
+    pub fn held_wall(&self) -> Option<Vec3> {
         match self.mode {
-            Mode::Climb(climb) => Some(climb.normal),
+            Mode::Climb(climb) if climb.velocity().y < 0.1 => Some(climb.normal),
             _ => None,
         }
     }

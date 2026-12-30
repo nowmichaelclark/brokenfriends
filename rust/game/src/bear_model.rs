@@ -30,10 +30,10 @@ global uniform float bf_cave_sky;
 // The light of a cave with no sky (AO).
 uniform float cave_dark : hint_range(0.0, 1.0) = 0.35;
 
-uniform vec3 fur_colour : source_color = vec3(0.55, 0.337, 0.227);
+uniform vec3 fur_colour : source_color = vec3(0.6, 0.36, 0.19);
 uniform vec3 pale_colour : source_color = vec3(0.74, 0.66, 0.52);
 uniform vec3 dark_colour : source_color = vec3(0.022, 0.018, 0.016);
-uniform vec3 worn_colour : source_color = vec3(0.61, 0.44, 0.31);
+uniform vec3 worn_colour : source_color = vec3(0.65, 0.45, 0.27);
 uniform sampler2D fur_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float tiles_per_metre = 26.0;
 uniform float fibre_contrast = 0.75;
@@ -44,9 +44,13 @@ uniform float sheen = -0.45;
 // A little light of its own where the sun does not come, so the bear shows
 // on dark ground. In the sun it has none: there it is darker than the pale
 // ground and the sky.
-uniform float own_light = 0.7;
-uniform float own_back = 0.45;
-uniform vec3 own_colour = vec3(1.0, 0.894, 0.643);
+uniform float own_light = 0.3;
+uniform float own_back = 0.3;
+uniform float own_shape = 0.75;
+uniform float underside = 0.55;
+uniform float light_wrap = 0.2;
+uniform float wet_dark = 0.6;
+uniform vec3 own_colour = vec3(1.0, 0.78, 0.54);
 // How deep the light sees the fibres, in metres.
 uniform float relief_m = 0.0006;
 // The seam down the middle of the belly and the back: how dark it is.
@@ -225,13 +229,19 @@ void fragment() {
     colour *= mix(1.0, mix(shade, 0.93 + 0.10 * layer, far_fur), fur);
 #endif
     // Wet cloth is darker.
-    colour *= mix(1.0, 0.45, wet);
+    colour *= mix(1.0, wet_dark, wet);
 
     // The edges are softly darker in the sun, so the bear is round and shows
     // on pale ground. No line of light: it would show where two parts meet.
     vec3 normal = normalize(NORMAL);
     float edge = 1.0 - clamp(dot(normal, VIEW), 0.0, 1.0);
-    float at_edge = 1.0 + sheen * edge * edge * fur * (1.0 - wet);
+    // Far from the camera the edge is a few pixels wide, so it takes a
+    // larger part of the shape there.
+    float far_edge = smoothstep(1.0, 4.0, -VERTEX.z);
+    vec3 up = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+    float below = 0.5 - 0.5 * dot(normal, up);
+    float at_edge = 1.0 + sheen * mix(edge * edge, smoothstep(0.15, 0.75, edge), far_edge) * fur * (1.0 - wet);
+    at_edge *= 1.0 - underside * below * below;
     colour *= at_edge;
 
     float height = mix(t.r, 2.0 * t.g + 0.8 * t.r, wet) * relief_m * fur;
@@ -259,8 +269,7 @@ void fragment() {
 
     ALBEDO = colour;
     // From above, so the shape of the bear still shows.
-    vec3 up = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-    own = own_light * (0.7 + 0.3 * dot(normal, up)) * (1.0 - 0.3 * wet) / at_edge;
+    own = own_light * (1.0 - own_shape * below) * (1.0 - 0.3 * wet) / at_edge;
     AO = mix(cave_dark, 1.0, clamp(bf_cave_sky, 0.0, 1.0));
     AO_LIGHT_AFFECT = 1.0;
     ROUGHNESS = mix(mix(0.95, 0.2, COLOR.a), 0.62 - 0.4 * COLOR.a, wet);
@@ -270,12 +279,12 @@ void fragment() {
 
 void light() {
     // The soft light of a cloth: it goes a little around the edge.
-    float across = (dot(NORMAL, LIGHT) + ROUGHNESS) / ((1.0 + ROUGHNESS) * (1.0 + ROUGHNESS));
+    float across = (dot(NORMAL, LIGHT) + light_wrap) / ((1.0 + light_wrap) * (1.0 + light_wrap));
     DIFFUSE_LIGHT += max(across, 0.0) * ATTENUATION * LIGHT_COLOR / PI;
     if (LIGHT_IS_DIRECTIONAL) {
         // Also a part of it on the side away from the sun: the ground that
         // the camera sees there is dark too.
-        float lit = clamp(across * (1.0 + ROUGHNESS), 0.0, 1.0);
+        float lit = clamp(across * (1.0 + light_wrap), 0.0, 1.0);
         DIFFUSE_LIGHT += own_colour * own * mix(1.0, own_back * (1.0 - lit), ATTENUATION);
     }
     // The shine of the buttons and of wet fur (GGX).
@@ -302,7 +311,7 @@ const FUR_TEXTURE_SIZE: usize = 128;
 pub struct BfBearModel {
     /// The colour of the mohair fur.
     #[export]
-    #[init(val = Color::from_rgb(0.55, 0.337, 0.227))]
+    #[init(val = Color::from_rgb(0.6, 0.36, 0.19))]
     fur_colour: Color,
 
     /// The colour of the felt pads on the paws and the feet.
@@ -317,7 +326,7 @@ pub struct BfBearModel {
 
     /// The colour of the backing cloth where the fur is worn away.
     #[export]
-    #[init(val = Color::from_rgb(0.61, 0.44, 0.31))]
+    #[init(val = Color::from_rgb(0.65, 0.45, 0.27))]
     worn_colour: Color,
 
     /// How much of the fur is worn away (0 to 1).
@@ -344,18 +353,40 @@ pub struct BfBearModel {
     /// A little light of the bear itself where the sun does not come, so it
     /// shows on dark ground (0: none).
     #[export]
-    #[init(val = 0.7)]
+    #[init(val = 0.3)]
     own_light: f32,
 
     /// The colour of `own_light`: warm, so the fur stays honey in the shade.
     #[export]
-    #[init(val = Color::from_rgb(1.0, 0.894, 0.643))]
+    #[init(val = Color::from_rgb(1.0, 0.78, 0.54))]
     own_colour: Color,
 
     /// The part of `own_light` on the side of the bear away from the sun.
     #[export]
-    #[init(val = 0.45)]
+    #[init(val = 0.3)]
     own_back: f32,
+
+    /// How much less `own_light` the bear has on its underside. 0 is the
+    /// same light on all sides, and then the bear looks flat in the shade.
+    #[export]
+    #[init(val = 0.75)]
+    own_shape: f32,
+
+    /// How much darker the underside of the bear is in the sun.
+    #[export]
+    #[init(val = 0.55)]
+    underside: f32,
+
+    /// How far the sun goes around the bear. 0 gives a hard dark side, and 1
+    /// lights nearly all of it, so the bear looks flat from far away.
+    #[export]
+    #[init(val = 0.2)]
+    light_wrap: f32,
+
+    /// The part of its brightness that wet fur keeps.
+    #[export]
+    #[init(val = 0.6)]
+    wet_dark: f32,
 
     /// How deep the light sees the fibres, in metres (0: a flat cloth).
     #[export]
@@ -1404,6 +1435,10 @@ impl BfBearModel {
             ("sheen", self.sheen.to_variant()),
             ("own_light", self.own_light.to_variant()),
             ("own_colour", colour(self.own_colour)),
+            ("own_shape", self.own_shape.to_variant()),
+            ("underside", self.underside.to_variant()),
+            ("light_wrap", self.light_wrap.to_variant()),
+            ("wet_dark", self.wet_dark.to_variant()),
             ("own_back", self.own_back.to_variant()),
             ("relief_m", self.fibre_relief_m.to_variant()),
             ("sun_dir", sun.to_variant()),

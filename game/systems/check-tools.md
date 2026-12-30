@@ -117,5 +117,7 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   and the part of its outline that is lost.
 - **Compare.** `--bf-sight-sets=sheen:0;fur_colour:#945e3c` tries other values
   of `BfBearModel` at the same places. `--bf-sight-places=slope,sky` takes only
-  some places.
-- **Limits.** It needs a window. About 2 min for each seed in a cloud container.
+  some places. `--bf-sight-at=X,Y,Z,HEADING` adds a place of your own.
+- **Limits.** The numbers see only the outline, not the light and dark sides
+  that make the bear easy to find, so look at the pictures too. It needs a
+  window. About 2 min for each seed in a cloud container.

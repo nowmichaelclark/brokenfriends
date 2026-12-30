@@ -19,10 +19,14 @@ pub struct Limb {
     length: SecondOrder<f32>,
     /// The end of the limb in the last step, in model space.
     pub tip: Vec3,
+    /// How fast it moved in the last step, against the bear.
+    pub tip_speed: Vec3,
     /// The bear had this limb in the last step.
     pub had: bool,
     /// A contact held the limb in the last step.
     held: bool,
+    /// The turn of the limb in the last step, in the space of the body.
+    turn: Quat,
 }
 
 impl Default for Limb {
@@ -31,8 +35,10 @@ impl Default for Limb {
             angles: SecondOrder::new(3.5, 0.5, 0.0, Vec2::ZERO),
             length: SecondOrder::new(5.0, 0.7, 0.0, 1.0),
             tip: Vec3::ZERO,
+            tip_speed: Vec3::ZERO,
             had: false,
             held: false,
+            turn: Quat::IDENTITY,
         }
     }
 }
@@ -80,6 +86,31 @@ impl Limb {
         self.angles.kick(speed);
     }
 
+    /// The turn that brings the limb from its rest direction to `dir`, both in
+    /// the space of the body. The limb goes there on the shortest way, and
+    /// then its paw rolls softly back to where it looks straight. So a limb
+    /// that points straight ahead or up never flips around its length.
+    pub fn aim(&mut self, side: f32, rest: Vec3, dir: Vec3, dt: f32) -> Quat {
+        let turn = Quat::from_rotation_arc(self.turn * rest, dir) * self.turn;
+        let a = self.angles.value();
+        let straight =
+            upright(side, a) * upright(side, angles_near(side, rest, Vec2::ZERO)).inverse();
+        let across = rest.any_orthonormal_vector();
+        let (now, goal) = (turn * across, straight * across);
+        let roll = dir.dot(now.cross(goal)).atan2(now.dot(goal));
+        // Straight ahead, "straight" means nothing.
+        let sure = a.x.cos().powi(2);
+        let most = 14.0 * dt;
+        let roll = (roll * (1.0 - (-18.0 * dt).exp())).clamp(-most, most) * sure;
+        self.turn = (Quat::from_axis_angle(dir, roll) * turn).normalize();
+        self.turn
+    }
+
+    /// Something else turned the limb: it goes on from there.
+    pub fn turned(&mut self, turn: Quat) {
+        self.turn = turn;
+    }
+
     /// The direction and the length now, with no move.
     pub fn still(&self, side: f32) -> (Vec3, f32) {
         let length = self.length.value().clamp(0.5, 1.3);
@@ -90,6 +121,7 @@ impl Limb {
     pub fn rest(&mut self, side: f32, dir: Vec3) {
         self.angles.reset(angles_near(side, dir, Vec2::ZERO));
         self.length.reset(1.0);
+        self.turn = Quat::IDENTITY;
     }
 
     /// Adds to the speed of the angles, in radians for each second.
@@ -137,18 +169,9 @@ pub fn angles_near(side: f32, dir: Vec3, near: Vec2) -> Vec2 {
     }
 }
 
-/// The turn that brings a stiff limb from its rest direction to `dir`, both
-/// in the space of the body. The limb turns ahead or back first and to the
-/// side second, so the paws and the feet do not roll around their length.
-/// The shortest turn has no answer for an arm that points straight up.
-pub fn aim(rest: Vec3, dir: Vec3) -> Quat {
-    let ahead = |v: Vec3| v.z.atan2(-v.y);
-    let plane = dir.y.hypot(dir.z);
-    let k = ((plane - 0.15) / 0.45).clamp(0.0, 1.0);
-    let k = k * k * (3.0 - 2.0 * k);
-    let turn = (ahead(dir) - ahead(rest) + 2.2).rem_euclid(TAU) - 2.2;
-    let first = Quat::from_rotation_x(-turn * k);
-    (Quat::from_rotation_arc((first * rest).normalize_or(-Vec3::Y), dir) * first).normalize()
+/// The turn of a stiff limb with these angles, from straight down.
+fn upright(side: f32, a: Vec2) -> Quat {
+    Quat::from_rotation_z(a.y * side) * Quat::from_rotation_x(-a.x)
 }
 
 #[cfg(test)]
@@ -197,16 +220,41 @@ mod tests {
     }
 
     #[test]
-    fn an_arm_that_goes_over_the_head_never_rolls() {
+    fn a_limb_never_flips_around_its_length() {
+        let dt = 1.0 / 60.0;
         let rest = Vec3::new(0.15, -0.95, 0.2).normalize();
-        let mut last = aim(rest, rest);
-        assert!(last.angle_between(Quat::IDENTITY) < 1e-3);
-        for i in 0..=100 {
-            let dir = direction(1.0, Vec2::new(0.2 + i as f32 * 0.028, 0.1));
-            let turn = aim(rest, dir);
-            assert!((turn * rest).distance(dir) < 1e-3);
-            assert!(turn.angle_between(last) < 0.25, "a roll at step {i}");
-            last = turn;
+        // Over the head in front, up at the side, and past straight ahead.
+        type Way = fn(f32) -> Vec2;
+        let ways: [Way; 3] = [
+            |t| Vec2::new(0.2 + 2.6 * t, 0.1),
+            |t| Vec2::new(0.1, 0.1 + 2.6 * t),
+            |t| Vec2::new(1.55 + 0.1 * (9.0 * t).sin(), 1.5 * (7.0 * t).sin()),
+        ];
+        for (n, way) in ways.iter().enumerate() {
+            let mut limb = Limb::default();
+            limb.rest(1.0, rest);
+            let mut last = Quat::IDENTITY;
+            for i in 0..=100 {
+                let dir = direction(1.0, way(i as f32 / 100.0));
+                limb.follow(1.0, dir, 1.0, dt);
+                let turn = limb.aim(1.0, rest, dir, dt);
+                assert!((turn * rest).distance(dir) < 1e-3);
+                if i > 0 {
+                    let step = turn.angle_between(last);
+                    assert!(step < 0.3, "way {n}: a turn of {step} at step {i}");
+                }
+                last = turn;
+            }
         }
+        // A limb that comes back to rest has its paw straight again.
+        let mut limb = Limb::default();
+        limb.rest(1.0, rest);
+        limb.turned(Quat::from_axis_angle(rest, 1.2));
+        let mut turn = Quat::IDENTITY;
+        for _ in 0..60 {
+            limb.follow(1.0, rest, 1.0, dt);
+            turn = limb.aim(1.0, rest, rest, dt);
+        }
+        assert!(turn.angle_between(Quat::IDENTITY) < 0.02);
     }
 }

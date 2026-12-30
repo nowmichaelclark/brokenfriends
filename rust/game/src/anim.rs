@@ -62,7 +62,7 @@ use self::arms::{Air, WallAhead};
 use self::body::{slope_height, smooth_noise, BodyNow};
 use self::feet::{leg_wave, probe, Foot, FootState};
 use self::life::{Life, Rest};
-use self::limb::{aim, angles_near, Limb};
+use self::limb::{angles_near, Limb};
 use self::seat::Somersault;
 use self::wall::{Hold, HoldState, OnWall};
 use crate::anim_swim::{SwimAnim, SwimAnimParams, SwimMove};
@@ -517,7 +517,7 @@ impl Default for Flow {
             hug: 0.022,
             run_bounce: 2.0,
             run_twist: 2.6,
-            wall_reach: 1.15,
+            wall_reach: 1.08,
             wall_step: 1.45,
             wall_sway: 0.016,
             wall_sag: 0.014,
@@ -611,6 +611,8 @@ pub struct BearAnim {
     edge_time: f32,
     edge_step: [Option<Vec3>; 2],
     edge_from: [Vec3; 2],
+    /// This hand let go of the edge.
+    edge_off: [bool; 2],
     /// The time since the bear left the floor.
     air_time: f32,
     grounded: bool,
@@ -678,6 +680,7 @@ impl Default for BearAnim {
             holds: [Hold {
                 pos: Vec3::ZERO,
                 state: HoldState::Free { retry: 0.0 },
+                speed: Vec3::ZERO,
             }; 4],
             was_climbing: false,
             grab_time: 0.0,
@@ -686,6 +689,7 @@ impl Default for BearAnim {
             edge_time: 0.0,
             edge_step: [None; 2],
             edge_from: [Vec3::ZERO; 2],
+            edge_off: [false; 2],
             air_time: 0.0,
             grounded: false,
             fall_speed: 0.0,
@@ -986,6 +990,8 @@ impl BearAnim {
         };
         self.brace_shift = self.brace_shift.lerp(brake, blend(rate, dt));
         self.balance *= (-1.9 * dt).exp();
+        let unsteady = 1.0 - input.view.balance.clamp(0.0, 1.0);
+        self.balance = self.balance.max(unsteady);
         self.rough *= (-0.9 * dt).exp();
         if grounded {
             self.step_feet(p, homes, &now, slow, stride, phase_step, ground);
@@ -1205,13 +1211,16 @@ impl BearAnim {
                     } else {
                         self.leg_goal(i - 2, rig, &body)
                     };
-                    let feel = if self.roll.ball > 0.0 { 7.0 } else { 4.2 };
+                    let feel = if self.roll.ball > 0.0 { 5.8 } else { 4.2 };
                     self.limbs[i].swing(SIDE[i], angles, length, (feel, 0.62), dt)
                 }
             };
-            let mut local = aim(rest_dir, dir);
+            let mut local = self.limbs[i].aim(SIDE[i], rest_dir, dir, dt);
             if swim.weight > 0.0 {
                 local = local.slerp(swim.limbs[i].0, swim.weight).normalize();
+                if swim.weight > 0.98 {
+                    self.limbs[i].turned(local);
+                }
             }
             let length = length + (swim.limbs[i].1 - length) * swim.weight;
             let mut in_model = Affine3A::from_mat3_translation(
@@ -1222,7 +1231,9 @@ impl BearAnim {
                 self.keep_above(&mut in_model, rest, normal);
             }
             limbs[i] = body_inverse * in_model;
-            self.limbs[i].tip = in_model.transform_point3(rest);
+            let tip = in_model.transform_point3(rest);
+            self.limbs[i].tip_speed = ((tip - self.limbs[i].tip) / dt).clamp_length_max(4.0);
+            self.limbs[i].tip = tip;
             self.limbs[i].had = input.limbs.has(i);
             if i >= 2 && grounded && contact.is_some() {
                 ends[i] = self.foot_turn(i - 2, turn * body_turn * local, &now);

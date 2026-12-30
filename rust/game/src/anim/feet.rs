@@ -10,8 +10,9 @@ pub(super) enum FootState {
     Planted,
     /// The foot moves to its next place. `from` is the start of the step,
     /// relative to the place below the hip. It moves with the bear, so the
-    /// leg does not stay far behind a fast bear. `u` goes from 0 to 1.
-    Swing { from: Vec3, u: f32 },
+    /// leg does not stay far behind a fast bear. `off` is the speed of the
+    /// foot at the start, against the bear. `u` goes from 0 to 1.
+    Swing { from: Vec3, off: Vec3, u: f32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,12 +80,46 @@ pub(super) fn leg_wave(phase: f32, duty: f32) -> f32 {
     -(TAU * (phase - 0.5 * duty)).sin()
 }
 
-/// The start of a step for a foot that is at `at` now, when the step begins
-/// in its middle at `u`. Thus the foot goes on from where it is. All places
-/// are relative to the home of the foot.
-fn step_start(at: Vec3, target: Vec3, u: f32, lift: f32) -> Vec3 {
-    let done = smooth(u).min(0.9);
-    (at - Vec3::Y * lift * (PI * u).sin() - target * done) / (1.0 - done)
+/// One step of a foot, relative to the place below its hip, which moves with
+/// the bear. The foot leaves the ground and comes down with the speed of the
+/// ground, so it does not slide at both ends (a cubic Hermite curve).
+#[derive(Clone, Copy, Debug)]
+struct Stride {
+    to: Vec3,
+    /// The way that the foot would go in the time of the step with its speed
+    /// at the start, and with the speed of the ground at the end.
+    off: Vec3,
+    ground: Vec3,
+    lift: f32,
+}
+
+impl Stride {
+    /// The part of the start, and all the rest, at the place `u` of the step.
+    fn parts(&self, u: f32) -> (f32, Vec3) {
+        let u = u.clamp(0.0, 1.0);
+        let k = smooth(u);
+        let ends = self.off * (u * (1.0 - u) * (1.0 - u)) - self.ground * (u * u * (1.0 - u));
+        let up = (PI * u.powf(0.85)).sin().powi(2);
+        let rest = self.to * k + ends + Vec3::Y * (self.lift * up);
+        (1.0 - k, rest)
+    }
+
+    fn at(&self, from: Vec3, u: f32) -> Vec3 {
+        let (k, rest) = self.parts(u);
+        from * k + rest
+    }
+
+    /// The start of a step for a foot that is at `at` now, when the step
+    /// begins in its middle at `u`. Thus the foot goes on from where it is.
+    fn start(&self, at: Vec3, u: f32) -> Vec3 {
+        let (k, rest) = self.parts(u);
+        (at - rest) / k.max(0.1)
+    }
+}
+
+/// The part of a step that the stride wheel turns in one step of the physics.
+fn by_wheel_part(phase_step: f32, duty: f32) -> f32 {
+    phase_step / (1.0 - duty).max(0.1)
 }
 
 impl BearAnim {
@@ -104,6 +139,7 @@ impl BearAnim {
             }
             self.feet[c].state = FootState::Swing {
                 from: self.feet[c].pos - (now.origin + now.turn * home),
+                off: now.turn * self.limbs[limb].tip_speed,
                 u: 0.0,
             };
         }
@@ -119,6 +155,7 @@ impl BearAnim {
         p: &AnimParams,
         ground: &mut dyn Ground,
     ) {
+        let limbs = [0, 1].map(|c| contact_limb(self.gait, c));
         let tips = [0, 1].map(|c| {
             contact_limb(self.gait, c)
                 .filter(|_| homes[c].is_some())
@@ -157,8 +194,21 @@ impl BearAnim {
                 let home = now.origin + now.turn * home;
                 let lift = 0.5 * p.step_height;
                 let ground = Vec3::new(home.x, below.point.y, home.z);
+                let off = limbs[c].map_or(Vec3::ZERO, |l| now.turn * self.limbs[l].tip_speed);
+                let seconds = if runs {
+                    0.22
+                } else {
+                    p.idle_step_time.max(0.02)
+                };
                 foot.state = FootState::Swing {
-                    from: step_start(at - home, ground - home, u, lift),
+                    from: Stride {
+                        to: ground - home,
+                        off: off * seconds,
+                        ground: Vec3::ZERO,
+                        lift,
+                    }
+                    .start(at - home, u),
+                    off,
                     u,
                 };
             }
@@ -209,6 +259,8 @@ impl BearAnim {
         let stance = self.duty * stride;
         let ahead = dir * (0.5 * stance * self.moving);
         let brace = flat(turn * self.brace_shift);
+        // The ground goes back below the bear.
+        let against = -flat(now.step);
         // A hop lifts the foot with the body.
         let hop = match self.gait {
             Gait::Hop { .. } => p.hop_height * self.moving,
@@ -254,13 +306,21 @@ impl BearAnim {
                         let u = if by_wheel { late.clamp(0.0, 0.5) } else { 0.0 };
                         let lift = p.step_height * (0.5 + 0.5 * self.moving) + hop;
                         let to = Vec3::new(target.x, foot.pos.y, target.z) - home;
+                        let ground = against / by_wheel_part(phase_step, self.duty).max(dt / 0.3);
                         foot.state = FootState::Swing {
-                            from: step_start(foot.pos - home, to, u, lift),
+                            from: Stride {
+                                to,
+                                off: ground,
+                                ground,
+                                lift,
+                            }
+                            .start(foot.pos - home, u),
+                            off: against / dt,
                             u,
                         };
                     }
                 }
-                FootState::Swing { from, u } => {
+                FootState::Swing { from, off, u } => {
                     // The wheel moves a step. A step also has a longest time,
                     // so a foot does not hang in the air when the bear stops.
                     let by_time = dt
@@ -269,7 +329,7 @@ impl BearAnim {
                         } else {
                             p.idle_step_time.max(0.02)
                         };
-                    let by_wheel = phase_step / (1.0 - self.duty).max(0.1);
+                    let by_wheel = by_wheel_part(phase_step, self.duty);
                     let u = u + by_time.max(by_wheel);
                     let done = u >= 1.0;
                     let below = probe(ground, target, origin.y, done);
@@ -300,8 +360,13 @@ impl BearAnim {
                         let lift = p.step_height * (0.5 + 0.5 * self.moving)
                             + p.sink_depth * foot.soft
                             + hop;
-                        let mut at = (home + from).lerp(below.point, smooth(u))
-                            + Vec3::Y * lift * (PI * u).sin();
+                        let stride = Stride {
+                            to: below.point - home,
+                            off: off * (dt / by_time.max(by_wheel)),
+                            ground: against / by_time.max(by_wheel),
+                            lift,
+                        };
+                        let mut at = home + stride.at(from, u);
                         // The foot goes over a stone in its way, not into it.
                         if self.rough > 0.1 && u > 0.1 {
                             let under = probe(ground, at, origin.y, false).point.y;
@@ -309,7 +374,7 @@ impl BearAnim {
                         }
                         foot.pos = at;
                         foot.heading = now.heading;
-                        foot.state = FootState::Swing { from, u };
+                        foot.state = FootState::Swing { from, off, u };
                     }
                 }
             }

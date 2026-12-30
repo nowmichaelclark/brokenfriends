@@ -58,13 +58,18 @@ impl BearAnim {
                 let ahead = (-n.z / n.y.max(0.3)).atan();
                 let aside = (-n.x / n.y.max(0.3)).atan();
                 let into = p.slope_lean * (1.0 - self.lie);
+                // A bear that is about to fall over tips that way.
+                let v = &now.view;
+                let tip = now.to_model * Vec3::new(v.tip.x, 0.0, v.tip.y);
+                let tip = tip * (0.7 * (1.0 - v.balance.clamp(0.0, 1.0)));
                 Vec2::new(
-                    p.idle_slump * (1.0 - self.moving)
+                    tip.z
+                        + p.idle_slump * (1.0 - self.moving)
                         + p.speed_lean * f.speed_lean * now.velocity_m.z
                         + soft(p.accel_tilt * f.accel_lean * pull.z, 0.42)
                         + into * ahead
                         + 0.45 * self.wall.near * -0.2,
-                    -p.accel_tilt * f.turn_lean * pull.x - 0.7 * into * aside,
+                    -tip.x - p.accel_tilt * f.turn_lean * pull.x - 0.7 * into * aside,
                 )
             }
             // In the air, the bear opens up on the way up and curls forward

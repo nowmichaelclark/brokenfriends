@@ -23,6 +23,8 @@ pub(super) struct Hold {
     /// The place of the paw or the sole in the world.
     pub pos: Vec3,
     pub state: HoldState,
+    /// The speed that the limb brought to the wall, against the bear.
+    pub speed: Vec3,
 }
 
 /// What the holds give to the pose.
@@ -112,6 +114,7 @@ impl BearAnim {
             if start {
                 // The limb goes to its first hold from where it is.
                 hold.pos = origin + turn * self.limbs[i].tip;
+                hold.speed = turn * self.limbs[i].tip_speed;
             }
             hold.state = match hold.state {
                 _ if start => match self.find_hold(ground, p, now, home, i) {
@@ -208,13 +211,25 @@ impl BearAnim {
                 }
                 HoldState::Reach { from, to, u } => {
                     let lift = p.hold_lift * if i < 2 { 1.3 } else { 1.0 };
+                    let from = if u < 0.0 {
+                        // The limb swings on while it waits.
+                        let on = from + hold.speed * dt;
+                        hold.state = HoldState::Reach { from: on, to, u };
+                        on
+                    } else {
+                        from
+                    };
+                    let t = u.max(0.0);
+                    let swing = hold.speed * (step_time * t * (1.0 - t) * (1.0 - t));
                     hold.pos = (home_world + from).lerp(to, smooth(u))
-                        + out * lift * (PI * u.max(0.0)).sin();
+                        + swing
+                        + out * lift * (PI * t).sin().powi(2);
+                    hold.speed *= if u < 0.0 { (-9.0 * dt).exp() } else { 1.0 };
                     if i < 2 {
                         on.look = Some(to_model * (to - origin));
                     }
                 }
-                HoldState::Held => {}
+                HoldState::Held => hold.speed = Vec3::ZERO,
             }
             self.holds[i] = hold;
             on.targets[i] = Some(to_model * (hold.pos - origin));
@@ -349,6 +364,7 @@ impl BearAnim {
     ) -> [Option<Vec3>; 4] {
         let mut targets = [None; 4];
         if self.edge_time == 0.0 {
+            self.edge_off = [false; 2];
             // The place to stand: the ground in front of the chest.
             for leg in 0..2 {
                 let ahead = Vec3::new(SIDE[leg] * 0.045, 0.40, BODY_RADIUS + 0.06);
@@ -370,8 +386,10 @@ impl BearAnim {
                 let at = now.to_model * (self.holds[i].pos - now.origin);
                 let far = (at - joint).length() / length;
                 let near = (0.5..1.45).contains(&far);
-                if near && part < 0.82 && at.z > -0.05 {
+                if near && part < 0.82 && at.z > -0.05 && !self.edge_off[i] {
                     targets[i] = Some(at);
+                } else {
+                    self.edge_off[i] = true;
                 }
                 continue;
             }

@@ -49,6 +49,8 @@ pub(super) struct RopeKit {
     wants: f32,
     /// The speed at which the bear pulls itself up over the ground, in m/s.
     lift: f32,
+    /// How far this swing can still pull the bear up a slope, in metres.
+    skim: f32,
     /// The player went down the rope: the bear does not pull itself up.
     low: bool,
     /// The bear threw the spike in the air: it takes the rope at once.
@@ -291,6 +293,7 @@ impl BfBear {
         if let Mode::Climb(_) = self.mode {
             self.let_go(Vector3::ZERO);
         }
+        self.mode = Mode::Walk;
         self.swimming = false;
         if place == Place::Ground {
             let up = jump_speed(self.rope.p.leap_height, self.fall_acceleration);
@@ -298,9 +301,22 @@ impl BfBear {
             v.y = v.y.max(up);
             self.base_mut().set_velocity(v);
         }
-        self.rope.low = false;
+        self.start_swing();
         self.event("rope_take");
         true
+    }
+
+    /// The bear hangs on the rope now: a new swing.
+    fn start_swing(&mut self) {
+        self.rope.low = false;
+        let free = match &self.rope.rope {
+            Rope::Planted(planted) => planted.line.free(),
+            _ => 0.0,
+        };
+        self.rope.skim = free * self.rope.p.skim_part;
+        // The swing comes before a wall that is right there.
+        self.regrab_left = self.regrab_left.max(0.35);
+        self.push_time = 0.0;
     }
 
     /// The rope for the debug text.
@@ -531,7 +547,15 @@ impl BfBear {
             return;
         };
         let lift = match self.surface() {
-            Some(mut surface) if !self.rope.low => planted.line.lift(&mut surface, &p),
+            Some(mut surface) if !self.rope.low => {
+                let skim = if self.rope.skim > 0.0 {
+                    planted.line.skim(&mut surface, body, velocity, &p)
+                } else {
+                    0.0
+                };
+                self.rope.skim -= skim * delta;
+                planted.line.lift(&mut surface, &p).max(skim)
+            }
             _ => 0.0,
         };
         let step = p.lift_speed * 6.0 * delta;
@@ -593,7 +617,7 @@ impl BfBear {
             self.leave_rope(after);
             return;
         }
-        if hit >= self.tumble_params().impact_speed {
+        if hit >= p.wall_speed {
             // The rope holds the ragdoll too (`rope_after`).
             self.start_tumble(to_godot(after + (s.after - after) * 0.5), "rope_wall");
             return;
@@ -739,7 +763,7 @@ impl BfBear {
                 if let (true, Rope::Planted(planted)) = (tumbles, &mut self.rope.rope) {
                     // The rope holds the ragdoll, too.
                     planted.grab(body);
-                } else if self.mode == Mode::Walk {
+                } else if !matches!(self.mode, Mode::Climb(_) | Mode::Mantle { .. }) {
                     self.take_rope(self.rope_place());
                 }
             }
@@ -792,7 +816,7 @@ impl BfBear {
             }
         }
         if let Some(event) = caught {
-            self.rope.low = false;
+            self.start_swing();
             let pull = self.base().get_velocity().length();
             self.rope_event(event, pull);
         }

@@ -133,10 +133,20 @@ pub struct BfRope {
     #[init(val = RopeParams::default().lift_clear)]
     lift_clear_m: f32,
 
+    /// On a slope, one swing pulls the bear up by this part of its rope.
+    #[export]
+    #[init(val = RopeParams::default().skim_part)]
+    skim_part: f32,
+
     /// The speed of a kick off a wall in m/s.
     #[export]
     #[init(val = RopeParams::default().kick_speed)]
     kick_speed: f32,
+
+    /// The feet of a bear on the rope take a wall up to this speed, in m/s.
+    #[export]
+    #[init(val = RopeParams::default().wall_speed)]
+    wall_speed: f32,
 
     /// A leap off the rope adds a jump of this height, in metres.
     #[export]
@@ -258,8 +268,10 @@ impl BfRope {
             catch_drop: self.catch_drop_m.max(0.05),
             catch_clearance: self.catch_clearance_m.max(0.25),
             kick_speed: self.kick_speed.max(0.0),
+            wall_speed: self.wall_speed.max(1.0),
             lift_speed: self.lift_speed.max(0.0),
             lift_clear: self.lift_clear_m.max(0.2),
+            skim_part: self.skim_part.clamp(0.0, 1.0),
             leap_height: self.leap_height_m.max(0.0),
             throw_speed: self.throw_speed,
             return_speed: self.return_speed,

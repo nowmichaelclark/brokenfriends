@@ -75,8 +75,13 @@ pub struct RopeParams {
     /// The middle of the bear stays this far over the ground at the lowest
     /// place of a swing.
     pub lift_clear: f32,
+    /// On a slope, one swing pulls the bear up by this part of its rope.
+    pub skim_part: f32,
     /// The speed of a kick off a wall in m/s.
     pub kick_speed: f32,
+    /// The feet of a bear on the rope take a wall up to this speed, in m/s.
+    /// Faster, the bear tumbles.
+    pub wall_speed: f32,
     /// A leap off the rope adds a jump of this height.
     pub leap_height: f32,
     /// The gravity in m/s each second.
@@ -117,7 +122,9 @@ impl Default for RopeParams {
             reel_accel: 6.0,
             lift_speed: 5.0,
             lift_clear: 0.6,
+            skim_part: 0.35,
             kick_speed: 2.6,
+            wall_speed: 12.0,
             leap_height: 0.35,
             gravity: 14.0,
             push: 3.0,
@@ -532,6 +539,25 @@ impl Line {
             return 0.0;
         }
         ((free + p.lift_clear - high) * 4.0).clamp(0.0, p.lift_speed)
+    }
+
+    /// Gives how fast the bear must pull itself up, so that it does not touch
+    /// the ground on its way just now. This matters on a slope, where the
+    /// ground is not below the pin.
+    pub fn skim(&self, surface: &mut impl Surface, body: Vec3, v: Vec3, p: &RopeParams) -> f32 {
+        let along = (self.pin() - body).normalize_or(Vec3::Y);
+        if along.y < 0.3 {
+            return 0.0;
+        }
+        let ahead = v * 0.2 - Vec3::Y * p.lift_clear;
+        let Some(hit) = surface.cast(body, body + ahead) else {
+            return 0.0;
+        };
+        if hit.normal.y < p.max_slope.cos() {
+            return 0.0;
+        }
+        let near = 1.0 - hit.point.distance(body) / ahead.length().max(0.01);
+        (2.5 * near * p.lift_speed).min(p.lift_speed)
     }
 
     /// The part of the rope that hangs down after the bear let go: from
@@ -1471,6 +1497,11 @@ mod tests {
         assert!(low > 0.3, "the lowest place is {low}");
         assert!(far > 3.0, "the swing goes to {far}");
         assert!(fast > 5.0 && fast < 14.0, "fastest {fast}");
+        // Near the ground of a slope, the rope pulls. High over it, not.
+        let line = Line::new(&pin, Vec3::new(-4.0, 0.5, 0.0), &p);
+        let v = Vec3::new(4.0, -2.0, 0.0);
+        assert!(line.skim(&mut rock, Vec3::new(-4.0, 0.5, 0.0), v, &p) > 1.0);
+        assert_eq!(line.skim(&mut rock, Vec3::new(-4.0, 3.0, 0.0), v, &p), 0.0);
         // Beside a spike in the floor, nothing pulls the bear.
         let floor = Hit {
             point: Vec3::ZERO,

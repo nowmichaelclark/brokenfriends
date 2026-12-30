@@ -21,7 +21,7 @@
 //!   press), `aim` (hold the rope button; the next step lets it go), `up`,
 //!   `down`, `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
 //!   way of the bear around), `again` (puts the bear back at the start, so
-//!   that one run can try many moves).
+//!   that one run can try many moves), `turn45` (turns the way by degrees).
 //! - The camera is at `yaw` degrees from behind the bear and `pitch` degrees
 //!   up. It keeps the last value, and moves there smoothly.
 //! - `--bf-rope-free=M` looks from a camera of the film, M metres away, and
@@ -428,6 +428,15 @@ fn push(f: &mut Film, step: &Step, bear: &mut Gd<BfBear>, v: Vector3) {
             "flip" if f.time == 0.0 => f.way = -f.way,
             "throw" | "toss" if f.time == 0.0 => {
                 bear.bind_mut().tumble_now(name == "throw");
+            }
+            // `turn45`: the way of the bear, from the way of the place.
+            name if f.time == 0.0 => {
+                if let Some(turn) = name
+                    .strip_prefix("turn")
+                    .and_then(|n| n.parse::<f32>().ok())
+                {
+                    f.way = f.way.rotated(-turn.to_radians());
+                }
             }
             _ => {}
         }

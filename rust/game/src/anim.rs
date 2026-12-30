@@ -652,6 +652,8 @@ pub struct BearAnim {
     grounded: bool,
     /// The largest fall speed since the bear left the floor.
     fall_speed: f32,
+    /// The time since the bear fell that fast.
+    fall_age: f32,
     /// The speed of the last landing.
     last_hit: f32,
     air: Air,
@@ -745,6 +747,7 @@ impl Default for BearAnim {
             air_time: 0.0,
             grounded: false,
             fall_speed: 0.0,
+            fall_age: 0.0,
             last_hit: 0.0,
             air: Air::default(),
             wall: WallAhead::default(),
@@ -995,7 +998,18 @@ impl BearAnim {
             self.air_time = 0.0;
         } else {
             self.air_time += dt;
-            self.fall_speed = self.fall_speed.max(-velocity.y);
+            // The speed just before the ground counts. A rope can stop a fast
+            // fall long before the bear lands.
+            let falls = (-velocity.y).max(0.0);
+            if falls > 0.8 * self.fall_speed {
+                self.fall_age = 0.0;
+                self.fall_speed = self.fall_speed.max(falls);
+            } else {
+                self.fall_age += dt;
+                if self.fall_age > 0.1 {
+                    self.fall_speed += (falls - self.fall_speed) * blend(14.0, dt);
+                }
+            }
         }
         // A jump is in the air at once. A bump in the ground is not.
         let jumps = !input.on_floor && velocity.y > 1.0;
@@ -1195,7 +1209,8 @@ impl BearAnim {
         // The deeper the body is, the harder it gets.
         let deepest = self.flow.land_deepest.max(0.01);
         let give = if give > 0.0 {
-            give / (1.0 + give / (2.0 * deepest))
+            // The hips never go into the ground.
+            (give / (1.0 + give / (2.0 * deepest))).min(0.72 * rig.hip_height())
         } else {
             give.max(-0.02)
         };

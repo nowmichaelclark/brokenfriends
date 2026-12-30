@@ -8,7 +8,8 @@
 
 use crate::anim::LIMBS;
 use crate::bear_shape::PartId;
-use crate::lost_limb::{add_looks, setup_body, PartLook};
+use crate::lost_limb::{add_looks, setup_body, FloatShape, PartLook};
+use crate::terrain::WaterAt;
 use crate::tumble::{joint_limits, BodyDef};
 use godot::classes::cone_twist_joint_3d::Param;
 use godot::classes::{
@@ -37,6 +38,7 @@ struct Body {
     node: Gd<RigidBody3D>,
     joint: Option<Gd<Joint3D>>,
     last_velocity: Vector3,
+    float: FloatShape,
 }
 
 /// The bodies and the joints of a tumble.
@@ -108,6 +110,7 @@ impl Ragdoll {
                 node,
                 joint: None,
                 last_velocity: v,
+                float: FloatShape::new(part.id, &part.def),
             });
         }
 
@@ -197,6 +200,13 @@ impl Ragdoll {
             let v = body.node.get_linear_velocity();
             let mass = body.node.get_mass();
             body.node.apply_central_force((wind - v) * drag * mass);
+        }
+    }
+
+    /// The water lifts and slows each part that is in it (S-170).
+    pub fn water(&mut self, w: &WaterAt, gravity: f32, drag: f32, dt: f32) {
+        for body in &mut self.bodies {
+            body.float.push(&mut body.node, w, gravity, drag, dt);
         }
     }
 

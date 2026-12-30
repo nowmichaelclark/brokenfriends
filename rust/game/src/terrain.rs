@@ -111,6 +111,20 @@ pub struct WaterAt {
     pub flow: [f32; 2],
 }
 
+/// What the water around an eye looks like (`BfTerrain::water_look_at`).
+#[derive(Clone, Copy, Debug)]
+pub struct WaterLook {
+    /// The height of the surface there, in metres.
+    pub level: f32,
+    /// The colour of deep water (sRGB, 0 to 1).
+    pub colour: [f32; 3],
+    /// The depth that hides about 63% of the ground, in metres.
+    pub clarity_m: f32,
+    /// The water makes its own light.
+    pub glows: bool,
+    pub in_cave: bool,
+}
+
 /// A zone that a worker thread made.
 struct Generated {
     zone: Zone,
@@ -1281,6 +1295,35 @@ impl BfTerrain {
             return Some(surface);
         }
         self.water_at(x, z)
+    }
+
+    /// Gives the look of the water at a point that is in it or up to 0.2 m
+    /// over it, for the view under water. The same choice of the body as
+    /// `water_at_point`.
+    pub fn water_look_at(&self, x: f32, y: f32, z: f32) -> Option<WaterLook> {
+        let zone = self.zone.as_ref()?;
+        if let Some(world) = self.cave_world.as_ref() {
+            if let Some(here) = world.water.at(x, y, z, 0.2) {
+                return Some(WaterLook {
+                    level: here.level,
+                    colour: here.body.colour,
+                    clarity_m: here.body.clarity_m,
+                    glows: here.body.look.glows(),
+                    in_cave: true,
+                });
+            }
+        }
+        let here = zone.water.at(&zone.heights, x, z)?;
+        if y > here.level + 0.2 || y < here.level - here.depth - 0.3 {
+            return None;
+        }
+        Some(WaterLook {
+            level: here.level,
+            colour: here.body.deep_colour,
+            clarity_m: here.body.clarity_m,
+            glows: here.body.look.glows(),
+            in_cave: false,
+        })
     }
 
     /// `true` on the way over the pool to a mouth behind a waterfall. The rock

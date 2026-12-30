@@ -135,7 +135,7 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             let crack = 1.0 - smooth(0.02, 0.07, e);
             let small = (1.0 - smooth(0.0, 0.1, f)) * smooth(0.45, 0.6, own);
             let curl = smooth(0.24, 0.08, e) * (1.0 - crack);
-            0.6 * base + 0.09 * (own - 0.5) + 0.07 * curl - 0.26 * crack - 0.09 * small
+            0.6 * base + 0.09 * (own - 0.5) + 0.07 * curl - 0.14 * crack - 0.09 * small
         }
         // Salt grows in the cracks and pushes up white ridges.
         Some(Rock::Salt) => {
@@ -190,14 +190,15 @@ fn floor_of(rock: Option<Rock>, x: f32, y: f32) -> f32 {
             // the grain of a plank.
             base * (1.0 - 0.1 * bare) + (0.04 * step - 0.02) * bare
         }
-        // Quartzite breaks into sharp pieces that fit to each other.
+        // Quartzite breaks into sharp pieces that fit to each other. Weak: strong
+        // edges were the skin of a giraffe, and `ground_relief.rs` has the joints.
         Some(Rock::Quartzite) => {
             let (e, own) = net(x, y, 13, 81);
             let (f, two) = net(x, y, 34, 82);
             let big = smooth(0.35, 0.55, own);
             let gap = (1.0 - smooth(0.02, 0.09, e)).max((1.0 - big) * (1.0 - smooth(0.03, 0.2, f)));
-            let tone = big * (own - 0.75) * 0.3 + (1.0 - big) * (two - 0.5) * 0.26;
-            0.5 * base + tone - 0.17 * gap
+            let tone = big * (own - 0.75) * 0.2 + (1.0 - big) * (two - 0.5) * 0.2;
+            0.9 * base + tone - 0.05 * gap
         }
         // Granite falls apart into its crystals: pale, grey and black grit.
         Some(Rock::Granite | Rock::Marble) => {

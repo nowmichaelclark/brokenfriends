@@ -578,7 +578,7 @@ impl BfTerrain {
             cave_seconds += cave_start.elapsed().as_secs_f32();
             let edge = caves.as_ref().map(|w| w.edge.bytes.as_slice());
             let shade = ground_shade(&zone.heights, edge);
-            let relief = Relief::new(&zone, ground_relief::mask(&zone, edge));
+            let relief = Relief::new(&zone, ground_relief::mask(&zone, edge, &colours));
             let tone = ground_relief::Tone {
                 bytes: ground_tile::tile(relief.rock()),
                 px: GROUND_PX as usize,

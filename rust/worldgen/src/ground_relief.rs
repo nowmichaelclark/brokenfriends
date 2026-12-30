@@ -87,6 +87,69 @@ fn net(p: [f32; 2], cells: i32, even: f32, seed: u32) -> Plate {
     }
 }
 
+/// Hard rock does not break in polygons: it splits along straight joints that go
+/// on over many blocks, and shorter ones cross them. `strips` long joints on the
+/// side of the tile, that climb `turn` strips on its width; `cross` short ones.
+fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
+    let near = |a: i32, b: i32| {
+        let (mut a, mut b) = (a, b);
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let same = near(strips, turn);
+    let bend =
+        0.5 * soft(p, 7, seed ^ 23) + 0.16 * soft(p, 19, seed ^ 25) + 0.08 * soft(p, 43, seed ^ 24);
+    let (x, y) = ((p[0] + bend) / RELIEF_M, (p[1] - bend) / RELIEF_M);
+    let v = strips as f32 * y + turn as f32 * x;
+    let long = |i: i32| i as f32 + 0.9 * (hash01(i.rem_euclid(same), 3, seed) - 0.5);
+    let mut i = v.floor() as i32 + 1;
+    while long(i) > v {
+        i -= 1;
+    }
+    let strip = i.rem_euclid(same);
+    let u = cross as f32 * x;
+    let own = |j: i32, k: u32| hash01(strip, j.rem_euclid(cross), seed ^ k);
+    let short = |j: i32| j as f32 + 0.9 * (own(j, 31) - 0.5);
+    // Four in ten of the short joints are missing: some blocks are long.
+    let gone = |j: i32| own(j, 32) < 0.4;
+    let mut a = u.floor() as i32 + 1;
+    while short(a) > u || (gone(a) && a > u as i32 - 4) {
+        a -= 1;
+    }
+    let mut b = a + 1;
+    while gone(b) && b < a + 4 {
+        b += 1;
+    }
+    // Some joints are open and some are shut: a shut one is only a step.
+    let shut = |h: f32| 0.24 * h * h;
+    let wide = RELIEF_M / (strips as f32).hypot(turn as f32);
+    let deep = RELIEF_M / cross as f32;
+    let sides = [
+        (v - long(i)) * wide + shut(hash01(strip, 5, seed)),
+        (long(i + 1) - v) * wide + shut(hash01((i + 1).rem_euclid(same), 5, seed)),
+        (u - short(a)) * deep + shut(own(a, 33)),
+        (short(b) - u) * deep + shut(own(b, 33)),
+    ];
+    // In parts of the ground the rock is whole: no joints and no steps.
+    let whole = 0.8
+        * smooth(
+            0.14,
+            0.34,
+            soft(p, 5, seed ^ 26) + 0.5 * soft(p, 12, seed ^ 27),
+        );
+    let part = |k: u32| own(a, k) + (0.5 - own(a, k)) * whole;
+    Plate {
+        edge: sides.into_iter().fold(f32::MAX, f32::min).max(0.0) + 0.3 * whole,
+        own: [part(34), part(35)],
+        from: [
+            (u - 0.5 * (short(a) + short(b))) * deep,
+            (v - 0.5 * (long(i) + long(i + 1))) * wide,
+        ],
+    }
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -138,7 +201,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         }
         // The beds come out one over the other, and each one is broken in flags.
         Some(Rock::Sandstone) => {
-            let c = net(p, 9, 0.45, 71);
+            let c = joints(p, 10, 5, 9, 71);
             let flag = 0.3 * (c.own[0] - 0.5) + 0.05 * smooth(0.3, 0.0, c.edge);
             let t = 3.0 * (0.5 + 1.1 * soft(p, 4, 72) + 0.3 * soft(p, 13, 73)) + flag;
             let step = t.floor() + smooth(0.0, 0.09, t - t.floor());
@@ -147,13 +210,13 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         }
         // Sharp pieces that lean.
         Some(Rock::Quartzite) => {
-            let c = net(p, 12, 0.35, 81);
+            let c = joints(p, 14, 7, 12, 81);
             let small = net(p, 31, 0.2, 82);
             block(&c, 0.24, 0.22, (0.14, 0.22)) - 0.05 + 0.045 * (small.own[0] - 0.5) + 0.3 * rough
         }
         // Round sheets that peel off, one over the other.
         Some(Rock::Granite) => {
-            let c = net(p, 5, 0.2, 91);
+            let c = joints(p, 6, 3, 5, 91);
             let round = 0.1 * smooth(0.0, 0.9, c.edge);
             // On a sheet lies a part of the one that was over it.
             let sheet = smooth(0.0, 0.03, soft(p, 7, 92) + 0.3 * soft(p, 19, 93) - 0.06);
@@ -161,7 +224,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         }
         // Flat blocks with deep clefts between them, and pans on them.
         Some(Rock::Limestone | Rock::Marble) => {
-            let c = net(p, 8, 0.75, 111);
+            let c = joints(p, 10, 5, 8, 111);
             let pan = smooth(0.12, 0.3, soft(p, 17, 112));
             // Rain cuts small channels to the clefts.
             let runs = net(p, 34, 0.0, 113);
@@ -180,7 +243,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         }
         // A crust in broken slabs.
         Some(Rock::Ironstone) => {
-            let c = net(p, 10, 0.2, 121);
+            let c = joints(p, 14, 7, 9, 121);
             block(&c, 0.16, 0.12, (0.1, 0.2)) - 0.04 + 0.5 * rough
         }
         None => -0.05 + rough,
@@ -324,7 +387,9 @@ pub fn low_tile(rock: Option<Rock>) -> Vec<u8> {
 /// How much of the tile shows, one byte for each square of `MASK_STEP` samples:
 /// all of it on bare rock, less in soil, none in water, in sand and where a cave
 /// opens (`edge` is under 255 there).
-pub fn mask(zone: &Zone, edge: Option<&[u8]>) -> Vec<u8> {
+///
+/// `colours`: the ground map of the zone. Turf hides the rock.
+pub fn mask(zone: &Zone, edge: Option<&[u8]>, colours: &[[u8; 3]]) -> Vec<u8> {
     let n = zone.heights.size;
     let m = n / MASK_STEP;
     let part = |i: usize| -> f32 {
@@ -348,7 +413,13 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>) -> Vec<u8> {
         };
         let here = high(0, 0);
         let slope = (high(1, 0) - here).hypot(high(0, 1) - here) / zone.heights.spacing;
-        open.max(bare).max(smooth(0.5, 0.85, slope)) * (1.0 - sand)
+        let turf = colours.get(i).map_or(0.0, |c| {
+            let [r, g, b] = c.map(f32::from);
+            smooth(1.02, 1.14, g / r.max(b).max(1.0))
+        });
+        let steep = smooth(0.5, 0.85, slope);
+        let turf = 0.75 * turf * (1.0 - steep);
+        open.max(bare).max(steep) * (1.0 - sand) * (1.0 - turf)
     };
     // The least of the square and of the squares beside it, so that a shore has
     // none of it.

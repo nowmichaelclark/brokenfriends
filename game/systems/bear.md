@@ -214,8 +214,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     not collide with the parts (physics layer 5). A frozen lost limb is
     one static body and one draw call. A dangling thread is one line
     mesh.
-- **`BfFollowCamera`** is the third-person camera. The mouse or the
-  right stick turns it around the bear. It reads the heightmap and
+- **`BfFollowCamera`** is the third-person camera. It reads the heightmap and
   comes nearer when the ground is in the way. It stops above each
   triangle of the ground mesh near it. If the look point is in the
   ground on a steep wall, the camera moves it out (`look_clearance_m`).
@@ -230,8 +229,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Looking up.** Down to 10 degrees, the camera goes down as the look
     goes up. After that it stays near the ground behind the bear (25
     degrees at most) and tilts up, to 70 degrees.
-  - **The fade.** The bear fades with a dither from 0.38 m to 0.2 m
-    (`BfBear::set_shown`). Its shadow stays. A lost limb does not fade.
+  - **The fade.** The bear fades from 0.38 m to 0.2 m
+    (`BfBear::set_shown`). Its shadow stays.
   - **Speed.** It comes nearer in some frames on open ground, else at
     once. It goes back at 4 m/s.
   - **A long slide.** Behind a bear that slides down a steep face is only

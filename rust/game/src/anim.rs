@@ -710,10 +710,13 @@ impl BearAnim {
         let turn_target = if on_ground_mode { turn_now } else { 0.0 };
         self.turn_rate += (turn_target - self.turn_rate) * blend(15.0, dt);
 
-        // On the floor or in the air. The water stops a fall.
-        if input.on_floor || swim_move.is_some() {
-            self.air_time = if input.on_floor { 0.0 } else { AIR_DELAY_S };
+        // On the floor or in the air. The water stops a fall: the bear does
+        // not squash when it wades out.
+        if swim_move.is_some() {
+            self.air_time = AIR_DELAY_S;
             self.fall_speed = 0.0;
+        } else if input.on_floor {
+            self.air_time = 0.0;
         } else {
             self.air_time += dt;
             self.fall_speed = self.fall_speed.max(-velocity.y);

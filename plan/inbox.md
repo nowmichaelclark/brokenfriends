@@ -113,4 +113,4 @@ session sorts them.
 - Swimming: obstacles under water (Mikey, 2026-12-20: "at some point").
 - Swimming: a fast river holds the bear 6 to 9 cm too low (swim check, seeds 1 and 42).
 - Swimming: measure the view under water on the laptop.
-- Quit: one swim film hung at the end (2026-12-30): the sound thread of Godot ran in a loop. Look at `BfMusic`.
+- Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.

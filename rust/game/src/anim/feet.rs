@@ -406,9 +406,8 @@ impl BearAnim {
     /// heel, and one that is behind stands on its toes. Gives how far the
     /// middle of the sole is from its place on the ground then, in the world,
     /// so that the heel or the toes stay at one place. `leg` is the turn of
-    /// the leg in the world.
-    pub(super) fn sole_roll(&self, c: usize, leg: Quat, p: &AnimParams) -> Vec3 {
-        let n = self.feet[c].normal;
+    /// the leg in the world, and `n` the normal of the ground or the wall.
+    pub(super) fn sole_roll(&self, n: Vec3, leg: Quat, p: &AnimParams) -> Vec3 {
         let mut off = Vec3::ZERO;
         for (axis, half) in [
             (leg * Vec3::Z, p.foot_half_length),

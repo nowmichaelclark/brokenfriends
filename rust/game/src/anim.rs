@@ -1256,18 +1256,25 @@ impl BearAnim {
             let (dir, length) = match contact {
                 Some((target, limits)) => {
                     let mut to = target - joint;
-                    if i >= 2 && grounded {
+                    let on = match input.mode {
+                        AnimMode::Climb { .. } => Some(turn * -Vec3::Z),
+                        _ if grounded => Some(self.feet[i % 2].normal),
+                        _ => None,
+                    };
+                    if let (true, Some(on)) = (i >= 2, on) {
                         // The turn of the leg moves the sole, and the sole
                         // turns the leg: two rounds are enough.
                         let last = self.limbs[i].now();
                         for _ in 0..2 {
                             let dir = (body.to_local * to).normalize_or(rest_dir);
                             let leg = Quat::from_rotation_arc(last * rest_dir, dir) * last;
-                            let sole = self.sole_roll(i - 2, turn * body_turn * leg, p);
+                            let sole = self.sole_roll(on, turn * body_turn * leg, p);
                             to = target + to_model * sole - joint;
                             // A foot next to the hip has no direction: the leg
                             // stays below the body.
-                            to.y = to.y.min(-0.40 * rest_length);
+                            if grounded {
+                                to.y = to.y.min(-0.40 * rest_length);
+                            }
                         }
                     }
                     let dir = (body.to_local * to).normalize_or(rest_dir);

@@ -873,6 +873,8 @@ pub struct BfBear {
     /// The visible bear. It turns; the collision shape does not.
     body: Option<Gd<Node3D>>,
     model: Option<Gd<BfBearModel>>,
+    /// How far the drawn bear is under its capsule, in metres (`relief_under`).
+    sink: Vector3,
     /// How much of the bear shows (`set_shown`).
     #[init(val = 1.0)]
     shown: f32,
@@ -2044,6 +2046,14 @@ impl BfBear {
             .filter(|h| h.is_finite())
     }
 
+    /// Gives `BfTerrain::relief_under` for a point, or zero without a terrain.
+    fn relief_under(&self, at: Vector3) -> Vector3 {
+        let tree = self.base().get_tree();
+        tree.get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+            .map_or(Vector3::ZERO, |t| t.bind().relief_under(at.x, at.y, at.z))
+    }
+
     /// Gives `BfTerrain::floor_slack_at` for a point, or 0 without a terrain.
     fn floor_slack(&self, at: Vector3) -> f32 {
         let Some(mut terrain) = self
@@ -2453,7 +2463,16 @@ impl BfBear {
         let pivot = Vector3::new(0.0, HALF_HEIGHT, 0.0);
         let place = pivot - basis * pivot;
         body.set_basis(basis);
-        body.set_position(place);
+        // The ground near the eye has clefts and cups that the collision does not
+        // have. The drawn bear goes down into them.
+        let feet = self.base().get_global_position();
+        let low = match self.mode {
+            Mode::Walk if self.base().is_on_floor() => self.relief_under(feet),
+            Mode::Climb(_) => self.relief_under(feet),
+            _ => Vector3::ZERO,
+        };
+        self.sink += (low - self.sink) * (1.0 - (-14.0 * delta).exp());
+        body.set_position(place + self.sink);
 
         let Some(mut model) = self.model.clone() else {
             return;

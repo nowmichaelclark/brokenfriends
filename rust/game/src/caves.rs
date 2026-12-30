@@ -1476,6 +1476,17 @@ impl BfCaves {
             m.set_shader_parameter("ripple_map_m", &wide.to_variant());
             m.set_shader_parameter("ripple_wind", &Vector2::new(*x, *z).to_variant());
         }
+        let shape = self
+            .terrain
+            .as_ref()
+            .and_then(|t| t.bind().relief_texture().cloned());
+        for mut m in [self.material(), self.far_material()] {
+            // The walls far away have no part of it.
+            m.set_shader_parameter("relief_on", &(shape.is_some() as i32 as f32).to_variant());
+            if let Some(map) = &shape {
+                m.set_shader_parameter("relief_map", &map.to_variant());
+            }
+        }
         let beds = self
             .terrain
             .as_ref()

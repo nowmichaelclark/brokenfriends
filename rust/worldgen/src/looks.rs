@@ -105,6 +105,38 @@ impl GroundPalette {
         self.high.1 = 0.0;
         self.low.1 = 0.0;
     }
+
+    /// The colours of steps of fresh lime (`landform/coasts.rs`), for a number of
+    /// the world from 0 to 1. Clean lime is white, a little iron makes it honey,
+    /// and small living things in warm water make it orange or green.
+    pub fn of_lime(&mut self, u: f32) {
+        let (flat, flat2, rock, band) = if u < 0.5 {
+            (
+                [0.88, 0.87, 0.83],
+                [0.80, 0.80, 0.77],
+                [0.86, 0.84, 0.78],
+                [0.72, 0.68, 0.58],
+            )
+        } else if u < 0.8 {
+            (
+                [0.86, 0.74, 0.52],
+                [0.88, 0.82, 0.68],
+                [0.82, 0.66, 0.42],
+                [0.90, 0.84, 0.70],
+            )
+        } else {
+            (
+                [0.78, 0.82, 0.70],
+                [0.86, 0.72, 0.46],
+                [0.80, 0.62, 0.36],
+                [0.88, 0.88, 0.80],
+            )
+        };
+        (self.flat, self.flat2, self.rock, self.band) = (flat, flat2, rock, band);
+        (self.sand, self.lake) = ([0.84, 0.83, 0.78], [0.80, 0.82, 0.78]);
+        self.high.1 = 0.0;
+        self.low.1 = 0.0;
+    }
 }
 
 /// The minerals in the layers of the bare ground.

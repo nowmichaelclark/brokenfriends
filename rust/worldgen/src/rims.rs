@@ -22,6 +22,8 @@ const RIVERS_M: f32 = 0.3;
 const UNDERCUT_M: f32 = 5.0;
 /// The horn of rock of a lost fall is at most this far from its lip.
 const HORN_M: f32 = 16.0;
+/// The rock under the water behind a lip goes this far back, in metres.
+const SILL_M: f32 = 26.0;
 /// Ground this far under a shore is a cliff that no rim closes, in metres.
 const CLIFF_M: f32 = 9.0;
 /// A lake with fewer wet samples than this can go dry.
@@ -590,6 +592,30 @@ pub(crate) fn fill_pits(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Raises the floor of the lake behind the lip of a fall to a slope of rock.
+fn sill(water: &Water, heights: &mut HeightMap, top: [f32; 3]) {
+    let n = water.size;
+    let half = n as f32 * 0.5;
+    let reach = SILL_M / water.spacing;
+    let at = |v: f32| v / water.spacing + half;
+    let (cx, cz) = (at(top[0]), at(top[2]));
+    let range = |c: f32| (c - reach).max(0.0) as usize..=((c + reach) as usize).min(n - 1);
+    for z in range(cz) {
+        for x in range(cx) {
+            let i = z * n + x;
+            let o = water.owner[i] as usize;
+            if o == 0 || water.bodies[o - 1].kind == WaterKind::River {
+                continue;
+            }
+            let far = (x as f32 - cx).hypot(z as f32 - cz) * water.spacing;
+            if far < SILL_M {
+                let floor = top[1] - 1.2 - 0.75 * far;
+                heights.data[i] = heights.data[i].max(floor.min(water.bodies[o - 1].level - 0.6));
+            }
+        }
+    }
+}
+
 /// Takes away the falls that lost the river over their lip: the pool of
 /// another fall was dug behind them. The water stood there as a torn sheet on
 /// a horn of rock (seeded 42 at (-206, -96)).
@@ -607,7 +633,21 @@ pub(crate) fn drop_undercut_falls(water: &mut Water, heights: &mut HeightMap) {
             })
         })
     };
-    let out: Vec<bool> = water.falls.iter().map(undercut).collect();
+    let mut out: Vec<bool> = water.falls.iter().map(undercut).collect();
+    for (f, out) in water.falls.iter().zip(&mut out).filter(|(_, o)| **o) {
+        // A deep lake can stand behind the lip: then the water is there, and
+        // only the wall of rock under the lip is too thin.
+        let top = f.top();
+        *out = ![3.0, 4.5, 6.0].iter().all(|back| {
+            let (x, z) = (top[0] - f.dir[0] * back, top[2] - f.dir[1] * back);
+            water
+                .at(heights, x, z)
+                .is_some_and(|w| w.level > top[1] - SAME_M)
+        });
+        if !*out {
+            sill(water, heights, top);
+        }
+    }
     if !out.contains(&true) {
         return;
     }

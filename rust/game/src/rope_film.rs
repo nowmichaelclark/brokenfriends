@@ -279,7 +279,7 @@ impl BfRopeFilm {
                 f.last_trace = f.total;
                 let at = bear.get_global_position();
                 godot_print!(
-                    "  {:.2} s at ({:.2}, {:.2}, {:.2}) v ({:.2}, {:.2}, {:.2}) {}",
+                    "  {:.2} s at ({:.2}, {:.2}, {:.2}) v ({:.2}, {:.2}, {:.2}) camera {:.2} m {}",
                     f.total,
                     at.x,
                     at.y,
@@ -287,6 +287,9 @@ impl BfRopeFilm {
                     v.x,
                     v.y,
                     v.z,
+                    camera
+                        .get_global_position()
+                        .distance_to(at + Vector3::UP * 0.2),
                     bear.bind().debug_text()
                 );
             }

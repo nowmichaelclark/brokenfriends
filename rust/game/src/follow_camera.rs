@@ -226,6 +226,11 @@ pub struct BfFollowCamera {
     #[init(val = 5.0)]
     open_rate: f32,
 
+    /// How far a hard hit shakes the camera, in metres.
+    #[export]
+    #[init(val = 0.03)]
+    hit_shake_m: f32,
+
     /// The turn to the open side now, and its speed, in radians.
     open: Eased,
     /// Where that turn goes to, or `None` if it has room.
@@ -833,6 +838,10 @@ impl ICamera3D for BfFollowCamera {
             .y
             .max(water_at(position.x, position.z) + near_radius);
         drop(terrain);
+        // A hit shakes the place of the camera, never the look.
+        if let Ok(b) = bear.clone().try_cast::<BfBear>() {
+            position += to_vector(b.bind().hit_shake().to_array()) * self.hit_shake_m;
+        }
         self.base_mut().set_global_position(position);
         // The look is the look of the player, wherever the camera is. Only
         // just under the surface, where the camera cannot go up, a look

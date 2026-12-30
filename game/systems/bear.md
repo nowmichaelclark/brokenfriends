@@ -62,9 +62,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     (`fibre_relief_m`), the edges are a little paler (`sheen`), and a
     little noise makes the outline fuzzy. The folds are darker: the
     mesh holds that, so it costs nothing.
-  - **Shadows.** The cells of the shadow map are large for a small bear.
-    So the bear makes no shadow on itself from things nearer than
-    `shadow_out_m`. It still makes its full shadow on the ground.
+  - **Shadows.** The cells of the shadow map are large for a small bear,
+    so its own shadow was only dark marks at the chin and the shoulders.
+    Things nearer than `shadow_out_m` (0.3 m) toward the sun make no
+    shadow on the bear, and that is the bear itself. A rock or a wall
+    still does, and the bear makes its full shadow on the ground.
   - **Limbs that bend.** The pose gives a stiff limb that becomes shorter
     to reach its target. The model turns that into an arc at the knee
     or the elbow, up to `limb_bend_deg` (50; 0 is a stiff limb). The end

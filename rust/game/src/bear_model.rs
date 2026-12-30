@@ -47,10 +47,10 @@ uniform float relief_m = 0.0006;
 // The seam down the middle of the belly and the back: how dark it is.
 uniform float seam_line = 0.0;
 // The shadow looks this far toward the sun, in metres. The cells of the
-// shadow map are large for a small bear, so a limb puts smudges on
-// itself without it.
+// shadow map are large for a small bear, so its own shadow is only dark
+// marks where two parts meet. The folds of the mesh give the soft shade.
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
-uniform float shadow_out_m = 0.045;
+uniform float shadow_out_m = 0.3;
 uniform float fuzz = 0.0015;
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
 // A soft place of the part (the hump) that the animation moves.
@@ -233,16 +233,19 @@ void fragment() {
         colour *= 1.0 - seam_line * seam;
         height -= 0.0012 * seam_line * (1.0 - smoothstep(0.0, 3.0 * wide, side));
     }
-    // The light sees the fibres: the slope of the height turns the normal.
+    // The light sees the fibres: their slope makes the cloth lighter or
+    // darker. NORMAL stays smooth, because the shadow uses it too, and a
+    // rough one gives grain at the edge of each shadow.
+    vec3 to_sun = (VIEW_MATRIX * vec4(sun_dir, 0.0)).xyz;
     vec3 dx = dFdx(VERTEX);
     vec3 dy = dFdy(VERTEX);
     vec3 rx = cross(dy, normal);
     vec3 ry = cross(normal, dx);
     float det = dot(dx, rx);
     vec3 slope = sign(det) * (dFdx(height) * rx + dFdy(height) * ry);
-    NORMAL = normalize(abs(det) * normal - slope);
-    LIGHT_VERTEX = VERTEX + normal * 0.008
-        + (VIEW_MATRIX * vec4(sun_dir, 0.0)).xyz * shadow_out_m;
+    vec3 rough = normalize(abs(det) * normal - slope);
+    colour *= clamp(1.0 + 0.9 * (dot(rough, to_sun) - dot(normal, to_sun)), 0.6, 1.4);
+    LIGHT_VERTEX = VERTEX + normal * 0.008 + to_sun * shadow_out_m;
 
     ALBEDO = colour;
     AO = mix(cave_dark, 1.0, clamp(bf_cave_sky, 0.0, 1.0));
@@ -314,11 +317,11 @@ pub struct BfBearModel {
     #[init(val = 0.35)]
     seam_line: f32,
 
-    /// The bear makes no shadow on itself from things nearer than this, in
-    /// metres. Too small puts smudges on the legs. Too large loses the
-    /// shadow of the head on the back.
+    /// Things nearer than this toward the sun make no shadow on the bear, in
+    /// metres. So the bear makes none on itself: too small a value gives dark
+    /// marks at the chin and the shoulders. A rock or a wall still does.
     #[export]
-    #[init(val = 0.045)]
+    #[init(val = 0.3)]
     shadow_out_m: f32,
 
     /// How far the fur moves the outline out, in metres. This makes it fuzzy.

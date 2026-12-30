@@ -24,6 +24,7 @@ mod cutscene;
 mod cutscene_frame;
 mod dev_menu;
 mod drop_check;
+mod flow;
 mod fly_camera;
 mod follow_camera;
 mod giant_check;

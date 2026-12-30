@@ -79,6 +79,14 @@ pub(super) fn leg_wave(phase: f32, duty: f32) -> f32 {
     -(TAU * (phase - 0.5 * duty)).sin()
 }
 
+/// The start of a step for a foot that is at `at` now, when the step begins
+/// in its middle at `u`. Thus the foot goes on from where it is. All places
+/// are relative to the home of the foot.
+fn step_start(at: Vec3, target: Vec3, u: f32, lift: f32) -> Vec3 {
+    let done = smooth(u).min(0.9);
+    (at - Vec3::Y * lift * (PI * u).sin() - target * done) / (1.0 - done)
+}
+
 impl BearAnim {
     /// The limbs of the gait changed: each limb that carries the bear now
     /// takes a normal step to its new place, from where it is.
@@ -142,12 +150,15 @@ impl BearAnim {
                 };
             } else {
                 let u = match (c == lead, runs) {
-                    (true, _) => 0.55,
+                    (true, _) => 0.35,
                     (false, true) => 0.0,
-                    (false, false) => 0.35,
+                    (false, false) => 0.2,
                 };
+                let home = now.origin + now.turn * home;
+                let lift = 0.5 * p.step_height;
+                let ground = Vec3::new(home.x, below.point.y, home.z);
                 foot.state = FootState::Swing {
-                    from: at - (now.origin + now.turn * home),
+                    from: step_start(at - home, ground - home, u, lift),
                     u,
                 };
             }
@@ -241,8 +252,10 @@ impl BearAnim {
                         // it ends at the correct place on the wheel.
                         let late = (p_leg - self.duty) / (1.0 - self.duty).max(0.1);
                         let u = if by_wheel { late.clamp(0.0, 0.5) } else { 0.0 };
+                        let lift = p.step_height * (0.5 + 0.5 * self.moving) + hop;
+                        let to = Vec3::new(target.x, foot.pos.y, target.z) - home;
                         foot.state = FootState::Swing {
-                            from: foot.pos - home,
+                            from: step_start(foot.pos - home, to, u, lift),
                             u,
                         };
                     }

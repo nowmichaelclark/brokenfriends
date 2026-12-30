@@ -21,6 +21,8 @@ pub struct Limb {
     pub tip: Vec3,
     /// The bear had this limb in the last step.
     pub had: bool,
+    /// A contact held the limb in the last step.
+    held: bool,
 }
 
 impl Default for Limb {
@@ -30,6 +32,7 @@ impl Default for Limb {
             length: SecondOrder::new(5.0, 0.7, 0.0, 1.0),
             tip: Vec3::ZERO,
             had: false,
+            held: false,
         }
     }
 }
@@ -45,6 +48,10 @@ impl Limb {
         feel: (f32, f32),
         dt: f32,
     ) -> (Vec3, f32) {
+        if self.held {
+            self.held = false;
+            self.let_go(side, angles);
+        }
         self.angles.tune(feel.0, feel.1, 0.0);
         let a = self.angles.update(dt, angles);
         let l = self.length.update(dt, length).clamp(0.5, 1.3);
@@ -53,9 +60,24 @@ impl Limb {
 
     /// A contact holds the limb: the springs follow it, with its speed.
     pub fn follow(&mut self, side: f32, dir: Vec3, length: f32, dt: f32) {
+        self.held = true;
         let a = angles_near(side, dir, self.angles.value());
         self.angles.follow(dt, a, 25.0);
         self.length.follow(dt, length, 12.0);
+    }
+
+    /// A contact lets the limb go. The same direction has two pairs of angles:
+    /// the springs take the pair that is nearer to the pose they go to.
+    fn let_go(&mut self, side: f32, goal: Vec2) {
+        let (now, mut speed) = (self.angles.value(), self.angles.speed());
+        let next = angles_near(side, direction(side, now), goal);
+        if (now.x.cos() < 0.0) != (next.x.cos() < 0.0) {
+            speed.x = -speed.x;
+        }
+        // Straight ahead, a small move is a large turn to the side.
+        speed.y *= next.x.cos().abs();
+        self.angles.reset(next);
+        self.angles.kick(speed);
     }
 
     /// The direction and the length now, with no move.

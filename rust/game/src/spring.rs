@@ -110,6 +110,11 @@ impl<T: SpringValue> SecondOrder<T> {
         self.value
     }
 
+    /// Gives the speed of the value now, for each second.
+    pub fn speed(&self) -> T {
+        self.speed
+    }
+
     /// Puts the spring at rest at `value`.
     pub fn reset(&mut self, value: T) {
         self.last_target = value;

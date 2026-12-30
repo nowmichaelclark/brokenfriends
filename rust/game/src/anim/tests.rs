@@ -72,6 +72,7 @@ struct Walker {
     y: f32,
     pose: Pose,
     limbs: LimbSet,
+    view: MoveView,
 }
 
 impl Walker {
@@ -92,6 +93,7 @@ impl Walker {
                 ends: [Quat::IDENTITY; 4],
             },
             limbs: LimbSet::ALL,
+            view: MoveView::default(),
         };
         w.step(0.0, true);
         w
@@ -116,6 +118,7 @@ impl Walker {
             mode: AnimMode::Ground,
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
+            view: self.view,
         };
         self.pose = self
             .anim
@@ -419,6 +422,7 @@ fn a_climb_gives_the_arms_the_wall_pose_and_a_restart_is_safe() {
             },
             limbs: LimbSet::ALL,
             profile: profile(LimbSet::ALL, &GaitTuning::default()),
+            view: MoveView::default(),
         };
         w.pose = w.anim.update(&w.rig, &w.p, &input, &mut w.ground);
         w.check();
@@ -633,6 +637,7 @@ impl Climber {
             },
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
+            view: MoveView::default(),
         };
         self.pose = self.anim.update(&self.rig, &self.p, &input, &mut self.wall);
         assert!(self.pose.body.is_finite());
@@ -681,12 +686,20 @@ fn the_hands_hold_the_wall_and_step_in_turn() {
         for hand in 0..2 {
             if now[hand].1 {
                 let tip = c.tip(hand);
-                assert!(tip.distance(now[hand].0) < 0.03, "paw {tip}");
+                let far = tip.distance(now[hand].0);
+                let joint = c
+                    .model()
+                    .transform_point3(c.pose.body.transform_point3(c.rig.limb_joint[hand]));
+                assert!(
+                    far < 0.03,
+                    "paw {tip} is {far} from {} (shoulder {joint})",
+                    now[hand].0
+                );
             }
         }
     }
-    // 2.1 m in 3 s: each limb steps many times.
-    assert!(steps.iter().all(|&n| n >= 7), "steps {steps:?}");
+    // 2.1 m in 3 s with long reaches: each limb steps many times.
+    assert!(steps.iter().all(|&n| n >= 5), "steps {steps:?}");
 }
 
 #[test]
@@ -744,4 +757,130 @@ fn a_hand_above_the_top_of_the_wall_reaches_and_tries_again() {
     let casts = c.wall.casts;
     c.step(0.0);
     assert!(c.wall.casts - casts <= 8);
+}
+
+/// The largest turn of a limb in one step, over a scene.
+#[derive(Default)]
+struct Smooth {
+    last: Option<Pose>,
+    limb: f32,
+    body: f32,
+}
+
+impl Smooth {
+    fn see(&mut self, rig: &Rig, pose: &Pose) {
+        if let Some(last) = self.last {
+            for i in 0..4 {
+                let dir = |p: &Pose| p.limbs[i].transform_vector3(rig.limb_tip[i]).normalize();
+                self.limb = self.limb.max(dir(&last).angle_between(dir(pose)));
+            }
+            let turn = |p: &Pose| p.body.to_scale_rotation_translation().1;
+            self.body = self.body.max(turn(&last).angle_between(turn(pose)));
+        }
+        self.last = Some(*pose);
+    }
+}
+
+/// How far forward the top of the body is from its hips, and how high.
+fn spine(w: &Walker) -> Vec3 {
+    (w.pose.body.transform_vector3(Vec3::Y)).normalize()
+}
+
+#[test]
+fn a_bear_that_slides_sits_down_and_gets_up_with_no_jump() {
+    for lost in [&[][..], &[2], &[0, 1], &[2, 3]] {
+        let mut w = Walker::new(Plane::flat());
+        w.limbs = without(lost);
+        w.run(w.gait_speed(2.0), 1.0);
+        let stands = w.pose.body.transform_point3(w.rig.hip_pivot).y;
+        let mut seen = Smooth::default();
+        w.view.state = MoveState::Slide;
+        for _ in 0..60 {
+            w.step(3.0, false);
+            seen.see(&w.rig, &w.pose);
+        }
+        if w.limbs.legs() > 0 {
+            let hips = w.pose.body.transform_point3(w.rig.hip_pivot).y;
+            assert!(hips < 0.6 * stands, "hips {hips} of {stands}");
+            assert!(spine(&w).z < -0.1, "it leans back");
+            let leg = if w.limbs.has(2) { 2 } else { 3 };
+            let foot = w.tip(leg) - Vec3::new(0.0, w.y, w.z);
+            assert!(foot.z > 0.08, "the feet are ahead: {foot}");
+        }
+        w.view.state = MoveState::Run;
+        for _ in 0..60 {
+            w.step(w.gait_speed(2.0), true);
+            seen.see(&w.rig, &w.pose);
+        }
+        assert!(seen.limb < 0.9, "{lost:?}: a limb turns by {}", seen.limb);
+        assert!(seen.body < 0.4, "{lost:?}: the body turns by {}", seen.body);
+    }
+}
+
+#[test]
+fn a_roll_goes_around_one_time_and_ends_also_in_the_air() {
+    // The whole roll, and one that ends early with a jump.
+    for (steps, jump) in [(24, false), (11, true)] {
+        let mut w = Walker::new(Plane::flat());
+        w.run(3.0, 1.0);
+        let mut seen = Smooth::default();
+        let mut turned = 0.0;
+        let mut last = spine(&w);
+        let mut low = 1.0_f32;
+        for i in 0..70 {
+            if i < steps {
+                w.view.state = MoveState::Roll;
+                w.view.part = (i + 1) as f32 / 24.0;
+                w.step(3.0, false);
+            } else if jump && i < steps + 30 {
+                w.view.state = MoveState::Air;
+                w.y += (2.2 - 0.15 * (i - steps) as f32) * DT;
+                w.step(3.0, false);
+            } else {
+                w.view.state = MoveState::Run;
+                w.step(3.0, true);
+            }
+            seen.see(&w.rig, &w.pose);
+            let now = spine(&w);
+            turned += last.cross(now).x.atan2(last.dot(now));
+            low = low.min(now.y);
+            last = now;
+        }
+        assert!((turned - TAU).abs() < 0.5, "turned {turned}");
+        assert!(low < -0.8, "the head goes under: {low}");
+        assert!(last.y > 0.9, "it stands at the end");
+        assert!(seen.body < 0.55, "the body turns by {}", seen.body);
+        assert!(seen.limb < 0.95, "a limb turns by {}", seen.limb);
+    }
+}
+
+#[test]
+fn a_bear_that_waits_moves_and_a_step_ends_it_at_once() {
+    let mut w = Walker::new(Plane::flat());
+    let (mut left, mut right, mut high) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let mut seen = Smooth::default();
+    for _ in 0..(60.0 / DT) as usize {
+        w.step(0.0, true);
+        seen.see(&w.rig, &w.pose);
+        let x = w.pose.body.translation.x;
+        left = left.max(x);
+        right = right.min(x);
+        high = high.max(w.tip(0).y).max(w.tip(1).y);
+        // The feet stay on the ground, or take a small step.
+        assert!(w.tip(2).y < 0.04 && w.tip(3).y < 0.04);
+    }
+    assert!(left > 0.006 && right < -0.006, "weight {left} {right}");
+    assert!(high > 0.15, "a paw does something: {high}");
+    assert!(
+        seen.limb < 0.3 && seen.body < 0.15,
+        "{} {}",
+        seen.limb,
+        seen.body
+    );
+    // The first step of a walk does not wait for it.
+    let phase = w.anim.phase();
+    w.step(1.4, true);
+    w.step(1.4, true);
+    assert!(w.anim.phase() != phase);
+    assert!(!(w.anim.foot(0).1 && w.anim.foot(1).1), "a foot steps");
 }

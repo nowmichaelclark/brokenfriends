@@ -32,6 +32,12 @@ pub(super) struct WallAhead {
     pub near: f32,
 }
 
+/// The angles of an arm that goes up in front and over the head: past
+/// straight ahead, "out" points in. This keeps the arm on its side.
+pub(super) fn over_head(a: Vec2) -> Vec2 {
+    Vec2::new(a.x, a.y * (1.0 - 2.0 * smooth((a.x - 1.25) / 0.65)))
+}
+
 impl BearAnim {
     /// Looks along the way of the bear for a wall. One ray in each step of a
     /// bear that moves fast enough to need one.
@@ -39,7 +45,11 @@ impl BearAnim {
         let way = flat(now.velocity);
         let speed = way.length();
         let mut near = 0.0;
-        let looks = now.mode_ground && now.limbs.arms() > 0 && !self.gait.lies();
+        let looks = now.mode_ground
+            && !now.slides
+            && self.roll.angle == 0.0
+            && now.limbs.arms() > 0
+            && !self.gait.lies();
         if looks && (speed > 0.5 || (self.wall.near > 0.3 && speed > 0.05)) {
             let chest = now.origin + Vec3::Y * (rig.body_joint.y + rig.limb_joint[0].y);
             let dir = way / speed;
@@ -65,7 +75,7 @@ impl BearAnim {
     pub(super) fn look_down(&mut self, now: &Now, ground: &mut dyn Ground) {
         let k = blend(20.0, now.dt);
         let up = now.velocity.y;
-        let in_air = !self.grounded && now.mode_ground;
+        let in_air = now.flies;
         let mut brace = 0.0;
         if in_air && up < 1.0 {
             let from = now.origin + Vec3::Y * 0.1 + flat(now.velocity) * 0.1;
@@ -124,7 +134,7 @@ impl BearAnim {
         a.y += (side * body.roll * 1.2).clamp(-0.1, 0.5) * (1.0 - self.air.weight);
         // A bear that stands: the paws are never quite still.
         a.x += body.calm * 0.05 * noise(0.5, 21.0);
-        a.y += body.calm * (0.03 + 0.03 * noise(0.4, 31.0));
+        a.y += body.calm * (0.03 + 0.03 * noise(0.4, 31.0)) - 1.5 * body.life.breath;
 
         // In the air: a throw up, out for the balance, and ready to land.
         let air = &self.air;
@@ -143,6 +153,11 @@ impl BearAnim {
             length = 1.0;
         }
 
+        a = over_head(Vec2::new(a.x, a.y.clamp(-0.12, 1.9)));
+        // What a bear that waits does with its paws.
+        let (does, much) = body.life.arms[arm];
+        a = a.lerp(does.truncate(), much);
+        length += (does.z - length) * much;
         // The paws come up to a wall before the bear is there.
         let near = self.wall.near;
         if near > 0.01 {
@@ -159,7 +174,6 @@ impl BearAnim {
             a = a.lerp(reach, near);
             length += (to.length() / rig.limb_tip[arm].length() - length).clamp(-0.4, 0.2) * near;
         }
-        a.y = a.y.clamp(-0.12, 1.9);
         (a, length)
     }
 

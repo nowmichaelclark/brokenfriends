@@ -210,7 +210,7 @@ impl BearAnim {
     /// The push of a hit goes into the springs of the whole bear.
     fn hit_a_wall(&mut self, out: Vec3, power: f32, low: bool) {
         // A light bonk shows too.
-        let hard = 0.5 + 0.5 * power.clamp(0.0, 1.0);
+        let hard = 0.65 + 0.35 * power.clamp(0.0, 1.0);
         let b = &mut self.bonk;
         b.count += 1;
         b.hard = hard;

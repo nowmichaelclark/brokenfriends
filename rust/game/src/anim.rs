@@ -105,6 +105,10 @@ const BODY_RADIUS: f32 = 0.11;
 /// How short and how long a pulling arm of a bear that lies may get. The
 /// shoulder passes close over the paw, so the arm has to get short.
 const CRAWL_STRETCH: (f32, f32) = (0.58, 1.2);
+/// A bear that ducks bends forward by this angle, in radians, and gets lower
+/// by this part.
+const DUCK_PITCH: f32 = 1.25;
+const DUCK_SQUASH: f32 = 0.26;
 
 /// How short and how long a leg may get. A short leg is a bent leg.
 const LEG_STRETCH: (f32, f32) = (0.48, 1.14);
@@ -1233,6 +1237,7 @@ impl BearAnim {
             + life.breath
             + on_wall.squash
             + pull.squash
+            + now.view.duck * DUCK_SQUASH * (1.0 - self.lie)
             + self.ball.squash(p.lie_angle);
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
             + Vec3::new(0.0, pull.up, pull.ahead);
@@ -1259,7 +1264,8 @@ impl BearAnim {
             + give.max(0.0) * self.flow.give_pitch * (1.0 - self.lie)
             + sway * 0.6 * smooth_noise(self.time * 0.31, 50.0)
             + life.pitch
-            + 1.15 * self.rise_pitch();
+            + 1.15 * self.rise_pitch()
+            + now.view.duck * DUCK_PITCH * (1.0 - self.lie);
         let roll = tilt.y - walk_weight * p.waddle * (TAU * mid_stance).cos()
             + life.roll
             + sway * smooth_noise(self.time * 0.43, 60.0)

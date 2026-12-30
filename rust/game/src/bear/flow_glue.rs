@@ -10,7 +10,7 @@ use crate::flow::{
     Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep, Touch,
 };
 use crate::knock::{self, ground, Knock, Reach};
-use godot::classes::{CapsuleShape3D, KinematicCollision3D, PhysicsShapeQueryParameters3D};
+use godot::classes::KinematicCollision3D;
 
 /// A bear goes on along a rock for this long after it touched it, in seconds.
 const BESIDE_S: f32 = 0.15;
@@ -1084,41 +1084,6 @@ impl BfBear {
         feet.y > now.y + 0.05 && !self.fits(feet + Vec3::Y * 0.03)
     }
 
-    /// Tells if the body of the bear has room with its feet at this place.
-    fn fits(&mut self, feet: Vec3) -> bool {
-        let shape = self
-            .fit_shape
-            .get_or_insert_with(|| {
-                let mut capsule = CapsuleShape3D::new_gd();
-                capsule.set_radius(RADIUS - 0.015);
-                capsule.set_height(HALF_HEIGHT * 2.0 - 0.03);
-                capsule
-            })
-            .clone();
-        let me = self.base().get_rid();
-        let mask = self.base().get_collision_mask();
-        let Some(mut space) = self
-            .base()
-            .get_world_3d()
-            .and_then(|w| w.get_direct_space_state())
-        else {
-            return true;
-        };
-        let mut query = PhysicsShapeQueryParameters3D::new_gd();
-        query.set_shape(&shape);
-        query.set_collision_mask(mask);
-        query.set_exclude(&Array::from(&[me]));
-        query.set_transform(Transform3D::new(
-            Basis::IDENTITY,
-            to_godot(feet + Vec3::Y * HALF_HEIGHT),
-        ));
-        space
-            .intersect_shape_ex(&query)
-            .max_results(1)
-            .done()
-            .is_empty()
-    }
-
     /// Goes over an edge on a smooth way: it starts with the speed that the
     /// bear has and ends with the speed that the stick asks for.
     pub(super) fn start_mantle(&mut self, to: Vector3, start: Vec3, seconds: f32) {
@@ -1302,6 +1267,7 @@ impl BfBear {
         view.flat = flat;
         view.limb_near = limb_near;
         view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35);
+        view.duck = self.duck.part;
         view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
         view.balance = balance.level;
         view.tip = balance.tip;

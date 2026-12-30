@@ -57,6 +57,7 @@ pub const GRIP_META: &str = "bf_grip";
 pub const SOFT_META: &str = "bf_soft";
 
 mod ball_glue;
+mod duck_glue;
 mod flow_glue;
 mod knock_glue;
 mod rope_glue;
@@ -630,6 +631,16 @@ pub struct BfBear {
     #[init(val = true)]
     flow_steps: bool,
 
+    /// The bear ducks by itself under a roof that is a little too low.
+    #[export]
+    #[init(val = true)]
+    ducks: bool,
+
+    /// The speed of a bear that ducks, in m/s.
+    #[export]
+    #[init(val = 1.1)]
+    duck_speed: f32,
+
     /// Hits hurt: a bonk, a slam, a wreck. Off: the rules before 2026-12-30.
     #[export]
     #[init(val = true)]
@@ -1063,8 +1074,7 @@ pub struct BfBear {
     beside: Option<(Vec3, f32)>,
     /// A corner with no way on that the bear pushes into.
     corner: Corner,
-    /// The body of the bear for the test of a place to stand.
-    fit_shape: Option<Gd<CapsuleShape3D>>,
+    duck: duck_glue::Duck,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -1583,6 +1593,7 @@ impl ICharacterBody3D for BfBear {
         if self.mode != Mode::Tumble {
             self.pose_body(delta);
             self.turn_capsule();
+            self.update_duck(delta);
             self.after_move(delta);
         }
         self.update_wet(delta);
@@ -2262,6 +2273,11 @@ impl BfBear {
             } else {
                 self.walk_speed
             };
+        let speed = if self.duck.on {
+            speed.min(self.duck_speed.max(0.1))
+        } else {
+            speed
+        };
         // A leap out of the water has no ground to push against.
         if on_floor || self.water_state != WaterState::Dry {
             self.leaps = false;
@@ -2351,6 +2367,7 @@ impl BfBear {
         if on_floor && self.flow_steps {
             self.look_beside(to_glam(velocity));
             self.look_corner(place, wish, speed, delta);
+            self.try_duck(wish);
         }
         // From the air to the ground: the bear runs, rolls, slides or tumbles on.
         let lands = !on_floor && self.base().is_on_floor() && self.air_time > 0.05;

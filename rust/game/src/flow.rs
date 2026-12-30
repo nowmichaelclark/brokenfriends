@@ -146,6 +146,8 @@ pub struct MoveView {
     /// The bear pushes on, but the climb can't: an overhang or an edge with no
     /// room stops it. True after 0.35 s, for a sign to the player.
     pub blocked: bool,
+    /// The bear goes low under a roof: 1 is all the way down.
+    pub duck: f32,
     /// The place of the nearest lost limb of the bear, in the world.
     pub limb_near: Option<Vec3>,
 }
@@ -185,6 +187,7 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
+            duck: 0.0,
             blocked: false,
             limb_near: None,
         }
@@ -688,6 +691,11 @@ impl Corner {
             self.place = place;
         }
         self.time += dt;
+    }
+
+    /// The bear pushes here for a while.
+    pub fn pushes(&self, place: Vec3) -> bool {
+        self.time > CORNER_S && place.distance(self.place) < CORNER_M
     }
 
     /// The bear stands still and does not shake. It tries again when the

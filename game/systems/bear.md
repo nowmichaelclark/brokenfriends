@@ -6,10 +6,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   Its collision shape is a capsule. It walks, jogs and
   jumps. The jump has coyote time and a jump buffer. When a new zone
   shows, the bear goes to the flattest place near the centre. If the
-  bear is below the ground, the code puts it back on the ground.
+  bear is below the ground, the code puts it back.
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
-  each movement into the next. The bear answers the stick in the same step
-  as before.
+  each movement into the next.
   - **Turns and air.** A turn at a run takes the speed around. The air
     keeps the speed of the jump. The stick bends it, and can brake it.
   - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
@@ -44,10 +43,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Ball** (`ball.rs`, a draft; `ball_rolls`). With no limbs, the stick
     rolls the bear like a ball at a jog, faster down a hill. Jump is a low
     hop. The first limb that it sews on ends it.
-  - **Slopes.** The bear runs a little faster down and a little slower up.
+  - **Slopes.** A run is a little faster down and slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
     are.
+  - **Duck** (`ducks`). Under a roof a little too low, the bear goes on bent.
   - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps,fails`
     (or `all`) turns parts off. Each part also has a switch on `Bear`.
 - **Climbing** (`rust/game/src/climb.rs`, R11). The bear climbs each

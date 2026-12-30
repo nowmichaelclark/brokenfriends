@@ -1216,10 +1216,10 @@ fn shade_folds(def: &PartDef, all: &[PartDef], part: &mut Part) {
         let at = Vec3::from_array(mesh.positions[i]) + def.joint;
         let n = Vec3::from_array(mesh.normals[i]);
         let mut closed = 0.0;
-        for (step, weight) in [(0.005, 0.5), (0.012, 0.3), (0.024, 0.2)] {
+        for (step, weight) in [(0.006, 0.35), (0.015, 0.35), (0.035, 0.30)] {
             closed += weight * ((step - field(at + n * step)) / step).clamp(0.0, 1.0);
         }
-        mesh.looks[i][2] = 0.42 * closed;
+        mesh.looks[i][2] = 0.60 * closed;
     }
 }
 

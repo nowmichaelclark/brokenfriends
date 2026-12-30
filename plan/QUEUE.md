@@ -13,7 +13,7 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|
 | S-137 | Demo 1 feel on the Intel GPU: 10 minutes, one line on the ground, scatter, walk, climb, smoke | **ready** |
 | S-167 | First look at water and caves, and the new water look (was S-184) | **ready** |
-| S-173 | The demo 2 playtest: falls, cave light, pools, far walls | waiting on S-170, S-172 |
+| S-173 | The demo 2 playtest: falls, cave light, pools, far walls | waiting on S-172 |
 | S-143 | The same as S-137 on the Vivobook | waiting on the Vivobook |
 | S-229 | Seeded zones: five seeds, a contact sheet, the four questions of `recipe.md` | waiting on S-220, S-221, S-222, S-223, S-224, S-225 |
 
@@ -22,7 +22,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|---|
 | S-172 | Obstacles with water and caves | S-173 | Sonnet 5.5, high | **ready** |
 | S-201 | Look at the falls and tune them | S-173 | Sonnet 5.5, medium | **ready** |
-| S-170 | Ragdoll, lost limbs and swim gaits in water | S-173 | Sonnet 5.5, high | waiting on Mikey (later, on his computer) |
 | S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |

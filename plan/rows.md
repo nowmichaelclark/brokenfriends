@@ -60,12 +60,6 @@ New since the nature wave (PR 74), one line each: are the cave mouths dark enoug
 
 Where: Mikey's TUF laptop. Model: Mikey.
 
-## S-170
-
-**Build: the ragdoll, lost limbs and swim gaits in water** (R11, R12, R18). Lift and drag for each ragdoll part, floating lost limbs, a dog paddle from the limbs that the bear still has. Parallel: the cave rows.
-
-Where: Session chat (cloud worker). Model: Sonnet 5.5, high.
-
 ## S-172
 
 **Build: obstacles with water and caves** (R23). No obstacles in water or hole cells, a crumbling floor that drops the bear into a cave, stepping stones across rivers.

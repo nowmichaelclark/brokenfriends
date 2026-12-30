@@ -55,6 +55,8 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   twice each second) and `--bf-swim-out=FILE` (Markdown). `BfSwimCheck`
   (`rust/game/src/swim_check.rs`) is the node. The exit code is 1 if a check
   fails.
+- **Known.** The river fails on seeds 1 and 42 (the float line is 0.09 m and
+  0.06 m low in a fast river), also before S-170.
 - **Cases.** For each seed it drops the bear 0.5 m above the deepest place of
   the largest lake near the centre, of the thickest deep body (viscosity 0.5
   or more) and of the fastest calm river place. The bear uses
@@ -64,6 +66,9 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
     150 s, then the fur dries in 75 s.
   - *thick:* the same, but only 10 s of paddle: it tells the paddle speed.
   - *river:* floats 3 s with no push: it tells the drift against the flow.
+  - *dive* (S-170), in the lake and in a cave pool: 3 s down, 3 s along with
+    no button, then up. It must get 2 m deep (or to the bed), not through
+    the bed, swim 1 m under the water and float again within 12 s.
 - **Limits.** A river place has no drop of 0.8 m or more in the next 16 m;
   a seed may have no such place. The current of a narrow river bumps the
   bear against the banks, so the drift is lower than the flow.

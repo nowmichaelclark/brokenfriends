@@ -42,6 +42,11 @@ pub const SOFT_META: &str = "bf_soft";
 mod swim_glue;
 mod tape_glue;
 
+/// A soft round white dot, for small particles.
+pub(crate) fn soft_dot() -> Option<Gd<godot::classes::ImageTexture>> {
+    swim_glue::drop_texture()
+}
+
 /// What the bear does now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Mode {
@@ -140,7 +145,7 @@ struct Controls {
     wish: Vector2,
     jog: bool,
     jump: bool,
-    /// The let-go button (R21).
+    /// The let-go button (R21). In the water, it dives.
     let_go: bool,
 }
 
@@ -152,6 +157,9 @@ pub const BEAR_GROUP: &str = "bf_bear";
 /// Keys: W, A, S, D or the arrow keys to move, Shift to jog, Space to
 /// jump, C to let go of a wall. Gamepad: left stick to move, A to jump,
 /// the right shoulder button to jog, B to let go.
+///
+/// In deep water, hold the let-go button to dive and to go down, and hold
+/// jump to go up. A bear that does nothing under water drifts up slowly.
 ///
 /// A jog uses stamina (R20). A tired bear walks.
 ///
@@ -675,6 +683,74 @@ pub struct BfBear {
     #[init(val = SwimParams::default().bank_stuck_seconds)]
     bank_stuck_seconds: f32,
 
+    /// The bear dives only in water at least this deep, in metres.
+    #[export]
+    #[init(val = SwimParams::default().dive_min_depth_m)]
+    dive_min_depth_m: f32,
+
+    /// The speed straight down while the dive button is held, in m/s.
+    #[export]
+    #[init(val = SwimParams::default().dive_speed)]
+    dive_speed: f32,
+
+    /// The speed straight up while the jump button is held under water, in
+    /// m/s.
+    #[export]
+    #[init(val = SwimParams::default().rise_speed)]
+    rise_speed: f32,
+
+    /// The swim speed under water, in m/s.
+    #[export]
+    #[init(val = SwimParams::default().under_speed)]
+    under_speed: f32,
+
+    /// The swim speed under water with the jog button, in m/s.
+    #[export]
+    #[init(val = SwimParams::default().under_jog_speed)]
+    under_jog_speed: f32,
+
+    /// A bear under water that does nothing drifts up at this speed, in m/s.
+    #[export]
+    #[init(val = SwimParams::default().drift_up_speed)]
+    drift_up_speed: f32,
+
+    /// How fast the speed up and down changes under water, in m/s each
+    /// second.
+    #[export]
+    #[init(val = SwimParams::default().dive_acceleration)]
+    dive_acceleration: f32,
+
+    /// Each arm gives this part of the swim speed.
+    #[export]
+    #[init(val = SwimParams::default().arm_share)]
+    swim_arm_share: f32,
+
+    /// Each leg gives this part of the swim speed.
+    #[export]
+    #[init(val = SwimParams::default().leg_share)]
+    swim_leg_share: f32,
+
+    /// The drag of the water on a tumbling bear and on a lost limb, in 1/s.
+    #[export]
+    #[init(val = 8.0)]
+    part_water_drag: f32,
+
+    /// A tumble in the water ends after this time under or on it, in
+    /// seconds. Then the bear swims.
+    #[export]
+    #[init(val = 1.4)]
+    tumble_float_seconds: f32,
+
+    /// The most air bubbles behind a bear under water. 0 turns them off.
+    #[export]
+    #[init(val = 8)]
+    bubble_amount: i32,
+
+    /// The most rings on the water around a swimming bear. 0 turns them off.
+    #[export]
+    #[init(val = 5)]
+    ring_amount: i32,
+
     /// The most splash particles at the feet of a wading or swimming bear.
     /// 0 turns the splash off.
     #[export]
@@ -708,8 +784,23 @@ pub struct BfBear {
     /// The bear is in the curtain of this fall now (for the events).
     in_fall: Option<u32>,
 
-    /// The bear floats now.
+    /// The bear floats now, or it is under water.
     swimming: bool,
+    /// The bear is under water: the player took it down (`swim::is_diving`).
+    diving: bool,
+    /// The dive button and the jump button in this step.
+    dive_down: bool,
+    rise_down: bool,
+    /// The bear swims on, up or down in this step (for the strokes).
+    paddling: bool,
+    /// The jog of this step makes the strokes faster.
+    swim_jog: bool,
+    /// How long the ragdoll is in the water, in seconds.
+    float_time: f32,
+    /// The bubbles behind a bear under water, and the rings around one at
+    /// the surface.
+    bubbles: Option<Gd<CpuParticles3D>>,
+    rings: Option<Gd<CpuParticles3D>>,
     /// The water at the feet in the last physics step.
     water: Option<WaterAt>,
     /// What the water does to the bear now (`swim.rs`).
@@ -720,6 +811,8 @@ pub struct BfBear {
     mantle_len: f32,
     /// The test input: it replaces the keys and the gamepad (`set_test_input`).
     test_input: Option<(Vector2, bool)>,
+    /// The test push up (1) or down (-1) in the water (`set_test_dive`).
+    test_dive: f32,
     /// The replay tape that the bear records now (S-124, `tape_glue.rs`).
     recording: Option<tape_glue::Recording>,
     /// The replay that gives the input now (S-124, `BfReplay`).
@@ -818,6 +911,8 @@ impl ICharacterBody3D for BfBear {
         let let_go_pressed = let_go_down && !self.let_go_was_down;
         self.let_go_was_down = let_go_down;
         self.last_wish = wish;
+        self.dive_down = let_go_down;
+        self.rise_down = jump_down;
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
 
@@ -829,6 +924,7 @@ impl ICharacterBody3D for BfBear {
         }
         if self.mode != Mode::Tumble {
             self.pose_body(delta);
+            self.turn_capsule();
             self.after_move(delta);
         }
         self.update_wet(delta);
@@ -917,6 +1013,7 @@ impl BfBear {
         self.ground_slow = 0.0;
         self.thrown = None;
         self.swimming = false;
+        self.diving = false;
         self.water_state = WaterState::Dry;
         self.bank_stuck = StuckTimer::default();
         self.event("restart");
@@ -1124,6 +1221,7 @@ impl BfBear {
         self.thrown = None;
         // A teleport ends a swim (S-163): the fur stays as wet as it is.
         self.swimming = false;
+        self.diving = false;
         self.water_state = WaterState::Dry;
         self.bank_stuck = StuckTimer::default();
         self.event("dev:go_to");
@@ -1152,10 +1250,31 @@ impl BfBear {
         self.test_input = Some((wish, jog));
     }
 
+    /// Holds the dive button (-1) or the jump button (1) for a test, or none
+    /// (0). It counts only while `set_test_input` is on.
+    #[func]
+    pub fn set_test_dive(&mut self, dive: f32) {
+        self.test_dive = dive;
+    }
+
+    /// Tells if the bear is under water.
+    #[func]
+    pub fn is_diving(&self) -> bool {
+        self.diving
+    }
+
+    /// The height of the water that the bear swims or tumbles in. `None` out
+    /// of the water. The follow camera reads it.
+    pub fn swim_level(&self) -> Option<f32> {
+        let in_water = self.swimming || self.float_time > 0.0;
+        self.water.filter(|_| in_water).map(|w| w.level)
+    }
+
     /// Gives the keys and the gamepad back to the player.
     #[func]
     pub fn clear_test_input(&mut self) {
         self.test_input = None;
+        self.test_dive = 0.0;
     }
 
     /// Gives the gravity on the bear (m/s each second) and the factor
@@ -1215,7 +1334,14 @@ impl BfBear {
         let stamina = self.stamina * 100.0;
         let mode = match self.mode {
             Mode::Walk if self.swimming => format!(
-                "swim{}   water {:.2} m   viscosity {:.2}   wet {:.0}%   stamina {stamina:.0}%",
+                "{}{}   water {:.2} m   viscosity {:.2}   wet {:.0}%   stamina {stamina:.0}%",
+                self.water.filter(|_| self.diving).map_or_else(
+                    || "swim".to_string(),
+                    |w| format!(
+                        "dive {:.1} m",
+                        w.level - self.base().get_global_position().y - HALF_HEIGHT
+                    )
+                ),
                 if self.exhausted { " (tired)" } else { "" },
                 self.water.map_or(0.0, |w| w.depth),
                 self.water.map_or(0.0, |w| w.viscosity),
@@ -1759,6 +1885,9 @@ impl BfBear {
         model.set_visible(false);
         self.set_capsule(false);
         self.mode = Mode::Tumble;
+        self.swimming = false;
+        self.diving = false;
+        self.float_time = 0.0;
         self.settle = Settle::default();
         self.timers = JumpTimers::default();
         self.push_time = 0.0;
@@ -1778,7 +1907,7 @@ impl BfBear {
         let hits = ragdoll.step(delta, gravity);
         ragdoll.wind(wind, drag);
         let Some(torso) = ragdoll.torso() else {
-            self.get_up();
+            self.get_up(false);
             return;
         };
         let tear = self.tear_params();
@@ -1793,15 +1922,10 @@ impl BfBear {
         // The node stays above the ground, so the tests that look for a
         // fall through the ground do not see a ragdoll that lies flat.
         let at = torso.get_global_position();
-        // A tumble into deep water ends at its surface: the ragdoll has no
-        // float, so it sank to the bed and the bear got up there.
-        if let Some(w) = self.water {
-            if swim::tumble_ends_in_water(at.y, w.level, w.depth, &self.swim_params()) {
-                self.event(&format!("tumble_water:#{}", w.number));
-                self.get_up();
-                self.float_to_surface(w.level, w.density);
-                return;
-            }
+        // In the water, each part floats and the river carries it (S-170).
+        // After a moment the bear swims.
+        if self.tumble_in_water(delta, at) {
+            return;
         }
         let velocity = torso.get_linear_velocity();
         let ground = self.ground_height(at);
@@ -1821,13 +1945,14 @@ impl BfBear {
         }
         let below = below.is_some();
         if self.settle.update(delta, velocity.length(), spin, &p) || below {
-            self.get_up();
+            self.get_up(false);
         }
     }
 
     /// Ends a tumble: the bear stands up where the ragdoll lies, and the
-    /// pose moves back from the ragdoll to the animation.
-    fn get_up(&mut self) {
+    /// pose moves back from the ragdoll to the animation. In the water
+    /// (`afloat`), it stays at the height of the ragdoll.
+    fn get_up(&mut self, afloat: bool) {
         let Some(ragdoll) = self.ragdoll.take() else {
             return;
         };
@@ -1851,7 +1976,7 @@ impl BfBear {
         // The feet go on the ground below the body.
         let at = torso.origin;
         let mut feet = Vector3::new(at.x, at.y - HALF_HEIGHT, at.z);
-        if let Some(mut surface) = self.surface() {
+        if let Some(mut surface) = self.surface().filter(|_| !afloat) {
             let from = to_glam(at) + Vec3::Y * 0.3;
             if let Some(hit) = surface.cast(from, from - Vec3::Y * 1.5) {
                 feet = to_godot(hit.point);
@@ -2037,6 +2162,8 @@ impl BfBear {
             .unwrap_or(9.8)
             .max(0.1);
         lost.set_gravity_scale(self.ragdoll_gravity() / world_gravity);
+        lost.bind_mut()
+            .set_water_drag(self.part_water_drag, self.ragdoll_gravity());
     }
 
     /// Removes the lost limbs of one limb (or of all limbs) from the world.
@@ -2068,8 +2195,13 @@ impl BfBear {
             }
         }
         let lost = (0..4).any(|i| self.seams.stage(i) == Stage::Detached);
-        let still =
-            self.mode == Mode::Walk && self.last_wish == Vector2::ZERO && self.base().is_on_floor();
+        // A bear that floats beside its limb can sew it on too, but not one
+        // that dives.
+        let dives = self.diving || (self.swimming && self.dive_down);
+        let still = self.mode == Mode::Walk
+            && self.last_wish == Vector2::ZERO
+            && !dives
+            && (self.base().is_on_floor() || self.swimming);
         if !(lost && still) {
             self.sew_hold = 0.0;
             return;
@@ -2086,8 +2218,14 @@ impl BfBear {
     /// the bear stood still on it for `sew_seconds`. `dt` is the time
     /// since the last call.
     fn try_sew(&mut self, dt: f32) {
-        let centre = self.base().get_global_position() + Vector3::new(0.0, 0.1, 0.0);
-        let reach = self.sew_distance_m.max(0.0);
+        // A bear that floats has its limb beside it, not at its feet.
+        let (up, more) = if self.swimming {
+            (HALF_HEIGHT, 1.6)
+        } else {
+            (0.1, 1.0)
+        };
+        let centre = self.base().get_global_position() + Vector3::new(0.0, up, 0.0);
+        let reach = self.sew_distance_m.max(0.0) * more;
         let tree = self.base().get_tree();
         let found = tree
             .get_nodes_in_group(LOST_LIMB_GROUP)
@@ -2096,7 +2234,7 @@ impl BfBear {
             .find(|l| {
                 let limb = l.bind().limb();
                 self.seams.stage(limb) == Stage::Detached
-                    && l.bind().is_frozen()
+                    && (l.bind().is_frozen() || l.bind().is_afloat())
                     && l.get_global_position().distance_to(centre) <= reach
             });
         let Some(lost) = found else {
@@ -2296,6 +2434,11 @@ impl BfBear {
                 self.climb_turn_rate * 2.5,
                 AnimMode::Mantle,
             ),
+            Mode::Walk if self.swimming => (
+                Quaternion::from_axis_angle(Vector3::UP, self.yaw),
+                self.climb_turn_rate * 2.5,
+                AnimMode::Swim(self.swim_move()),
+            ),
             Mode::Walk | Mode::Tumble => (
                 Quaternion::from_axis_angle(Vector3::UP, self.yaw),
                 self.climb_turn_rate * 2.5,
@@ -2348,8 +2491,8 @@ impl BfBear {
             return Controls {
                 wish,
                 jog,
-                jump: false,
-                let_go: false,
+                jump: self.test_dive > 0.0,
+                let_go: self.test_dive < 0.0,
             };
         }
         let tree = self.base().get_tree();
@@ -2439,6 +2582,8 @@ impl BfBear {
         self.shape = Some(shape);
         self.stuffing = Some(self.make_stuffing());
         self.splash = Some(self.make_splash());
+        self.bubbles = Some(self.make_bubbles());
+        self.rings = Some(self.make_rings());
 
         // The model makes its parts when it enters the tree.
         let mut model = BfBearModel::new_alloc();

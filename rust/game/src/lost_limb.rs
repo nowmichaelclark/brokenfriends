@@ -4,7 +4,8 @@
 //! again when it touches it.
 
 use crate::bear_shape::PartId;
-use crate::terrain::{BfTerrain, TERRAIN_GROUP};
+use crate::swim::{part_push, PartWater};
+use crate::terrain::{BfTerrain, WaterAt, TERRAIN_GROUP};
 use crate::tumble::{BodyDef, Collider};
 use godot::classes::rigid_body_3d::FreezeMode;
 use godot::classes::{
@@ -36,6 +37,15 @@ pub struct BfLostLimb {
     rest: f32,
     /// The time since the limb came off.
     age: f32,
+    /// How the limb floats (S-170).
+    float: Option<FloatShape>,
+    /// The drag of the water (1/s) and the gravity on the limb (m/s²).
+    #[init(val = 6.0)]
+    water_drag: f32,
+    #[init(val = 19.6)]
+    gravity: f32,
+    /// The limb is in water that is deep enough to float in.
+    afloat: bool,
     base: Base<RigidBody3D>,
 }
 
@@ -51,9 +61,16 @@ impl IRigidBody3D for BfLostLimb {
         } else {
             self.rest = 0.0;
         }
+        self.float_in_water(dt);
         let caught = self.catch_under_floor();
-        // At rest, or after a long time: the limb becomes static.
-        if caught || self.rest > 0.6 || self.age > 20.0 {
+        // At rest, or after a long time: the limb becomes static. A river
+        // carries it for longer.
+        let (rest, age) = if self.afloat {
+            (2.0, 120.0)
+        } else {
+            (0.6, 20.0)
+        };
+        if caught || self.rest > rest || self.age > age {
             self.base_mut().set_freeze_mode(FreezeMode::STATIC);
             self.base_mut().set_freeze_enabled(true);
             self.base_mut().set_physics_process(false);
@@ -79,6 +96,37 @@ impl BfLostLimb {
 impl BfLostLimb {
     pub fn limb(&self) -> usize {
         self.limb
+    }
+
+    /// Tells if the limb floats in water.
+    pub fn is_afloat(&self) -> bool {
+        self.afloat
+    }
+
+    /// Sets the drag of the water and the gravity on the limb.
+    pub fn set_water_drag(&mut self, drag: f32, gravity: f32) {
+        self.water_drag = drag;
+        self.gravity = gravity;
+    }
+
+    /// The water lifts the limb and carries it. Cost: one look-up of the
+    /// water in each step until the limb is at rest.
+    fn float_in_water(&mut self, dt: f32) {
+        let at = self.base().get_global_position();
+        let water = self
+            .base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|n| n.try_cast::<BfTerrain>().ok())
+            .and_then(|t| t.bind().water_at_point(at.x, at.y, at.z, 0.2));
+        let (Some(w), Some(float)) = (water, self.float) else {
+            self.afloat = false;
+            return;
+        };
+        self.afloat = w.depth > 0.12 && at.y < w.level + 0.1;
+        let (gravity, drag) = (self.gravity, self.water_drag);
+        let mut body = self.to_gd().upcast::<RigidBody3D>();
+        float.push(&mut body, &w, gravity, drag, dt);
     }
 
     /// Puts a limb that fell through the ground back on it. The terrain
@@ -107,6 +155,74 @@ impl BfLostLimb {
         self.base_mut().set_linear_velocity(Vector3::ZERO);
         self.base_mut().set_angular_velocity(Vector3::ZERO);
         true
+    }
+}
+
+/// How a loose part of the bear floats: its two ends, half its thickness, and
+/// how deep it lies in the water. The water lifts each end, so a long limb
+/// comes to lie flat.
+#[derive(Clone, Copy, Debug)]
+pub struct FloatShape {
+    ends: [Vector3; 2],
+    half_m: f32,
+    /// The part of the volume that is under water at rest.
+    float_part: f32,
+}
+
+/// The water turns a loose part slower by this much, in 1/s.
+const WATER_TURN_DRAG: f32 = 4.0;
+
+impl FloatShape {
+    pub fn new(id: PartId, def: &BodyDef) -> FloatShape {
+        let (ends, half_m) = match def.collider {
+            Collider::Capsule { a, b, radius } => ([a, b], radius),
+            Collider::Sphere { centre, radius } => ([centre, centre], radius),
+        };
+        FloatShape {
+            ends: ends.map(|p| Vector3::new(p.x, p.y, p.z)),
+            half_m,
+            // The head floats high, so the face comes out of the water.
+            float_part: match id {
+                PartId::Head => 0.6,
+                PartId::Body => 0.75,
+                _ => 0.8,
+            },
+        }
+    }
+
+    /// Gives the lift and the drag of the water to a body for one step.
+    pub fn push(&self, node: &mut Gd<RigidBody3D>, w: &WaterAt, gravity: f32, drag: f32, dt: f32) {
+        let at = node.get_global_transform();
+        let v = node.get_linear_velocity();
+        let mut wet = false;
+        for end in self.ends {
+            let offset = at.basis * end;
+            let push = part_push(
+                &PartWater {
+                    y: at.origin.y + offset.y,
+                    half_m: self.half_m,
+                    velocity: [v.x, v.y, v.z],
+                    level: w.level,
+                    density: w.density,
+                    viscosity: w.viscosity,
+                    flow: w.flow,
+                },
+                gravity,
+                self.float_part,
+                drag,
+                dt,
+            );
+            if push != [0.0; 3] {
+                wet = true;
+                let force = Vector3::new(push[0], push[1], push[2]) * node.get_mass() * 0.5;
+                node.apply_force_ex(force).position(offset).done();
+            }
+        }
+        if !wet {
+            return;
+        }
+        let spin = node.get_angular_velocity();
+        node.set_angular_velocity(spin * (-WATER_TURN_DRAG * dt).exp());
     }
 }
 
@@ -249,6 +365,7 @@ pub fn spawn(
 
     let mut limb = BfLostLimb::new_alloc();
     limb.bind_mut().limb = spec.limb;
+    limb.bind_mut().float = Some(FloatShape::new(spec.id, &spec.def));
     limb.set_name(&format!("Lost{}", spec.id.name()));
     {
         let mut body = limb.clone().upcast::<RigidBody3D>();

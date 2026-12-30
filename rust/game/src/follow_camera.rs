@@ -60,6 +60,23 @@ pub struct BfFollowCamera {
     #[init(val = 0.12)]
     water_clearance_m: f32,
 
+    /// The camera goes under water with a bear whose middle is this deep, in
+    /// metres. Before that it looks down at the bear through the surface.
+    #[export]
+    #[init(val = 0.32)]
+    under_from_m: f32,
+
+    /// The way of the camera through the surface takes this time, in
+    /// seconds. It is short: half in the water, the view shows nothing well.
+    #[export]
+    #[init(val = 0.35)]
+    under_seconds: f32,
+
+    /// Under water, the camera stays this far below the surface, in metres.
+    #[export]
+    #[init(val = 0.14)]
+    under_clearance_m: f32,
+
     /// Near a cave, the camera stays this far from the rock along its
     /// ray, in metres (S-164).
     #[export]
@@ -201,6 +218,10 @@ pub struct BfFollowCamera {
     /// How far the end of the way is over the look point now, in metres: a
     /// roof makes it lower at once, and it goes back slowly.
     rise: f32,
+    /// The camera goes under water with the bear.
+    under: bool,
+    /// How far it is on its way through the surface: 0 above, 1 under.
+    under_part: f32,
     base: Base<Camera3D>,
 }
 
@@ -273,7 +294,44 @@ impl ICamera3D for BfFollowCamera {
             self.turn(-stick.x * k, stick.y * k);
         }
 
-        let target = bear.get_global_position() + Vector3::new(0.0, self.look_height, 0.0);
+        let mut target = bear.get_global_position() + Vector3::new(0.0, self.look_height, 0.0);
+        // A bear that is deep in the water takes the camera under water, also
+        // in a tumble (S-170).
+        let swim = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .ok()
+            .and_then(|b| b.bind().swim_level());
+        let bear_y = bear.get_global_position().y + BEAR_MIDDLE_M;
+        self.under = swim.is_some_and(|level| {
+            // Nobody sees the bear below a surface of mud: go down sooner.
+            let clarity = tree
+                .get_first_node_in_group(TERRAIN_GROUP)
+                .and_then(|n| n.try_cast::<BfTerrain>().ok())
+                .and_then(|t| t.bind().water_look_at(target.x, bear_y, target.z))
+                .map_or(2.0, |l| l.clarity_m);
+            let from = self.under_from_m * (clarity / 2.0).clamp(0.55, 1.0);
+            level - bear_y > from * if self.under { 0.6 } else { 1.0 }
+        });
+        let step = delta / self.under_seconds.max(0.02);
+        self.under_part = if self.under {
+            (self.under_part + step).min(1.0)
+        } else {
+            (self.under_part - step).max(0.0)
+        };
+        let under = smooth(self.under_part);
+        // A bear that lies along its way is lower than one that stands.
+        target.y -= under * 0.06;
+        // The heights that the camera keeps to while the bear swims: a floor
+        // that goes away on the way down, and a roof that comes.
+        let sink = if under >= 1.0 {
+            f32::INFINITY
+        } else {
+            UNDER_DROP_M * under
+        };
+        let roof_y = swim
+            .filter(|_| under > 0.0)
+            .map(|l| l + 1.4 * (1.0 - under) - self.under_clearance_m * under);
         // The direction from the target to the camera at a yaw and a pitch.
         let direction = |yaw: f32, pitch: f32| {
             let (sin_yaw, cos_yaw) = yaw.sin_cos();
@@ -302,10 +360,13 @@ impl ICamera3D for BfFollowCamera {
                 .filter(|_| !in_cave)
                 .map(|t| t.water_level_at(x, z))
                 .filter(|l| l.is_finite())
-                .unwrap_or(f32::NEG_INFINITY)
+                .map_or(f32::NEG_INFINITY, |l| l - sink)
         };
+        // In a cave, only the pool that the bear floats in is a floor.
+        let cave_floor_y = swim
+            .filter(|_| in_cave && under < 1.0)
+            .map(|l| l + self.water_clearance_m - sink);
         // On a very steep wall, the look point can be in the ground.
-        let mut target = target;
         if let Some(t) = terrain.as_ref().filter(|_| !near_cave) {
             let [x, y, z] = out_of_ground(
                 [target.x, target.y, target.z],
@@ -328,6 +389,18 @@ impl ICamera3D for BfFollowCamera {
         // must still have its full distance.
         let water_floor = water_at(target.x, target.z) + over_water + self.ground_clearance;
         target.y = target.y.max(water_floor + 0.02);
+        if let Some(roof) = roof_y {
+            target.y = target.y.min(roof - 0.02);
+        }
+        // The lowest and the highest pitch of the way to the camera that the
+        // surface of the water allows.
+        let to_height = |y: f32| {
+            ((y - target.y) / self.distance.max(0.1))
+                .clamp(-1.0, 1.0)
+                .asin()
+        };
+        let arm_least = cave_floor_y.map_or(-1.6, to_height);
+        let arm_most = roof_y.map_or(1.6, to_height).max(arm_least);
 
         // In some cracks, the cave field is off from the cave mesh, and the
         // head of the bear is in the rock of the field. The mesh is what the
@@ -349,6 +422,9 @@ impl ICamera3D for BfFollowCamera {
         if let Some(b) = &bodies {
             rise = b.sweep(target, Vector3::UP, rise.max(0.0)).unwrap_or(rise);
         }
+        if let Some(roof) = roof_y {
+            rise = rise.min(roof - target.y);
+        }
         self.rise = rise
             .max(0.0)
             .min(self.rise + self.zoom_out_speed * 0.25 * delta);
@@ -367,7 +443,8 @@ impl ICamera3D for BfFollowCamera {
             self.arm_limit_degrees.to_radians(),
         );
         let boom = |yaw: f32, pitch: f32| {
-            let dir = direction(yaw, arm_pitch(pitch, soft, limit));
+            let arm = arm_pitch(pitch, soft, limit).clamp(arm_least, arm_most);
+            let dir = direction(yaw, arm);
             Boom {
                 look: to_array(target),
                 close: to_array(close),
@@ -453,7 +530,7 @@ impl ICamera3D for BfFollowCamera {
         // Only for a bear with no free place for the camera: the room on
         // the straight line from the look point, cheap, for many looks.
         let line_room = |yaw: f32, pitch: f32| -> f32 {
-            let dir = direction(yaw, pitch);
+            let dir = direction(yaw, pitch.clamp(arm_least, arm_most));
             let ground = match &terrain {
                 None => self.distance,
                 Some(_) if near_cave && !field => self.distance,
@@ -544,7 +621,7 @@ impl ICamera3D for BfFollowCamera {
         if straight {
             // The place came from the straight line.
             boom.close = boom.look;
-            boom.dir = to_array(direction(yaw, pitch));
+            boom.dir = to_array(direction(yaw, pitch.clamp(arm_least, arm_most)));
         }
         self.current_distance = if wanted >= self.current_distance {
             (self.current_distance + self.zoom_out_speed * delta).min(wanted)
@@ -586,8 +663,14 @@ impl ICamera3D for BfFollowCamera {
             .max(water_at(position.x, position.z) + near_radius);
         drop(terrain);
         self.base_mut().set_global_position(position);
-        // The look is the look of the player, wherever the camera is.
-        let ahead = position - direction(yaw, pitch);
+        // The look is the look of the player, wherever the camera is. Only
+        // just under the surface, where the camera cannot go up, a look
+        // straight down would lose the bear.
+        let look_pitch = match roof_y {
+            Some(_) => pitch.min(arm_most + UNDER_LOOK_DOWN),
+            None => pitch,
+        };
+        let ahead = position - direction(yaw, look_pitch);
         self.base_mut().look_at(ahead);
 
         // A bear that is too close to the camera fades. All of it shows for
@@ -603,6 +686,20 @@ impl ICamera3D for BfFollowCamera {
             bear.bind_mut().set_shown(shown);
         }
     }
+}
+
+/// The height of the middle of the bear above its feet, in metres.
+const BEAR_MIDDLE_M: f32 = 0.2;
+/// While the camera goes under water, the surface stops to be its floor: the
+/// floor goes down this far, in metres, and then it is gone.
+const UNDER_DROP_M: f32 = 2.5;
+/// Under the surface, the look goes at most this far below the line from the
+/// camera to the bear, in radians.
+const UNDER_LOOK_DOWN: f32 = 0.38;
+
+fn smooth(u: f32) -> f32 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
 }
 
 fn to_array(v: Vector3) -> [f32; 3] {

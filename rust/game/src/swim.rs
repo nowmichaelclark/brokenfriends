@@ -101,6 +101,27 @@ pub struct SwimParams {
     /// The bear pushes at a bank this long before the recorder
     /// writes `bank_stuck`.
     pub bank_stuck_seconds: f32,
+    /// The bear dives only in water at least this deep.
+    pub dive_min_depth_m: f32,
+    /// The speed straight down while the dive button is held, in m/s.
+    pub dive_speed: f32,
+    /// The speed straight up while the jump button is held, in m/s.
+    pub rise_speed: f32,
+    /// The swim speed under water, in m/s. It is a little faster than the
+    /// paddle: a swimmer at the surface also pushes a wave.
+    pub under_speed: f32,
+    /// The swim speed under water with the jog button, in m/s.
+    pub under_jog_speed: f32,
+    /// A bear under water that does nothing drifts up at this speed, in
+    /// m/s. A bear that swims on keeps its depth.
+    pub drift_up_speed: f32,
+    /// How fast the speed up and down changes, in m/s each second.
+    pub dive_acceleration: f32,
+    /// Each arm gives this part of the swim speed.
+    pub arm_share: f32,
+    /// Each leg gives this part of the swim speed. A bear with no limbs
+    /// has what the four limbs leave of 1: it wriggles.
+    pub leg_share: f32,
 }
 
 impl Default for SwimParams {
@@ -135,6 +156,15 @@ impl Default for SwimParams {
             bank_pull_seconds: 0.35,
             bank_thick_extra: 2.0,
             bank_stuck_seconds: 3.0,
+            dive_min_depth_m: 0.6,
+            dive_speed: 0.9,
+            rise_speed: 1.1,
+            under_speed: 0.95,
+            under_jog_speed: 1.6,
+            drift_up_speed: 0.15,
+            dive_acceleration: 3.5,
+            arm_share: 0.25,
+            leg_share: 0.125,
         }
     }
 }
@@ -183,6 +213,39 @@ pub fn walk_scale(state: WaterState, viscosity: f32, p: &SwimParams) -> f32 {
     }
 }
 
+/// Gives the part of the swim speed that these limbs make. The arms pull
+/// more than the legs kick, so a bear without legs swims far better than
+/// it crawls.
+pub fn limb_speed(arms: usize, legs: usize, p: &SwimParams) -> f32 {
+    let missing = (2 - arms.min(2)) as f32 * p.arm_share + (2 - legs.min(2)) as f32 * p.leg_share;
+    (1.0 - missing).clamp(0.1, 1.0)
+}
+
+/// Tells if a swimming bear is under water in this step.
+///
+/// The dive button takes it under where the water is deep enough. It stays
+/// under until its feet are back at the float line. `below_m` is the water
+/// level minus the feet.
+pub fn is_diving(
+    was_diving: bool,
+    dive_held: bool,
+    below_m: f32,
+    depth: f32,
+    float_line_m: f32,
+    p: &SwimParams,
+) -> bool {
+    // A bear that is under stays under over a bump of the bed.
+    let least = p.dive_min_depth_m * if was_diving { 0.7 } else { 1.0 };
+    if depth < least {
+        return false;
+    }
+    dive_held || (was_diving && below_m > float_line_m + SURFACED_M)
+}
+
+/// The feet of a bear that comes up are this near to the float line when
+/// the dive ends, in metres.
+const SURFACED_M: f32 = 0.04;
+
 /// Tells if a tumbling bear has fallen into water deep enough to swim:
 /// the middle of its body is under the surface (`torso_y`), and the
 /// water there is at least `swim_in_m` deep. The tumble then ends and the
@@ -221,7 +284,11 @@ pub struct SwimInput {
     /// The direction that the player pushes (x, z), 1 long at most.
     pub wish: [f32; 2],
     pub jog: bool,
-    /// The speed of the gait of the limbs, as a part of the normal speed.
+    /// `None` at the surface: the float spring holds the bear. Under
+    /// water: -1 (the player dives) to 1 (the player goes up).
+    pub dive: Option<f32>,
+    /// The speed that the limbs give (`limb_speed`), as a part of the
+    /// normal speed.
     pub speed_scale: f32,
     /// The wind of an obstacle (x, z), in m/s.
     pub wind: [f32; 2],
@@ -256,7 +323,8 @@ pub struct SwimOutput {
 pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
     let visc = i.viscosity.clamp(0.0, 1.0);
     let wish_len = (i.wish[0] * i.wish[0] + i.wish[1] * i.wish[1]).sqrt();
-    let paddling = wish_len > 0.01;
+    let vertical = i.dive.unwrap_or(0.0).clamp(-1.0, 1.0);
+    let paddling = wish_len > 0.01 || vertical != 0.0;
 
     // The stamina.
     let tired = i.exhausted;
@@ -287,18 +355,21 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
     }
 
     // The speed in the water. The current carries the bear.
-    let base = if tired {
-        p.tired_paddle_speed
-    } else if jogging {
-        p.paddle_jog_speed
-    } else {
-        p.paddle_speed
+    let base = match (tired, jogging, i.dive.is_some()) {
+        (true, _, _) => p.tired_paddle_speed,
+        (_, true, false) => p.paddle_jog_speed,
+        (_, false, false) => p.paddle_speed,
+        (_, true, true) => p.under_jog_speed,
+        (_, false, true) => p.under_speed,
     };
-    let top = base * i.speed_scale * (1.0 - (1.0 - p.thick_speed_part.clamp(0.0, 1.0)) * visc);
-    let k = top / wish_len.max(1.0);
+    let slow = i.speed_scale * (1.0 - (1.0 - p.thick_speed_part.clamp(0.0, 1.0)) * visc);
+    let top = base * slow;
+    // Forward and down together are not faster than one of them.
+    let push = (wish_len * wish_len + vertical * vertical).sqrt().max(1.0);
+    let k = top / push;
     let target = (i.wish[0] * k + i.wind[0], i.wish[1] * k + i.wind[1]);
     let mut rel = (i.velocity[0] - i.flow[0], i.velocity[2] - i.flow[1]);
-    if paddling {
+    if wish_len > 0.01 {
         let accel =
             p.paddle_acceleration.max(0.1) * (1.0 - p.thick_accel_loss.clamp(0.0, 0.95) * visc);
         rel = approach(rel, target, accel * i.dt);
@@ -311,12 +382,34 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
         );
     }
 
-    // The float: a soft spring holds the feet at the float line.
-    let line = float_line(i.wet, i.density, p);
-    let damping = p.float_damping * (1.0 + p.float_thick_damping * visc);
-    let vy = (i.velocity[1]
-        + (p.float_spring * (i.level - line - i.feet_y) - damping * i.velocity[1]) * i.dt)
-        .min(p.float_max_rise_speed.max(0.1));
+    let vy = if i.dive.is_some() {
+        // Under water the limbs move the bear up and down too. With no
+        // push it drifts up slowly, faster in a dense body.
+        let tired_part = if tired {
+            p.tired_paddle_speed / p.paddle_speed.max(0.05)
+        } else {
+            1.0
+        };
+        let want = if vertical < 0.0 {
+            vertical * p.dive_speed * slow * tired_part / (push * i.density.max(0.5))
+        } else if vertical > 0.0 {
+            vertical * p.rise_speed * slow * tired_part / push
+        } else if wish_len > 0.01 {
+            0.0
+        } else {
+            p.drift_up_speed * i.density.max(0.5)
+        };
+        let step =
+            p.dive_acceleration.max(0.1) * (1.0 - p.thick_accel_loss.clamp(0.0, 0.95) * visc);
+        i.velocity[1] + (want - i.velocity[1]).clamp(-step * i.dt, step * i.dt)
+    } else {
+        // The float: a soft spring holds the feet at the float line.
+        let line = float_line(i.wet, i.density, p);
+        let damping = p.float_damping * (1.0 + p.float_thick_damping * visc);
+        (i.velocity[1]
+            + (p.float_spring * (i.level - line - i.feet_y) - damping * i.velocity[1]) * i.dt)
+            .min(p.float_max_rise_speed.max(0.1))
+    };
 
     SwimOutput {
         velocity: [rel.0 + i.flow[0], vy, rel.1 + i.flow[1]],
@@ -325,6 +418,41 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
         became_tired,
         paddling,
     }
+}
+
+/// The water on one loose part of the bear: a part of the ragdoll or a lost
+/// limb (S-170).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartWater {
+    /// The height of the middle of the part, and about half its thickness.
+    pub y: f32,
+    pub half_m: f32,
+    pub velocity: [f32; 3],
+    /// The water level at the part.
+    pub level: f32,
+    pub density: f32,
+    pub viscosity: f32,
+    pub flow: [f32; 2],
+}
+
+/// Gives the acceleration that the water gives to a loose part, in m/s each
+/// second: the lift from its depth (Archimedes) and the drag toward the
+/// flow. `gravity` is the pull on the part. `float_part` is how much of the
+/// part is under water when it floats at rest: a small value floats high.
+/// The drag never turns the speed around in one step of `dt`.
+pub fn part_push(w: &PartWater, gravity: f32, float_part: f32, drag: f32, dt: f32) -> [f32; 3] {
+    let under = ((w.level - w.y) / (2.0 * w.half_m.max(0.005)) + 0.5).clamp(0.0, 1.0);
+    if under <= 0.0 {
+        return [0.0; 3];
+    }
+    let lift = gravity * under * w.density.max(0.5) / float_part.clamp(0.2, 1.0);
+    let k = drag.max(0.0) * under * (1.0 + 3.0 * w.viscosity.clamp(0.0, 1.0));
+    let k = (1.0 - (-k * dt).exp()) / dt.max(1e-4);
+    [
+        (w.flow[0] - w.velocity[0]) * k,
+        lift - w.velocity[1] * k,
+        (w.flow[1] - w.velocity[2]) * k,
+    ]
 }
 
 /// What the rays found ahead of a swimming bear.
@@ -436,6 +564,15 @@ mod tests {
         bank_pull_seconds: 0.35,
         bank_thick_extra: 2.0,
         bank_stuck_seconds: 3.0,
+        dive_min_depth_m: 0.6,
+        dive_speed: 0.9,
+        rise_speed: 1.1,
+        under_speed: 0.95,
+        under_jog_speed: 1.6,
+        drift_up_speed: 0.15,
+        dive_acceleration: 3.5,
+        arm_share: 0.25,
+        leg_share: 0.125,
     };
 
     fn input() -> SwimInput {
@@ -448,6 +585,7 @@ mod tests {
             flow: [0.0; 2],
             wish: [0.0; 2],
             jog: false,
+            dive: None,
             speed_scale: 1.0,
             wind: [0.0; 2],
             wet: 0.0,
@@ -783,5 +921,98 @@ mod tests {
         assert_eq!(state, WaterState::Swim);
         // A bear already above the float line keeps its height.
         assert_eq!(surface_feet_y(18.0, 17.5, line), 18.0);
+    }
+
+    #[test]
+    fn the_dive_starts_in_deep_water_and_ends_at_the_float_line() {
+        let line = float_line(1.0, 1.0, &P);
+        let d = |was, held, below, depth| is_diving(was, held, below, depth, line, &P);
+        assert!(!d(false, false, 0.26, 5.0), "no button, no dive");
+        assert!(d(false, true, 0.26, 5.0));
+        assert!(!d(false, true, 0.26, 0.5), "too shallow");
+        assert!(d(true, false, 1.5, 5.0), "it stays under");
+        assert!(d(true, false, 0.5, 0.5), "over a bump of the bed");
+        assert!(!d(true, false, 0.28, 5.0), "it came up");
+    }
+
+    /// Swims for `s` seconds with a fixed push and gives the last input.
+    fn under(dive: f32, wish: [f32; 2], s: f32) -> SwimInput {
+        let mut i = input();
+        i.feet_y = i.level - 5.0;
+        i.dive = Some(dive);
+        i.wish = wish;
+        for _ in 0..(s * 60.0) as usize {
+            let out = swim_step(&i, &P);
+            i.velocity = out.velocity;
+            i.feet_y += out.velocity[1] * i.dt;
+            i.stamina = out.stamina;
+        }
+        i
+    }
+
+    #[test]
+    fn under_water_the_buttons_move_the_bear_and_rest_drifts_up() {
+        assert!((under(-1.0, [0.0; 2], 2.0).velocity[1] + P.dive_speed).abs() < 0.01);
+        assert!((under(1.0, [0.0; 2], 2.0).velocity[1] - P.rise_speed).abs() < 0.01);
+        assert!((under(0.0, [0.0; 2], 2.0).velocity[1] - P.drift_up_speed).abs() < 0.01);
+        // A bear that swims on keeps its depth.
+        let level = under(0.0, [1.0, 0.0], 2.0);
+        assert!(level.velocity[1].abs() < 0.01);
+        assert!((level.velocity[0] - P.under_speed).abs() < 0.01);
+        // Forward and down together: not faster than one of them.
+        let v = under(-1.0, [1.0, 0.0], 2.0).velocity;
+        assert!(
+            v[0].hypot(v[1]) <= P.under_speed.max(P.dive_speed) + 0.01,
+            "{v:?}"
+        );
+        assert!(v[0] > 0.5 && v[1] < -0.5, "{v:?}");
+    }
+
+    #[test]
+    fn a_dive_does_not_use_stamina_but_a_jog_under_water_does() {
+        assert_eq!(under(-1.0, [0.0; 2], 5.0).stamina, 1.0);
+        let mut i = input();
+        i.dive = Some(0.0);
+        i.wish = [1.0, 0.0];
+        i.jog = true;
+        assert!(swim_step(&i, &P).stamina < 1.0);
+    }
+
+    #[test]
+    fn fewer_limbs_swim_slower_and_arms_count_more() {
+        let s = |arms, legs| limb_speed(arms, legs, &P);
+        assert_eq!(s(2, 2), 1.0);
+        assert!(s(2, 0) > s(1, 2) - 1e-6);
+        assert!(s(1, 2) > s(1, 0) && s(1, 0) > s(0, 0));
+        assert!(s(0, 0) >= 0.2);
+    }
+
+    #[test]
+    fn a_loose_part_floats_at_its_line_and_goes_with_the_river() {
+        let mut w = PartWater {
+            y: 3.0,
+            half_m: 0.03,
+            velocity: [0.0, -12.0, 0.0],
+            level: 5.0,
+            density: 1.0,
+            viscosity: 0.0,
+            flow: [0.8, 0.0],
+        };
+        let dt = 1.0 / 60.0;
+        let mut lowest = w.y;
+        for _ in 0..(12.0 / dt) as usize {
+            let a = part_push(&w, 19.6, 0.75, 6.0, dt);
+            w.velocity[0] += a[0] * dt;
+            w.velocity[1] += (a[1] - 19.6) * dt;
+            w.y += w.velocity[1] * dt;
+            lowest = lowest.min(w.y);
+        }
+        assert!(lowest > 0.0, "a fall at 12 m/s stops soon: {lowest}");
+        assert!((w.velocity[0] - 0.8).abs() < 0.02);
+        let under = (w.level - w.y) / 0.06 + 0.5;
+        assert!((under - 0.75).abs() < 0.05, "{under}");
+        // Above the water there is no push.
+        w.y = 6.0;
+        assert_eq!(part_push(&w, 19.6, 0.75, 6.0, dt), [0.0; 3]);
     }
 }

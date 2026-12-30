@@ -117,6 +117,13 @@ pub struct MoveView {
     /// How high the way of this mantle goes, in metres (0.1 to 0.2 is a step,
     /// more is the top of a wall).
     pub rise: f32,
+    /// The bumps that a slide takes in this step, into the body, in m/s.
+    pub bump: f32,
+    /// The push of the stick across the way of a slide or a swim: -1 is to the
+    /// right of the bear, 1 to its left.
+    pub side: f32,
+    /// Just out of the water: 1 is still flat, 0 stands. It goes down in 0.3 s.
+    pub ashore: f32,
     /// The bear stumbles now: quick small steps after its own weight.
     pub stumble: bool,
 }
@@ -146,6 +153,9 @@ impl Default for MoveView {
             wall: f32::INFINITY,
             wall_normal: Vec3::Y,
             rise: 0.0,
+            bump: 0.0,
+            side: 0.0,
+            ashore: 0.0,
             stumble: false,
         }
     }

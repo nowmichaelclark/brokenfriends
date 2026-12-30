@@ -138,7 +138,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the ground for each step.
     A shorter limb shows as a bent one. A foot turns at its end, so its
     sole is flat on a slope. The body comes down until both legs reach.
-    A step that ends too high or too low makes the bear stumble.
+    A bad step makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
@@ -149,14 +149,13 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
-  - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on
-    a steep face. Without legs it slides on its belly. A roll is one turn
-    over a shoulder and always ends.
+  - **Slide and roll** (`seat.rs`). The bear sits and leans back. Without
+    legs it slides on its belly. A roll is one turn over a shoulder.
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
-    8 cm further, the limb steps: a fan of rays looks for the best new
-    hold. The hands step in turn, each with the foot of the other side.
+    8 cm further, it steps: a fan of rays looks for the best new hold. A
+    hand steps with the foot of the other side.
     Over an edge, the hands push and one knee goes first.
   - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
     and at most 2 ray casts on the ground.

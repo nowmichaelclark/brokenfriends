@@ -52,7 +52,7 @@ mod arms;
 mod body;
 mod feet;
 mod life;
-mod limb;
+pub(crate) mod limb;
 mod seat;
 #[cfg(test)]
 mod tests;

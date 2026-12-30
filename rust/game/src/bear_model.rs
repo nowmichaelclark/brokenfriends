@@ -847,6 +847,11 @@ pub struct BfBearModel {
     /// The pose on the rope, over the pose of `anim`.
     rope: RopePose,
     rope_move: Option<RopeMove>,
+    /// The pose of a throw and a yank, over both.
+    throw: crate::throw_pose::ThrowPose,
+    throw_view: Option<crate::rope_throw::ThrowView>,
+    /// The way that the spike in the paw points, in the world.
+    spike_way: Option<Vector3>,
     /// The wet value of each part, in the order of `PartId::ALL`.
     wet: Vec<f32>,
     triangles: usize,
@@ -956,10 +961,31 @@ impl BfBearModel {
         self.rope_move = rope;
     }
 
+    /// Tells the pose what the bear does with its spike.
+    pub fn set_throw(&mut self, throw: Option<crate::rope_throw::ThrowView>) {
+        self.throw_view = throw;
+    }
+
+    /// The way that the spike in the paw points, in the world.
+    pub fn spike_way(&self) -> Option<Vector3> {
+        self.spike_way
+    }
+
+    /// The end of an arm in this frame, in the world.
+    pub fn paw(&self, arm: usize) -> Option<Vector3> {
+        let paw = to_vector(self.rig?.limb_tip[arm]);
+        let mut part = self.part(LIMBS[arm])?;
+        Some(part.get_global_transform_interpolated() * paw)
+    }
+
     /// The places of the paws on the rope in this frame, in the world, from
     /// the highest one down, and how much the pose shows (0 to 1).
     pub fn paws_on_rope(&self) -> (Vec<Vector3>, f32) {
         let mut paws = Vec::new();
+        if let (true, None) = (self.throw.weight() > 0.0, self.rope_move) {
+            paws.extend(self.paw(self.throw.arm()));
+            return (paws, self.throw.weight());
+        }
         if let (Some(rig), Some(m)) = (self.rig, self.rope_move) {
             for arm in self.rope.paws_from_top(m.arms) {
                 if let Some(mut part) = self.part(LIMBS[arm]) {
@@ -989,6 +1015,12 @@ impl BfBearModel {
         let air = input.view.state == crate::flow::MoveState::Air;
         self.rope
             .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
+        self.throw
+            .step(self.throw_view, &input.model, &mut pose, &rig, input.dt);
+        self.spike_way = self
+            .throw
+            .stake_in_paw()
+            .map(|(_, way)| to_vector(input.model.transform_vector3(way)));
         self.apply_pose(&pose);
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;

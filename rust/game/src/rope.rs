@@ -35,6 +35,11 @@ pub struct RopeParams {
     pub throw_speed: f32,
     /// The speed of a spike that comes back in m/s.
     pub return_speed: f32,
+    /// The time that the bear pulls before the spike comes out, in seconds.
+    pub yank: f32,
+    /// The bear can fall on while the spike flies. The rope then gives this
+    /// much more than its length, in metres. Farther away, it does not hold.
+    pub spare: f32,
     /// How far the game looks around the aim for a good place, in radians.
     pub aim_help: f32,
     /// A throw in the air with no aim goes this far up over the way of the
@@ -106,6 +111,8 @@ impl Default for RopeParams {
             hand_reach: 0.35,
             throw_speed: 40.0,
             return_speed: 60.0,
+            yank: 0.0,
+            spare: f32::INFINITY,
             aim_help: 15f32.to_radians(),
             swing_aim: 50f32.to_radians(),
             swing_aim_help: 35f32.to_radians(),
@@ -653,6 +660,9 @@ fn corner(near: &Hit, far: &Hit, skin: f32) -> Vec3 {
     mid + out * (lift + skin)
 }
 
+/// The grip of a throw that has no place to go to.
+pub const NOTHING: f32 = f32::NEG_INFINITY;
+
 /// The spike and its rope.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Rope {
@@ -695,6 +705,8 @@ pub enum RopeEvent {
     Planted,
     /// The spike hit a surface that does not hold it.
     DidNotHold,
+    /// The spike hit nothing in reach of the rope.
+    Missed,
     /// The rope caught the bear.
     Caught,
     /// The spike came out under the load.
@@ -715,6 +727,10 @@ impl Rope {
 
     /// Puts the spike in the surface at `hit`.
     pub fn plant(&mut self, hit: Hit, grip: f32, body: Vec3, p: &RopeParams) -> RopeEvent {
+        if grip == NOTHING || hit.point.distance(body) > p.length + p.spare {
+            *self = Rope::back_from(hit.point.distance(body).min(p.length), p);
+            return RopeEvent::Missed;
+        }
         let holds = match hold_of(grip, p) {
             Hold::None => {
                 *self = Rope::back_from(hit.point.distance(body), p);
@@ -740,6 +756,9 @@ impl Rope {
     pub fn pull_back(&mut self, p: &RopeParams) {
         if let Rope::Planted(planted) = self {
             *self = Rope::back_from(planted.line.out(), p);
+            if let Rope::Returning { left } = self {
+                *left += p.yank;
+            }
         }
     }
 

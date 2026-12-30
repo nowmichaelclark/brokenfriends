@@ -85,7 +85,7 @@ goes away or breaks, a spike in it comes out too.
   A normal jump does not stop the rope.
 - **Swing.** The rope is one distance to its last bend. The height of the
   swing sets its speed. A small drag makes a swing of 60 degrees lose about
-  a quarter of its height in 10 s. The lab compared this with chains of points
+  30% of its height in 10 s. The lab compared this with chains of points
   and of bodies, which stretch and cost 50 to 1000 times more (hub wiki,
   `Lab/A rope with a spike`).
 - **Bends.** Where the rope meets rock, it gets a bend. The bend goes when the

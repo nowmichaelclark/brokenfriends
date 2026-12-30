@@ -116,3 +116,22 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   places of the real cases move when the zones change, so compare those only
   between builds with the same zones. The numbers do not say that a move
   feels good.
+
+## Bear trips (Mikey, 2026-12-30)
+
+- **Start.** `tools/bear-trip.sh OUT --seeds 7,22` (two trips for each zone, one
+  careful and one reckless), `--cave 7` (through a cave), `--list` (what a zone
+  has), `--film`, `--cost`. `BfBearTrip` (`rust/game/src/bear_trip.rs`) is the
+  node, and `rust/game/src/playtest/trip.rs` has the player.
+- **The player.** A bot goes from one thing in view to the next: a top, a
+  waterfall, a lake, a rock form, an edge. It finds its way over the land with
+  the taste of its style. The careful one plants the spike before an edge and
+  rests. The reckless one runs, slides, leaps and throws the rope in the fall.
+  It uses the events of a gamepad and the play camera, also the right stick.
+- **Numbers.** The head of `tools/bear_trip_table.py` explains them: how much
+  the bear moves, dead stops, stuck and dull times, throws that find nothing,
+  lost limbs with what came before, and the time in which the camera does not see
+  the bear.
+- **Limits.** The bot is not a person. It keeps away from the obstacles. It can
+  try a bad way for some seconds, so look at the film before you call a place
+  bad. The numbers do not say that a trip is fun.

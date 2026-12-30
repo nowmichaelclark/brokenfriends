@@ -14,6 +14,7 @@ mod bear;
 mod bear_course;
 mod bear_model;
 mod bear_shape;
+mod bear_trip;
 mod camera_probe;
 mod cave_camera_check;
 mod cave_mesh;

@@ -61,6 +61,8 @@ mouse_filter = 2
 
 [node name="BearCourse" type="BfBearCourse" parent="."]
 
+[node name="BearTrip" type="BfBearTrip" parent="."]
+
 [node name="MouthCheck" type="BfMouthCheck" parent="."]
 
 [node name="DropCheck" type="BfDropCheck" parent="."]

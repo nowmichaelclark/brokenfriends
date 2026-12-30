@@ -22,6 +22,7 @@ pub mod physics_check;
 pub mod report;
 pub mod stats;
 pub mod tape;
+pub mod trip;
 
 use serde::{Deserialize, Serialize};
 use stats::FrameSummary;

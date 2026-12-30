@@ -482,6 +482,9 @@ pub struct Flow {
     pub wall_sag: f32,
     /// How hard the arm pulls the body on, as a part of the climb speed.
     pub wall_pull: f32,
+    /// The part of [`Pose::ends`] that the model shows. At 0 the feet are as
+    /// stiff as the legs, and they roll over their heels and toes.
+    pub flat_feet: f32,
     /// The height of the hips of a bear that sits.
     pub seat_height: f32,
     /// The ball of a bear that rolls: its middle over the joint of the body,
@@ -522,6 +525,7 @@ impl Default for Flow {
             wall_sway: 0.016,
             wall_sag: 0.014,
             wall_pull: 0.45,
+            flat_feet: 0.0,
             seat_height: 0.050,
             ball_middle: 0.018,
             ball_radius: 0.082,
@@ -1176,7 +1180,18 @@ impl BearAnim {
             let contact = self.contact(i, &on_wall, homes, &now, rig, joint);
             let (dir, length) = match contact {
                 Some((target, limits)) => {
-                    let to = target - joint;
+                    let mut to = target - joint;
+                    if i >= 2 && grounded {
+                        // The turn of the leg moves the sole, and the sole
+                        // turns the leg: two rounds are enough.
+                        let last = self.limbs[i].now();
+                        for _ in 0..2 {
+                            let dir = (body.to_local * to).normalize_or(rest_dir);
+                            let leg = Quat::from_rotation_arc(last * rest_dir, dir) * last;
+                            let sole = self.sole_roll(i - 2, turn * body_turn * leg, p);
+                            to = target + to_model * sole - joint;
+                        }
+                    }
                     let dir = (body.to_local * to).normalize_or(rest_dir);
                     let length = (to.length() / rest_length).clamp(limits.0, limits.1);
                     self.limbs[i].follow(SIDE[i], dir, length, dt);

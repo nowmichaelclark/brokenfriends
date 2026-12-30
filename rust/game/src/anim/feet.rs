@@ -99,7 +99,8 @@ impl Stride {
         let u = u.clamp(0.0, 1.0);
         let k = smooth(u);
         let ends = self.off * (u * (1.0 - u) * (1.0 - u)) - self.ground * (u * u * (1.0 - u));
-        let up = (PI * u.powf(0.85)).sin().powi(2);
+        // Up at once and down steeply: a foot that moves is off the ground.
+        let up = (PI * u.powf(0.85)).sin().max(0.0);
         let rest = self.to * k + ends + Vec3::Y * (self.lift * up);
         (1.0 - k, rest)
     }
@@ -395,6 +396,25 @@ impl BearAnim {
         self.rough = (self.rough + 2.0 * amount).min(1.0);
         let push = self.flow.stumble * amount;
         self.tilt.kick(Vec2::new(0.6 * push, side * push));
+    }
+
+    /// The sole turns with a stiff leg: a leg that is ahead stands on its
+    /// heel, and one that is behind stands on its toes. Gives how far the
+    /// middle of the sole is from its place on the ground then, in the world,
+    /// so that the heel or the toes stay at one place. `leg` is the turn of
+    /// the leg in the world.
+    pub(super) fn sole_roll(&self, c: usize, leg: Quat, p: &AnimParams) -> Vec3 {
+        let n = self.feet[c].normal;
+        let mut off = Vec3::ZERO;
+        for (axis, half) in [
+            (leg * Vec3::Z, p.foot_half_length),
+            (leg * Vec3::X, 0.45 * p.foot_half_length),
+        ] {
+            let up = axis.dot(n);
+            let level = (axis - n * up).normalize_or_zero();
+            off += (axis - level) * half * up.signum();
+        }
+        off * (1.0 - self.flow.flat_feet.clamp(0.0, 1.0))
     }
 
     /// How far each foot turns at its end to lie on the ground, in the space

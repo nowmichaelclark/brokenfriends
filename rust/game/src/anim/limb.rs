@@ -111,6 +111,11 @@ impl Limb {
         self.turn = turn;
     }
 
+    /// The turn of the limb in the last step, in the space of the body.
+    pub fn now(&self) -> Quat {
+        self.turn
+    }
+
     /// The direction and the length now, with no move.
     pub fn still(&self, side: f32) -> (Vec3, f32) {
         let length = self.length.value().clamp(0.5, 1.3);

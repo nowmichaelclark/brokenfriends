@@ -42,6 +42,13 @@ const ROCK_OVER_M: f32 = 1.0;
 const IN_THE_WALL_M: f32 = 0.6;
 /// Farther away than this, something put the bear at a new place.
 const LOST_M: f32 = 6.0;
+/// Tells if a point is in the air: over the ground, or in a cave. Then the floor
+/// is below it. This is a few numbers, and the search for the floor of a high
+/// cave (`floor_at`) is hundreds.
+pub(crate) fn in_the_air(t: &crate::terrain::BfTerrain, at: Vector3) -> bool {
+    at.y > t.height_at(at.x, at.z) || t.in_cave(at.x, at.y, at.z)
+}
+
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
@@ -859,6 +866,23 @@ pub struct BfBear {
     #[init(val = FlowParams::default().slide_back_brake)]
     slide_back_brake: f32,
 
+    /// A tired bear rests on a face up to this steep. On a steeper one its
+    /// paws slip, and at `slide_slip_degrees` they slip at `slide_creep` m/s.
+    #[export]
+    #[init(val = 56.0)]
+    slide_rest_degrees: f32,
+    #[export]
+    #[init(val = 76.0)]
+    slide_slip_degrees: f32,
+    #[export]
+    #[init(val = FlowParams::default().slide_creep)]
+    slide_creep: f32,
+    /// The part of a jump that a tired bear has on a face that it cannot stand
+    /// on.
+    #[export]
+    #[init(val = 0.45)]
+    tired_jump_part: f32,
+
     /// A bear that goes over a steep edge slower than this sits down and
     /// slides. A faster one flies, in m/s.
     #[export]
@@ -982,6 +1006,14 @@ pub struct BfBear {
     stick_from: Option<(Vector2, f32)>,
     /// A slam turns the bear this much faster than a fall does.
     slam_spin: f32,
+    /// A rock that took the speed of a bear on its feet a moment ago: its
+    /// normal, and how long the bear still goes along it, in seconds.
+    beside: Option<(Vec3, f32)>,
+    /// How long the bear pushes into a corner with no way on, in seconds, and
+    /// the stick then.
+    corner: (f32, Vector2),
+    /// The body of the bear for the test of a place to stand.
+    fit_shape: Option<Gd<CapsuleShape3D>>,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -2227,8 +2259,17 @@ impl BfBear {
         if self.try_step(&mut velocity, wish, delta) {
             return;
         }
+        if on_floor && velocity.y < 0.5 {
+            self.go_beside(&mut velocity, delta);
+            self.stands_in_corner(&mut velocity, wish);
+        }
+        let place = self.base().get_global_position();
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
+        if on_floor && self.flow_steps {
+            self.look_beside(to_glam(velocity));
+            self.look_corner(place, wish, speed, delta);
+        }
         // From the air to the ground: the bear runs, rolls, slides or tumbles on.
         let lands = !on_floor && self.base().is_on_floor() && self.air_time > 0.05;
         if lands && self.land(velocity, wish) {
@@ -2282,11 +2323,7 @@ impl BfBear {
 
         // The stamina comes back on the ground, but not during a jog.
         if self.base().is_on_floor() && !jogging {
-            let gain = delta / self.stamina_recover_seconds.max(0.01);
-            self.stamina = (self.stamina + gain).min(1.0);
-            if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
-                self.exhausted = false;
-            }
+            self.recovers(delta);
         }
         self.try_grab(delta, wish);
         self.try_slide();
@@ -2505,6 +2542,11 @@ impl BfBear {
                 let settle = (-self.grab_settle_rate.max(1.0) * delta).exp();
                 self.grab_gap *= settle;
                 self.set_centre(climb.centre + self.grab_gap);
+                self.mode = Mode::Climb(climb);
+            }
+            // A roof is over the edge: there is no room to stand.
+            Step::Ground { feet } if self.no_room_up_there(feet) => {
+                climb.stop();
                 self.mode = Mode::Climb(climb);
             }
             Step::Ground { feet } => {
@@ -2804,12 +2846,37 @@ impl BfBear {
             .filter(|h| h.is_finite())
     }
 
+    /// Tells if a point is surely over the floor, at a small cost.
+    fn over_the_floor(&self, at: Vector3) -> bool {
+        self.base()
+            .get_tree()
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+            .is_some_and(|t| in_the_air(&t.bind(), at))
+    }
+
     /// Gives the place of the bear and the ground under it. The wall of a
     /// cave is a mesh, and a bear that is close to it can be a few centimetres
     /// in the rock of the field. The ground there is the hill above the cave,
     /// up to 200 m higher, so it does not count (`None`). A bear that is deep
     /// in the rock gets its last place in the open.
     fn open_ground(&mut self, at: Vector3) -> (Vector3, Option<f32>) {
+        // The feet of a body with its middle here are over the floor too.
+        let feet = at - Vector3::new(0.0, HALF_HEIGHT, 0.0);
+        if self.over_the_floor(at) && self.over_the_floor(feet) {
+            self.open_at = Some(at);
+            return (at, None);
+        }
+        // Deep in the rock, the way up to the hill is long to search, and the
+        // last place in the open says it all.
+        let up = |i: i32| at + Vector3::new(0.0, 0.1 * ROCK_OVER_M * i as f32, 0.0);
+        if !(0..=10).any(|i| self.over_the_floor(up(i))) {
+            match self.open_at {
+                Some(open) if open.distance_to(at) < IN_THE_WALL_M => return (at, None),
+                Some(open) if open.distance_to(at) < LOST_M => return (open, None),
+                _ => {}
+            }
+        }
         let Some(ground) = self.ground_height(at) else {
             return (at, None);
         };
@@ -2830,6 +2897,16 @@ impl BfBear {
         tree.get_first_node_in_group(TERRAIN_GROUP)
             .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
             .map_or(Vector3::ZERO, |t| t.bind().relief_under(at.x, at.y, at.z))
+    }
+
+    /// The strength of the bear comes back for this long, in seconds of a rest
+    /// on level ground.
+    pub(crate) fn recovers(&mut self, seconds: f32) {
+        let gain = seconds / self.stamina_recover_seconds.max(0.01);
+        self.stamina = (self.stamina + gain).min(1.0);
+        if self.stamina >= self.regrab_stamina_part.clamp(0.0, 1.0) {
+            self.exhausted = false;
+        }
     }
 
     /// Gives `BfTerrain::floor_slack_at` for a point, or 0 without a terrain.
@@ -3375,6 +3452,10 @@ impl BfBear {
     /// collision of an area.
     fn stay_above_ground(&mut self) {
         let mut position = self.base().get_global_position();
+        if self.over_the_floor(position) {
+            self.open_at = Some(position);
+            return;
+        }
         let (place, ground) = self.open_ground(position);
         if place != position {
             let far = place.distance_to(position);
@@ -3385,8 +3466,12 @@ impl BfBear {
         let Some(ground) = ground else {
             return;
         };
+        // A bear that stands on something is not below the ground.
+        if position.y >= ground - 0.25 || self.base().is_on_floor() {
+            return;
+        }
         // On a cell that twists, the collision can be below the bilinear
-        // floor. A bear that stands on it is not below the ground.
+        // floor.
         let slack = self.floor_slack(position);
         if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));

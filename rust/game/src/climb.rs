@@ -289,6 +289,13 @@ impl Climb {
         }
     }
 
+    /// Stops the bear on the wall.
+    pub fn stop(&mut self) {
+        self.carry = Vec2::ZERO;
+        self.pull = Vec2::ZERO;
+        self.hop_speed = 0.0;
+    }
+
     /// Tells if a hop up the wall is in progress.
     pub fn is_hopping(&self) -> bool {
         self.hop_speed > 0.0
@@ -392,6 +399,12 @@ impl Climb {
             return Step::Ground { feet: below.point };
         }
         if angle > p.max_angle {
+            // Too steep for these paws. A bear that came from a flatter place
+            // stops at the edge of it and holds on.
+            if self.angle <= p.max_angle && self.slide_speed < 0.01 {
+                self.stop();
+                return Step::Hold;
+            }
             return Step::LetGo { velocity };
         }
 

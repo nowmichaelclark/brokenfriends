@@ -3,6 +3,7 @@
 //! so it stays in the world at almost no cost. The bear sews it on
 //! again when it touches it.
 
+use crate::bear::in_the_air;
 use crate::bear_shape::PartId;
 use crate::swim::{part_push, PartWater};
 use crate::terrain::{BfTerrain, WaterAt, TERRAIN_GROUP};
@@ -145,6 +146,9 @@ impl BfLostLimb {
                 return false;
             };
             let t = terrain.bind();
+            if in_the_air(&t, at) {
+                return false;
+            }
             t.floor_at(at.x, at.y, at.z) - t.floor_slack_at(at.x, at.y, at.z)
         };
         if !fell_through(at.y, floor) {

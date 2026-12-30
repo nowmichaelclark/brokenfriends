@@ -5,12 +5,19 @@
 
 use super::*;
 use crate::flow::{
-    landing, over_the_lip, slide_bend, slide_ends, slide_step, slope_speed, steer, Balance,
-    FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep,
-    Touch,
+    along_rock, face_rest, landing, leap_from_fall, over_the_lip, slide_bend, slide_ends,
+    slide_step, slope_speed, steer, Balance, FlowParams, Footing, Landing, MoveState, Path, Rates,
+    Roll, SlideInput, Step as Footstep, Touch,
 };
 use crate::knock::{self, ground, Knock, Reach};
-use godot::classes::KinematicCollision3D;
+use godot::classes::{CapsuleShape3D, KinematicCollision3D, PhysicsShapeQueryParameters3D};
+
+/// A bear goes on along a rock for this long after it touched it, in seconds.
+const BESIDE_S: f32 = 0.15;
+/// A bear that pushes into a corner for this long stands still, and tries
+/// again after each `CORNER_TRY_S`, in seconds.
+const CORNER_S: f32 = 0.1;
+const CORNER_TRY_S: f32 = 0.5;
 
 /// The slide of the bear on its seat.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +71,11 @@ impl BfBear {
             slide_hold_speed: self.slide_hold_speed.max(0.5),
             slide_brake: self.slide_brake.max(0.0),
             slide_back_brake: self.slide_back_brake.max(0.0),
+            slide_rest_angle: (
+                self.slide_rest_degrees.to_radians(),
+                self.slide_slip_degrees.to_radians(),
+            ),
+            slide_creep: self.slide_creep.max(0.0),
             slide_bend_keep: self.slide_bend_keep.clamp(0.0, 1.0),
             roll_length: self.roll_length_m.max(0.1),
             roll_speed: (self.roll_min_speed.max(0.1), self.roll_max_speed.max(0.1)),
@@ -366,8 +378,15 @@ impl BfBear {
         let gait = self.gait_profile();
         if gait.can_jump() && self.presses.take_jump(self.jump_buffer_time) {
             let up = jump_speed(self.jump_height * gait.jump_scale, self.fall_acceleration);
+            // With no strength left, it is only a hop.
+            let steep = slope_angle(slide.normal).to_degrees() > self.max_slope_degrees;
+            let up = if self.exhausted && steep {
+                up * self.tired_jump_part.clamp(0.0, 1.0)
+            } else {
+                up
+            };
             let mut v = slide.velocity;
-            v.y = v.y.max(-1.0) + up;
+            v.y = leap_from_fall(v.y, up);
             let out = Vec3::new(slide.normal.x, 0.0, slide.normal.z) * up * 0.5;
             self.event("jump");
             self.end_slide(v + out, "jump");
@@ -384,6 +403,12 @@ impl BfBear {
             0.0
         };
         let near = gap < SLIDE_NEAR_M;
+        // A face that is too steep for the limbs that are left holds nobody.
+        let holds = &gait.climb;
+        let can_hold = holds.can_climb
+            && holds
+                .max_degrees
+                .is_none_or(|most| slope_angle(slide.normal).to_degrees() <= most);
         if !slide.lip && near {
             let input = SlideInput {
                 velocity: slide.velocity,
@@ -394,9 +419,13 @@ impl BfBear {
                 tuck: slide.tuck,
                 loose: slide.loose,
                 paws,
+                tired: self.exhausted || !can_hold,
                 dt: delta,
             };
             (slide.velocity, slide.brake) = slide_step(&input, &p);
+            if slide.brake > 0.5 {
+                self.recovers(delta * face_rest(slide.velocity.length(), &p));
+            }
             slide.velocity -= slide.normal * (gap * 12.0).min(4.0);
             let fall = Vec2::new(slide.normal.x, slide.normal.z).normalize_or_zero();
             slide.loose = if input.wish.dot(fall) < -0.3 {
@@ -853,6 +882,7 @@ impl BfBear {
             self.start_mantle(to_godot(to), to_glam(level), seconds);
             return true;
         }
+        self.beside = None;
         self.step_gap += feet - to;
         self.base_mut().set_global_position(to_godot(to));
         // The way up costs a little speed.
@@ -862,6 +892,123 @@ impl BfBear {
         velocity.y = 0.0;
         self.event(&format!("step:{rise:.2}m"));
         false
+    }
+
+    /// A bear that runs at the foot of an overhang, or up a slope along a wall,
+    /// goes on along the rock. Godot stops a body there.
+    pub(super) fn go_beside(&mut self, velocity: &mut Vector3, delta: f32) {
+        let Some((rock, left)) = self.beside else {
+            return;
+        };
+        self.beside = (left > delta).then_some((rock, left - delta));
+        let floor = to_glam(self.base().get_floor_normal());
+        let v = to_glam(*velocity);
+        if let Some(along) = along_rock(v, floor, rock) {
+            velocity.x = along.x;
+            velocity.z = along.z;
+        }
+    }
+
+    /// A bear in a corner stands still, and does not shake. It tries again
+    /// when the stick turns, and now and then.
+    pub(super) fn stands_in_corner(&mut self, velocity: &mut Vector3, wish: Vector2) {
+        let (time, way) = self.corner;
+        if wish.dot(way) < 0.9 * wish.length() * way.length() {
+            self.corner.0 = 0.0;
+        } else if time > CORNER_S && time % CORNER_TRY_S > 0.034 {
+            velocity.x = 0.0;
+            velocity.z = 0.0;
+        }
+    }
+
+    /// Finds out if a bear that wants to run at `speed` stays where it is.
+    pub(super) fn look_corner(&mut self, from: Vector3, wish: Vector2, speed: f32, delta: f32) {
+        let moved = self.base().get_global_position() - from;
+        let far = Vec2::new(moved.x, moved.z).length();
+        if wish == Vector2::ZERO || far > 0.1 * speed * delta {
+            self.corner.0 = 0.0;
+        } else {
+            if self.corner.0 == 0.0 {
+                self.corner.1 = wish;
+            }
+            self.corner.0 += delta;
+        }
+    }
+
+    /// Finds the rock that took most of the speed of the last move.
+    pub(super) fn look_beside(&mut self, before: Vec3) {
+        let after = to_glam(self.base().get_velocity());
+        let level = |v: Vec3| Vec2::new(v.x, v.z).length();
+        if level(before) < 0.05 || level(after) > 0.6 * level(before) {
+            return;
+        }
+        let steep = self.max_slope_degrees.to_radians();
+        let mut most = 0.0;
+        for i in 0..self.base().get_slide_collision_count() {
+            let Some(c) = self.base_mut().get_slide_collision(i) else {
+                continue;
+            };
+            let n = to_glam(c.get_normal());
+            let into = -before.dot(n);
+            if slope_angle(n) > steep && into > most {
+                most = into;
+                self.beside = Some((n, BESIDE_S));
+            }
+        }
+        // The part of the speed along the rock stays.
+        let floor = to_glam(self.base().get_floor_normal());
+        if let Some(along) = self
+            .beside
+            .filter(|_| most > 0.0)
+            .and_then(|(rock, _)| along_rock(before, floor, rock))
+        {
+            if level(along) > level(after) {
+                let y = self.base().get_velocity().y;
+                self.base_mut()
+                    .set_velocity(Vector3::new(along.x, y, along.z));
+            }
+        }
+    }
+
+    /// Tells if a bear on a wall has no room to stand on the edge above it.
+    pub(super) fn no_room_up_there(&mut self, feet: Vec3) -> bool {
+        let now = to_glam(self.base().get_global_position());
+        feet.y > now.y + 0.05 && !self.fits(feet + Vec3::Y * 0.03)
+    }
+
+    /// Tells if the body of the bear has room with its feet at this place.
+    fn fits(&mut self, feet: Vec3) -> bool {
+        let shape = self
+            .fit_shape
+            .get_or_insert_with(|| {
+                let mut capsule = CapsuleShape3D::new_gd();
+                capsule.set_radius(RADIUS - 0.015);
+                capsule.set_height(HALF_HEIGHT * 2.0 - 0.03);
+                capsule
+            })
+            .clone();
+        let me = self.base().get_rid();
+        let mask = self.base().get_collision_mask();
+        let Some(mut space) = self
+            .base()
+            .get_world_3d()
+            .and_then(|w| w.get_direct_space_state())
+        else {
+            return true;
+        };
+        let mut query = PhysicsShapeQueryParameters3D::new_gd();
+        query.set_shape(&shape);
+        query.set_collision_mask(mask);
+        query.set_exclude(&Array::from(&[me]));
+        query.set_transform(Transform3D::new(
+            Basis::IDENTITY,
+            to_godot(feet + Vec3::Y * HALF_HEIGHT),
+        ));
+        space
+            .intersect_shape_ex(&query)
+            .max_results(1)
+            .done()
+            .is_empty()
     }
 
     /// Goes over an edge on a smooth way: it starts with the speed that the

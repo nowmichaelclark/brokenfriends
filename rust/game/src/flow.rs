@@ -248,6 +248,10 @@ pub struct FlowParams {
     pub slide_gain_most: f32,
     /// The same when the stick points back.
     pub slide_back_brake: f32,
+    /// A tired bear can sit still up to the first angle. On a steeper face its
+    /// paws slip, at the second angle at `slide_creep` m/s.
+    pub slide_rest_angle: (f32, f32),
+    pub slide_creep: f32,
     /// The part of the lost speed that a slide keeps where the ground bends
     /// up (0 to 1).
     pub slide_bend_keep: f32,
@@ -292,6 +296,8 @@ impl Default for FlowParams {
             slide_gain: 1.3,
             slide_gain_most: 3.0,
             slide_back_brake: 24.0,
+            slide_rest_angle: (56f32.to_radians(), 76f32.to_radians()),
+            slide_creep: 1.5,
             slide_bend_keep: 0.6,
             roll_length: 1.0,
             roll_time: (0.3, 0.46),
@@ -450,7 +456,48 @@ pub struct SlideInput {
     pub loose: f32,
     /// How well the bear can brake and steer (0 to 1). Fewer paws hold less.
     pub paws: f32,
+    /// The bear cannot hold on here: no strength, or too few paws.
+    pub tired: bool,
     pub dt: f32,
+}
+
+/// How fast a tired bear slips down a face that it cannot rest on, in m/s.
+pub fn creep(normal: Vec3, p: &FlowParams) -> f32 {
+    let (rest, most) = p.slide_rest_angle;
+    let slope = normal.y.clamp(-1.0, 1.0).acos();
+    ((slope - rest) / (most - rest).max(0.01)).clamp(0.0, 1.0) * p.slide_creep
+}
+
+/// The part of the usual rest that a bear gets on a face where it only holds
+/// on with its paws. A bear that slips rests less.
+pub fn face_rest(speed: f32, p: &FlowParams) -> f32 {
+    let calm = 1.0 - speed / (p.slide_creep + 0.4).max(0.1);
+    if calm <= 0.0 {
+        0.0
+    } else {
+        0.12 + 0.28 * calm
+    }
+}
+
+/// The velocity along the line where a rock meets the floor, for a bear that
+/// runs into the rock with `v`. `None` if it goes away from the rock, or if the
+/// two have no clear line.
+pub fn along_rock(v: Vec3, floor: Vec3, rock: Vec3) -> Option<Vec3> {
+    if v.dot(rock) >= 0.0 {
+        return None;
+    }
+    let line = floor.cross(rock);
+    (line.length() > 0.15).then(|| {
+        let line = line.normalize();
+        line * v.dot(line)
+    })
+}
+
+/// The speed up after a jump with the speed `up` off a face that the bear
+/// slides down with the speed `y` (down is negative). A jump out of a slide
+/// goes up, but it does not wipe out a long fall.
+pub fn leap_from_fall(y: f32, up: f32) -> f32 {
+    y.max(-1.0) + up - 1.2 * (-y - 4.0).max(0.0)
 }
 
 /// One step of a slide on the seat. Gives the velocity along the ground and
@@ -500,7 +547,8 @@ pub fn slide_step(i: &SlideInput, p: &FlowParams) -> (Vec3, f32) {
     force *= i.paws.clamp(0.0, 1.0) * (0.45 + 0.55 * grip);
     slow += force;
     let brake = (force / p.slide_brake.max(0.1)).clamp(0.0, 1.0);
-    v *= (speed - slow * i.dt).max(0.0) / speed;
+    let slips = if i.tired { creep(n, p) } else { 0.0 };
+    v *= (speed - slow * i.dt).max(slips.min(speed)) / speed;
     // The stick turns the way along the ground.
     if i.wish.length() > 0.1 && back < 0.7 && level.length() > 0.2 {
         let angle = angle_difference(v.x.atan2(v.z), i.wish.x.atan2(i.wish.y));
@@ -992,6 +1040,7 @@ mod tests {
                     tuck,
                     loose: 0.0,
                     paws,
+                    tired: false,
                     dt: DT,
                 },
                 &p,
@@ -1013,6 +1062,64 @@ mod tests {
         // The stick back slows it more.
         let back = slide(55.0, 1.0, false, 1.0, Vec2::new(0.0, -1.0), 2.0).length();
         assert!(back < 2.0, "{back}");
+    }
+
+    #[test]
+    fn a_tired_bear_rests_on_a_steep_slope_and_slips_down_a_steeper_one() {
+        let p = FlowParams::default();
+        let last = |degrees: f32, tired: bool| {
+            let a = degrees.to_radians();
+            let normal = Vec3::new(0.0, a.cos(), a.sin());
+            let mut v = Vec3::new(0.0, -a.sin(), a.cos()) * 2.0;
+            for _ in 0..120 {
+                let i = SlideInput {
+                    velocity: v,
+                    normal,
+                    grip: 1.0,
+                    gravity: 19.6,
+                    wish: Vec2::NEG_Y,
+                    tuck: false,
+                    loose: 0.0,
+                    paws: 1.0,
+                    tired,
+                    dt: DT,
+                };
+                v = slide_step(&i, &p).0;
+            }
+            v.length()
+        };
+        assert!(last(75.0, false) < 0.1);
+        assert!(last(54.0, true) < 0.1);
+        let (some, more) = (last(66.0, true), last(75.0, true));
+        assert!(some > 0.4 && more > some && more < 1.8, "{some} {more}");
+        assert!(face_rest(0.0, &p) > face_rest(1.0, &p));
+        assert_eq!(face_rest(3.0, &p), 0.0);
+    }
+
+    #[test]
+    fn a_run_along_a_rock_keeps_the_part_along_it() {
+        // Up a slope of 38 degrees to -Z, with a wall on the right.
+        let a = 38f32.to_radians();
+        let floor = Vec3::new(0.0, a.cos(), a.sin());
+        let wall = Vec3::NEG_X;
+        let v = Vec3::new(1.0, 0.0, -2.0);
+        let along = along_rock(v, floor, wall).unwrap();
+        assert!(along.x.abs() < 1e-4 && along.z < -1.0, "{along}");
+        assert_eq!(along_rock(Vec3::NEG_X, floor, wall), None);
+        // Straight into it, nothing is left.
+        let none = along_rock(Vec3::X, floor, wall).unwrap();
+        assert!(none.length() < 1e-4, "{none}");
+    }
+
+    #[test]
+    fn a_jump_off_a_face_goes_up_and_keeps_a_long_fall() {
+        assert!(leap_from_fall(-3.0, 4.0) > 2.9);
+        assert!(leap_from_fall(-20.0, 4.0) < -15.0);
+        // A faster fall never ends in a slower one.
+        assert!((0..60).all(|i| {
+            let y = -0.5 * i as f32;
+            leap_from_fall(y - 0.5, 4.0) <= leap_from_fall(y, 4.0)
+        }));
     }
 
     #[test]

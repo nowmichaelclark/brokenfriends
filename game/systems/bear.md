@@ -150,6 +150,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back. Without
     legs it slides on its belly. A roll is one turn over a shoulder.
+  - **Ball** (`ball.rs`). In `MoveState::Ball`, a bear with no limbs rolls
+    like an egg. Then it swings upright and looks around.
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.

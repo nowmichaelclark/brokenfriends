@@ -42,6 +42,8 @@ pub enum MoveState {
     /// Under water.
     Dive,
     Tumble,
+    /// A bear with no limbs rolls like a ball.
+    Ball,
 }
 
 impl MoveState {
@@ -59,6 +61,7 @@ impl MoveState {
             MoveState::Swim => "swim",
             MoveState::Dive => "dive",
             MoveState::Tumble => "tumble",
+            MoveState::Ball => "ball",
         }
     }
 }
@@ -137,6 +140,8 @@ pub struct MoveView {
     pub hit_normal: Vec3,
     /// The bear gallops up a steep slope on all fours.
     pub scramble: bool,
+    /// The place of the nearest lost limb of the bear, in the world.
+    pub limb_near: Option<Vec3>,
 }
 
 impl Default for MoveView {
@@ -173,6 +178,7 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
+            limb_near: None,
         }
     }
 }

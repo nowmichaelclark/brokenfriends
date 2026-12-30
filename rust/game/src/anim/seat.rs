@@ -8,6 +8,9 @@ use crate::flow::MoveState;
 
 /// A bear dives head first only into water of this depth, in metres.
 const DIVE_DEPTH: f32 = 0.45;
+/// The neck, from the joint of the body, and how thick the bear is there.
+const NECK_M: f32 = 0.17;
+const NECK_ROUND_M: f32 = 0.022;
 
 /// A somersault. The turn belongs to the animation: it always ends, also when
 /// the bear jumps out of the roll or falls off an edge in the middle of it.
@@ -246,7 +249,11 @@ impl BearAnim {
         let round = self.flow.ball_radius + self.flow.ball_length * tip.cos().abs();
         let high = round + (SWIM_MIDDLE_M + 0.02 - round).max(0.0) * self.air.weight;
         let goal = Vec3::new(0.0, high, 0.0);
-        place + (goal - now) * self.roll.ball
+        let place = place + (goal - now) * self.roll.ball.max(self.ball.weight);
+        // The head of a bear that starts to roll does not go into the ground.
+        let head = place + rig.hip_pivot + turn * (Vec3::Y * NECK_M - rig.hip_pivot);
+        let low = (NECK_ROUND_M - head.y).max(0.0) * (8.0 * self.ball.weight).min(1.0);
+        place + Vec3::Y * low
     }
 
     /// The velocity of a bear in the air that goes into deep water with some

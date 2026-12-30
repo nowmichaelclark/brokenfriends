@@ -24,6 +24,8 @@ uniform float grain_strength : hint_range(0.0, 1.0) = 1.0;
 uniform sampler2D ground_tile : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float ground_tile_m = 9.0;
 uniform float ground_gain = 1.2;
+// The mean of the tile (`grain_flat` of the terrain).
+uniform float ground_flat = 0.72;
 // The ripples of the sand, in a land of dunes only: the way of the wind.
 uniform vec2 ripple_wind = vec2(0.0);
 uniform sampler2D ripple_map : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -592,8 +594,8 @@ void fragment() {
 		float own_rock = bare * (1.0 - 0.6 * dust);
 		// The terrain has its own tile, near as it is and far as patches.
 		mat2 far_turn = mat2(vec2(0.83, 0.56), vec2(-0.56, 0.83)) * 0.11;
-		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r * ground_gain - 1.0;
-		patchy = clamp(patchy * 9.0, -1.0, 1.0) * 0.2;
+		float patchy = textureLod(ground_tile, far_turn * tile, 2.5).r / ground_flat - 1.0;
+		patchy = (clamp(patchy * 9.0, -1.0, 1.0) - 1.0) * 0.17;
 		// On a wall the tile lies on the wall and the layers show by height, as
 		// the terrain has them (`terrain_light.gdshader`).
 		float cliff = planet * (1.0 - smoothstep(0.52, 0.76, nw.y));
@@ -602,8 +604,19 @@ void fragment() {
 			tile_dx = vec2(length(dFdx(world_pos)), 0.0) / ground_tile_m;
 			tile_dy = vec2(0.0, length(dFdy(world_pos))) / ground_tile_m;
 		}
-		float near_tone = 1.0 + (textureGrad(ground_tile, tile, tile_dx, tile_dy).r * ground_gain - 1.0)
-			* mix(1.5, 1.0, cliff);
+		float near_grain = textureGrad(ground_tile, tile, tile_dx, tile_dy).r;
+		// The grit near the eye, with the numbers of the terrain: without it the
+		// ground of a mouth showed as a smooth ring.
+		float level = 0.5 * log2(max(max(dot(tile_dx, tile_dx), dot(tile_dy, tile_dy)), 1e-10) * 65536.0);
+		if (planet > 0.5 && own_rock < 0.95 && level < 0.6) {
+			float grit = textureLod(ground_tile, tile.yx * 5.3, max(round(level + 2.4), 0.0)).r;
+			near_grain *= mix(1.0, grit / ground_flat, 0.8 * (1.0 - smoothstep(-0.6, 0.6, level)));
+			if (level < -1.6) {
+				grit = textureLod(ground_tile, tile * 23.0, max(round(level + 4.5), 0.0)).r;
+				near_grain *= mix(1.0, grit / ground_flat, 0.8 * (1.0 - smoothstep(-2.8, -1.6, level)));
+			}
+		}
+		float near_tone = 1.0 + (near_grain * ground_gain - 1.0) * mix(1.5, 1.0, cliff);
 		vec3 land = ground.rgb * (1.0 + patchy * vec3(0.55, 0.8, 1.05));
 		if (cliff > 0.0 && bed_map_m > 0.0) {
 			float bed_at = world_pos.y + 1.5 * sin(world_pos.x * 0.071 + 1.3 * sin(world_pos.z * 0.043))
@@ -762,8 +775,11 @@ void fragment() {
 			stone = mix(stone, rock_soft[side] * 0.55, vein * look.y * 0.85);
 		}
 		vec4 coat = skin_coat[skin];
+		// The water that left the coat ran through this rock, so the coat has some
+		// of its colour. Cream on pink was a pattern of camouflage.
+		coat.rgb = mix(coat.rgb, rock_hard[side] * dot(coat.rgb, vec3(1.0)) / max(dot(rock_hard[side], vec3(1.0)), 0.05), rock_form[side].x == 5.0 ? 0.92 : 0.6);
 		float drip = 0.55;
-		if (look.w + worn.z > 0.01) {
+		if (look.w + worn.z + coat.a > 0.01) {
 			drip = noise3(vec3(world_pos.x * 1.7, world_pos.y * 0.13, world_pos.z * 1.7));
 			stone *= 1.0 + (drip - 0.55) * (look.w + 0.25 * worn.z) * steep;
 		}
@@ -772,12 +788,26 @@ void fragment() {
 			// folds, and elsewhere it has knobs.
 			bool run = worn.z > 0.9;
 			float knob = dist > 45.0 ? 0.5 : noise3(world_pos * (run ? vec3(3.4, 0.22, 3.4) : vec3(2.6)) + 5.0);
-			float where = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
+			// Water brings the mineral. In a wall it comes out under a bed and runs
+			// down, and on a roof and a floor it comes out of a net of cracks. An
+			// even noise had made it round spots, like those of a cow.
+			float cloud = noise3(world_pos * vec3(0.34, 0.5, 0.34) + 17.0);
+			float net = 0.86 - 1.5 * abs(noise3(world_pos * 0.46 + 71.0) - 0.5);
+			float runs = drip * 0.62 + cloud * 0.38 + 0.26 * (f - 0.5);
+			float where = mix(mix(cloud, net * 0.72, 0.65), runs, steep);
 			where += 0.5 * (broad - 0.5) + (drip - 0.55) * 0.5 * worn.z * steep;
 			// (Not the grain: a coat with an edge that fine was a cloud of dots.)
 			where += (knob - 0.5) * 0.3;
 			float e = where + coat.a - 0.88;
-			float on = smoothstep(-0.05, 0.09, e) * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
+			float worn_off = 1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y);
+			// Round the crust the rock is only stained: the mineral soaked into it.
+			// A crust with a sharp edge alone was paint in a camouflage pattern.
+			float stain = smoothstep(-0.95, 0.0, e) * worn_off;
+			// The stain is nearly as pale as the crust, or each gap in the crust is a
+			// dark spot, as on a giraffe.
+			vec3 soaked = mix(coat.rgb * mix(dot(stone, vec3(0.42)), 0.8, 0.75), stone, 0.2);
+			stone = mix(stone, soaked, stain);
+			float on = smoothstep(0.02, 0.3, e) * worn_off;
 			// From afar the knobs were soft blots.
 			float lit = mix(0.72 + 0.56 * knob, 0.86 + 0.2 * g, smoothstep(4.0, 16.0, dist));
 			stone = mix(stone, coat.rgb * lit * (0.86 + 0.3 * where), on);

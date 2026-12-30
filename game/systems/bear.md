@@ -154,12 +154,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
-    When the body is 8 cm away from it, the limb steps. A fan of rays
-    looks for a new hold and gives each one a score. The hands step in
-    turn, each with the foot of the other side. Over an edge, the hands
-    push and one knee goes first. A low step takes one foot.
+    8 cm further, the limb steps: a fan of rays looks for the best new
+    hold. The hands step in turn, each with the foot of the other side.
+    Over an edge, the hands push and one knee goes first.
   - **Cost.** One step takes about 7 microseconds in the cloud
-    container and 2 ray casts at most on the ground (`anim_us`).
+    and 2 ray casts at most on the ground (`anim_us`).
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:

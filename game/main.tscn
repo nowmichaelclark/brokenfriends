@@ -34,6 +34,8 @@ near = 0.03
 far = 3000.0
 current = true
 
+[node name="UnderWater" type="BfUnderWater" parent="."]
+
 [node name="ViewDistance" type="BfViewDistance" parent="."]
 
 [node name="DebugOverlay" type="BfDebugOverlay" parent="."]
@@ -54,6 +56,8 @@ mouse_filter = 2
 [node name="LookTour" type="BfLookTour" parent="."]
 
 [node name="SwimCheck" type="BfSwimCheck" parent="."]
+
+[node name="SwimFilm" type="BfSwimFilm" parent="."]
 
 [node name="MouthCheck" type="BfMouthCheck" parent="."]
 

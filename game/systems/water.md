@@ -218,7 +218,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     below 0.15 m, `wade`, or `swim`) and the viscosity. `bear.wet` is the
     average wet value of the parts. The events are `swim_start:#<body>:<kind>`,
     `swim_end:shallow`, `swim_end:shore` or `swim_end:bank`,
-    `bank_exit:<rise>m`, `bank_stuck:#<body>` and `tired:swim`.
+    `dive_start`, `dive_end`, `bank_exit:<rise>m`, `bank_stuck:#<body>` and
+    `tired:swim`. How the bear swims: `swimming.md`.
     `report.md` has a "Water" section (the seconds in each state, the
     starts, the pull-ups, the stuck banks and the wet fur).
   - **Cost.** 59 000 to 142 000 triangles for the full zone, 4 tiles.

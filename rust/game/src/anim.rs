@@ -659,6 +659,8 @@ pub struct BearAnim {
     rise: f32,
     /// The bear slid or rolled in the last step.
     was_carried: bool,
+    /// The bear landed in this step: the feet start steps in their middle.
+    landed: bool,
     /// The time that a dive goes on when the water is reached, in seconds.
     dives: f32,
     /// The time that is left for a bear that swam to wade out, in seconds.
@@ -745,6 +747,7 @@ impl Default for BearAnim {
             roll: Somersault::default(),
             rise: 0.0,
             was_carried: false,
+            landed: false,
             dives: 0.0,
             swam: 0.0,
             balance: 0.0,

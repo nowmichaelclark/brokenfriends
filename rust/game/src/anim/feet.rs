@@ -168,6 +168,7 @@ impl BearAnim {
         let score = |c: usize| tips[c].map_or(f32::MIN, |t| t.dot(way) - 2.0 * t.y);
         let lead = usize::from(score(1) > score(0));
         let runs = now.speed > 0.5;
+        self.landed = true;
         for c in 0..2 {
             let (Some(tip), Some(home)) = (tips[c], homes[c]) else {
                 continue;
@@ -346,6 +347,7 @@ impl BearAnim {
                             p.idle_step_time.max(0.02)
                         };
                     let by_wheel = by_wheel_part(phase_step, self.duty);
+                    let before = u;
                     let u = u + by_time.max(by_wheel);
                     let done = u >= 1.0;
                     let below = probe(ground, target, origin.y, done);
@@ -382,6 +384,13 @@ impl BearAnim {
                             ground: against / by_time.max(by_wheel),
                             lift,
                         };
+                        // A step that begins in its middle goes on from the
+                        // place where the foot is now.
+                        let from = if self.landed {
+                            stride.start(foot.pos - home, before)
+                        } else {
+                            from
+                        };
                         let mut at = home + stride.at(from, u);
                         // The foot goes over a stone in its way, not into it.
                         if self.rough > 0.1 && u > 0.1 {
@@ -395,6 +404,7 @@ impl BearAnim {
                 }
             }
         }
+        self.landed = false;
         let slip = if contacts > 0.0 {
             slip_sum / contacts
         } else {

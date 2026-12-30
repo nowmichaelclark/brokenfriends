@@ -215,6 +215,6 @@ impl BearAnim {
             }
         }
         head.x = head.x.clamp(-0.65 - self.lie, 0.6);
-        head
+        self.ball_head(now, body.pitch, head)
     }
 }

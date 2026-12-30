@@ -42,6 +42,8 @@ pub enum MoveState {
     /// Under water.
     Dive,
     Tumble,
+    /// A bear with no limbs rolls like a ball.
+    Ball,
 }
 
 impl MoveState {
@@ -59,6 +61,7 @@ impl MoveState {
             MoveState::Swim => "swim",
             MoveState::Dive => "dive",
             MoveState::Tumble => "tumble",
+            MoveState::Ball => "ball",
         }
     }
 }

@@ -8,11 +8,12 @@ use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
     button, catch, find_target, ground_place, hold_of, quick_target, rope_profile, shore_target,
     stamina_on_rope, takes_hit, throw_range, Act, Hold, Place, Rope, RopeEvent, RopeParams,
-    RopeProfile,
+    RopeProfile, NOTHING,
 };
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
+use crate::rope_throw::{reach, slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
 use godot::classes::Node3D as GdNode3D;
 
 /// A bear that moves more than this in one step was put at a new place (a
@@ -22,6 +23,9 @@ const TELEPORT_M: f32 = 1.0;
 const TAKE_AGAIN_S: f32 = 0.6;
 /// A tumble on the rope ends after this time.
 const TUMBLE_ON_ROPE_S: f32 = 0.9;
+/// With a real throw, both paws go to the rope this long before the spike
+/// holds.
+const PAWS_BEFORE_S: f32 = 0.12;
 /// A bear in the air can take the rope again in this time after a swing.
 const NEXT_SWING_S: f32 = 1.5;
 
@@ -48,6 +52,17 @@ pub(super) struct RopeKit {
     /// The player pressed the button while the spike came back: it goes out
     /// again at once.
     again: bool,
+    /// The times of a real throw. `None`: the spike goes and comes at once.
+    real: Option<ThrowParams>,
+    hands: Hands,
+    /// The place that the bear winds up for.
+    throws_at: Option<Vec3>,
+    /// The arm that throws and catches: 0 is the left one.
+    arm: usize,
+    /// The paw at the release of the spike.
+    left_from: Vec3,
+    /// The way of the spike back to the bear, from the rock on.
+    way_back: Vec<Vec3>,
     /// The speed up the rope now, in m/s.
     reel: f32,
     /// The player pushes up or down the rope.
@@ -239,7 +254,13 @@ impl BfBear {
         let (top, reel) = match &self.rope.rope {
             Rope::Planted(planted) if planted.hanging => (planted.line.pin(), self.rope.reel),
             // The paws go up the rope while the spike still flies.
-            Rope::Flying { to, .. } if self.rope.from_air => (to.point, 0.0),
+            Rope::Flying { to, left, grip }
+                if self.rope.from_air
+                    && (self.rope.real.is_none()
+                        || (*left < PAWS_BEFORE_S && *grip != NOTHING)) =>
+            {
+                (to.point, 0.0)
+            }
             _ => return None,
         };
         Some(RopeMove {
@@ -269,6 +290,7 @@ impl BfBear {
         if let Some(node) = self.rope_node() {
             let node = node.bind();
             self.rope.can_throw = node.can_throw();
+            self.rope.real = node.throw_params();
             self.rope.p = RopeParams {
                 gravity: self.fall_acceleration,
                 max_slope: self.max_slope_degrees.to_radians(),
@@ -276,8 +298,15 @@ impl BfBear {
                 ..node.params()
             };
         }
-        let p = self.rope.p;
         let can = rope_profile(self.limbs);
+        if let Some(real) = &self.rope.real {
+            let p = &mut self.rope.p;
+            p.throw_speed = real.throw_speed;
+            p.return_speed = real.back_speed;
+            p.yank = real.yank * slow_part(self.limbs.arms());
+            p.spare = real.spare;
+        }
+        let p = self.rope.p;
         let was_down = std::mem::replace(&mut self.rope.button_was_down, input.button);
         self.rope.since += delta;
         self.rope.wants = f32::from(input.up) - f32::from(input.down);
@@ -297,6 +326,7 @@ impl BfBear {
         if self.mode == Mode::Tumble {
             self.rope.pressed = false;
             self.rope.mark = None;
+            self.rope.hands.stop();
             return jump;
         }
 
@@ -319,6 +349,13 @@ impl BfBear {
             self.rope.pressed = true;
             // A quick throw and a pull back do not wait for the release.
             match button(&self.rope.rope, place, false, &can) {
+                Act::Nothing if self.rope.real.is_some() => {
+                    if let (Rope::Returning { .. }, Some(real)) = (&self.rope.rope, &self.rope.real)
+                    {
+                        self.rope.hands.press(real);
+                    }
+                    self.rope.pressed = false;
+                }
                 Act::Nothing => {
                     self.rope.again = matches!(self.rope.rope, Rope::Returning { .. });
                     self.rope.pressed = false;
@@ -342,6 +379,8 @@ impl BfBear {
                 self.rope.mark = None;
             }
         }
+
+        self.hands_step(delta, place, &can);
 
         // The player pulls at the rope: the bear takes it and hangs. From a
         // wall, it goes on up the rope. From the ground, it leaps into it.
@@ -424,6 +463,15 @@ impl BfBear {
                 if !self.rope.can_throw {
                     return;
                 }
+                if let Some(real) = self.rope.real {
+                    let slow = slow_part(self.limbs.arms());
+                    if self.rope.hands.throw(aimed, &real, slow) {
+                        let at = self.rope_target(place, aimed, can).map(|hit| hit.point);
+                        self.rope.throws_at = at;
+                        self.choose_arm();
+                    }
+                    return;
+                }
                 let Some(hit) = self.rope_target(place, aimed, can) else {
                     self.event("rope_no_target");
                     return;
@@ -436,6 +484,7 @@ impl BfBear {
                 self.rope.from_air = place == Place::Air;
                 self.event(&format!("rope_throw:{:.1}m", hit.point.distance(body)));
             }
+            Act::Plant if self.rope.hands.now().is_some() => {}
             Act::Plant => {
                 let Some(mut surface) = self.surface() else {
                     return;
@@ -467,6 +516,9 @@ impl BfBear {
         if self.rope.rope.hangs() {
             self.regrab_left = self.regrab_time * 0.5;
         }
+        if let Rope::Planted(planted) = &self.rope.rope {
+            self.rope.way_back = planted.line.pins().collect();
+        }
         self.rope.rope.pull_back(&self.rope.p.clone());
         self.event("rope_pull_back");
     }
@@ -476,7 +528,16 @@ impl BfBear {
     /// finds no place that is above it.
     fn rope_target(&mut self, place: Place, aimed: bool, can: &RopeProfile) -> Option<Hit> {
         let p = self.rope.p;
-        let range = throw_range(place, can, &p);
+        let mut range = throw_range(place, can, &p);
+        if let (Some(real), Place::Air | Place::Rope) = (&self.rope.real, place) {
+            let wait = match self.rope.hands.now() {
+                Some((Winds, part, time, _)) => (1.0 - part) * time,
+                _ => 0.0,
+            };
+            let gravity = self.fall_acceleration * self.fall_gravity_factor.max(1.0);
+            let up = self.base().get_velocity().y;
+            range = reach(p.length + real.spare, up, gravity, wait, real) * can.throw_part;
+        }
         if range <= p.shortest {
             return None;
         }
@@ -523,6 +584,7 @@ impl BfBear {
         let name = match event {
             RopeEvent::Planted => "rope_plant",
             RopeEvent::DidNotHold => "rope_no_hold",
+            RopeEvent::Missed => "rope_miss",
             RopeEvent::Caught => "rope_catch",
             RopeEvent::CameLoose => "rope_loose",
             RopeEvent::Back => "rope_home",
@@ -618,6 +680,9 @@ impl BfBear {
             }
             _ => 0.0,
         };
+        // The spare rope of a late catch comes in again.
+        let spare = planted.line.out() > p.length + 0.01 && !self.rope.low;
+        let lift = lift.max(if spare { 0.5 * p.lift_speed } else { 0.0 });
         let step = p.lift_speed * 6.0 * delta;
         self.rope.lift += (lift - self.rope.lift).clamp(-step, step);
         let reel = if self.rope.reel < 0.0 {
@@ -863,6 +928,166 @@ impl BfBear {
         self.base_mut().set_velocity(to_godot(velocity));
     }
 
+    /// The arm that throws and catches the spike: the right one, if it is on.
+    fn throwing_arm(&self) -> usize {
+        if self.limbs.has(self.rope.arm) {
+            self.rope.arm
+        } else {
+            1 - self.rope.arm
+        }
+    }
+
+    /// The start of a wind-up: the arm that is nearer to the target throws.
+    fn choose_arm(&mut self) {
+        let to = self.rope.throws_at.map_or(Vec3::Z, |at| at - self.middle());
+        let side = angle_difference(self.yaw, to.x.atan2(to.z));
+        // A positive angle is on the left.
+        self.rope.arm = usize::from(side < 100f32.to_radians());
+        self.event("rope_wind");
+    }
+
+    /// An arm of the visible bear in this frame.
+    pub fn paw(&self, arm: usize) -> Option<Vector3> {
+        if self.ragdoll.is_some() {
+            return None;
+        }
+        self.model.as_ref()?.bind().paw(arm)
+    }
+
+    /// The wind-up and the catch of a real throw.
+    fn hands_step(&mut self, delta: f32, place: Place, can: &RopeProfile) {
+        let Some(real) = self.rope.real else {
+            self.rope.hands.stop();
+            return;
+        };
+        let free = matches!(place, Place::Air | Place::Water);
+        let ready = free && can.can_plant && self.rope.can_throw && self.rope.rope == Rope::Coiled;
+        let before = self.rope.hands.now().map(|n| n.0);
+        let slow = slow_part(self.limbs.arms());
+        let now = self.rope.hands.step(delta, ready, &real, slow);
+        let aimed = self.rope.hands.aimed;
+        if before != self.rope.hands.now().map(|n| n.0)
+            && matches!(self.rope.hands.now(), Some((Winds, ..)))
+        {
+            self.rope.throws_at = self.rope_target(place, false, can).map(|hit| hit.point);
+            self.choose_arm();
+        }
+        if now == Now::Press && self.rope.rope == Rope::Coiled {
+            let act = button(&self.rope.rope, place, false, can);
+            self.rope_act(act, place, false, can);
+            return;
+        }
+        // A bear that got to a wall in the meantime needs its paws there.
+        if now != Now::Release || self.rope.rope != Rope::Coiled || !(free || aimed) {
+            return;
+        }
+        let p = self.rope.p;
+        let body = self.middle();
+        let hit = self.rope_target(place, aimed, can);
+        let (hit, grip) = match (hit, self.surface()) {
+            (Some(hit), Some(mut surface)) => {
+                let grip = surface.grip(&hit);
+                (hit, grip)
+            }
+            _ => {
+                // Nothing is there: the spike goes out and comes back.
+                let ahead = Vec3::new(self.yaw.sin(), 1.2, self.yaw.cos()).normalize();
+                let range = throw_range(place, can, &p);
+                let hit = Hit {
+                    point: body + ahead * range,
+                    normal: -ahead,
+                    id: 0,
+                };
+                (hit, NOTHING)
+            }
+        };
+        self.rope.left_from = self.paw(self.throwing_arm()).map_or(body, to_glam);
+        self.rope.throws_at = Some(hit.point);
+        self.rope.rope.throw(hit, grip, body, &p);
+        self.rope.from_air = place == Place::Air;
+        self.event(&format!("rope_throw:{:.1}m", hit.point.distance(body)));
+    }
+
+    /// Where the spike is on its way out or back.
+    fn stake(&self, body: Vec3) -> Vec3 {
+        let p = &self.rope.p;
+        let hand = self.paw(self.throwing_arm()).map_or(body, to_glam);
+        match &self.rope.rope {
+            Rope::Flying { to, left, .. } => {
+                let time = to.point.distance(self.rope.left_from) / p.throw_speed.max(1.0);
+                self.rope
+                    .left_from
+                    .lerp(to.point, 1.0 - (left / time.max(1e-3)).clamp(0.0, 1.0))
+            }
+            Rope::Returning { left } => {
+                // Back around the same corners as the rope.
+                let mut way = self.rope.way_back.clone();
+                way.push(hand);
+                let long: f32 = way.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let mut gone = (long - left * p.return_speed.max(1.0)).max(0.0);
+                for w in way.windows(2) {
+                    let piece = w[0].distance(w[1]);
+                    if gone < piece {
+                        return w[0].lerp(w[1], gone / piece);
+                    }
+                    gone -= piece;
+                }
+                hand
+            }
+            _ => hand,
+        }
+    }
+
+    /// What the pose needs of a throw or a yank.
+    fn throw_view(&self, body: Vec3) -> Option<ThrowView> {
+        use crate::rope_throw::Act;
+        self.rope.real?;
+        let p = &self.rope.p;
+        let stake = self.stake(body);
+        let ahead = Vec3::new(self.yaw.sin(), 1.2, self.yaw.cos());
+        let (act, part, seconds, chain, target) = match &self.rope.rope {
+            Rope::Coiled => {
+                let (act, part, seconds, chain) = self.rope.hands.now()?;
+                let at = self.rope.throws_at.unwrap_or(body + ahead * 4.0);
+                (act, part, seconds, chain, at)
+            }
+            Rope::Flying { to, left, grip } => {
+                if *left < PAWS_BEFORE_S && *grip != NOTHING && self.rope.from_air {
+                    return None;
+                }
+                let time = to.point.distance(body) / p.throw_speed.max(1.0);
+                let part = 1.0 - (left / time.max(1e-3)).clamp(0.0, 1.0);
+                (Act::Fly, part, time, false, to.point)
+            }
+            Rope::Returning { left } => {
+                let from = *self.rope.way_back.first()?;
+                let far: f32 = from.distance(body);
+                let back = far / p.return_speed.max(1.0);
+                if *left > back {
+                    let part = 1.0 - ((left - back) / p.yank.max(1e-3)).clamp(0.0, 1.0);
+                    (Act::Yank, part, p.yank, false, from)
+                } else {
+                    let part = 1.0 - (left / back.max(1e-3)).clamp(0.0, 1.0);
+                    (Act::Back, part, back, false, stake)
+                }
+            }
+            Rope::Planted(_) => return None,
+        };
+        Some(ThrowView {
+            act,
+            part,
+            seconds,
+            chain,
+            target,
+            stake,
+            arm: self.throwing_arm(),
+            arms: [self.limbs.has(0), self.limbs.has(1)],
+            velocity: to_glam(self.base().get_velocity()),
+            air: self.rope_place() != Place::Ground && !self.is_climbing(),
+            wall: self.is_climbing(),
+        })
+    }
+
     /// The turn of the visible bear on the rope: its head is along the rope.
     /// At a wall, its feet are on the wall and it leans back.
     pub(super) fn hang_turn(&self) -> Quaternion {
@@ -893,7 +1118,18 @@ impl BfBear {
             None => self.middle(),
         };
         let last = self.rope.last.replace(body).unwrap_or(body);
+        let flew_to = match &self.rope.rope {
+            Rope::Flying { to, .. } => Some(to.point),
+            _ => None,
+        };
         if let Some(event) = self.rope.rope.fly(body, delta, &p) {
+            if let (Rope::Returning { .. }, Some(at)) = (&self.rope.rope, flew_to) {
+                self.rope.way_back = vec![at];
+            }
+            if let (RopeEvent::Back, Some(real), false) = (event, self.rope.real, tumbles) {
+                let slow = slow_part(self.limbs.arms());
+                self.rope.hands.caught(&real, slow);
+            }
             self.rope_event(event, 3.0);
             // A throw in the air goes straight into the swing, also if the
             // bear landed before the spike held.
@@ -926,6 +1162,7 @@ impl BfBear {
             _ => None,
         };
         let mut caught = None;
+        let mut held_at = None;
         if let Some(mut surface) = self.surface() {
             let since = self.rope.since;
             if let Rope::Planted(planted) = &mut self.rope.rope {
@@ -948,15 +1185,16 @@ impl BfBear {
                     let far = planted.line.pin().distance(body);
                     if planted.on_bear && far > planted.line.free() + 0.02 {
                         climb.centre = last;
+                        held_at = Some(last);
                     }
                 }
             }
         }
-        if let Mode::Climb(climb) = self.mode {
-            if climb.centre != body {
-                self.set_centre(climb.centre);
-                self.rope.last = Some(climb.centre);
-            }
+        // Only the rope moves the bear here. The climb itself takes a bear that
+        // just grabbed a wall softly to its place.
+        if let Some(centre) = held_at {
+            self.set_centre(centre);
+            self.rope.last = Some(centre);
         }
         if let Some(event) = caught {
             self.start_swing();
@@ -967,8 +1205,11 @@ impl BfBear {
             self.hold_ragdoll(delta, torso);
         }
         let hold = self.rope_move();
+        let throw = self.throw_view(body);
         if let Some(model) = &mut self.model {
-            model.bind_mut().set_rope(hold);
+            let mut model = model.bind_mut();
+            model.set_rope(hold);
+            model.set_throw(throw);
         }
         self.show_rope();
     }
@@ -1028,7 +1269,26 @@ impl BfBear {
             _ => None,
         };
         match &self.rope.rope {
-            Rope::Coiled => {}
+            Rope::Coiled => {
+                if self.rope.hands.now().is_some() {
+                    show.paw = Some(self.throwing_arm());
+                    show.out = Some(0.3);
+                    let way = self.model.as_ref().and_then(|m| m.bind().spike_way());
+                    show.spike_dir = way.map_or(Vec3::Y, to_glam);
+                }
+            }
+            Rope::Flying { to, .. } if self.rope.real.is_some() => {
+                let stake = self.stake(body);
+                show.pins = vec![stake];
+                show.out = Some(stake.distance(body));
+                show.spike_dir = (to.point - self.rope.left_from).normalize_or(Vec3::Y);
+            }
+            Rope::Returning { .. } if self.rope.real.is_some() => {
+                let stake = self.stake(body);
+                show.pins = vec![stake];
+                show.out = Some(stake.distance(body));
+                show.spike_dir = (stake - body).normalize_or(Vec3::Y);
+            }
             Rope::Flying { to, left, .. } => {
                 let way = to.point - body;
                 let far = way.length().max(1e-3);

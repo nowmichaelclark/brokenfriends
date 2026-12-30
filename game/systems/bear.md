@@ -135,32 +135,30 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     and the player never waits for a pose.
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
     wheel tells each leg when to stand and when to step. One ray finds
-    the ground for each step.
-    A shorter limb shows as a bent one. A foot turns at its end, so its
-    sole is flat on a slope. The body comes down until both legs reach.
-    A bad step makes the bear stumble.
+    the ground for each step. A shorter limb shows as a bent one. The
+    sole turns flat on a slope, and the body comes down until both legs
+    reach. A bad step makes the bear stumble.
   - **Body** (`body.rs`). It leans into a start, a turn and a hill, and
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
     the ground, and the paws for a wall. A landing takes the body 4 to
     8 cm down.
-  - **Gallop** (`wall.rs`). In a fast climb with `MoveView::scramble`, both
-    paws grab, then both feet push.
   - **Hit** (`bonk.rs`). The side that hits is flat for a moment, and the
     head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back. Without
     legs it slides on its belly. A roll is one turn over a shoulder.
+  - **Ball** (`ball.rs`). In `MoveState::Ball`, a bear with no limbs rolls
+    like an egg. Then it swings upright and looks around.
   - **A bear that waits** (`life.rs`) breathes, looks around and does
     small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
     8 cm further, it steps: a fan of rays looks for the best new hold. A
-    hand steps with the foot of the other side.
-    Over an edge, the hands push and one knee goes first.
-  - **Cost.** One step takes about 7 microseconds (`anim_us`, cloud)
-    and at most 2 ray casts on the ground.
+    hand steps with the foot of the other side. Over an edge, one knee
+    goes first. With `MoveView::scramble`, the bear gallops up.
+  - **Cost.** One step takes 9 to 30 microseconds (`anim_us`, cloud).
 - **Limbs and gaits** (R12, R18, `rust/game/src/limbs.rs`). The bear
   knows which arms and legs it has. A table gives the gait, the speed,
   the jump and the climb limits for each set of limbs:
@@ -175,9 +173,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     goes up 3.5 cm in each hop and leans over the leg. The arms go out
     for balance.
   - **Without legs,** the bear tips forward onto its belly and lifts
-    its head. In an arm-crawl, the paws plant in front of the
-    shoulders, pull, and step in turn. A one-arm drag pulls with one
-    paw and rolls a little. A wriggle turns the body from side to side.
+    its head. In an arm-crawl, the paws pull in turn. A drag pulls
+    with one paw. The body gets long and short with each pull, like a
+    worm.
   - **Climb costs.** The climb stamina costs more with fewer limbs: one
     arm x1.6, one leg x1.15, no legs x1.3 (the factors multiply). A
     bear without arms lets go of a wall.
@@ -201,8 +199,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Seams.** Each limb has a seam health from 0 to 1. A slam takes
     0.35 to 0.85 from the limb that it hits. In a tumble, a hit faster than
     11 m/s takes 0.05 for each m/s more. A frayed or torn seam droops, and its
-    ragdoll joint is looser. Each new stage puffs out stuffing (white
-    flecks). Below 0.1, the limb dangles on a thread (Verlet points)
+    ragdoll joint is looser. `bear-fails.md` has the look.
+    Below 0.1, the limb dangles on a thread (Verlet points)
     and counts as missing for the gait. The thread wears while the
     bear moves, and the limb falls off after 8 m at most.
   - **Lost limbs.** At 0, the limb falls off. It is a Jolt body that

@@ -135,6 +135,8 @@ pub struct MoveView {
     /// The normal of what the bear hit: it points away from the wall, up from
     /// the ground, and down from a roof.
     pub hit_normal: Vec3,
+    /// The bear gallops up a steep slope on all fours.
+    pub scramble: bool,
 }
 
 impl Default for MoveView {
@@ -170,6 +172,7 @@ impl Default for MoveView {
             hit_age: 100.0,
             hit_power: 0.0,
             hit_normal: Vec3::Y,
+            scramble: false,
         }
     }
 }

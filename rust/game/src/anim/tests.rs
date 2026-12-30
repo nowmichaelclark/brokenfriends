@@ -495,7 +495,8 @@ fn a_bear_without_legs_lies_and_pulls_with_its_arms() {
     for _ in 0..240 {
         w.step(speed, true);
         // The body lies on its belly, low on the ground.
-        let up = w.pose.body.matrix3 * Vec3::Y;
+        // It gets longer and shorter, so only its way counts.
+        let up = (w.pose.body.matrix3 * Vec3::Y).normalize();
         assert!(up.z > 0.85, "the body points ahead: {up}");
         let hips = w.pose.body.transform_point3(w.rig.hip_pivot);
         assert!(hips.y < 0.1, "hips at {hips}");
@@ -603,6 +604,7 @@ struct Climber {
     y: f32,
     travel: f32,
     pose: Pose,
+    view: MoveView,
 }
 
 impl Climber {
@@ -619,6 +621,7 @@ impl Climber {
             limbs,
             y: 0.0,
             travel: 0.0,
+            view: MoveView::default(),
             pose: Pose {
                 body: Affine3A::IDENTITY,
                 head: Quat::IDENTITY,
@@ -650,7 +653,7 @@ impl Climber {
             },
             limbs: self.limbs,
             profile: profile(self.limbs, &GaitTuning::default()),
-            view: MoveView::default(),
+            view: self.view,
         };
         self.pose = self.anim.update(&self.rig, &self.p, &input, &mut self.wall);
         assert!(self.pose.body.is_finite());
@@ -1022,4 +1025,37 @@ fn a_fall_that_stopped_before_the_ground_is_no_hard_landing() {
         lowest > 0.6 * w.rig.hip_height(),
         "the hips are at {lowest}"
     );
+}
+
+#[test]
+fn a_gallop_up_a_slope_holds_it_and_never_jumps() {
+    for lost in [&[][..], &[0], &[3], &[1, 2], &[2, 3]] {
+        for speed in [1.0, 1.8, 2.6] {
+            let limbs = without(lost);
+            let mut c = Climber::new(limbs);
+            for _ in 0..30 {
+                c.step(0.5);
+            }
+            c.view.scramble = true;
+            let mut held = 0;
+            for step in 0..240 {
+                let from = c.model().translation;
+                let before = [0, 1, 2, 3].map(|limb| c.tip(limb));
+                c.step((0.5 + 0.1 * step as f32).min(speed));
+                let way = Vec3::from(c.model().translation - from);
+                for limb in (0..4).filter(|&limb| limbs.has(limb)) {
+                    let moved = c.tip(limb) - before[limb];
+                    held += usize::from(moved.length() < 0.004);
+                    let far = (moved - way).length();
+                    assert!(
+                        far < 0.07 + 0.026 * speed,
+                        "{lost:?}, {speed} m/s, step {step}, limb {limb}: {far} m"
+                    );
+                }
+            }
+            // A limb that has hold does not slide.
+            let part = held as f32 / (240 * limbs.count()) as f32;
+            assert!(part > 0.1, "{lost:?}, {speed} m/s: {part}");
+        }
+    }
 }

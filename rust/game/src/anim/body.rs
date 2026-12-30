@@ -43,7 +43,44 @@ fn soft(value: f32, most: f32) -> f32 {
     most * (value / most).tanh()
 }
 
+/// How a bear on its belly works to come ahead, in model space.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Pull {
+    /// How far it is ahead of its even way, and up, in metres.
+    pub ahead: f32,
+    pub up: f32,
+    /// How much shorter the body is.
+    pub squash: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
 impl BearAnim {
+    /// A bear on its belly comes ahead in pulls: it gets long as a paw goes
+    /// out, and short as the paw pulls. `weight` is 1 in a full crawl.
+    pub(super) fn pull(&self, weight: f32) -> Pull {
+        if weight < 0.01 {
+            return Pull::default();
+        }
+        // 0 in the middle of a pull of the left paw (or of the one paw).
+        let mid = TAU * (self.phase - 0.5 * self.duty);
+        let (each, ahead, squash, yaw) = match self.gait {
+            Gait::ArmCrawl => (2.0 * mid, 0.018, 0.12, 0.36),
+            Gait::OneArmDrag { arm } => (mid - PI * arm as f32, 0.032, 0.17, 0.0),
+            Gait::Wriggle => (2.0 * mid, 0.016, 0.17, 0.0),
+            _ => return Pull::default(),
+        };
+        Pull {
+            ahead: weight * ahead * each.sin(),
+            // The chest comes up with the weight on the paw.
+            up: weight * 0.40 * ahead * (1.0 + each.cos()),
+            squash: weight * squash * (each - 0.5).sin(),
+            // The shoulder of the paw that goes out leads.
+            yaw: weight * yaw * mid.sin(),
+            pitch: weight * -0.17 * each.cos(),
+        }
+    }
+
     /// The lean that the body goes to, as (pitch, roll).
     pub(super) fn lean_goal(&self, p: &AnimParams, now: &Now, on_wall: &OnWall) -> Vec2 {
         let f = &self.flow;
@@ -90,7 +127,10 @@ impl BearAnim {
             }
             AnimMode::Climb { .. } => {
                 let away = (now.velocity_m.y / 1.4).clamp(-0.5, 1.0);
-                Vec2::new(0.06 - 0.10 * away - 0.16 * on_wall.back, on_wall.roll)
+                Vec2::new(
+                    0.06 - 0.10 * away - 0.16 * on_wall.back + on_wall.rock,
+                    on_wall.roll,
+                )
             }
             AnimMode::Mantle => {
                 // Over the edge with the chest first, then up onto the feet.

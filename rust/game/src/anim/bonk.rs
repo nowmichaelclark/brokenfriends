@@ -258,6 +258,8 @@ impl BearAnim {
         for arm in 0..2 {
             // The arms fly up, or behind the bear when its back hits.
             let up = match hit {
+                // Out along the wall at once.
+                _ if now.view.state == MoveState::Slam => Vec2::new(-14.0, 26.0),
                 Hit::Back => Vec2::new(13.0, 8.0),
                 Hit::Low => Vec2::new(15.0, 3.0),
                 Hit::Top => Vec2::new(4.0, 14.0),
@@ -265,7 +267,6 @@ impl BearAnim {
             };
             self.limbs[arm].kick(up * k);
         }
-        let _ = now;
     }
 
     /// What a hit or a lost limb does to the pose of a bear that is on its

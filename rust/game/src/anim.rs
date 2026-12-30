@@ -426,7 +426,8 @@ pub struct Pose {
 /// metres, times in seconds, angles in radians.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flow {
-    /// The strides of a run are longer by this factor.
+    /// The strides of a walk and of a run are longer by these factors.
+    pub walk_stride: f32,
     pub run_stride: f32,
     /// The lean of a fast bear, as a factor of `speed_lean`.
     pub speed_lean: f32,
@@ -469,7 +470,9 @@ pub struct Flow {
     pub weight_shift: f32,
     /// How near to the wall the belly is.
     pub hug: f32,
-    /// The bounce of a run, as a factor of `bob_height`.
+    /// The bounce of all gaits on two legs, and how much more a run has, as
+    /// factors of `bob_height`.
+    pub bounce: f32,
     pub run_bounce: f32,
     /// The turn of the hips in a run, as a factor of `twist`.
     pub run_twist: f32,
@@ -485,6 +488,10 @@ pub struct Flow {
     /// The part of [`Pose::ends`] that the model shows. At 0 the feet are as
     /// stiff as the legs, and they roll over their heels and toes.
     pub flat_feet: f32,
+    /// The time that the bear needs to get up over its hands and knees, and
+    /// how low its hips are at the start.
+    pub rise_time: f32,
+    pub rise_low: f32,
     /// The height of the hips of a bear that sits.
     pub seat_height: f32,
     /// The ball of a bear that rolls: its middle over the joint of the body,
@@ -497,7 +504,9 @@ pub struct Flow {
 impl Default for Flow {
     fn default() -> Flow {
         Flow {
-            run_stride: 1.25,
+            walk_stride: 1.12,
+            run_stride: 1.3,
+            bounce: 1.35,
             speed_lean: 2.3,
             accel_lean: 4.5,
             turn_lean: 3.4,
@@ -526,6 +535,8 @@ impl Default for Flow {
             wall_sag: 0.014,
             wall_pull: 0.45,
             flat_feet: 0.0,
+            rise_time: 0.62,
+            rise_low: 0.055,
             seat_height: 0.050,
             ball_middle: 0.018,
             ball_radius: 0.082,
@@ -627,6 +638,8 @@ pub struct BearAnim {
     air: Air,
     wall: WallAhead,
     roll: Somersault,
+    /// 1 when the bear starts to get up from the ground, 0 when it is up.
+    rise: f32,
     /// The bear slid or rolled in the last step.
     was_carried: bool,
     /// 1 when the bear just lost its balance.
@@ -701,6 +714,7 @@ impl Default for BearAnim {
             air: Air::default(),
             wall: WallAhead::default(),
             roll: Somersault::default(),
+            rise: 0.0,
             was_carried: false,
             balance: 0.0,
             rough: 0.0,
@@ -748,6 +762,14 @@ fn smooth(u: f32) -> f32 {
 /// The part of the way to a target for one step of exponential smoothing.
 fn blend(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
+}
+
+/// The bear is on its feet, or it will be.
+fn mode_walks(view: &MoveView) -> bool {
+    matches!(
+        view.state,
+        MoveState::Stand | MoveState::Walk | MoveState::Run
+    )
 }
 
 fn flat(v: Vec3) -> Vec3 {
@@ -841,6 +863,10 @@ impl BearAnim {
         let gait = input.profile.gait;
         if !self.started || origin.distance(self.last_origin) > TELEPORT_M {
             self.restart(rig, p, gait, origin, turn, heading);
+            let fell = input.view.before == MoveState::Tumble && input.view.time < 0.1;
+            if fell && mode_walks(&input.view) && gait == Gait::Walk {
+                self.rise = 1.0;
+            }
         }
         self.time = (self.time + dt) % 4096.0;
         self.tune(p);
@@ -954,7 +980,8 @@ impl BearAnim {
         self.changes(p, &now, grounded, before, new_gait, homes, ground);
 
         // The stride wheel turns with the distance on the ground.
-        let long = 1.0 + (self.flow.run_stride - 1.0) * smooth((speed - 1.3) / 1.2);
+        let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
+        let long = walk + (self.flow.run_stride - walk) * smooth((speed - 1.3) / 1.2);
         let stride =
             long * stride_length(speed, self.slip, p) * input.profile.stride_scale.max(0.1);
         self.duty = match gait {
@@ -1039,6 +1066,7 @@ impl BearAnim {
             _ => {
                 gait_weight
                     * p.bob_height
+                    * self.flow.bounce
                     * (0.5 + 0.5 * speed_part)
                     * (1.0 - (1.0 + self.flow.run_bounce) * running)
                     * (1.0 - 0.5 * self.lie)
@@ -1046,7 +1074,7 @@ impl BearAnim {
             }
         };
         let height = self.height_goal(rig, p, &now, homes, normal);
-        let height = self.height.update(dt, height) + bob;
+        let height = self.height.update(dt, height) + bob - self.flow.rise_low * self.rise_low();
         // A hard landing takes longer to come up from.
         let hard = smooth((self.last_hit - 4.8) / 3.5);
         let rate =
@@ -1085,7 +1113,8 @@ impl BearAnim {
         let pitch = tilt.x
             + give.max(0.0) * self.flow.give_pitch * (1.0 - self.lie)
             + sway * 0.6 * smooth_noise(self.time * 0.31, 50.0)
-            + life.pitch;
+            + life.pitch
+            + 1.15 * self.rise_pitch();
         let roll = tilt.y - walk_weight * p.waddle * (TAU * mid_stance).cos()
             + life.roll
             + sway * smooth_noise(self.time * 0.43, 60.0)
@@ -1255,6 +1284,7 @@ impl BearAnim {
             }
         }
 
+        self.get_up(dt, &now);
         let look = self.head_goal(p, &now, &body, &life, on_wall.look);
         let look = look.lerp(swim.head, swim.weight);
         let h = self.head.update(dt, look).clamp_length_max(1.5);

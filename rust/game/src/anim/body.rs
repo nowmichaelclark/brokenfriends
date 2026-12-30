@@ -97,6 +97,25 @@ impl BearAnim {
         }
     }
 
+    /// Moves the bear up from the ground: the hips come up first, on its
+    /// hands and knees, and then the chest. A bear that wants to go is quicker.
+    pub(super) fn get_up(&mut self, dt: f32, now: &Now) {
+        let eager = 1.0 + 0.8 * now.view.wish.length().min(1.0);
+        let on = self.grounded && now.mode_ground;
+        let rate = if on { eager } else { 4.0 };
+        self.rise = (self.rise - rate * dt / self.flow.rise_time.max(0.05)).max(0.0);
+    }
+
+    /// How low the hips of a bear are that gets up (0 to 1).
+    pub(super) fn rise_low(&self) -> f32 {
+        smooth((self.rise - 0.25) / 0.75)
+    }
+
+    /// How far its chest is still down (0 to 1).
+    pub(super) fn rise_pitch(&self) -> f32 {
+        smooth(self.rise / 0.62)
+    }
+
     /// Where the head goes, relative to the body: pitch, yaw and roll.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn head_goal(

@@ -259,7 +259,7 @@ impl SwimAnim {
         ease(
             &mut self.weight,
             f32::from(swim.is_some()),
-            if swim.is_some() { 7.0 } else { 12.0 },
+            if swim.is_some() { 7.0 } else { 6.5 },
             dt,
         );
         if self.weight < 1e-3 {

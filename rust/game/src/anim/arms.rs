@@ -158,6 +158,12 @@ impl BearAnim {
         let (does, much) = body.life.arms[arm];
         a = a.lerp(does.truncate(), much);
         length += (does.z - length) * much;
+        // Getting up, the paws push into the ground below the shoulders.
+        let push = self.rise_pitch();
+        if push > 0.0 {
+            a = a.lerp(Vec2::new(body.pitch + 0.10, 0.12), push);
+            length += (1.12 - length) * push;
+        }
         // The paws come up to a wall before the bear is there.
         let near = self.wall.near;
         if near > 0.01 {

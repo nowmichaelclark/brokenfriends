@@ -75,6 +75,8 @@ mouse_filter = 2
 
 [node name="CostCheck" type="BfCostCheck" parent="."]
 
+[node name="BearStudio" type="BfBearStudio" parent="."]
+
 [node name="Autoplay" type="BfAutoplay" parent="."]
 
 [node name="Replay" type="BfReplay" parent="."]

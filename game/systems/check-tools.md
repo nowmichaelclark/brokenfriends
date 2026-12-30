@@ -93,3 +93,16 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
   the side of the hill, and only those.
 - **Limits.** The bear stands or hangs still. The bot (`tools/bot-run.sh`)
   tests the camera in motion.
+
+## Bear studio
+
+- **Start.** `tools/bear-studio.sh --look game --look stiff=limb_bend_deg:0 --out DIR`.
+  `BfBearStudio` (`rust/game/src/bear_studio.rs`) makes a floor, a wall of 80
+  degrees and a ramp of 40 degrees above the start point. The real bear stands,
+  walks, jogs, climbs, crawls, falls and tumbles there, with lost and torn limbs
+  and with wet fur. The follow camera then films it on the real ground.
+- **Bodies.** `game` is the bear of the game. `NAME=VALUE:NUMBER,...` sets
+  exported values of `BfBearModel` (`--bf-bear=`). A JSON file gives sizes of
+  `bear_shape::Recipe` (`--bf-bear-sizes=`). Neither needs a new build.
+- **Limits.** It needs a window. About 5 min for each body in a cloud
+  container. It gives no speed numbers.

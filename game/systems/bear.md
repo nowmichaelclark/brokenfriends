@@ -74,7 +74,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     No physics body moves while the bear climbs.
 - **Wading, swimming and diving** (S-163, S-170) are in `swimming.md`:
   the controls, the strokes, the ragdoll in water and the view under water.
-- **`BfBearModel`** is the visible bear (R17), a child of `BfBear`.
+- **`BfBearModel`** is the visible bear (R17, R35), a child of `BfBear`.
   Rust makes it when the game starts. No model file is used.
   - **Parts.** Each part is a union of SDF shapes (ellipsoids and
     round cones). An SDF gives the distance to the nearest surface.
@@ -82,22 +82,41 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Separate meshes.** The body, the head, two ears, two arms and
     two legs are 8 meshes. The origin of each mesh is its joint (neck,
     shoulder, hip, ear base), so a part turns around its joint.
-  - **Details.** The head has a long snout, button eyes, a stitched
-    nose and a mouth of thread. The paws and the soles have pale felt
-    pads. The body has a hump at the back. The arms reach past the
-    hips.
-  - **Seams.** The neck, the shoulders and the hips have a ring of
-    stitches. The stitches have the colour of the fur and sit in it,
-    so they do not look like dark lines. The ears have a seam position but no visible ring. S-114
-    uses the seams for tearing.
+  - **Details.** The round bear (R35) has a big head, a short snout,
+    button eyes, a stitched nose and a mouth of thread. The paws and
+    the soles have pale felt pads. The body has a round belly and a
+    hump at the back. The arms reach past the hips. The points of each
+    mesh move onto the true surface, so few triangles look round.
+  - **Seams.** The body has a seam down the belly and the back. Each
+    part has a seam position at its joint for tearing (`tear.rs`), with
+    no ring that shows.
   - **Fur.** One shader for all parts. Rust makes a small fur texture
-    (short fibres, tufts, worn places). The shader also has a soft
-    rim light and a little noise on the outline, so it looks fuzzy.
+    (short fibres, tufts, worn places). The light sees the fibres
+    (`fibre_relief_m`), the edges are a little paler (`sheen`), and a
+    little noise makes the outline fuzzy. The folds are darker: the
+    mesh holds that, so it costs nothing.
+  - **Shadows.** The cells of the shadow map are large for a small bear,
+    so its own shadow was only dark marks at the chin and the shoulders.
+    Things nearer than `shadow_out_m` (0.3 m) toward the sun make no
+    shadow on the bear, and that is the bear itself. A rock or a wall
+    still does, and the bear makes its full shadow on the ground.
+  - **Limbs that bend.** The pose gives a stiff limb that becomes shorter
+    to reach its target. The model turns that into an arc at the knee
+    or the elbow, up to `limb_bend_deg` (50; 0 is a stiff limb). The end
+    of the limb stays at the target. A vertex shader does it: there is no
+    skeleton. A limb on a thread, in the ragdoll or lost is straight.
+  - **Things on the bear.** `skin(part)` gives the surface of a part:
+    the nearest point, a ray from inside, or a loop around the part. The
+    rope uses it to lie on the chest.
+  - **Long fur.** `long_fur_layers` (0: off) draws layers of hair that
+    stand off the cloth, with about ten times as many triangles. It is
+    for a graphics setting later (R35). Off, it costs nothing.
   - **Wet.** Each part has a wet value from 0 to 1. Wet fur is darker,
-    flatter and a little shiny. Code sets it with
+    in locks and a little shiny. Code sets it with
     `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
-  - **Cost.** About 10 000 triangles and 8 draw calls (plus the
-    shadow passes). The build takes about 9 ms at the start.
+  - **Cost.** About 9 500 triangles and 8 draw calls (plus the
+    shadow passes). The build takes about 20 ms at the start
+    [unverified on a laptop].
 - **The animation** (R18, `rust/game/src/anim.rs`). The bear has no
   skeleton and no animation clips. In each physics step, Rust gives
   each part a new transform. The movement code stays in control; the

@@ -145,14 +145,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the ears and the hump stay behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg goes ahead and the other
     one pushes. The legs reach for the ground, and the paws for a wall.
-    The body goes down by the speed of the landing: 4 to 8 cm.
+    A landing takes the body 4 to 8 cm down.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
-  - **Slide and roll** (`seat.rs`). The bear sits, leans back and steers
-    with a paw. A bear without legs slides on its belly. A roll is one
-    turn over a shoulder. It always ends, also in the air.
-  - **A bear that waits** (`life.rs`) breathes, moves its weight, looks
-    around and does small things. The first step of a walk ends them.
+  - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on
+    a steep face. Without legs it slides on its belly. A roll is one turn
+    over a shoulder and always ends.
+  - **A bear that waits** (`life.rs`) breathes, looks around and does
+    small things.
   - **Holds on a wall** (`wall.rs`). Each hand and foot holds one place.
     When the body is 8 cm away from it, the limb steps. A fan of rays
     looks for a new hold and gives each one a score. The hands step in

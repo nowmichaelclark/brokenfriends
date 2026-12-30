@@ -1076,6 +1076,24 @@ fn a_gallop_up_a_slope_holds_it_and_never_jumps() {
 }
 
 #[test]
+fn a_slam_is_flat_on_the_wall() {
+    let mut w = Walker::new(Plane::flat());
+    let deep = |w: &Walker| w.pose.body.transform_vector3(Vec3::Z).length();
+    let before = deep(&w);
+    w.view.hit_normal = -Vec3::Z;
+    w.view.hit_power = 1.5;
+    w.view.flat = true;
+    for step in 0..6 {
+        w.view.hit_age = step as f32 * DT;
+        w.step(0.0, true);
+    }
+    assert!(deep(&w) < 0.8 * before, "{} of {before}", deep(&w));
+    // The paws are far apart on the wall.
+    let wide = w.tip(0).x - w.tip(1).x;
+    assert!(wide > 0.3, "{wide} m");
+}
+
+#[test]
 fn a_roll_goes_on_into_the_water_with_no_flip() {
     // Into the water at each part of a roll, with all limbs and as a ball.
     for limbs in [LimbSet::ALL, without(&[0, 1, 2, 3])] {

@@ -1159,7 +1159,7 @@ impl BearAnim {
         self.look_down(&now, ground);
         self.look_ahead(rig, &now, ground);
         // Paws that a hit throws around do not reach for the wall.
-        self.wall.near *= 1.0 - self.bonk.loose;
+        self.wall.near *= 1.0 - self.bonk.busy();
         let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * blend(rate, dt);
         let lies = f32::from(gait.lies() && mode_ground);
         ease(&mut self.lie, lies, 5.0);
@@ -1233,7 +1233,7 @@ impl BearAnim {
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
             + Vec3::new(0.0, pull.up, pull.ahead);
 
-        let goal = self.lean_goal(p, &now, &on_wall) + self.bonk.trip_lean();
+        let goal = self.slam_lean(self.lean_goal(p, &now, &on_wall));
         let tilt = self
             .tilt
             .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
@@ -1434,7 +1434,7 @@ impl BearAnim {
                     } else if self.roll.angle != 0.0 {
                         self.ball_leg(i - 2)
                     } else {
-                        self.leg_goal(i - 2, rig, &body)
+                        self.slam_leg(i - 2, self.leg_goal(i - 2, rig, &body))
                     };
                     let feel = if self.roll.ball > 0.0 { 5.8 } else { 4.2 };
                     self.limbs[i].swing(SIDE[i], angles, length, (feel, 0.62), dt)

@@ -13,7 +13,7 @@ use crate::rope::{
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
-use crate::rope_sign::{Flight, InReach, Says, Sign, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M};
+use crate::rope_sign::{Flight, InReach, Says, Shown, Sign, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M};
 use crate::rope_throw::{slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
 use godot::classes::Node3D as GdNode3D;
 
@@ -81,6 +81,8 @@ pub(super) struct RopeKit {
     from_air: bool,
     /// What a throw does now: while the player aims, and in the air.
     sign: Option<Sign>,
+    /// The sign as the player sees it.
+    shown: Shown,
     /// The time to the next look for the sign in the air.
     look_in: f32,
     /// The bear flew off a swing, and the time since then.
@@ -342,6 +344,8 @@ impl BfBear {
         if self.mode == Mode::Tumble {
             self.rope.pressed = false;
             self.rope.sign = None;
+            self.rope.shown.lands();
+            self.rope.shown.step(None, false, delta);
             self.rope.hands.stop();
             return jump;
         }
@@ -400,6 +404,8 @@ impl BfBear {
         if !aiming {
             self.sign_in_the_air(delta, place, &can);
         }
+        let waits = aiming || self.rope.hands.now().is_some();
+        self.rope.shown.step(self.rope.sign, waits, delta);
 
         self.hands_step(delta, place, &can);
 
@@ -704,6 +710,16 @@ impl BfBear {
         let free = matches!(self.rope.rope, Rope::Coiled | Rope::Returning { .. });
         let flies = place == Place::Air && self.mode == Mode::Walk && self.rope.swam_at.is_none();
         if !(free && flies && self.rope.can_throw && can.can_plant) {
+            self.rope.sign = None;
+            self.rope.look_in = 0.0;
+            self.rope.shown.lands();
+            return;
+        }
+        // A small hop shows nothing.
+        let throws = self.rope.pressed || self.rope.hands.now().is_some();
+        let up = self.base().get_velocity().y;
+        let at_once = throws || self.rope.off_for.is_some();
+        if !self.rope.shown.flies(up, at_once, delta) {
             self.rope.sign = None;
             self.rope.look_in = 0.0;
             return;
@@ -1096,7 +1112,7 @@ impl BfBear {
         // A positive angle is on the left.
         self.rope.arm = usize::from(side < 100f32.to_radians());
         self.event("rope_wind");
-        if self.rope.sign.is_some_and(|sign| sign.says == Says::TooFar) {
+        if self.rope.shown.warned() {
             self.event("rope_too_far");
         }
     }
@@ -1471,7 +1487,7 @@ impl BfBear {
         let p = self.rope.p;
         let body = self.middle();
         let mut show = RopeShow {
-            sign: self.rope.sign,
+            sign: self.rope.shown.now(),
             ..RopeShow::default()
         };
         let mut surface = match self.rope.rope {

@@ -43,8 +43,8 @@ pub struct RopeShow {
     pub spike_dir: Vec3,
     /// The rope pulls: it is a straight line.
     pub tight: bool,
-    /// What a throw does now.
-    pub sign: Option<Sign>,
+    /// What a throw does now, and how strong the sign is (0 to 1).
+    pub sign: Option<(Sign, f32)>,
     /// The points already lie on the ground: no more sag.
     pub laid: bool,
     /// How near the spike is to coming out (0 to 1).
@@ -626,10 +626,10 @@ impl BfRope {
         let sign = self.show.sign;
         for (i, ring) in self.signs.iter_mut().enumerate() {
             let far = i == 1;
-            ring.set_visible(sign.is_some_and(|s| (s.says == Says::TooFar) == far));
+            ring.set_visible(sign.is_some_and(|(s, _)| (s.says == Says::TooFar) == far));
         }
         let camera = self.base().get_viewport().and_then(|v| v.get_camera_3d());
-        let (Some(sign), Some(camera)) = (sign, camera) else {
+        let (Some((sign, strength)), Some(camera)) = (sign, camera) else {
             return;
         };
         let eye = camera.get_global_transform().orthonormalized();
@@ -660,11 +660,12 @@ impl BfRope {
             place,
         ));
         if let Some(material) = &mut self.sign_material {
-            material.set_albedo(match sign.says {
+            let colour = match sign.says {
                 Says::Holds => Color::from_rgba(1.0, 0.96, 0.78, 0.95),
                 Says::ComesLoose => Color::from_rgba(1.0, 0.60, 0.20, 0.95),
                 Says::TooFar => Color::from_rgba(1.0, 0.36, 0.24, 0.95),
-            });
+            };
+            material.set_albedo(colour.with_alpha(colour.a * strength));
         }
     }
 }

@@ -17,6 +17,15 @@ pub const TOO_FAR_M: f32 = 40.0;
 /// The sign stays inside this part of the screen.
 const EDGE: f32 = 0.84;
 
+/// A bear in the air waits so long before it shows the sign, in seconds. Thus a
+/// small hop shows nothing.
+const WAIT_S: f32 = 0.2;
+/// A bear that falls faster than this shows it at once, in m/s.
+const FALLS_MS: f32 = 2.0;
+/// The time to fade in and to fade out, in seconds.
+const FADE_IN_S: f32 = 0.1;
+const FADE_OUT_S: f32 = 0.2;
+
 /// What a throw does there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Says {
@@ -37,6 +46,62 @@ pub struct Sign {
     /// It lies on the rock. If not, it faces the camera, and it stays at the
     /// edge of the screen if its place is out of view.
     pub lies: bool,
+}
+
+/// The sign as the player sees it: it comes and goes softly.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// The time in the air, in seconds.
+    flies: f32,
+    sign: Option<Sign>,
+    /// 0 to 1.
+    strength: f32,
+}
+
+impl Shown {
+    /// One step in the air. `up` is the speed up. `at_once`: the player throws,
+    /// or the bear comes off its rope. Tells if the bear needs the sign now.
+    pub fn flies(&mut self, up: f32, at_once: bool, dt: f32) -> bool {
+        self.flies += dt;
+        if at_once || up < -FALLS_MS {
+            self.flies = self.flies.max(WAIT_S);
+        }
+        self.flies >= WAIT_S
+    }
+
+    /// The bear is not in the air, or it has no throw.
+    pub fn lands(&mut self) {
+        self.flies = 0.0;
+    }
+
+    /// One step of the look. `sign`: what a throw does now, or `None` for a
+    /// sign that goes. `pressed`: the player waits for it, so it does not fade
+    /// in.
+    pub fn step(&mut self, sign: Option<Sign>, pressed: bool, dt: f32) {
+        match sign {
+            Some(_) => {
+                self.sign = sign;
+                let more = if pressed { 1.0 } else { dt / FADE_IN_S };
+                self.strength = (self.strength + more).min(1.0);
+            }
+            None => {
+                self.strength = (self.strength - dt / FADE_OUT_S).max(0.0);
+                if self.strength == 0.0 {
+                    self.sign = None;
+                }
+            }
+        }
+    }
+
+    /// The sign, and how strong it is (0 to 1).
+    pub fn now(&self) -> Option<(Sign, f32)> {
+        self.sign.map(|sign| (sign, self.strength))
+    }
+
+    /// The player had the time to see that the rock is too far away.
+    pub fn warned(&self) -> bool {
+        self.strength >= 0.5 && self.sign.is_some_and(|sign| sign.says == Says::TooFar)
+    }
 }
 
 /// The way of a bear that flies, from now to the moment that the spike is at
@@ -166,6 +231,67 @@ mod tests {
     use super::*;
 
     const HALF: (f32, f32) = (1.36, 0.77);
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// The most strength of the sign in a flight of `steps` steps that starts
+    /// with the speed `up`, and the step at which half of it shows.
+    fn flight(up: f32, steps: usize, press_at: usize) -> (f32, Option<usize>) {
+        let sign = Sign {
+            at: Vec3::Y,
+            normal: Vec3::Y,
+            says: Says::TooFar,
+            lies: false,
+        };
+        let mut shown = Shown::default();
+        let (mut most, mut half) = (0.0f32, None);
+        for i in 0..steps {
+            let pressed = i >= press_at;
+            let needs = shown.flies(up - 20.0 * DT * i as f32, pressed, DT);
+            shown.step(needs.then_some(sign), pressed, DT);
+            most = most.max(shown.now().map_or(0.0, |n| n.1));
+            if shown.warned() {
+                half = half.or(Some(i));
+            }
+        }
+        (most, half)
+    }
+
+    #[test]
+    fn a_small_hop_shows_no_sign_and_a_fall_does() {
+        // Up and onto a ledge in 0.18 s.
+        assert_eq!(flight(3.5, 11, usize::MAX).0, 0.0);
+        // Over an edge: the sign is there after 0.15 s.
+        let (most, half) = flight(0.0, 30, usize::MAX);
+        assert!(most == 1.0 && half.is_some_and(|i| i <= 10), "{half:?}");
+        // A high leap: after 0.25 s, on the way up.
+        let (_, half) = flight(8.0, 60, usize::MAX);
+        assert!(half.is_some_and(|i| (12..=17).contains(&i)), "{half:?}");
+        // A press does not wait.
+        assert_eq!(flight(3.5, 11, 4), (1.0, Some(4)));
+    }
+
+    #[test]
+    fn the_sign_goes_softly() {
+        let sign = Sign {
+            at: Vec3::Y,
+            normal: Vec3::Y,
+            says: Says::Holds,
+            lies: false,
+        };
+        let mut shown = Shown::default();
+        shown.step(Some(sign), true, DT);
+        let mut before = 1.0;
+        let mut steps = 0;
+        while let Some((_, strength)) = shown.now() {
+            assert!(before - strength < 0.1, "{before} to {strength}");
+            before = strength;
+            shown.step(None, false, DT);
+            steps += 1;
+        }
+        assert!((10..16).contains(&steps), "{steps}");
+        assert!(!shown.warned());
+    }
 
     #[test]
     fn a_sign_in_view_stays_at_its_place() {

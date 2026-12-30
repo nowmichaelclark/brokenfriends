@@ -9,6 +9,7 @@ use crate::flow::{
     FlowParams, Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep,
     Touch,
 };
+use crate::knock::{self, ground, Knock, Reach};
 use godot::classes::KinematicCollision3D;
 
 /// The slide of the bear on its seat.
@@ -96,6 +97,7 @@ impl BfBear {
             self.flow_balance &= !off("balance");
             self.flow_slopes &= !off("slopes");
             self.flow_steps &= !off("steps");
+            self.flow_fails &= !off("fails");
         }
     }
 
@@ -116,7 +118,7 @@ impl BfBear {
             // Soft ground and water take the extra speed away sooner.
             let firm = (run / self.jog_speed.max(0.1)).clamp(0.2, 1.0);
             // A bear that loses its balance has less of the ground.
-            let control = self.balance.control();
+            let control = self.balance.control() * self.footing();
             Rates {
                 accel: self.acceleration * control,
                 brake: self.deceleration * control,
@@ -218,16 +220,39 @@ impl BfBear {
             return false;
         }
         let deep = matches!(self.water_state, WaterState::Wade | WaterState::Swim);
+        let hit = if !self.flow_fails || deep {
+            Knock::Scrape
+        } else {
+            let saves = self.flow_roll && self.presses.tucked(self.tuck_window);
+            ground(into, saves, &self.knock_params())
+        };
+        if matches!(hit, Knock::Slam(_) | Knock::Wreck) {
+            self.start_slam(hit, to_glam(velocity), normal, "land");
+            return true;
+        }
         let touch = Touch {
             velocity: to_glam(velocity),
             normal,
             wish: Vec2::new(wish.x, wish.y),
-            tuck: self.tucks(),
-            tumble_speed: self.tumble_params().impact_speed,
+            // A bear that staggers does not roll.
+            tuck: self.tucks() && self.stagger.is_none(),
+            tumble_speed: if self.flow_fails {
+                f32::INFINITY
+            } else {
+                self.tumble_params().impact_speed
+            },
             can_roll: self.flow_roll && !deep,
             can_slide: self.flow_slide && !deep,
         };
-        match landing(&touch, &self.flow_params()) {
+        let on = landing(&touch, &self.flow_params());
+        // A steep slope takes the fall. On level ground, the bear staggers.
+        if matches!(hit, Knock::Bonk(_)) && !matches!(on, Landing::Slide(_)) {
+            return self.knocked(hit, to_glam(velocity), normal, "land");
+        }
+        if matches!(on, Landing::Slide(_)) && self.falls_on_face(to_glam(velocity), normal) {
+            return true;
+        }
+        match on {
             Landing::Feet(v) => {
                 let mut now = self.base().get_velocity();
                 now.x = v.x;
@@ -267,6 +292,9 @@ impl BfBear {
         let normal = to_glam(self.base().get_wall_normal());
         let degrees = slope_angle(normal).to_degrees();
         if degrees > self.max_slope_degrees && degrees < SLIDE_MAX_DEGREES {
+            if self.falls_on_face(self.speed_before, normal) {
+                return;
+            }
             self.start_slide(velocity, normal, "edge");
         }
     }
@@ -408,7 +436,21 @@ impl BfBear {
         let hardest = wall
             .map_or(0.0, hit)
             .max(if on_floor { hit(normal) } else { 0.0 });
-        if hardest >= self.tumble_params().impact_speed {
+        if self.flow_fails {
+            // The feet come first in a slide, so they take a light hit.
+            let p = self.knock_params();
+            let at_wall = wall.map_or(Knock::Scrape, |n| knock::wall(before, n, Reach::Runs, &p));
+            if self.knocked(at_wall, before, wall.unwrap_or(Vec3::Y), "slide") {
+                return;
+            }
+            let saves = self.presses.tucked(self.tuck_window);
+            let below = if on_floor { hit(normal) } else { 0.0 };
+            let below = ground(below, saves, &p);
+            if matches!(below, Knock::Slam(_) | Knock::Wreck) {
+                self.start_slam(below, before, normal, "slide");
+                return;
+            }
+        } else if hardest >= self.tumble_params().impact_speed {
             self.leave_snap();
             self.mode = Mode::Walk;
             self.start_tumble(to_godot(before), "slide");
@@ -493,7 +535,7 @@ impl BfBear {
     }
 
     /// Gives Godot's snap back after a slide.
-    fn leave_snap(&mut self) {
+    pub(super) fn leave_snap(&mut self) {
         let max_slope = self.max_slope_degrees.to_radians();
         let mut base = self.base_mut();
         base.set_floor_max_angle(max_slope);
@@ -600,7 +642,11 @@ impl BfBear {
         self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
         let after = self.base().get_velocity();
-        if impact(to_glam(velocity), to_glam(after)) >= self.tumble_params().impact_speed {
+        if self.flow_fails {
+            if self.meet_wall(delta, to_glam(velocity), wish, on_floor) {
+                return;
+            }
+        } else if impact(to_glam(velocity), to_glam(after)) >= self.tumble_params().impact_speed {
             self.mode = Mode::Walk;
             self.start_tumble(velocity, "wall");
             return;
@@ -651,7 +697,10 @@ impl BfBear {
             return false;
         }
         let tuck = self.presses.tucked(self.tuck_window * 1.5);
-        let wants = self.last_wish.length() > 0.3 && self.settle.time >= self.recover_seconds * 1.5;
+        // The stick alone takes longer than the button.
+        let slow = if self.flow_fails { 2.7 } else { 1.5 };
+        let wants =
+            self.last_wish.length() > 0.3 && self.settle.time >= self.recover_seconds * slow;
         let eager = wants && velocity.length() < self.recover_walk_speed;
         if !tuck && !wants {
             return false;
@@ -677,7 +726,13 @@ impl BfBear {
         let slope = slope_angle(hit.normal).to_degrees();
         let steep = slope > self.max_slope_degrees;
         // On a long steep face, the stick is enough to sit down and slide.
-        let slides = self.flow_slide && slope < SLIDE_MAX_DEGREES;
+        // In a fast fall down it, the button does it at once. The stick takes
+        // longer.
+        let calm = tuck
+            || !self.flow_fails
+            || velocity.length() < self.recover_walk_speed
+            || self.settle.time > self.recover_face_seconds;
+        let slides = self.flow_slide && slope < SLIDE_MAX_DEGREES && calm;
         if if steep { !slides } else { !tuck && !eager } {
             return false;
         }
@@ -689,6 +744,8 @@ impl BfBear {
         self.regrab_left = 0.0;
         if steep || (tuck && self.flow_slide && slope > self.tuck_slide_degrees && along.y < -0.5) {
             self.event("recover:slide");
+            // The paws that catch the face take the speed of a long fall.
+            let along = along.clamp_length_max(self.knock_sit.max(1.0));
             self.start_slide(along, hit.normal, "tumble");
         } else if tuck && self.flow_roll {
             self.event("recover:roll");
@@ -954,6 +1011,9 @@ impl BfBear {
         }
         let balance = self.balance;
         let mode = self.mode;
+        let bonk = self
+            .stagger
+            .map_or(0.0, |s| 1.0 - s.time / s.seconds.max(0.05));
         let last_relief = std::mem::replace(&mut self.last_relief, relief);
         let view = &mut self.view;
         view.enter(state, delta);
@@ -971,6 +1031,8 @@ impl BfBear {
             _ => 0.0,
         };
         view.land_age += delta;
+        view.hit_age += delta;
+        view.bonk = bonk;
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;

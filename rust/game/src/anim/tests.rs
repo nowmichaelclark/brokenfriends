@@ -940,7 +940,7 @@ fn a_fast_bear_dives_head_first_and_a_slow_one_feet_first() {
 
 #[test]
 fn a_hit_from_each_side_shows_and_the_bear_runs_on() {
-    let ways = [-Vec3::Z, Vec3::Z, Vec3::X, -Vec3::X, -Vec3::Y];
+    let ways = [-Vec3::Z, Vec3::Z, Vec3::X, -Vec3::X, -Vec3::Y, Vec3::Y];
     for (i, way) in ways.into_iter().enumerate() {
         for lost in [&[][..], &[0], &[3], &[2, 3], &[0, 1, 2, 3]] {
             let limbs = without(lost);
@@ -957,13 +957,13 @@ fn a_hit_from_each_side_shows_and_the_bear_runs_on() {
                 let bodies = a.pose.body.translation - b.pose.body.translation;
                 heads + bodies.length()
             };
-            hit.view.bonk_speed = 3.0;
-            hit.view.bonk_normal = way;
+            hit.view.hit_power = 0.6;
+            hit.view.hit_normal = way;
             let mut most = 0.0f32;
             for step in 0..150 {
                 let t = step as f32 * DT;
-                hit.view.bonk_age = t;
-                hit.view.dazed = (1.0 - t / 0.3).max(0.0);
+                hit.view.hit_age = t;
+                hit.view.bonk = (1.0 - t / 0.3).max(0.0);
                 let before = [0, 1].map(|arm| hit.tip(arm));
                 let speed = hit.gait_speed(1.4);
                 hit.step(speed, true);
@@ -983,24 +983,6 @@ fn a_hit_from_each_side_shows_and_the_bear_runs_on() {
             );
         }
     }
-}
-
-#[test]
-fn a_slam_is_flat_on_the_wall() {
-    let mut w = Walker::new(Plane::flat());
-    let deep = |w: &Walker| w.pose.body.transform_vector3(Vec3::Z).length();
-    let before = deep(&w);
-    w.view.state = MoveState::Slam;
-    w.view.normal = -Vec3::Z;
-    w.view.bonk_normal = -Vec3::Z;
-    w.view.bonk_speed = 9.0;
-    for step in 0..12 {
-        w.view.bonk_age = step as f32 * DT;
-        w.view.part = step as f32 / 12.0;
-        w.view.dazed = 1.0;
-        w.step(0.0, true);
-    }
-    assert!(deep(&w) < 0.8 * before, "{} of {before}", deep(&w));
 }
 
 #[test]

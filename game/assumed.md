@@ -42,18 +42,15 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **The animation runs in the physics step** (60 times each second),
   as the movement does. A screen with more than 60 Hz shows no extra
   steps.
-- **The tumble numbers are first guesses** (S-114): a tumble at 7 m/s
-  (a fall of about 1.3 m, three times the height of the bear), seam
-  damage above 7 m/s, and a thread that breaks after 8 m at most. Mikey:
-  is a tumble too easy or too rare? Is a lost limb too easy or too
-  hard?
+- **The hit numbers are guesses** (`knock.rs`): the speeds of a bonk, a
+  slam and a wreck, and how early a save counts. Reckless play costs about
+  4 limbs in 7 minutes, careful play none. Mikey: too easy or too hard?
 - **Sewing is easy.** Stand still on your own lost limb for 1 s, and it
   is on again. There is no sewing animation and no new thread colour
   yet. Mikey: should it cost more (a button, an item, a friend)?
 - **A restart gives back the limbs.** A death or a new zone makes a new
   bear with all limbs and new seams. The lost limbs go.
-- **Only a tumble tears seams.** A fall that is too slow for a tumble
-  does no damage. The head and the ears do not tear.
+- **Only a slam or a tumble tears seams.** A bonk does no damage. The head and the ears do not tear.
 - **The ragdoll parts do not collide with each other.** Only the joints
   hold them together, so a limb can go through the body for a moment.
 - **A lost limb ignores the bear.** The bear walks through it.
@@ -98,8 +95,6 @@ Each line is a choice that a session made because the plans did not answer it. M
   slippery, and riverbed sand does not hold. Thus, the player can see
   the grip. Steep sand banks can stop the bear from leaving a
   riverbed there.
-- **A fast bear cannot grab.** Above 6 m/s, the bear does not grab a
-  wall. A bear that slides off keeps its speed.
 - **A jump off only lets go.** A jump up the wall that uses stamina
   (as in Breath of the Wild) does not exist yet.
 - **On a climb the camera turns only below an edge.**

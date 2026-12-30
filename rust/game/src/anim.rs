@@ -1080,7 +1080,7 @@ impl BearAnim {
             }
         }
         self.changes(p, &now, grounded, before, new_gait, homes, ground);
-        self.bonk(&now);
+        self.bonk(&now, ground);
 
         // The stride wheel turns with the distance on the ground.
         let walk = 1.0 + (self.flow.walk_stride - 1.0) * smooth((speed - 0.3) / 0.8);
@@ -1154,7 +1154,7 @@ impl BearAnim {
         self.look_down(&now, ground);
         self.look_ahead(rig, &now, ground);
         // Paws that a hit throws around do not reach for the wall.
-        self.wall.near *= 1.0 - self.bonk.busy();
+        self.wall.near *= 1.0 - self.bonk.loose;
         let ease = |v: &mut f32, to: f32, rate: f32| *v += (to - *v) * blend(rate, dt);
         let lies = f32::from(gait.lies() && mode_ground);
         ease(&mut self.lie, lies, 5.0);
@@ -1222,7 +1222,7 @@ impl BearAnim {
         let squash = self.squash.update(dt, 0.0).clamp(-0.2, 0.35) + life.breath + on_wall.squash;
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07);
 
-        let goal = self.slam_lean(self.lean_goal(p, &now, &on_wall));
+        let goal = self.lean_goal(p, &now, &on_wall) + self.bonk.trip_lean();
         let tilt = self
             .tilt
             .update(dt, goal.clamp_length_max(if slides { 1.25 } else { 0.9 }))
@@ -1407,7 +1407,7 @@ impl BearAnim {
                     } else if self.roll.angle != 0.0 {
                         self.ball_leg(i - 2)
                     } else {
-                        self.slam_leg(i - 2, self.leg_goal(i - 2, rig, &body))
+                        self.leg_goal(i - 2, rig, &body)
                     };
                     let feel = if self.roll.ball > 0.0 { 5.8 } else { 4.2 };
                     self.limbs[i].swing(SIDE[i], angles, length, (feel, 0.62), dt)

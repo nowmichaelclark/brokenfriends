@@ -490,9 +490,9 @@ pub(super) fn ice(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()>
 /// One long tube down the slope, with benches, steps, holes in the roof and a
 /// gallery over it.
 pub(super) fn lava_tube(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
-    let half = size.of([2.4, 4.0, 5.5]) + r.range(0.0, 2.5);
+    let half = size.of([3.0, 4.6, 6.0]) + r.range(0.0, 2.5);
     let high = half * r.range(1.15, 1.5);
-    let n = size.of([6, 22, 64]);
+    let n = size.of([8, 24, 64]);
     const STEP: f32 = 9.0;
     let prof = [0.9, 1.0, 0.88, 0.5];
     let s = Sect::slot(half, high).prof(prof).round(half * 0.4);

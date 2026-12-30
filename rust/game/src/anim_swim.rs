@@ -293,6 +293,11 @@ fn arrow_limb(i: usize) -> (Quat, f32) {
 }
 
 impl SwimAnim {
+    /// How much of the pose is the swim now, from 0 to 1.
+    pub fn weight(&self) -> f32 {
+        self.weight
+    }
+
     /// How far the body tips forward now, in radians; 0 out of the water.
     pub fn body_pitch(&self) -> f32 {
         self.pitch.value() * self.weight

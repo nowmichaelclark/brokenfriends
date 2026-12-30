@@ -20,7 +20,7 @@
 
 use crate::atmosphere::{BfAtmosphere, ATMOSPHERE_GROUP};
 use crate::bear::BEAR_GROUP;
-use crate::smoke_dose::SmokeDose;
+use crate::smoke_dose::{is_under_ground, SmokeDose};
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use bf_worldgen::noise::hash01;
 use bf_worldgen::smoke::{tile_noise, SmokeEdge, SmokeParams};
@@ -626,9 +626,7 @@ impl BfSmokeEdge {
         let index = ((angle.rem_euclid(TAU) / TAU * SAMPLES as f32).round() as usize) % SAMPLES;
         let ground = self.ground_y.get(index).copied().unwrap_or(0.0);
         self.above_wall = depth > 0.0 && pos.y > ground + sample.height_m;
-        // The bear's place is at its feet, on the cave floor, where the
-        // rock starts: the test is 1 m higher, in the air of the cave.
-        if self.above_wall || (depth > 0.0 && self.in_cave(pos + Vector3::UP)) {
+        if self.above_wall || (depth > 0.0 && self.under_ground(pos)) {
             // Over the wall, or in a cave under it: there is no smoke
             // under the ground (Mikey, 2026-12-20).
             depth = -1.0;
@@ -667,6 +665,20 @@ impl BfSmokeEdge {
         };
         self.fog_amount += (target - self.fog_amount) * (delta * 3.0).min(1.0);
         self.set_fog(self.fog_amount);
+    }
+
+    /// Tells if a bear with its feet at this place is in a cave.
+    fn under_ground(&self, feet: Vector3) -> bool {
+        let tree = self.base().get_tree();
+        let (near, over) = tree
+            .get_first_node_in_group(TERRAIN_GROUP)
+            .and_then(|n| n.try_cast::<BfTerrain>().ok())
+            .map_or((false, 0.0), |t| {
+                let t = t.bind();
+                let near = t.near_cave(feet.x, feet.y, feet.z);
+                (near, t.height_at(feet.x, feet.z) - feet.y)
+            });
+        is_under_ground(|up| self.in_cave(feet + Vector3::UP * up), near, over)
     }
 
     /// Tells if a point is in cave air under the ground.

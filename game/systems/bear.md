@@ -51,17 +51,15 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the edge of a ledge, the bear moves onto the top in 0.2 s and walks or
     runs on.
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
-    One hop uses 4% of the stamina (a normal climb of 0.35 m uses
-    about 1.7%). A new hop starts only after the last hop ends.
-  - **Jump off.** Jump with the stick away from the wall pushes the
-    bear away from the wall. For 0.4 s after that, the bear cannot
-    grab a wall.
-  - **Let go (R21).** The let-go button drops the bear. It gets a
-    small push away from the wall.
+    One hop uses 4% of the stamina.
+  - **Jump off.** Jump with the stick away from the wall. For 0.4 s
+    after that, the bear cannot grab a wall.
+  - **Fast catch.** With the stick to the wall, a bear in the air catches
+    a wall at up to 12 m/s (`tuck_save_speed`). Else it tumbles from 8.
+  - **Let go (R21).** The let-go button drops the bear.
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. The stamina does not come back during a jog. When it is
-    gone, the bear is tired and walks until 30% is back. The amount of
-    stamina did not change.
+    gone, the bear is tired and walks until 30% is back.
   - **Stamina.** A ring near the bear shows it (`BfStaminaRing`). The
     stamina goes down only while the bear moves or slides. A steep
     wall uses more. At zero, the bear lets go, and the ring is red
@@ -220,7 +218,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     `seam_health("LeftArm")`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,
     `seam:<limb>:<stage>`, `limb_lost` and `limb_sewn`. A ragdoll that
-    falls 1 m through the ground gives `back_on_ground` and gets up.
+    falls 1 m through the ground gives `back_on_ground` and gets up. A
+    bear deep in the rock of a cave goes back to its last open place.
     The report has a section "Tumbles and limbs". Each sample has
     `seam_min`, the lowest seam health.
   - **Cost.** The ragdoll exists only during a tumble: 6 bodies, 5

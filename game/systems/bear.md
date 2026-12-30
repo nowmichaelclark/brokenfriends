@@ -105,11 +105,11 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   part a new transform. The animation only follows the movement code.
   - **Contacts and springs** (`limb.rs`). A limb either holds a place in
     the world (a foot, a paw on a wall), or springs move it. Each one
-    starts where the other one ends, with its speed. So no change of
-    movement jumps, and the player never waits for a pose.
+    starts where the other one ends, with its speed. So nothing jumps,
+    and the player never waits for a pose.
   - **Feet** (`feet.rs`). The way of the bear turns a wheel, and the
-    wheel tells each leg when to stand and when to step. A foot that
-    stands stays at one place. One ray finds the ground for each step.
+    wheel tells each leg when to stand and when to step. One ray finds
+    the ground for each step.
     A shorter limb shows as a bent one. A foot turns at its end, so its
     sole is flat on a slope. The body comes down until both legs reach.
     A step that ends too high or too low makes the bear stumble.
@@ -119,6 +119,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
     the ground, and the paws for a wall. A landing takes the body 4 to
     8 cm down.
+  - **Hit** (`bonk.rs`). The side that hits is flat for a moment, and the
+    head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
     water goes in head first, and stays an arrow until it is slow.
   - **Slide and roll** (`seat.rs`). The bear sits and leans back, more on

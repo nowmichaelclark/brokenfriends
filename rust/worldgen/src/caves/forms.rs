@@ -363,7 +363,20 @@ impl PoolPlan {
     pub fn level_at(&self, k: usize) -> f32 {
         self.level - 0.35 * k as f32
     }
+
+    /// The most cells of water that it can have. The search for the level of a
+    /// lake that leaks goes through all of them, and there are many dips.
+    pub fn most_cells(&self) -> usize {
+        if self.note == DIP {
+            350
+        } else {
+            9000
+        }
+    }
 }
+
+/// The note of the water in a dip of a passage.
+pub const DIP: &str = "the dip of a passage";
 
 /// A line cut in the floor of a tunnel.
 #[derive(Clone, Debug, PartialEq)]

@@ -601,9 +601,10 @@ impl BfBear {
         self.rope.goes_over = Some(over.wall);
         let to = over.to - Vec3::Y * HALF_HEIGHT;
         // Out over the edge first, then down.
-        let start = over.out * (1.1 * (over.to - feet).length() / p.over_seconds)
-            + Vec3::Y * (0.25 / p.over_seconds);
-        self.start_mantle(to_godot(to), start, p.over_seconds);
+        let far = (over.to - feet).length();
+        let seconds = p.over_seconds * (far / 0.75).clamp(1.0, 1.6);
+        let start = over.out * (1.1 * far / seconds) + Vec3::Y * (0.25 / seconds);
+        self.start_mantle(to_godot(to), start, seconds);
         self.mantle_path.end = Vec3::NEG_Y * self.rope.p.down_speed * 0.6;
         self.rope.used_up = false;
         true

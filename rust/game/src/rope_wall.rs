@@ -211,7 +211,7 @@ pub struct Over {
 
 /// Looks for an edge near a bear that stands: a place where the ground ends, with
 /// a wall below. `feet` is where it stands. `ways` are the directions to look in,
-/// the best one first. This uses at most 4 ray casts for each way.
+/// the best one first. This uses at most 6 ray casts for each way.
 pub fn find_edge(
     surface: &mut impl Surface,
     feet: Vec3,
@@ -229,7 +229,7 @@ pub fn find_edge(
         if way == Vec3::ZERO {
             continue;
         }
-        for far in [0.22, 0.42, 0.62] {
+        for far in [0.22, 0.42, 0.62, 0.82, 1.02] {
             let out = up + way * far;
             // No rock on the way out.
             if surface.cast(up, out).is_some() {

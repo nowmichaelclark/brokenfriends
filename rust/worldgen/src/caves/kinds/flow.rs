@@ -180,7 +180,7 @@ pub(super) fn stream(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<
 }
 
 /// A side way of a stream cave. It ends in a shaft, a room or the day.
-fn side_way(d: &mut Dig, r: &mut Rng, from: usize, at: V3, way: f32, size: Size) {
+pub(super) fn side_way(d: &mut Dig, r: &mut Rng, from: usize, at: V3, way: f32, size: Size) {
     let half = r.range(1.2, 2.0);
     let high = r.range(3.0, 9.0);
     let s = if high > 5.0 {

@@ -1490,6 +1490,9 @@ impl CaveWater {
                 // the beds and nowhere else.
                 let mut rng = rng.fork(e.noise_seed);
                 let bed = sys.extra.beds.iter().find(|t| t.edge == ei);
+                if bed.is_some_and(|t| t.path.is_empty()) {
+                    continue;
+                }
                 let roll = rng.chance(ch.stream);
                 if !(bed.is_some() || roll && caves.params.forms.bed_chance <= 0.0) {
                     continue;

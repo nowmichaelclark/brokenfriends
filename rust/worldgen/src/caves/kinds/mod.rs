@@ -17,6 +17,7 @@ mod dig;
 mod fallen;
 mod flow;
 mod fronts;
+mod river;
 mod rooms;
 mod small;
 #[cfg(test)]

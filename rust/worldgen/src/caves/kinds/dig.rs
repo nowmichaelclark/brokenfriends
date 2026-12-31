@@ -784,6 +784,16 @@ impl<'a> Dig<'a> {
         e
     }
 
+    /// Digs a passage with exactly these steps.
+    pub fn plain_way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
+        let steps = &necked(steps);
+        let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
+        let radii = steps.iter().map(|(_, s)| s.r()).collect();
+        let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
+        self.along(e, steps);
+        e
+    }
+
     /// Things that break up a passage, one every few steps: a side loop round an
     /// island of rock, a blind alcove, a place where the roof fell in, a chimney.
     /// Water makes loops, and a hard rock falls in blocks.

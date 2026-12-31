@@ -177,7 +177,7 @@ pub fn joints(map: &mut HeightMap, geo: &Geology) {
             );
             let slope = gx.hypot(gz);
             // Only on a real wall: on each hillside the bays hid its big shape.
-            let on = smoothstep(1.5, 2.3, slope);
+            let on = smoothstep(1.3, 2.0, slope);
             if on <= 0.0 {
                 continue;
             }

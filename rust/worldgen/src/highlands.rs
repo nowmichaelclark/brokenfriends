@@ -484,8 +484,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         // A bare dome stands because its rock has no cracks: it stays round.
         if l.kind != crate::landform::Kind::Domes {
             crate::landform::cliffs::joints(&mut eroded, g);
-            crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         }
+        crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.
         if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);

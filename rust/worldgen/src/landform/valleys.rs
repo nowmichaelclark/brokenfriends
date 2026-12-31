@@ -62,6 +62,8 @@ const FLOOR_FROM_M2: f32 = 9000.0;
 const FLOOR_RISE: f32 = 0.06;
 /// It does not cut a slope that is steeper than this.
 const FLOOR_STEP: f32 = 0.9;
+/// The creases of the slopes bend by up to about half of this, in metres.
+const BEND_M: f32 = 30.0;
 /// A hollow deeper than this keeps its lake, in metres. The rock this far round it
 /// is hardly cut, in squares of 8 m.
 const LAKE_DEEP_M: f32 = 2.5;
@@ -146,7 +148,12 @@ impl Level {
             .zip(cut)
             .map(|(a, cut)| {
                 let rain = a * m * m;
-                cut * pow(rain * 1e-6, p.power) * rain / (rain + p.start_m2)
+                // (The square: a slope with hardly any water has no rows of ditches.)
+                // On the small squares only the large streams cut: water goes to one of
+                // eight squares, so a small one there is a ruler line.
+                let small = (8.0 / m).max(1.0);
+                let part = rain / (rain + 0.6 * p.start_m2 * small * small);
+                cut * pow(rain * 1e-6, p.power) * part * part
             })
             .collect();
         for &i in flow.order.iter().rev() {
@@ -220,6 +227,21 @@ impl Level {
             floor[i] = wide;
             h[i] = h[i].min(most);
         }
+        // A stream that goes from corner to corner is a row of holes: the lower one
+        // of the two squares beside each step is a part of its bed.
+        for &i in &flow.order {
+            let (i, r) = (i as usize, flow.receiver[i as usize] as usize);
+            let (dx, dz) = (
+                (r % n) as isize - (i % n) as isize,
+                (r / n) as isize - (i / n) as isize,
+            );
+            if dx * dz == 0 || flow.area[i] * m * m < 0.3 * p.start_m2 {
+                continue;
+            }
+            let (a, b) = ((i as isize + dx) as usize, (i as isize + dz * s) as usize);
+            let low = if h[a] < h[b] { a } else { b };
+            h[low] = h[low].min(h[i].max(h[r]) + 0.1 * m);
+        }
         // The squares at the edge of the map go down with those beside them.
         for k in 0..n {
             for (edge, inner) in [(k, n + k), (n * (n - 1) + k, n * (n - 2) + k)]
@@ -254,6 +276,40 @@ fn mean_of(h: &[f32], n: usize, r: usize) -> Vec<f32> {
         (0..n * n).map(|i| rows[i % n][i / n]).collect()
     };
     along(&along(h))
+}
+
+/// The height of a place after the rain changed the land round it by `change`: the
+/// small shape that the place had (`h`, against the mean `was`) wears away too.
+fn worn(h: f32, was: f32, change: f32) -> f32 {
+    /// Where the land went down this far, half of its small shape is left.
+    const HALF_M: f32 = 5.0;
+    let left = HALF_M * HALF_M / (HALF_M * HALF_M + change * change);
+    was + (h - was) * left + change
+}
+
+/// A small stream that runs across the squares is a row of holes. On gentle ground
+/// each square gets the mean with those beside it; a cliff stays as it is.
+fn calmed(change: &[f32], h: &[f32], n: usize, m: f32) -> Vec<f32> {
+    (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            const FAR: usize = 4;
+            if x < FAR || z < FAR || x >= n - FAR || z >= n - FAR {
+                return change[i];
+            }
+            // (Read across several squares: the walls of a hole are steep too.)
+            let (a, b) = (h[i + FAR] - h[i - FAR], h[i + FAR * n] - h[i - FAR * n]);
+            let slope = a.hypot(b) / (2.0 * FAR as f32 * m);
+            let part = 1.0 - smoothstep(0.6, 1.0, slope);
+            if part <= 0.0 {
+                return change[i];
+            }
+            let row = |j: usize| change[j - 1] + 2.0 * change[j] + change[j + 1];
+            let mean = (row(i - n) + 2.0 * row(i) + row(i + n)) / 16.0;
+            change[i] + (mean - change[i]) * part
+        })
+        .collect()
 }
 
 /// The means of squares of 2 by 2.
@@ -385,6 +441,7 @@ pub fn cut(
         .collect();
     let mut change: Vec<f32> = Vec::new();
     let mut change_n = 0;
+    let mut before: Vec<f32> = Vec::new();
     let total: usize = LEVELS.iter().map(|l| l.1).sum();
     for (size, steps) in LEVELS {
         let first = all.pop().expect("a level for each size");
@@ -397,7 +454,10 @@ pub fn cut(
         let mut h = level.first.clone();
         if change_n > 0 {
             let d = finer(&change, change_n, n / change_n);
-            h.iter_mut().zip(&d).for_each(|(h, d)| *h += d);
+            let was = finer(&before, change_n, n / change_n);
+            h.par_iter_mut()
+                .zip(d.par_iter().zip(&was))
+                .for_each(|(h, (d, was))| *h = worn(*h, *was, *d));
         } else {
             // A plain gets the first hollows, so the rain has a way to go.
             h.par_iter_mut().enumerate().for_each(|(i, h)| {
@@ -420,10 +480,36 @@ pub fn cut(
             level.step(&mut h, &up, &own, p, &hard);
         }
         change = h.iter().zip(&level.first).map(|(a, b)| a - b).collect();
+        change = calmed(&change, &h, n, level.m);
         change_n = n;
+        before = level.first;
     }
-    let d = finer(&change, change_n, map.size / change_n);
-    map.data.par_iter_mut().zip(&d).for_each(|(h, d)| *h += d);
+    // Water goes to one of eight squares, so the creases of the slopes are ruler
+    // lines. They bend here: the land comes from a place a little beside.
+    let mut d = finer(&change, change_n, map.size / change_n);
+    let was = finer(&before, change_n, map.size / change_n);
+    d.par_iter_mut()
+        .zip(map.data.par_iter().zip(&was))
+        .for_each(|(d, (h, was))| *d = worn(*h, *was, *d));
+    let (size, half) = (map.size, map.size as f32 * 0.5);
+    let at = |x: f32, z: f32| {
+        let part = |v: f32| {
+            let v = v.clamp(0.0, size as f32 - 1.001);
+            (v as usize, v - v.floor())
+        };
+        let ((x, tx), (z, tz)) = (part(x), part(z));
+        let i = z * size + x;
+        let up = d[i] + (d[i + 1] - d[i]) * tx;
+        let down = d[i + size] + (d[i + size + 1] - d[i + size]) * tx;
+        up + (down - up) * tz
+    };
+    let spacing = map.spacing;
+    map.data.par_iter_mut().enumerate().for_each(|(i, h)| {
+        let (x, z) = ((i % size) as f32, (i / size) as f32);
+        let (wx, wz) = ((x - half) * spacing, (z - half) * spacing);
+        let bend = |s: u32| BEND_M * fbm(wx / 130.0, wz / 130.0, seed ^ s, 2, 2.0, 0.4).value;
+        *h = at(x + bend(0xB1) / spacing, z + bend(0xB2) / spacing);
+    });
     // Where the large rivers run now, in squares of 8 m.
     let (mut h, mut n) = (map.data.clone(), map.size);
     while n > big_n {

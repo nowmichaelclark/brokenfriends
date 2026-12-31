@@ -41,16 +41,6 @@ pub(super) fn to_height(d: &Dig, p: &Place, y: f32) -> Place {
 
 /// A tree of tubes and canyons, with shafts, levels and a sump.
 pub(super) fn stream(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
-    // Where the hill has two sides, the river goes right through it.
-    let clear = d.mark();
-    if r.f() < 0.75 {
-        if super::river::river(d, &mut r.fork(3000), p, size).is_some() {
-            return Some(());
-        }
-        d.back_to(clear);
-        d.extra.beds.clear();
-        d.extra.pools.clear();
-    }
     let p = if size == Size::Small {
         *p
     } else {

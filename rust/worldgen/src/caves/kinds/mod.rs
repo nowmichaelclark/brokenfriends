@@ -556,6 +556,42 @@ pub(super) fn build(
         }
         return;
     }
+    // The rivers that go through a hill, because few hills have two sides: the
+    // longest ways of the whole world.
+    let rivers = 1 + rng.below(2) as usize;
+    let mut ways: Vec<(f32, usize, river::Line)> = all
+        .par_iter()
+        .enumerate()
+        .filter(|(_, q)| q.slope > 0.45 && !q.flat())
+        .filter_map(|(i, q)| {
+            let mut r = Rng::new(hash2(q.key as i32, 0x51EE, zone.seed), 5);
+            let line = river::through(&g, &mut r, q)?;
+            Some((line.long * r.range(0.45, 1.0), i, line))
+        })
+        .collect();
+    ways.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut dug = 0;
+    for &(_, i, line) in ways.iter().take(120) {
+        if dug == rivers {
+            break;
+        }
+        let q = &all[i];
+        if !made.iter().all(|s| far_from(s, q, 90.0)) {
+            continue;
+        }
+        let key = hash2(q.key as i32, 0x51EF, zone.seed);
+        let mut d = Dig::new(&g, geology.rock_at(q.x, q.z), key);
+        d.vary = 0.9;
+        let mut r = Rng::new(key, 3);
+        if river::river(&mut d, &mut r, q, line).is_none() {
+            continue;
+        }
+        deep::break_into(&mut d, &mut r, CaveKind::Stream);
+        if let Some(s) = done(d, CaveKind::Stream, key, made.len()) {
+            add(&mut g, s, made);
+            dug += 1;
+        }
+    }
     // Large and middle systems: each kind once, as long as others are left.
     let bigs = 1 + rng.below(3) as usize;
     let middles = 2 + rng.below(4) as usize;

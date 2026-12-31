@@ -8,7 +8,7 @@
 
 use super::super::build::Rng;
 use super::super::forms::{Trench, DIP};
-use super::dig::{flat, go, heading, up, Dig, Sect, Step, V3};
+use super::dig::{flat, go, heading, up, Dig, Ground, Sect, Step, V3};
 use super::{Place, Size};
 use crate::detmath::sin_cos;
 use std::f32::consts::{PI, TAU};
@@ -34,25 +34,27 @@ enum Part {
 }
 
 /// A line through a hill: the heading, its length and the rise for each metre.
-struct Line {
+#[derive(Clone, Copy)]
+pub(super) struct Line {
     way: f32,
-    long: f32,
+    pub long: f32,
     rise: f32,
 }
 
 /// Looks for a line from `p` through the hill to the day on its other side.
-fn through(d: &Dig, r: &mut Rng, p: &Place, size: Size) -> Option<Line> {
-    let (least, most) = size.of([(60.0, 130.0), (110.0, 260.0), (170.0, 460.0)]);
+pub(super) fn through(g: &Ground, r: &mut Rng, p: &Place) -> Option<Line> {
+    const LONG_M: (f32, f32) = (90.0, 520.0);
+    let (least, most) = LONG_M;
     let uphill = heading(p.up);
     let mut best: Option<(f32, Line)> = None;
-    for _ in 0..30 {
+    for _ in 0..14 {
         let way = uphill + r.range(-1.2, 1.2);
-        let rise = r.range(0.015, 0.07);
+        let rise = r.range(0.012, 0.11);
         let mut m = 6.0;
         let mut thin = 0.0;
         while m <= most {
             let q = go([p.x, p.y + rise * m, p.z], way, m);
-            let cover = d.ground(q) - q[1];
+            let cover = g.land.at(q[0], q[2]) - q[1];
             if m < 24.0 {
                 // The first part is the mouth.
                 m += STEP_M;
@@ -100,11 +102,12 @@ impl Part {
 }
 
 /// Digs the cave of a river. `None` if no hill here has two sides.
-pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
-    if p.flat() {
-        return None;
-    }
-    let line = through(d, r, p, size)?;
+pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<()> {
+    let size = if line.long < 200.0 {
+        Size::Middle
+    } else {
+        Size::Big
+    };
     // The river comes out here: a wide mouth under one bed, or a tall one.
     let door = match r.below(3) {
         0 => Sect::slot(r.range(3.5, 6.5), r.range(4.0, 6.5)).round(1.4),
@@ -140,6 +143,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
     let mut dives = 0;
     let mut halls = 0;
     let mut stops: Vec<(usize, V3)> = Vec::new();
+    let mut run: Option<(usize, Vec<Step>)> = None;
     while at < n {
         let long = (5 + r.below(4) as usize).min(n - at);
         let long = if n - at - long < 4 { n - at } else { long };
@@ -221,7 +225,21 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
                     p.note = DIP;
                 }
             }
-            _ => d.extra.beds.push(bed(e, &steps)),
+            _ => {
+                // One river from dive to dive. The other parts of its way keep an
+                // empty bed: no second stream comes there.
+                let more = usize::from(run.is_some());
+                let (_, all) = run.get_or_insert_with(|| (e, Vec::new()));
+                all.extend_from_slice(&steps[more..]);
+                if more > 0 {
+                    d.extra.beds.push(bed(e, &[]));
+                }
+            }
+        }
+        if part == Part::Dive || end {
+            if let Some((e, all)) = run.take() {
+                d.extra.beds.push(bed(e, &all));
+            }
         }
         if part == Part::Hall {
             halls += 1;
@@ -252,7 +270,6 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<(
 /// The bed of the river in the floor of a part.
 fn bed(edge: usize, steps: &[Step]) -> Trench {
     const DEEP_M: f32 = 1.1;
-    let n = steps.len() - 1;
     let mut t = Trench {
         edge,
         path: Vec::new(),
@@ -260,6 +277,10 @@ fn bed(edge: usize, steps: &[Step]) -> Trench {
         depth_m: Vec::new(),
         rise_m: Vec::new(),
     };
+    if steps.len() < 2 {
+        return t;
+    }
+    let n = steps.len() - 1;
     // Every 2 m, so that the line is smooth.
     for i in 0..=3 * n {
         let (k, f) = (

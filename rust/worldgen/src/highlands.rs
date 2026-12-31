@@ -479,6 +479,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         let level = land.as_ref().and_then(|b| b.sea).filter(|_| l.sea > 0.0);
         rivers =
             crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
+        let bench = params.valleys.bench;
+        crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, bench);
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.

@@ -10,6 +10,7 @@
 //! rivers and the falls work on (`highlands.rs`). So the water follows from the
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
+pub mod benches;
 pub mod cliffs;
 mod coasts;
 pub mod flats;
@@ -389,6 +390,14 @@ impl Kind {
             Kind::Coast => (0.5, 0.8),
             _ => (1.0, 1.0),
         };
+        let bench = match self {
+            // The wide fall needs its river bed as it is, and a tower its wall.
+            Kind::GreatFall | Kind::Blades | Kind::Fins | Kind::Pools => 0.0,
+            Kind::Towers | Kind::Cockpit | Kind::Spires => 0.5,
+            // Bare domes are smooth. The steps are in the valleys between them.
+            Kind::Domes => 0.45,
+            _ => 1.0,
+        };
         // Water runs off mud at once, and sinks into limestone.
         let start_m2 = match geo.rock {
             Rock::Mudstone => 90.0,
@@ -408,6 +417,7 @@ impl Kind {
             start_m2,
             power,
             floor: 0.4 + 2.0 * hash01(12, 0x7A11, geo.seed) * (0.4 + 0.6 * geo.age),
+            bench,
         }
     }
 

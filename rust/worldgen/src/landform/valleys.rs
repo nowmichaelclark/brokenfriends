@@ -44,6 +44,9 @@ pub struct ValleyParams {
     /// How wide the flat floor of a valley is: 1 is 35 m to each side of a river
     /// that drains one square kilometre.
     pub floor: f32,
+    /// How much the slopes turn into cliffs with level ground between them
+    /// (`benches.rs`).
+    pub bench: f32,
 }
 
 /// The squares of the levels, in samples of the map, and the steps on each.
@@ -184,8 +187,10 @@ impl Level {
             }
             let (x, z) = self.world(i);
             let steep = hard.at(h[i], x, z).0;
-            // The rock is not the same everywhere.
-            let steep = steep * (0.75 + 0.5 * hash01(cx as i32 / 3, cz as i32 / 3, hard.seed));
+            // The rock is not the same everywhere: (smooth, as squares of one
+            // value gave rows of small steps on each hill).
+            let own = fbm(x / 70.0, z / 70.0, hard.seed ^ 0x51DE, 2, 2.0, 0.5).value;
+            let steep = steep * (1.0 + 0.9 * own).clamp(0.55, 1.45);
             let (mut most, mut wide) = (f32::INFINITY, floor[i]);
             for (dx, dz) in [
                 (1, 0),

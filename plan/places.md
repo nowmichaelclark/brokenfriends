@@ -47,14 +47,38 @@ A height map has one height for each place, so it has no overhang.
 
 - **Outcrops:** the bare rock round the cave mouths on steep slopes, with a hard part over the way
   in and more rock at one side than at the other.
-- **Shelves:** up to 110 in a world, on faces of 48 degrees and more, 8 m high. A
+- **Shelves:** up to 260 in a world, on faces of 48 degrees and more, 8 m high. A
   hard bed stands out, and the bear can stand on it. Where the cliff stands in a
   lake or the sea, the shelf is the roof of a notch about 1 m over the water, and
   the bear can swim in under it.
 
+- **Banks of a fall:** the hard bed that holds the river up goes on at both sides
+  of each leap, with a broken edge (`beside_falls`).
+
 An outcrop is the face of the hill itself, moved out, so it has the form of its
 slope. `outcrop.gdshader` gives it the layers and the cracks of that hill. (Rock
 forms put on a slope looked like a wall that somebody had built.)
+
+## Falls and cliffs (2026-12-31)
+
+- `leap_widths` in `fall_site.rs`: a brink is a notch that the water wore. The
+  water leaves it in a narrow jet, spreads on the rock under it, and the next
+  notch gathers it again. The ground, the river and the sheet read the same width.
+- Between two steps of a fall the water stays white (`waterfall_mesh.rs`).
+- `hollow_light` in `ground_relief.rs`: the back of a gully and the foot of a ledge
+  are dark on a cliff, and an edge is light. Rock at the water is dark and wet.
+- The blocks of the ground lie at different heights, with a step between them. A
+  dark line round each block looked like a drawing.
+
+## Large caves (2026-12-31)
+
+- `caves/kinds/fallen.rs`: where ways of two or three levels pass close to each
+  other, the rock between them falls. The room has balconies, a ledge from level
+  to level, a hill of blocks, a lake and in some a hole up to the day.
+- `Form` in `caves/kinds/dig.rs`: each 14 to 36 m of a passage has a form of its
+  own (keyhole, low slot, crack, gallery, a dip with water). The rock says which.
+- `--example relief` shows the shape of a land from above. `--example fallen` lists
+  the fallen rooms and draws cuts through them.
 
 ## Scale
 

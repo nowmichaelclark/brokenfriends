@@ -469,6 +469,8 @@ struct Profile {
     bed: Vec<f32>,
     /// Extra half width of the pools.
     pool: Vec<f32>,
+    /// The width here for each metre of the width of the fall.
+    wide: Vec<f32>,
 }
 
 struct ProfileInput<'a> {
@@ -493,6 +495,7 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
     let n = inp.nat.len();
     let mut bed = inp.nat.to_vec();
     let mut pool = vec![0.0f32; n];
+    let mut leaps: Vec<[usize; 3]> = Vec::new();
     let end = inp.nat[inp.foot];
     let r = |i: usize, salt: u32| rand(inp.key ^ (i as u32).wrapping_mul(0x9E37), inp.seed, salt);
     let steps = |m: f32| (m / COURSE_STEP_M).round().max(1.0) as usize;
@@ -597,6 +600,7 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
             deeper,
             p.slant_part,
         );
+        leaps.push([i, base, next.max(base)]);
         // The last step of a tread keeps the bed going down.
         i = next.max(base + 1);
         if i < inp.foot {
@@ -618,7 +622,69 @@ fn make_profile(inp: &ProfileInput, p: &FallShapeParams) -> Profile {
             }
         }
     }
-    Profile { bed, pool }
+    let wide = leap_widths(&leaps, inp, p.leap_width);
+    Profile { bed, pool, wide }
+}
+
+/// The width of the water along a fall, for each metre of its mean width. A
+/// brink is a notch that the water wore, so it leaves it in one strong jet or
+/// in a wider sheet, by the leap. Under it the water spreads over the rock, and
+/// the next notch gathers it again. One width all the way down looked like a
+/// ribbon on the slope.
+fn leap_widths(leaps: &[[usize; 3]], inp: &ProfileInput, much: f32) -> Vec<f32> {
+    let n = inp.nat.len();
+    let mut wide = vec![1.0f32; n];
+    // The edge of a wide curtain is one hard bed: it has no notch.
+    let much = much * smooth((WIDE_M * 1.6 - inp.width) / WIDE_M);
+    if much <= 0.0 {
+        return wide;
+    }
+    let r = |k: usize, salt: u32| rand(inp.key ^ (k as u32).wrapping_mul(0x51F1), inp.seed, salt);
+    let mut set = |i: usize, v: f32| {
+        if i < n {
+            wide[i] = 1.0 + (v - 1.0) * much;
+        }
+    };
+    // The rock is not the same all the way down: the water spreads on the smooth
+    // parts and is held together in the broken ones.
+    let long = 9.0 + 0.9 * inp.width;
+    for i in inp.lip..=inp.foot {
+        let s = (i - inp.lip) as f32 * COURSE_STEP_M;
+        let wave = gradient_noise(s / long, 2.5, inp.key ^ 0x31DE).value;
+        let end = (s.min((inp.foot - i) as f32 * COURSE_STEP_M) / 6.0).min(1.0);
+        set(i, 1.0 + (1.7 * wave).clamp(-0.5, 0.75) * end);
+    }
+    for (k, &[brink, base, next]) in leaps.iter().enumerate() {
+        // A low step is too short for a notch and a fan.
+        if inp.nat[brink] - inp.nat[next.max(base)] < 5.0 {
+            continue;
+        }
+        let notch = 0.45 + 0.45 * r(k, 91);
+        let fan = 1.05 + 0.75 * r(k, 92);
+        for i in brink..=base {
+            let t = (i - brink) as f32 / (base - brink).max(1) as f32;
+            set(i, notch + (fan - notch) * t);
+        }
+        // Down to the next brink the water gathers again.
+        for i in base..next.max(base) {
+            let t = smooth((i - base) as f32 / (next - base).max(1) as f32);
+            set(i, fan + (0.8 - fan) * t);
+        }
+    }
+    // No hard corner in the banks: the mean over 2 m to each side.
+    let sum: Vec<f32> = std::iter::once(0.0)
+        .chain(wide.iter().scan(0.0, |a, v| {
+            *a += v;
+            Some(*a)
+        }))
+        .collect();
+    let round = (2.0 / COURSE_STEP_M) as usize;
+    (0..n)
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(round), (i + round + 1).min(n));
+            (sum[b] - sum[a]) / (b - a) as f32
+        })
+        .collect()
 }
 
 /// On a steep slope the water does not rest on a level tread: past the sill
@@ -1367,6 +1433,7 @@ pub(crate) fn build_sites(
                 let own = own.min(foot_w.max(10.0) * 2.0 + 0.12 * far);
                 foot_w + (own - foot_w) * t
             };
+            let w = w * profile.wide[i];
             // It takes in more water all the way down.
             let w = start_w.map_or(w, |from| w.min(from + widen * s.max(0.0)));
             pts[i].bed = bed[i];

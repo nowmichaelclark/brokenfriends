@@ -99,6 +99,12 @@ pub struct BfRocks {
     #[init(val = 60.0)]
     outcrop_range_m: f32,
 
+    /// An outcrop on a cliff shows up to this far, in metres. Past it, it is a few
+    /// pixels on its own hill, in the haze.
+    #[export]
+    #[init(val = 330.0)]
+    outcrop_far_m: f32,
+
     /// A form gets its collision body when the bear is this near to its
     /// edge, in metres.
     #[export]
@@ -560,6 +566,11 @@ impl BfRocks {
             self.outcrop_range_m
         }
         .max(10.0);
+        let far_m = if b.index < rocks.forms.len() {
+            0.0
+        } else {
+            self.outcrop_far_m.max(near_m)
+        };
         let view = self.view_distance();
         let margin = reach;
         // One box for both meshes: Godot measures the range from the middle
@@ -593,7 +604,7 @@ impl BfRocks {
             &b.far,
             &look,
             &format!("{name}_far"),
-            0.0,
+            far_m,
             margin,
             near_m + margin,
             view,

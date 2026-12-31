@@ -322,7 +322,12 @@ impl Portal {
         let joined = sdf::smin(d, air + FILLET_SINK_M, k).max(d - k);
         // The fillet must not close the way in either.
         let joined = joined.max(-free - 0.6);
-        joined.max(-air - SKIRT_M)
+        let joined = joined.max(-air - SKIRT_M);
+        if self.kind == PortalKind::Shelf {
+            // Its foot in the hill does not come through the wall of a cave.
+            return joined.max(SHELF_TO_CAVE_M - cave);
+        }
+        joined
     }
 
     /// The mesh with a voxel of `voxel_m`.
@@ -370,6 +375,10 @@ impl Portal {
     }
 }
 
+/// The rock that stays between the wall of a cave and the foot of a shelf, in
+/// metres.
+const SHELF_TO_CAVE_M: f32 = 1.6;
+
 /// The bare rock round the mouths of all caves of a world with a land
 /// (`lintel.rs`). It does not change the zone or its caves.
 pub fn outcrops(
@@ -407,15 +416,16 @@ pub fn outcrops(
 
 /// The shelves of hard rock on the steep faces of a world.
 fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) -> Vec<Portal> {
+    use super::lintel::Site;
     /// One try in each square of this size, in metres.
-    const CELL_M: f32 = 26.0;
+    const CELL_M: f32 = 20.0;
     /// The most shelves of a world.
-    const MOST: usize = 110;
+    const MOST: usize = 260;
     // The bear goes about 600 m from the middle of a zone.
     let half = (0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0).min(740.0);
     let n = (2.0 * half / CELL_M) as i32;
     let seed = zone.seed ^ 0x5E1F;
-    let mut sites: Vec<(u32, [f32; 2], bool)> = (0..n * n)
+    let mut sites: Vec<(u32, [f32; 2], Site)> = (0..n * n)
         .into_par_iter()
         .filter_map(|c| {
             let (i, k) = (c % n, c / n);
@@ -431,16 +441,30 @@ fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) ->
             }
             let hash = hash2(i, k, seed ^ 3);
             if let Some(q) = super::lintel::notch(zone, p) {
-                return Some((hash, q, true));
+                return Some((hash, q, Site::Notch));
             }
-            (!crate::caves::wet_near(zone, p[0], p[1], 6.0)).then_some((hash, p, false))
+            (!crate::caves::wet_near(zone, p[0], p[1], 6.0)).then_some((hash, p, Site::Face))
         })
         .collect();
-    // The notches first: there are few of them.
-    sites.sort_unstable_by_key(|s| (!s.2, s.0));
+    let clear = |p: [f32; 2]| {
+        let near = |x: f32, z: f32, r: f32| (x - p[0]).hypot(z - p[1]) < r;
+        !busy.iter().any(|b| near(b.x, b.z, b.radius + 3.0))
+            && !caves
+                .mouths()
+                .any(|m| near(m.pos[0], m.pos[2], m.radius_m + 9.0))
+    };
+    sites.extend(
+        super::lintel::beside_falls(zone)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (p, _))| p[0].abs() < half && p[1].abs() < half && clear(*p))
+            .map(|(i, (p, way))| (hash2(i as i32, 5, seed), p, Site::Fall(way))),
+    );
+    // The falls and the notches first: there are few of them.
+    sites.sort_unstable_by_key(|s| (s.2.rank(), s.0));
     let mut made: Vec<Portal> = sites
         .par_iter()
-        .filter_map(|(hash, p, wet)| super::lintel::shelf(zone, *p, *wet, style, *hash))
+        .filter_map(|(hash, p, site)| super::lintel::shelf(zone, *p, *site, style, *hash))
         .collect();
     made.truncate(MOST);
     for (i, p) in made.iter_mut().enumerate() {

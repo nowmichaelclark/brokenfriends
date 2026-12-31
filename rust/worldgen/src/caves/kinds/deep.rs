@@ -30,7 +30,7 @@ const JOIN_SLOPE: f32 = 0.75;
 const LEAST_STEPS: usize = 3;
 
 /// The section of a deep way in this rock.
-fn way_of(d: &Dig, r: &mut Rng, at: V3) -> (Sect, f32) {
+pub(super) fn way_of(d: &Dig, r: &mut Rng, at: V3) -> (Sect, f32) {
     let rock = if d.one_rock {
         d.rock
     } else {

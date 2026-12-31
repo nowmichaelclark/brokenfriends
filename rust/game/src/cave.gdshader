@@ -768,7 +768,10 @@ void fragment() {
 			// It gets thin and fades out, so it does not look drawn.
 			float gone = smoothstep(0.3, 0.62, broad);
 			float c = max(line(off.x, 0.012 + 0.02 * gone, w.x) * along.x * open.x, line(off.y, 0.012 + 0.02 * gone, w.y) * along.y * open.y);
-			stone *= 1.0 - 0.5 * how.z * c * gone * mix(0.15, 1.0, steep);
+			// It is a cut, so the light shows it. As a dark line it looked drawn.
+			c *= how.z * gone * mix(0.15, 1.0, steep);
+			relief -= 0.09 * c;
+			stone *= 1.0 - 0.14 * c;
 		}
 		// Speckles of a grainy rock.
 		stone *= 1.0 + look.x * (g - 0.7) * 1.3;
@@ -815,10 +818,13 @@ void fragment() {
 			float worn_off = 1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y);
 			// Round the crust the rock is only stained: the mineral soaked into it.
 			// A crust with a sharp edge alone was paint in a camouflage pattern.
-			float stain = smoothstep(-0.95, 0.0, e) * worn_off;
+			// Water that made most of a wall also soaked the rest of it: without this,
+			// the last gaps were dark spots on each pillar.
+			float all_wet = 0.85 * smoothstep(0.7, 0.92, coat.a);
+			float stain = mix(smoothstep(-0.95, 0.0, e), 1.0, all_wet) * worn_off;
 			// The stain is nearly as pale as the crust, or each gap in the crust is a
 			// dark spot, as on a giraffe.
-			vec3 soaked = mix(coat.rgb * mix(dot(stone, vec3(0.42)), 0.8, 0.75), stone, 0.2);
+			vec3 soaked = mix(coat.rgb * mix(dot(stone, vec3(0.42)), 0.92, 0.9), stone, 0.15);
 			stone = mix(stone, soaked, stain);
 			float on = smoothstep(0.02, 0.3, e) * worn_off;
 			// From afar the knobs were soft blots.

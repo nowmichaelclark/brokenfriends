@@ -461,6 +461,8 @@ impl BfBear {
             self.rope.yanks = None;
             self.rope.cord = None;
             self.rope.leapt = None;
+            self.rope.goes_over = None;
+            self.rope.feet.leave();
             self.rope.tight = false;
             self.rope.last = None;
         }

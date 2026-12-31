@@ -1756,11 +1756,14 @@ impl CaveWater {
                     // Past an open end: the surface does not show there.
                     continue;
                 }
+                // Also on the very edge of the cell: against a wall that leans, the
+                // last water is a wedge there.
                 let floor = N8
                     .iter()
-                    .filter_map(|d| {
-                        let x = (c.0 as f32 + 0.42 * d.0 as f32) * cell;
-                        let z = (c.1 as f32 + 0.42 * d.1 as f32) * cell;
+                    .flat_map(|d| [(d, 0.42f32), (d, 0.5)])
+                    .filter_map(|(d, part)| {
+                        let x = (c.0 as f32 + part * d.0 as f32) * cell;
+                        let z = (c.1 as f32 + part * d.1 as f32) * cell;
                         if b.gour
                             .as_ref()
                             .is_some_and(|(g, i)| g.shore(*i, x, z) < 0.05)

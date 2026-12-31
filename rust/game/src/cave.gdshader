@@ -815,7 +815,10 @@ void fragment() {
 			float worn_off = 1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y);
 			// Round the crust the rock is only stained: the mineral soaked into it.
 			// A crust with a sharp edge alone was paint in a camouflage pattern.
-			float stain = smoothstep(-0.95, 0.0, e) * worn_off;
+			// Water that made most of a wall also soaked the rest of it: without this,
+			// the last gaps were dark spots on each pillar.
+			float all_wet = 0.85 * smoothstep(0.7, 0.92, coat.a);
+			float stain = mix(smoothstep(-0.95, 0.0, e), 1.0, all_wet) * worn_off;
 			// The stain is nearly as pale as the crust, or each gap in the crust is a
 			// dark spot, as on a giraffe.
 			vec3 soaked = mix(coat.rgb * mix(dot(stone, vec3(0.42)), 0.8, 0.75), stone, 0.2);

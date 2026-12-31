@@ -322,7 +322,12 @@ impl Portal {
         let joined = sdf::smin(d, air + FILLET_SINK_M, k).max(d - k);
         // The fillet must not close the way in either.
         let joined = joined.max(-free - 0.6);
-        joined.max(-air - SKIRT_M)
+        let joined = joined.max(-air - SKIRT_M);
+        if self.kind == PortalKind::Shelf {
+            // Its foot in the hill does not come through the wall of a cave.
+            return joined.max(SHELF_TO_CAVE_M - cave);
+        }
+        joined
     }
 
     /// The mesh with a voxel of `voxel_m`.
@@ -370,6 +375,10 @@ impl Portal {
     }
 }
 
+/// The rock that stays between the wall of a cave and the foot of a shelf, in
+/// metres.
+const SHELF_TO_CAVE_M: f32 = 1.6;
+
 /// The bare rock round the mouths of all caves of a world with a land
 /// (`lintel.rs`). It does not change the zone or its caves.
 pub fn outcrops(
@@ -409,9 +418,9 @@ pub fn outcrops(
 fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) -> Vec<Portal> {
     use super::lintel::Site;
     /// One try in each square of this size, in metres.
-    const CELL_M: f32 = 26.0;
+    const CELL_M: f32 = 20.0;
     /// The most shelves of a world.
-    const MOST: usize = 110;
+    const MOST: usize = 260;
     // The bear goes about 600 m from the middle of a zone.
     let half = (0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0).min(740.0);
     let n = (2.0 * half / CELL_M) as i32;

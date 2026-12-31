@@ -1034,14 +1034,17 @@ impl Water {
             Some((j, _)) => j,
             None => [i, n, e, s].into_iter().find(|&j| self.owner[j] != 0)?,
         };
-        let here = self.sheet_at(heights, (wx, wz), corners, main, None);
+        // Two waters can meet in this cell: over a dry corner the sheet stands
+        // between them.
+        let other = |&&(j, _): &&(usize, f32)| ![0, self.owner[main]].contains(&self.owner[j]);
+        let other = corners.iter().find(other).map(|c| c.0);
+        let beside = other.and_then(|j| self.level_of(j));
+        let here = self.sheet_at(heights, (wx, wz), corners, main, beside);
         if here.is_some() {
             return here;
         }
-        // Two waters meet in this cell, and the nearer one ends before this
-        // point: the mesh draws the other one here.
-        let other = |&&(j, _): &&(usize, f32)| ![0, self.owner[main]].contains(&self.owner[j]);
-        let j = corners.iter().find(other)?.0;
+        // The nearer one ends before this point: the mesh draws the other one here.
+        let j = other?;
         self.sheet_at(heights, (wx, wz), corners, j, self.level_of(main))
     }
 

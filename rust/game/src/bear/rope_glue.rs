@@ -50,6 +50,9 @@ const POPS_MS: f32 = 3.5;
 /// A rope that the bear hauls in ends this far from its paw, in metres.
 const IN_THE_PAW_M: f32 = 0.2;
 
+/// A bear that hurries up its rope uses its stamina this many times as fast.
+const HURRY_COSTS: f32 = 2.4;
+
 /// The rope buttons of one physics step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct RopeInput {
@@ -420,8 +423,11 @@ impl BfBear {
         let was_down = std::mem::replace(&mut self.rope.button_was_down, input.button);
         self.rope.since += delta;
         self.rope.wants = f32::from(input.up) - f32::from(input.down);
+        let hurries = self.jog_down && self.options.is_on("hurry");
         let mut wanted = match self.rope.wants {
-            w if w > 0.0 => p.up_speed * can.up_part,
+            w if w > 0.0 => p.up_speed * can.up_part * if hurries { p.hurry_up } else { 1.0 },
+            // At a wall, the bounds of `rope_wall.rs` are the fast way down.
+            w if w < 0.0 && hurries && self.rope.wall.is_none() => -p.hurry_down * can.down_part,
             w if w < 0.0 => -p.down_speed * can.down_part,
             _ => 0.0,
         };
@@ -1485,7 +1491,10 @@ impl BfBear {
 
     fn hang_stamina(&mut self, delta: f32, can: &RopeProfile) {
         let up = self.rope.wants > 0.0 && self.rope.reel > 0.05 && !self.rope.at_top;
-        self.stamina = stamina_on_rope(self.stamina, up, can, delta, &self.rope.p);
+        // A bear that hurries up pays for it.
+        let hurries = up && self.jog_down && self.options.is_on("hurry");
+        let time = delta * if hurries { HURRY_COSTS } else { 1.0 };
+        self.stamina = stamina_on_rope(self.stamina, up, can, time, &self.rope.p);
         if self.stamina <= 0.0 && !self.exhausted {
             self.exhausted = true;
             self.event("tired:rope");

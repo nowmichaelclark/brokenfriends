@@ -77,6 +77,10 @@ pub struct RopeParams {
     pub up_speed: f32,
     /// The speed down the rope in m/s.
     pub down_speed: f32,
+    /// With the run button: up is this many times as fast, and down in the free
+    /// air goes at this speed.
+    pub hurry_up: f32,
+    pub hurry_down: f32,
     /// A full stamina lasts this long on the way up the rope.
     pub up_stamina_seconds: f32,
     /// A bear that hangs still fills its stamina in this time. 0: the
@@ -155,6 +159,8 @@ impl Default for RopeParams {
             max_slope: 50f32.to_radians(),
             up_speed: 1.1,
             down_speed: 1.6,
+            hurry_up: 1.6,
+            hurry_down: 3.4,
             up_stamina_seconds: 40.0,
             rest_seconds: 8.0,
             reel_accel: 6.0,

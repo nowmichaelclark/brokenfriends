@@ -32,7 +32,7 @@ const fn on(key: &'static str, label: &'static str) -> Switch {
 }
 
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 7] = [
+pub const SWITCHES: [Switch; 8] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -48,6 +48,10 @@ pub const SWITCHES: [Switch; 7] = [
     on(
         "rappel",
         "Rappel: feet on the wall (LT walks, LT + jog bounds)",
+    ),
+    on(
+        "hurry",
+        "Jog on the rope: faster up (tires more), faster down",
     ),
     on("edge", "LT at an edge, spike planted: over it backwards"),
     on(

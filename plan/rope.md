@@ -164,7 +164,8 @@ goes away or breaks, a spike in it comes out too.
 - **It slides.** A bend slips along the edge of the rock after a bear that goes
   to the side. The rock holds it a little, so it stays behind.
 - **Climb.** Up is 1.1 m/s, a little faster than on a wall. Down is 1.6 m/s. A shorter
-  rope makes a swing wider and faster.
+  rope makes a swing wider and faster. With the run button, up is 1.6 times as
+  fast and costs more strength, and down in the free air is 3.4 m/s.
 - **The top.** At the top of the rope, the bear looks for a place to stand
   behind the edge or beside the spike. It moves there as it does from a wall
   today.

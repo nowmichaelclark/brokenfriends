@@ -37,8 +37,8 @@ materials are guesses.
 - **Styles:** switch `throw` (0 fast, 1 like a rope, 2 like a heavy rope). 0 has
   the exported values of `BfRope`. The other two have theirs in `ThrowParams::of`.
 - **Switches** (dev menu, page "Bear and rope"; `tools/bear-course.sh --bear
-  throw:2,rappel:0`): `throw`, `give`, `slip`, `rappel`, `edge`, `lift`,
-  `low_jump`. All but `throw` are on. The tape of a playtest records a change.
+  throw:2,rappel:0`): `throw`, `give`, `slip`, `rappel`, `hurry`, `edge`,
+  `lift`, `low_jump`. All but `throw` are on. The tape of a playtest records a change.
 - **Give and slip:** `Line::relax` is a damped spring on the length (`stiffness`,
   `stretch_damping`). `Line::slip` moves close bends together along the edge
   (`bend_friction`).

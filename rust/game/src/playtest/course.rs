@@ -611,6 +611,8 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_edge_jog", "rope_edge", "", "f @z1.3/3; 0+rope .1 #plant; f+jog @rope/3 #over_edge; f 1.2; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
     // An aimed throw from the ground, and the pull that gets the spike back.
     ("rope_yank", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+rope+look-22 .5 #aim; 0+look-22 1.8 #throw; 0 .4; 0+rope .1 #yank; 0 2.2"),
+    // The run button on the rope: slow and fast, up and down.
+    ("rope_hurry", "rope_two", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/3 #throw; 0 2; 0+up .6 #up; 0+up+jog .4 #up_fast; 0 .5; 0+down .5 #down; 0+down+jog .4 #down_fast; 0 1"),
     // The rappel (`rope_wall.rs`).
     ("rappel_walk", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2.6 #walk_down; 0 .7 #stop; r 1 #to_the_side; 0 .4; 0+up 2 #up; 0+down @floor/9 #down; 0 .8"),
     ("rappel_bound", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down .6; 0+down+jog 2 #bounds; 0 .8 #brake; 0+down+jog @floor/6 #bounds_on; 0 .8"),

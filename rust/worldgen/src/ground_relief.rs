@@ -532,11 +532,11 @@ pub fn hollow_light(zone: &Zone) -> Vec<u8> {
             let light = 1.0 - if deep > 0.0 { 3.4 * deep } else { 1.6 * deep };
             let level = water_near(k);
             let wet = if level > f32::MIN {
-                1.0 - smooth(0.5, 2.4, here - level)
+                1.0 - smooth(0.8, 2.8, here - level)
             } else {
                 0.0
             };
-            let light = light * (1.0 - 0.4 * wet);
+            let light = light * (1.0 - 0.5 * wet);
             let part = (light - HOLLOW.0) / (HOLLOW.1 - HOLLOW.0);
             (part.clamp(0.0, 1.0) * 255.0).round() as u8
         })

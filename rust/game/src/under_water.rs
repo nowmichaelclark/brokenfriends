@@ -40,7 +40,7 @@ pub struct BfUnderWater {
 
     /// The eye sees this many clarities of the water far (63% hidden).
     #[export]
-    #[init(val = 1.7)]
+    #[init(val = 2.4)]
     see_clarities: f32,
 
     /// The eye sees at least this far, in metres, also in mud and tar: the
@@ -51,12 +51,12 @@ pub struct BfUnderWater {
 
     /// The eye never sees farther than this, in metres.
     #[export]
-    #[init(val = 15.0)]
+    #[init(val = 22.0)]
     see_most_m: f32,
 
     /// The first part of the way is clear, in metres.
     #[export]
-    #[init(val = 1.2)]
+    #[init(val = 2.5)]
     clear_m: f32,
 
     /// The light of the day falls to 37% at this depth of the camera, plus 3

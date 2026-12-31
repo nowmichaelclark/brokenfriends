@@ -186,6 +186,71 @@ fn upright(side: f32, a: Vec2) -> Quat {
     Quat::from_rotation_z(a.y * side) * Quat::from_rotation_x(-a.x)
 }
 
+/// A blend with this part `k` is not at one of its ends. At an end, a change of
+/// the way around does not show.
+pub fn on_the_way(k: f32) -> bool {
+    (0.005..0.995).contains(&k)
+}
+
+/// A direction that goes from `last` to `dir`, but no more than `most` radians
+/// now. A half turn goes by the side `past`.
+pub fn turn_toward(last: Vec3, dir: Vec3, past: Vec3, most: f32) -> Vec3 {
+    let far = last.angle_between(dir);
+    if far <= most {
+        return dir;
+    }
+    let by = if far > 2.8 { past } else { dir };
+    let across = (by - last * last.dot(by)).normalize_or(past);
+    (last * most.cos() + across * most.sin()).normalize_or(dir)
+}
+
+/// The part `k` of the way from the turn `from` to `to`. It goes on the way that
+/// the signs of the two give, also when that is not the short one.
+/// `near_turn` keeps the sign, so a target that moves past a half turn does not
+/// change the way around in the middle.
+pub fn turn_on(from: Quat, to: Quat, k: f32) -> Quat {
+    let by = from.conjugate() * to;
+    let (sin, axis) = (by.xyz().length(), by.xyz().normalize_or_zero());
+    if sin < 1e-4 {
+        return to;
+    }
+    let angle = 2.0 * sin.atan2(by.w);
+    (from * Quat::from_axis_angle(axis, angle * k)).normalize()
+}
+
+/// The same turn as `q`, with the sign that is nearer to `last`.
+pub fn near_turn(q: Quat, last: Quat) -> Quat {
+    if q.dot(last) < 0.0 {
+        -q
+    } else {
+        q
+    }
+}
+
+/// A stiff limb on the way from one turn to a second one, the part `k` of it.
+/// `rest` is its rest direction, and `dir` is where it points now. Only its
+/// roll goes from the one to the other. `roll` is how far apart they were in the
+/// last step. It counts on past a half turn, so the limb never takes the other
+/// way around in the middle. At the two ends of its way it takes the short one.
+pub fn roll_between(
+    (from, to): (Quat, Quat),
+    rest: Vec3,
+    dir: Vec3,
+    k: f32,
+    roll: &mut Option<f32>,
+) -> Quat {
+    let there = |turn: Quat| Quat::from_rotation_arc((turn * rest).normalize_or(dir), dir) * turn;
+    let (from, to) = (there(from), there(to));
+    let across = rest.any_orthonormal_vector();
+    let (a, b) = (from * across, to * across);
+    let mut apart = dir.dot(a.cross(b)).atan2(a.dot(b));
+    if let Some(last) = roll.filter(|_| on_the_way(k)) {
+        apart += ((last - apart) / TAU).round() * TAU;
+    }
+    *roll = Some(apart);
+    (Quat::from_axis_angle(dir, apart * k) * from).normalize()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +269,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_roll_past_a_half_turn_does_not_change_its_way() {
+        let dir = Vec3::new(0.3, 0.5, 0.8).normalize();
+        let first = Quat::from_rotation_arc(-Vec3::Y, dir);
+        let mut roll = None;
+        let mut last: Option<Quat> = None;
+        for i in 0..80 {
+            // The second turn rolls away from the first one.
+            let far = Quat::from_axis_angle(dir, 0.1 * i as f32) * first;
+            let now = roll_between((first, far), -Vec3::Y, dir, 0.4, &mut roll);
+            if let Some(last) = last {
+                let step = now.angle_between(last);
+                assert!(step < 0.05, "step {i}: a turn of {step}");
+            }
+            last = Some(now);
+        }
+    }
+
+    #[test]
+    fn a_limb_that_comes_to_a_slope_turns_step_by_step() {
+        let past = Vec3::new(0.6, 0.0, 0.8);
+        for goal in [Vec3::Y, Vec3::X, Vec3::new(0.0, 0.6, -0.8), Vec3::NEG_Y] {
+            let mut dir = Vec3::NEG_Y;
+            for _ in 0..12 {
+                let next = turn_toward(dir, goal, past, 0.4);
+                assert!(next.is_normalized() && next.angle_between(dir) < 0.41);
+                dir = next;
+            }
+            assert!(dir.angle_between(goal) < 1e-2, "{dir} is not {goal}");
+        }
+    }
+
+    #[test]
+    fn a_mix_of_two_turns_does_not_change_its_way() {
+        let from = Quat::from_rotation_x(0.3);
+        let mut to = from;
+        let mut last = from;
+        for i in 0..100 {
+            // The target goes on past a half turn, as a leg in a stride.
+            let goal = Quat::from_rotation_y(0.2) * Quat::from_rotation_x(0.04 * i as f32);
+            to = near_turn(goal, to);
+            let now = turn_on(from, to, 0.6);
+            if i > 0 {
+                let step = now.angle_between(last);
+                assert!(step < 0.06, "step {i}: a turn of {step}");
+            }
+            last = now;
+        }
+        assert!(turn_on(from, to, 1.0).angle_between(to) < 1e-2);
+        assert!(turn_on(from, to, 0.0).angle_between(from) < 1e-2);
     }
 
     #[test]

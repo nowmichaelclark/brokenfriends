@@ -25,8 +25,21 @@ pub const BEAR_PARTS_LAYER: u32 = 1 << 4;
 const LOST_ANGULAR_DAMP: f32 = 6.0;
 /// The speed damping of a lost limb (1/s).
 const LOST_LINEAR_DAMP: f32 = 0.6;
+/// A limb hops to its bear in this time, in seconds, and this high.
+const HOP_S: f32 = 0.42;
+const HOP_HIGH_M: f32 = 0.22;
+/// It stays at a bear that sews for this time, in seconds.
+const STAYS_S: f32 = 0.6;
 /// The physics layer of the world.
 pub const WORLD_LAYER: u32 = 1;
+
+/// The hop of a limb to its bear, and how far it is (1: it is there).
+#[derive(Clone, Copy)]
+struct Hop {
+    from: Transform3D,
+    to: Transform3D,
+    part: f32,
+}
 
 /// A limb on the ground. `BfBear` makes it.
 #[derive(GodotClass)]
@@ -47,6 +60,8 @@ pub struct BfLostLimb {
     gravity: f32,
     /// The limb is in water that is deep enough to float in.
     afloat: bool,
+    /// The limb hops to its bear.
+    hop: Option<Hop>,
     base: Base<RigidBody3D>,
 }
 
@@ -54,6 +69,9 @@ pub struct BfLostLimb {
 impl IRigidBody3D for BfLostLimb {
     fn physics_process(&mut self, delta: f64) {
         let dt = delta as f32;
+        if self.hop_on(dt) {
+            return;
+        }
         self.age += dt;
         let speed = self.base().get_linear_velocity().length();
         let spin = self.base().get_angular_velocity().length();
@@ -107,6 +125,65 @@ impl BfLostLimb {
         let along = b - a;
         let part = (point - a).dot(along) / along.length_squared().max(1e-6);
         point.distance_to(a + along * part.clamp(0.0, 1.0))
+    }
+
+    /// The limb hops in an arc to `to`, its place at the seam of its bear, and
+    /// stays there for a moment. A second call moves the place with the bear.
+    /// Gives true for a new hop.
+    pub fn hop_to(&mut self, to: Transform3D) -> bool {
+        if let Some(hop) = &mut self.hop {
+            hop.to = to;
+            hop.part = hop.part.min(1.0);
+            return false;
+        }
+        let from = self.base().get_global_transform();
+        self.hop = Some(Hop {
+            from,
+            to,
+            part: 0.0,
+        });
+        self.base_mut().set_freeze_mode(FreezeMode::STATIC);
+        self.base_mut().set_freeze_enabled(true);
+        self.base_mut().set_physics_process(true);
+        true
+    }
+
+    /// Tells if the limb hops to its bear or waits there.
+    pub fn is_hopping(&self) -> bool {
+        self.hop.is_some()
+    }
+
+    /// One step of the hop. After it, the limb falls and rolls again. Gives
+    /// false if there is none.
+    fn hop_on(&mut self, dt: f32) -> bool {
+        let Some(mut hop) = self.hop else {
+            return false;
+        };
+        hop.part += dt / HOP_S;
+        let part = hop.part;
+        let at = if part < 1.0 {
+            // It turns once on its way.
+            let way = hop.to.origin - hop.from.origin;
+            let axis = Vector3::UP.cross(way).try_normalized();
+            let spin = std::f32::consts::TAU * part;
+            let turn = Basis::from_axis_angle(axis.unwrap_or(Vector3::UP), spin);
+            let basis = hop.from.basis.slerp(&hop.to.basis, part);
+            let high = HOP_HIGH_M * 4.0 * part * (1.0 - part);
+            Transform3D::new(
+                turn * basis,
+                hop.from.origin + way * part + Vector3::UP * high,
+            )
+        } else {
+            let now = self.base().get_global_transform();
+            now.interpolate_with(&hop.to, 1.0 - (-14.0 * dt).exp())
+        };
+        self.base_mut().set_global_transform(at);
+        self.hop = (part < 1.0 + STAYS_S / HOP_S).then_some(hop);
+        if self.hop.is_none() {
+            (self.rest, self.age) = (0.0, 0.0);
+            self.base_mut().set_freeze_enabled(false);
+        }
+        true
     }
 
     /// Tells if the limb floats in water.

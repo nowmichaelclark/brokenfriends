@@ -146,6 +146,12 @@ pub struct MoveView {
     /// The bear pushes on, but the climb can't: an overhang or an edge with no
     /// room stops it. True after 0.35 s, for a sign to the player.
     pub blocked: bool,
+    /// The hops up a wall in rhythm so far. 0 is a plain hop.
+    pub hop_row: u32,
+    /// The bear goes low under a roof: 1 is all the way down.
+    pub duck: f32,
+    /// The bear hangs from its paws under a roof: 1 is its full weight.
+    pub hang: f32,
     /// The place of the nearest lost limb of the bear, in the world.
     pub limb_near: Option<Vec3>,
 }
@@ -185,6 +191,9 @@ impl Default for MoveView {
             hit_power: 0.0,
             hit_normal: Vec3::Y,
             scramble: false,
+            hop_row: 0,
+            duck: 0.0,
+            hang: 0.0,
             blocked: false,
             limb_near: None,
         }
@@ -627,6 +636,18 @@ pub fn slide_bend(v: Vec3, from: Vec3, to: Vec3, p: &FlowParams) -> Vec3 {
     along * (1.0 + (before / after - 1.0).clamp(0.0, 0.7) * keep)
 }
 
+/// The way along the crack between two faces, for a stick that points `wish`.
+/// `None`: the faces are nearly the same, or the stick points across.
+pub fn crack_way(floor: Vec3, wall: Vec3, wish: Vec2) -> Option<Vec3> {
+    let crack = floor.cross(wall);
+    if crack.length() < 0.3 {
+        return None;
+    }
+    let crack = crack.normalize();
+    let along = crack.x * wish.x + crack.z * wish.y;
+    (along.abs() > 0.1).then(|| crack * along.signum())
+}
+
 /// Tells if a sliding bear stands up: on ground that it can walk, when it is
 /// slow, or when the stick pushes along and the ground is nearly flat.
 /// `run` is the speed of a run.
@@ -676,6 +697,11 @@ impl Corner {
             self.place = place;
         }
         self.time += dt;
+    }
+
+    /// The bear pushes here for a while.
+    pub fn pushes(&self, place: Vec3) -> bool {
+        self.time > CORNER_S && place.distance(self.place) < CORNER_M
     }
 
     /// The bear stands still and does not shake. It tries again when the
@@ -1299,6 +1325,19 @@ mod tests {
         assert!(v.x > 0.8, "{v}");
         let a = 40f32.to_radians();
         assert!(v.dot(Vec3::new(0.0, a.cos(), a.sin())).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_wedged_bear_crawls_along_the_crack() {
+        // A face that goes down to the north, and a wall that leans over it.
+        let face = Vec3::new(0.0, 0.7, -0.7).normalize();
+        let wall = Vec3::new(0.0, -0.3, 0.95).normalize();
+        let way = crack_way(face, wall, Vec2::new(0.9, 0.4)).expect("a way");
+        assert!((way - Vec3::X).length() < 0.01, "{way}");
+        let back = crack_way(face, wall, Vec2::new(-0.9, 0.4)).expect("a way");
+        assert!((back - Vec3::NEG_X).length() < 0.01, "{back}");
+        assert_eq!(crack_way(face, wall, Vec2::Y), None);
+        assert_eq!(crack_way(face, face, Vec2::X), None);
     }
 
     #[test]

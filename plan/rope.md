@@ -71,12 +71,14 @@ stays as a setting, because we may go back to it.
   press can come early: the bear throws as soon as the spike is in its paw.
 - **The sign.** A bear in the air that can throw, and a player who aims, always
   see what a press does now. A whole ring with a dot is on the rock where the
-  spike will hold (orange: it comes out after a while). A broken red ring means
-  that the rock is too far away. If the place is out of view, the ring stays at
-  the edge of the screen on that side. It counts the wind-up, the flight and
-  the fall, so a miss is a mistake of the player. In the first 0.2 s of a jump
-  nothing shows, so a small hop has no sign. A press, a fall faster than 2 m/s
-  or the way off a swing shows it at once. It fades in and out.
+  spike will hold. An orange ring means that it will not save the bear for
+  long: the spike comes out after a while, or the fall is so fast that the rope
+  tears out of the paws. A broken red ring means that the rock is too far away.
+  If the place is out of view, the ring stays at the edge of the screen on that
+  side. It counts the wind-up, the flight and the fall, so a miss is a mistake
+  of the player. In the first 0.2 s of a jump nothing shows, so a small hop has
+  no sign. A press, a fall faster than 2 m/s or the way off a swing shows it at
+  once. It fades in and out.
 - **The fall is the price.** From one swing to the next, about 0.5 to 0.9 s
   go by. A bear that lets go on the way up drops up to 4 m. One that lets go
   late, or low over the ground, hits the ground.
@@ -142,6 +144,16 @@ goes away or breaks, a spike in it comes out too.
 - **Rest at a wall.** A bear that lets go near its spike hangs at once, also on
   steep rock. It takes the wall again after a new push of the stick. If it
   fell off, it rests to about 60% of its strength and then goes on by itself.
+- **At the end of the rope at a wall.** With up, the bear takes the wall again
+  and climbs on, with no stick or the stick to any side. Only a stick that
+  points away from the wall keeps it on the rope.
+- **Take the spike along.** On a wall 2 m or more above its spike, one press
+  yanks the spike, and the bear plants it where it is then. It has no rope for
+  that moment. Nearer to the spike, a press only pulls it back.
+- **The spike is far below.** A climber with less than half of its strength and
+  its spike 4 m or more below sees an orange ring at the spike, or at the edge
+  of the screen on that side: a rest can be a long fall now, about two times as
+  far as the spike is below.
 - **Near the spike.** In the free air, the bear stops 0.6 m below its spike,
   and the swing dies there. It does not whirl.
 - **The spike comes out.** If the bear pulls at the end of its rope for 1.5 s,

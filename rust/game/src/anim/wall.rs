@@ -51,6 +51,11 @@ pub(super) struct OnWall {
 /// After a fan of rays finds no hold, a limb tries again after this time.
 const HOLD_RETRY_S: f32 = 0.15;
 
+/// The legs of a bear let go when it hangs this much from its arms, and this
+/// is how quickly they swing.
+const HANG_LEGS: f32 = 0.35;
+const LEGS_PULL: f32 = 10.0;
+
 /// A bear that goes up a wall faster than this leaps: all limbs let go.
 const LEAP_SPEED: f32 = 1.15;
 
@@ -211,6 +216,8 @@ impl BearAnim {
                 },
                 // A bear that runs up a wall takes steps on it.
                 _ if leaps && (i < 2 || !self.runs_up) => HoldState::Free { retry: 0.0 },
+                // Under a roof, the legs hang down.
+                _ if i >= 2 && now.view.hang > HANG_LEGS => HoldState::Free { retry: 0.0 },
                 HoldState::Free { retry } if retry > dt => HoldState::Free { retry: retry - dt },
                 HoldState::Free { .. } => match self.find_hold(ground, p, now, home, i) {
                     Some(at) => HoldState::Reach {
@@ -275,6 +282,15 @@ impl BearAnim {
                 }
             };
             match hold.state {
+                HoldState::Free { .. } if i >= 2 && now.view.hang > HANG_LEGS => {
+                    // They swing after the body.
+                    let joint = origin + turn * (rig.body_joint + rig.limb_joint[i]);
+                    let want = joint - Vec3::Y * (0.93 * rig.limb_tip[i].length());
+                    let off = want - (hold.pos + now.step * 0.6);
+                    hold.speed += (off * LEGS_PULL * LEGS_PULL - hold.speed * LEGS_PULL) * dt;
+                    hold.speed = hold.speed.clamp_length_max(4.0);
+                    hold.pos += now.step * 0.6 + hold.speed * dt;
+                }
                 HoldState::Free { .. } => {
                     // In a leap, the hands fly ahead and the feet trail.
                     let fly = if !leaps {
@@ -374,10 +390,12 @@ impl BearAnim {
                 HoldState::Reach { u, .. } => {
                     moving += (PI * u.max(0.0)).sin();
                     let k = (PI * u.max(0.0)).sin();
-                    on.twist -= SIDE[arm] * 0.26 * k;
+                    // Hand over hand, the whole body swings under that arm.
+                    let swings = 1.0 + now.view.hang;
+                    on.twist -= SIDE[arm] * 0.26 * k * swings;
                     // The weight goes under the hand that holds, and the
                     // chest comes off the wall to make room for the arm.
-                    on.shift -= SIDE[arm] * self.flow.wall_sway * k;
+                    on.shift -= SIDE[arm] * self.flow.wall_sway * k * swings;
                     on.back = on.back.max(k);
                 }
                 _ => {

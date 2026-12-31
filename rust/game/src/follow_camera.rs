@@ -372,8 +372,13 @@ impl ICamera3D for BfFollowCamera {
             .ok()
             .and_then(|b| b.bind().swim_level());
         // The camera goes up a step with the drawn bear, not with its body.
+        let mut duck = 0.0;
         if let Ok(b) = bear.clone().try_cast::<BfBear>() {
-            target.y += b.bind().drawn_height();
+            let b = b.bind();
+            // The camera is down before the bear is.
+            duck = 1.0 - (1.0 - b.duck_part()).powi(3);
+            // Of a bear that ducks, it looks at the back, not into the roof.
+            target.y += b.drawn_height() - DUCK_LOWER_M * duck;
         }
         let bear_y = bear.get_global_position().y + BEAR_MIDDLE_M;
         self.under = swim.is_some_and(|level| {
@@ -427,6 +432,13 @@ impl ICamera3D for BfFollowCamera {
         let rate = if wanted > self.slide_lift { 6.0 } else { 2.0 };
         self.slide_lift += (wanted - self.slide_lift) * (1.0 - (-rate * delta).exp());
         let tilt = self.pitch + self.slide_lift;
+        // Under a low roof, the camera follows close to the floor.
+        let flat = tilt.min(DUCK_TILT);
+        let tilt = if self.open_camera {
+            tilt + (flat - tilt) * duck
+        } else {
+            tilt
+        };
         // The direction from the target to the camera at a yaw and a pitch.
         let direction = |yaw: f32, pitch: f32| {
             let (sin_yaw, cos_yaw) = yaw.sin_cos();
@@ -939,6 +951,11 @@ fn open_side(now: f32, full: f32, least: f32, room: impl Fn(f32) -> f32) -> Opti
 fn in_the_rock(t: &BfTerrain, p: Vector3) -> bool {
     !in_the_air(t, p) && t.floor_at(p.x, p.y, p.z) > p.y
 }
+
+/// How far down the camera looks at a bear that ducks, in metres.
+const DUCK_LOWER_M: f32 = 0.2;
+/// The most that it then looks down, in radians.
+const DUCK_TILT: f32 = 0.0;
 
 /// The height of the middle of the bear above its feet, in metres.
 const BEAR_MIDDLE_M: f32 = 0.2;

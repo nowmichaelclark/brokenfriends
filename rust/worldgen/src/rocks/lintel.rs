@@ -4,13 +4,12 @@
 //! one has a story: the soft or broken rock went first, so a hard part hangs out
 //! over the way in, and what fell off it lies in front. The rock makes both:
 //!
-//! - **Beds** (limestone, sandstone, gypsum, salt, ironstone, mudstone): a step at
-//!   each thick bed. Slabs lie in front.
-//! - **Blocks** (granite, quartzite, marble): blocks between the cracks, some
-//!   farther out than others. Blocks lie in front.
-//! - **Columns** (basalt): a row of columns, and over the way in hang their broken
-//!   ends, as the pipes of an organ. Short drums lie in front.
-//! - **Ice**: soft bulges.
+//! - **Beds:** a step at each thick bed, thin in mudstone and thick in quartzite.
+//!   All rocks but ice break so at this size (blocks and columns looked melted).
+//!   What fell off has the form of the rock: slabs, blocks or short drums.
+//! - **Ice:** soft bulges.
+//!
+//! Only a steep slope gets it: on a gentle one only shreds came out of the ground.
 //!
 //! The rock is one outcrop round the way in: the face of the hill itself, moved
 //! out, most over the way in. So it has the form of its slope and sinks into it at
@@ -37,6 +36,8 @@ const HALF_M: (f32, f32) = (0.7, 8.0);
 const HIGH_M: (f32, f32) = (1.1, 13.0);
 /// Half the width of the lane before the mouth that stays free.
 const LANE_M: f32 = 1.3;
+/// The hill round a mouth with bare rock is at least this steep (rise by run).
+const STEEP: f32 = 0.85;
 
 /// The way in where the hill closes over it, in the frame of the mouth: X to the
 /// side, Z out of the hill.
@@ -440,6 +441,17 @@ fn breaks(rock: Rock, r: &mut Rng, big: f32) -> (Broken, (f32, f32), V3, f32) {
     }
 }
 
+/// Quartzite and marble keep their old beds, granite splits in sheets along its
+/// face, and basalt lies flow on flow: on a face all of them make steps. (Blocks and
+/// columns looked melted at this size.)
+fn in_beds(broken: Broken, r: &mut Rng) -> Broken {
+    match broken {
+        Broken::Beds(s) => Broken::Beds(s),
+        Broken::Soft => Broken::Soft,
+        _ => Broken::Beds(r.range(1.1, 2.0)),
+    }
+}
+
 /// Finds the foot of a cliff in a lake or the sea near a place, and gives the point
 /// on it about a metre over the water.
 ///
@@ -542,12 +554,7 @@ pub(super) fn shelf(
     let mut r = Rng::new(seed, 9);
     let size = (face / 13.0).clamp(0.7, 1.7) * r.range(0.7, 1.25);
     let (broken, far, _, _) = breaks(rock, &mut r, 0.5);
-    // Quartzite and marble keep their old beds, granite splits in sheets along its
-    // face, and basalt lies flow on flow: on a high face all of them make steps.
-    let broken = match broken {
-        Broken::Beds(s) => Broken::Beds(s),
-        _ => Broken::Beds(r.range(1.1, 2.0)),
-    };
+    let broken = in_beds(broken, &mut r);
     let far = r.range(far.0, far.1);
     let mut shelf = Outcrop::shelf(&mut r, broken, far, size, seed, way);
     if wet {
@@ -681,6 +688,15 @@ pub(super) fn make(
             })
     };
     let half = 0.5 * (d.left + d.right);
+    // On a gentle slope only shreds of the rock came out of the ground.
+    let steep = [-1.0f32, 0.0, 1.0].map(|s| {
+        let x = s * (half + 3.0);
+        (ground(x, -7.0) - ground(x, 1.0)) / 8.0
+    });
+    // Over a high and narrow crack it was a cap on a mushroom.
+    if steep.iter().sum::<f32>() / 3.0 < STEEP || d.high > 4.0 * half {
+        return None;
+    }
     let mut b = Pieces {
         parts: Vec::new(),
         r: Rng::new(seed, 5),
@@ -691,6 +707,7 @@ pub(super) fn make(
     };
     let big = (0.16 * half + 0.1 * d.high).min(1.1);
     let (broken, far, form, round) = breaks(rock, &mut b.r, big);
+    let broken = in_beds(broken, &mut b.r);
     let far = b.r.range(far.0, far.1) + 1.2 * big;
     let outcrop = Outcrop::new(&mut b.r, broken, half, d.high, far, seed, [out[0], out[2]]);
     if rock != Rock::Ice {

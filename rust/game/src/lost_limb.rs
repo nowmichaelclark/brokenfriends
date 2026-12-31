@@ -28,6 +28,8 @@ const LOST_LINEAR_DAMP: f32 = 0.6;
 /// A limb hops to its bear in this time, in seconds, and this high.
 const HOP_S: f32 = 0.42;
 const HOP_HIGH_M: f32 = 0.22;
+/// It stays at a bear that sews for this time, in seconds.
+const STAYS_S: f32 = 0.6;
 /// The physics layer of the world.
 pub const WORLD_LAYER: u32 = 1;
 
@@ -118,10 +120,13 @@ impl BfLostLimb {
         point.distance_to(a + along * part.clamp(0.0, 1.0))
     }
 
-    /// The limb hops in an arc to `to`, near its bear. Gives false if it is on
-    /// its way already.
+    /// The limb hops in an arc to `to`, near its bear, and stays there for a
+    /// moment. A second call moves the place with the bear. Gives true for a
+    /// new hop.
     pub fn hop_to(&mut self, to: Vector3) -> bool {
-        if self.hop.is_some() {
+        if let Some(hop) = &mut self.hop {
+            hop.1 = to;
+            hop.2 = hop.2.min(1.0);
             return false;
         }
         let from = self.base().get_global_position();
@@ -132,6 +137,11 @@ impl BfLostLimb {
         true
     }
 
+    /// Tells if the limb hops to its bear or waits there.
+    pub fn is_hopping(&self) -> bool {
+        self.hop.is_some()
+    }
+
     /// One step of the hop. After it, the limb falls and rolls again. Gives
     /// false if there is none.
     fn hop_on(&mut self, dt: f32) -> bool {
@@ -139,17 +149,19 @@ impl BfLostLimb {
             return false;
         };
         let part = part + dt / HOP_S;
-        let high = HOP_HIGH_M * 4.0 * part * (1.0 - part).max(0.0);
-        let at = from.lerp(to, part.min(1.0)) + Vector3::UP * high;
+        let at = if part < 1.0 {
+            let high = HOP_HIGH_M * 4.0 * part * (1.0 - part);
+            let axis = Vector3::UP.cross(to - from);
+            if let Some(axis) = axis.try_normalized() {
+                self.base_mut().global_rotate(axis, 12.0 * dt);
+            }
+            from.lerp(to, part) + Vector3::UP * high
+        } else {
+            let now = self.base().get_global_position();
+            now.lerp(to, 1.0 - (-12.0 * dt).exp())
+        };
         self.base_mut().set_global_position(at);
-        self.base_mut().global_rotate(
-            Vector3::UP
-                .cross(to - from)
-                .try_normalized()
-                .unwrap_or(Vector3::UP),
-            12.0 * dt,
-        );
-        self.hop = (part < 1.0).then_some((from, to, part));
+        self.hop = (part < 1.0 + STAYS_S / HOP_S).then_some((from, to, part));
         if self.hop.is_none() {
             (self.rest, self.age) = (0.0, 0.0);
             self.base_mut().set_freeze_enabled(false);

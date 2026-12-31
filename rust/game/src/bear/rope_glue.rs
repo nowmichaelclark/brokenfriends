@@ -101,6 +101,8 @@ pub(super) struct RopeKit {
     /// takes the wall again after a new push of the stick, or when it has this
     /// much strength again. 0: it does not rest.
     rests: f32,
+    /// The bear is at the top of its rope: it can't go up more, so it rests.
+    at_top: bool,
     /// The bear held a wall in the last step.
     climbed: bool,
     /// How long the bear pulls at the end of its rope, in seconds.
@@ -935,6 +937,7 @@ impl BfBear {
         } else {
             reel
         };
+        self.rope.at_top = reel <= 0.0 || planted.line.free() <= p.shortest + 0.02;
         let mut push = Vec3::new(wish.x, 0.0, wish.y) * (p.push * can.push_part * up.y.max(0.0));
         push += to_glam(self.wind) * 1.5;
         push += to_glam(self.fall_push(delta, to_godot(velocity))) / delta.max(1e-4);
@@ -1212,7 +1215,7 @@ impl BfBear {
     }
 
     fn hang_stamina(&mut self, delta: f32, can: &RopeProfile) {
-        let up = self.rope.wants > 0.0 && self.rope.reel > 0.05;
+        let up = self.rope.wants > 0.0 && self.rope.reel > 0.05 && !self.rope.at_top;
         self.stamina = stamina_on_rope(self.stamina, up, can, delta, &self.rope.p);
         if self.stamina <= 0.0 && !self.exhausted {
             self.exhausted = true;

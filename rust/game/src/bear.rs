@@ -3250,7 +3250,7 @@ impl BfBear {
         let dives = self.diving || (self.swimming && self.dive_down);
         // On a slope, it holds the wall or sits, in place of standing.
         let rests = match self.mode {
-            Mode::Walk if self.hangs_on_rope() => self.view.velocity.length() < 0.5,
+            Mode::Walk if self.hangs_on_rope() => self.view.velocity.length() < 2.0,
             Mode::Walk => self.base().is_on_floor() || self.swimming,
             Mode::Climb(climb) => climb.velocity().length() < 0.1,
             Mode::Slide(slide) => slide.velocity.length() < 0.3,
@@ -3275,8 +3275,8 @@ impl BfBear {
             self.near_limb = None;
         }
         if !(lost && still) {
-            // One wave does not undo the stitches.
-            self.sew_hold = if lost && self.wet_left > 0.0 {
+            // One wave or one swing does not undo the stitches.
+            self.sew_hold = if lost && (self.wet_left > 0.0 || self.hangs_on_rope()) {
                 (self.sew_hold - 0.5 * delta).max(0.0)
             } else {
                 0.0
@@ -3342,8 +3342,10 @@ impl BfBear {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let near = found.as_ref().is_some_and(|(far, _)| *far <= reach);
-        if let (false, Some((far, limb))) = (near, &found) {
-            self.call_limb(*far, limb.clone(), centre);
+        if let Some((far, limb)) = &found {
+            if !near || limb.bind().is_hopping() {
+                self.call_limb(*far, limb.clone(), centre);
+            }
         }
         let Some((_, lost)) = found.filter(|_| near) else {
             if self.wet_left <= 0.0 {

@@ -14,7 +14,7 @@ use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
 use crate::rope_pose::RopeMove;
 use crate::rope_sign::{
-    Flight, InReach, Says, Shown, Sign, EARLY_MS, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M,
+    far_below, Flight, InReach, Says, Shown, Sign, EARLY_MS, LANDS_M, LOOK_AGAIN_S, TOO_FAR_M,
 };
 use crate::rope_throw::{slow_part, Act::Wind as Winds, Hands, Now, ThrowParams, ThrowView};
 use godot::classes::Node3D as GdNode3D;
@@ -60,6 +60,8 @@ pub(super) struct RopeKit {
     again: bool,
     /// The times of a real throw. `None`: the spike goes and comes at once.
     real: Option<ThrowParams>,
+    /// The spike was far below on a wall, and comes back to be planted here.
+    replant: bool,
     hands: Hands,
     /// The place that the bear winds up for.
     throws_at: Option<Vec3>,
@@ -263,6 +265,20 @@ impl BfBear {
         self.rope.rope.hangs()
     }
 
+    /// What the ring of the rope says to the player now: 0 nothing, 1 it holds,
+    /// 2 it comes loose, 3 too far, 4 the bear falls too fast to hold on, 5 the
+    /// spike is far below a tired climber.
+    pub fn sign_says(&self) -> u8 {
+        match self.rope.shown.said() {
+            None => 0,
+            Some(Says::Holds) => 1,
+            Some(Says::ComesLoose) => 2,
+            Some(Says::TooFar) => 3,
+            Some(Says::TooFast) => 4,
+            Some(Says::FarBelow) => 5,
+        }
+    }
+
     /// Tells if the bear hangs on its rope, or flies from one swing to the
     /// next one. The camera stays at its distance all this time.
     pub fn on_its_rope(&self) -> bool {
@@ -345,6 +361,7 @@ impl BfBear {
         }
         if self.mode == Mode::Tumble {
             self.rope.pressed = false;
+            self.rope.replant = false;
             self.rope.sign = None;
             self.rope.shown.lands();
             self.rope.shown.step(None, false, delta);
@@ -410,6 +427,13 @@ impl BfBear {
         self.rope.shown.step(self.rope.sign, waits, delta);
 
         self.hands_step(delta, place, &can);
+        if self.rope.replant && self.rope.rope == Rope::Coiled && self.rope.hands.now().is_none() {
+            self.rope.replant = false;
+            if place == Place::Wall {
+                self.event("rope_replant");
+                self.rope_act(Act::Plant, place, false, &can);
+            }
+        }
 
         // The player pulls at the rope: the bear takes it and hangs. From a
         // wall, it goes on up the rope. From the ground, it leaps into it.
@@ -487,7 +511,18 @@ impl BfBear {
         let body = self.middle();
         match act {
             Act::Nothing => {}
-            Act::PullBack => self.rope_back(),
+            Act::PullBack => {
+                let below = match &self.rope.rope {
+                    // Also if the rope goes over an edge above the bear.
+                    Rope::Planted(planted) if planted.on_bear => body.y - planted.hit.point.y,
+                    _ => 0.0,
+                };
+                self.rope.replant = place == Place::Wall
+                    && can.can_plant
+                    && p.replant_below > 0.0
+                    && below >= p.replant_below;
+                self.rope_back();
+            }
             Act::Throw => {
                 if !self.rope.can_throw {
                     return;
@@ -726,7 +761,7 @@ impl BfBear {
         let free = matches!(self.rope.rope, Rope::Coiled | Rope::Returning { .. });
         let flies = place == Place::Air && self.mode == Mode::Walk && self.rope.swam_at.is_none();
         if !(free && flies && self.rope.can_throw && can.can_plant) {
-            self.rope.sign = None;
+            self.rope.sign = self.sign_on_a_wall(place);
             self.rope.look_in = 0.0;
             self.rope.shown.lands();
             return;
@@ -751,6 +786,30 @@ impl BfBear {
             .is_some_and(|mut s| s.cast(body, body - Vec3::Y * LANDS_M).is_some());
         let sign = self.sign_of_throw(place, false, can);
         self.rope.sign = (!lands || sign.says != Says::TooFar).then_some(sign);
+    }
+
+    /// A climber that gets tired sees that its spike is far below: a rest is a
+    /// long fall now, and a press of the button takes the spike along.
+    fn sign_on_a_wall(&mut self, place: Place) -> Option<Sign> {
+        let Rope::Planted(planted) = &self.rope.rope else {
+            return None;
+        };
+        let shows = self
+            .rope
+            .sign
+            .is_some_and(|sign| sign.says == Says::FarBelow);
+        let below = planted.below(self.middle());
+        let sign = Sign {
+            at: planted.hit.point,
+            normal: planted.hit.normal,
+            says: Says::FarBelow,
+            lies: false,
+        };
+        let warns = place == Place::Wall && far_below(below, self.stamina, shows);
+        if warns && !shows {
+            self.event("rope_far_below");
+        }
+        warns.then_some(sign)
     }
 
     /// Tells the recorder and the look what the rope did.
@@ -1007,8 +1066,11 @@ impl BfBear {
         if let (Some(n), true) = (self.rope.wall, self.rope.reel > 0.0) {
             let near = matches!(&self.rope.rope, Rope::Planted(planted)
                 if planted.line.free() < p.shortest + 0.1);
-            if near && wish == Vector2::ZERO {
+            // Only a stick that points well away from the wall keeps it off.
+            let away = wish.x * n.x + wish.y * n.z;
+            if near && away <= 0.5 * wish.length() * n.x.hypot(n.z) {
                 wish = Vector2::new(-n.x, -n.z).normalized_or_zero();
+                self.rope.rests = 0.0;
             }
         }
         if wish == Vector2::ZERO || self.stamina >= self.rope.rests {

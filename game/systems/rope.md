@@ -53,12 +53,15 @@ materials are guesses.
   `rest_until` says when it takes the wall again. `strain` counts the pull at
   the end of the rope, also in leaps out of the water (`rope_pulled_out`).
   Such a leap does not start a hang.
+- **A tall climb:** `replant_below_m` (2 m; 0 turns it off) is from where on a
+  press on a wall takes the spike along (`rope_replant`). `rope_far_below` is
+  the orange ring of a tired climber (`far_below` in `rope_sign.rs`).
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **The sign** is looked up each 0.1 s in the air (at most 0.5 ms, 0.2 to 0.3 ms
   on average) and in each step of an aim. `Flight` is the way of the bear until
   the spike is there. `rope_too_far` and `rope_too_fast` are throws that the
-  sign warned of.
+  sign warned of. `sign_says` gives what the ring says, also in the debug text.
 - **Events:** `rope_plant`, `rope_wind`, `rope_throw:Xm`, `rope_miss`,
    `rope_no_target`, `rope_no_place`,
   `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,

@@ -2097,10 +2097,14 @@ impl BfBear {
             .map(|i| format!("{:.0}", self.seams.health(i) * 100.0))
             .collect();
         let text = format!(
-            "{mode}   gait {}   limbs {}   seams {}%",
+            "{mode}   gait {}   limbs {}   seams {}%{}",
             self.gait_profile().gait.name(),
             self.limbs.label(),
-            seams.join("/")
+            seams.join("/"),
+            match self.sign_says() {
+                0 => String::new(),
+                n => format!("   ring {n}"),
+            }
         );
         GString::from(&text)
     }

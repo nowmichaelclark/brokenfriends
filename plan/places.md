@@ -52,9 +52,23 @@ A height map has one height for each place, so it has no overhang.
   lake or the sea, the shelf is the roof of a notch about 1 m over the water, and
   the bear can swim in under it.
 
+- **Banks of a fall:** the hard bed that holds the river up goes on at both sides
+  of each leap, with a broken edge (`beside_falls`).
+
 An outcrop is the face of the hill itself, moved out, so it has the form of its
 slope. `outcrop.gdshader` gives it the layers and the cracks of that hill. (Rock
 forms put on a slope looked like a wall that somebody had built.)
+
+## Falls and cliffs (2026-12-31)
+
+- `leap_widths` in `fall_site.rs`: a brink is a notch that the water wore. The
+  water leaves it in a narrow jet, spreads on the rock under it, and the next
+  notch gathers it again. The ground, the river and the sheet read the same width.
+- Between two steps of a fall the water stays white (`waterfall_mesh.rs`).
+- `hollow_light` in `ground_relief.rs`: the back of a gully and the foot of a ledge
+  are dark on a cliff, and an edge is light. Rock at the water is dark and wet.
+- The blocks of the ground lie at different heights, with a step between them. A
+  dark line round each block looked like a drawing.
 
 ## Scale
 

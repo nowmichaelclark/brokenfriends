@@ -1242,7 +1242,13 @@ impl BfBear {
             let n = to_glam(c.get_normal());
             let into = -after.dot(n);
             if into > 0.0 {
-                let most = takes_hit(n, stick, self.limbs.legs(), &p);
+                // With the switch, the feet find the wall without the stick.
+                let to_wall = if self.options.is_on("feet_first") {
+                    -Vec2::new(n.x, n.z).normalize_or_zero()
+                } else {
+                    stick
+                };
+                let most = takes_hit(n, to_wall, self.limbs.legs(), &p);
                 hurts |= into >= most;
                 let k = knock_on_rope(v, n, into < most && most > p.slack_speed, &knocks);
                 if k.power() > worst.map_or(0.0, |(w, _)| w.power()) {

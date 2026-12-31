@@ -38,7 +38,7 @@ const fn off(key: &'static str, label: &'static str) -> Switch {
 }
 
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 10] = [
+pub const SWITCHES: [Switch; 11] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -68,6 +68,10 @@ pub const SWITCHES: [Switch; 10] = [
     off(
         "camera",
         "The camera turns on the rope, until you turn the look",
+    ),
+    off(
+        "feet_first",
+        "In a swing, the feet meet a wall by themselves",
     ),
     off("heave", "A slower pull over the edge of a wall"),
 ];

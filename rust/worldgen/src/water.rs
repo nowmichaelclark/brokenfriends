@@ -1034,18 +1034,80 @@ impl Water {
             Some((j, _)) => j,
             None => [i, n, e, s].into_iter().find(|&j| self.owner[j] != 0)?,
         };
-        // Two waters can meet in this cell: over a dry corner the sheet stands
-        // between them.
+        // Two waters can meet in this cell.
         let other = |&&(j, _): &&(usize, f32)| ![0, self.owner[main]].contains(&self.owner[j]);
         let other = corners.iter().find(other).map(|c| c.0);
-        let beside = other.and_then(|j| self.level_of(j));
-        let here = self.sheet_at(heights, (wx, wz), corners, main, beside);
+        let mut here = self.sheet_at(heights, (wx, wz), corners, main, None);
+        if let (Some(q), Some(_)) = (here.as_mut(), other) {
+            if let Some(l) = self.meeting_level(heights, corners) {
+                q.depth += l - q.level;
+                q.level = l;
+            }
+        }
         if here.is_some() {
             return here;
         }
         // The nearer one ends before this point: the mesh draws the other one here.
         let j = other?;
         self.sheet_at(heights, (wx, wz), corners, j, self.level_of(main))
+    }
+
+    /// The level of the sheet in a triangle with two wet corners of two waters and
+    /// a dry one, with its bends at the same places as in the mesh: each water
+    /// goes to the bank on its own side (`water_mesh::build_meshes`). `None`: it is
+    /// another kind of triangle, or the point is past the sheet.
+    fn meeting_level(&self, heights: &HeightMap, corners: [(usize, f32); 3]) -> Option<f32> {
+        let dry = (0..3).find(|&k| self.owner[corners[k].0] == 0)?;
+        let d = corners[dry].0;
+        if self.damp_level(d, heights).is_some() {
+            return None;
+        }
+        // The corners of the sheet: how much of each corner of the triangle they
+        // have, and their level.
+        let mut poly: Vec<([f32; 3], f32)> = Vec::with_capacity(4);
+        for k in 0..3 {
+            let next = (k + 1) % 3;
+            let one = |k: usize| [0, 1, 2].map(|c| f32::from(c == k));
+            let own = self.level_of(corners[k].0);
+            if k != dry {
+                poly.push((one(k), own?));
+            }
+            if (k == dry) == (next == dry) {
+                continue;
+            }
+            let wet = if k == dry { next } else { k };
+            let w = corners[wet].0;
+            let own = self.level_of(w)?;
+            let id = self.owner[w];
+            let o = (self.dry_level(d, id))
+                .or_else(|| self.bank_level(d, id))
+                .unwrap_or(own)
+                .min(heights.data[d] - DRY_UNDER_M);
+            let (a, b) = (own - heights.data[w], o - heights.data[d]);
+            let shore = if a <= 0.0 { 0.0 } else { a / (a - b) };
+            let side = w % self.size == d % self.size || w / self.size == d / self.size;
+            let run = self.spacing * if side { 1.0 } else { std::f32::consts::SQRT_2 };
+            let t = (shore + crate::water_mesh::SKIRT_M / run).min(0.96);
+            let (at, to) = (one(wet), one(dry));
+            poly.push((
+                [0, 1, 2].map(|c| at[c] + (to[c] - at[c]) * t),
+                own + (o - own) * t,
+            ));
+        }
+        let p = corners.map(|c| c.1);
+        (1..poly.len().max(1) - 1).find_map(|q| {
+            let (a, b, c) = (poly[0], poly[q], poly[q + 1]);
+            let cross = |u: [f32; 3], v: [f32; 3]| {
+                (u[0] - a.0[0]) * (v[1] - a.0[1]) - (u[1] - a.0[1]) * (v[0] - a.0[0])
+            };
+            let whole = cross(b.0, c.0);
+            if whole.abs() < 1e-9 {
+                return None;
+            }
+            let (v, w) = (cross(p, c.0) / whole, cross(b.0, p) / whole);
+            let inside = v >= -1e-4 && w >= -1e-4 && v + w <= 1.0001;
+            inside.then_some(a.1 + (b.1 - a.1) * v + (c.1 - a.1) * w)
+        })
     }
 
     /// The water of the wet sample `main` at a position in a triangle with

@@ -3384,7 +3384,16 @@ impl BfBear {
         if far > NEAR_M && !sees {
             return;
         }
-        if limb.bind_mut().hop_to(centre + to_godot(way * 0.18)) {
+        // It waits a little off its seam, as it hangs on the body.
+        let which = limb.bind().limb();
+        let seam = self.model.as_ref().and_then(|m| m.bind().seam_place(which));
+        let place = match seam {
+            Some((joint, out)) => joint + out * 0.03,
+            None => centre + to_godot(way * 0.18),
+        };
+        let turn = self.body.as_ref().map(|b| b.get_global_basis());
+        let to = Transform3D::new(turn.unwrap_or_default(), place);
+        if limb.bind_mut().hop_to(to) {
             self.event("limb_hops");
         }
     }

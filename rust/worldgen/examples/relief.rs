@@ -48,6 +48,9 @@ fn main() {
         let r = ZoneRecipe::seeded(seed, 0, 0, &Base::default());
         let z = bf_worldgen::highlands::generate(r.zone_seed(), 2048, 1.0, &r.highlands);
         let h = &z.heights;
+        if let Some(l) = r.highlands.land {
+            println!("{}", l.describe());
+        }
         let wet = |x: f32, z1: f32| z.water.at(h, x, z1).is_some();
         let mut line = format!("seed {seed:4}:");
         for side in [8.0, 24.0, 72.0, 216.0] {

@@ -23,6 +23,7 @@ pub mod rifts;
 mod sand_ice;
 pub mod sea;
 pub(crate) mod tools;
+pub mod valleys;
 
 use crate::detmath::smoothstep;
 use crate::geology::{Carve, CarveKind, Crust, Geology, Rock, Wear};
@@ -369,6 +370,38 @@ impl Kind {
     }
 
     /// Sets the steps after the base for this landform.
+    fn valleys(self, geo: &Geology) -> valleys::ValleyParams {
+        let rise_m = match geo.crust {
+            Crust::Quiet => 45.0,
+            Crust::Pulled => 60.0,
+            Crust::Rising => 100.0,
+            _ => 80.0,
+        };
+        let (rise, cut) = match self {
+            // The rain goes into the rock there, not over it.
+            Kind::Towers | Kind::Cockpit | Kind::Blades => (0.2, 0.3),
+            Kind::Fins | Kind::Maze | Kind::Pools => (0.3, 0.4),
+            // The river needs its bed as it is.
+            Kind::GreatFall => (0.0, 0.0),
+            Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
+            _ => (1.0, 1.0),
+        };
+        // Water runs off mud at once, and sinks into limestone.
+        let start_m2 = match geo.rock {
+            Rock::Mudstone => 90.0,
+            Rock::Gypsum | Rock::Salt | Rock::Ice => 250.0,
+            Rock::Basalt | Rock::Ironstone => 700.0,
+            Rock::Sandstone | Rock::Quartzite => 1100.0,
+            Rock::Granite => 1600.0,
+            Rock::Limestone | Rock::Marble => 2600.0,
+        } * (0.6 + 1.6 * hash01(11, 0x7A11, geo.seed));
+        valleys::ValleyParams {
+            rise_m: rise_m * rise,
+            cut: cut * (0.35 + 0.55 * geo.age + 0.35 * geo.wet),
+            start_m2,
+        }
+    }
+
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
         // The pass that takes away thin spikes keeps the edges.
         p.max_bend_m = 2.4;
@@ -377,6 +410,7 @@ impl Kind {
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);
+        p.valleys = self.valleys(geo);
         let w = &mut p.water;
         match self {
             Kind::Ranges => {

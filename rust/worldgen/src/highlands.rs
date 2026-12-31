@@ -120,6 +120,8 @@ pub struct HighlandsParams {
     pub geology: Option<crate::geology::Geology>,
     /// The landforms (`landform/mod.rs`). The plain zones have none.
     pub land: Option<crate::landform::LandParams>,
+    /// How much the rain works on the landforms (`landform/valleys.rs`).
+    pub valleys: crate::landform::valleys::ValleyParams,
 }
 
 impl Default for HighlandsParams {
@@ -173,6 +175,7 @@ impl Default for HighlandsParams {
             slots: Default::default(),
             geology: None,
             land: None,
+            valleys: Default::default(),
         }
     }
 }
@@ -460,7 +463,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // same ones.
     let strata = match (&land, &params.geology) {
         (Some(l), Some(g)) => {
-            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, eroded.min_max())
+            let (low, high) = eroded.min_max();
+            let high = high + params.valleys.rise_m;
+            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, (low, high))
         }
         _ => None,
     };
@@ -470,6 +475,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .land
         .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
+        crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), g);
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.

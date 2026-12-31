@@ -3864,7 +3864,13 @@ impl BfBear {
         let slack = self.floor_slack(position);
         if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));
-            position.y = ground + 0.05;
+            let stands = self
+                .base()
+                .get_tree()
+                .get_first_node_in_group(TERRAIN_GROUP)
+                .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+                .map(|t| t.bind().stand_again_at(position.x, position.y, position.z));
+            position.y = stands.map_or(ground, |s| s.max(ground)) + 0.05;
             self.base_mut().set_global_position(position);
             let mut velocity = self.base().get_velocity();
             velocity.y = 0.0;

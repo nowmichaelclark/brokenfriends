@@ -58,6 +58,9 @@ const TAP_S: f32 = 0.11;
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
+/// After a slide off a slippery wall, the bear on the ground leaves such walls
+/// alone for this time, in seconds.
+const SLIPPED_S: f32 = 3.0;
 /// The collider metadata that gives the softness of an object (0 to 1).
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
@@ -1555,6 +1558,9 @@ pub struct BfBear {
     exhausted: bool,
     /// The time that is left until the bear can grab a wall again.
     regrab_left: f32,
+    /// The bear slid off a slippery wall a moment ago. From the ground, it does
+    /// not try such a wall again in this time.
+    slipped_left: f32,
     /// How long the bear on the ground pushes into a wall.
     push_time: f32,
     /// The direction that the body looks at, as an angle around Y.
@@ -1631,6 +1637,7 @@ impl ICharacterBody3D for BfBear {
         self.stick_rest = if pushes { 0.0 } else { self.stick_rest + delta };
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
+        self.slipped_left = (self.slipped_left - delta).max(0.0);
         self.roof_reach = (self.roof_reach - delta).max(0.0);
         self.leap_left = (self.leap_left - delta).max(0.0);
 
@@ -2617,6 +2624,11 @@ impl BfBear {
             self.push_time = 0.0;
             return;
         };
+        let slippery = self.base().is_on_floor() && self.too_slippery(surface.grip(&hit));
+        if slippery && self.slipped_left > 0.0 {
+            self.push_time = 0.0;
+            return;
+        }
         // In the air, the bear grabs at once.
         self.push_time += delta;
         let runs = self.flow_climb
@@ -2631,6 +2643,9 @@ impl BfBear {
             return;
         }
         self.push_time = 0.0;
+        if slippery {
+            self.slipped_left = SLIPPED_S;
+        }
         // The wall took the speed away in this step, so the speed of the step
         // before counts.
         let speed = if self.flow_climb && self.view.velocity.length() > velocity.length() {
@@ -2833,10 +2848,18 @@ impl BfBear {
         }
     }
 
+    /// The bear slides off a wall with this grip.
+    fn too_slippery(&self, grip: f32) -> bool {
+        grip <= self.loose_grip + 0.05
+    }
+
     /// Stops the climb. The bear falls with this velocity.
     fn let_go(&mut self, velocity: Vector3) {
         if let Mode::Climb(climb) = self.mode {
             self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
+            if self.too_slippery(climb.grip) {
+                self.slipped_left = SLIPPED_S;
+            }
         }
         self.mode = Mode::Walk;
         self.timers = JumpTimers::default();

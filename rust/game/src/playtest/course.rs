@@ -91,10 +91,12 @@ pub enum Piece {
     RopeEdge,
     /// The same with 12 m, for the rappel.
     RopeCliff,
+    /// A wall that no paw holds, with the grip of a very slippery one (0.1).
+    Slippery,
 }
 
 /// All pieces, in the order of their lanes.
-pub const PIECES: [Piece; 21] = [
+pub const PIECES: [Piece; 22] = [
     Piece::Flat,
     Piece::Drop(40),
     Piece::Drop(80),
@@ -117,6 +119,7 @@ pub const PIECES: [Piece; 21] = [
     Piece::RopeWall,
     Piece::RopeEdge,
     Piece::RopeCliff,
+    Piece::Slippery,
 ];
 /// The stage is over the middle of these first pieces, so more pieces at the
 /// end do not move the old ones.
@@ -210,6 +213,10 @@ impl Piece {
             Piece::RopeWall => vec![beam(4.4, 3.2, 6.0), block(5.0, 8.2, 11.0)],
             Piece::RopeEdge => vec![block(5.0, -3.0, 2.0)],
             Piece::RopeCliff => vec![block(12.0, -3.0, 2.0)],
+            Piece::Slippery => vec![Block {
+                grip: 0.1,
+                ..block(1.8, 1.4, 7.0)
+            }],
             Piece::Circuit => {
                 let down = 1.2 / 33f32.to_radians().tan();
                 let end = 9.6 + down;
@@ -490,6 +497,7 @@ pub fn parse_place(text: &str) -> Option<Place> {
         "rope_slide" => Place::Stage(Piece::RopeSlide),
         "rope_wall" => Place::Stage(Piece::RopeWall),
         "rope_edge" => Place::Stage(Piece::RopeEdge),
+        "slippery" => Place::Stage(Piece::Slippery),
         "rope_cliff" => Place::Stage(Piece::RopeCliff),
         "hill_up" => Place::HillUp,
         "hill_down" => Place::HillDown,
@@ -562,6 +570,7 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("no_legs", "flat", "lr", "0 .5; f 1.8 #crawl_start; l 1.2 #turn90; 0 .8"),
     ("one_arm_drag", "flat", "Llr", "0 .5; f 2.2 #drag_start; 0 .8"),
     ("no_limbs", "flat", "LRlr", "0 .5; f 2.2 #wriggle_start; 0 .8"),
+    ("wall_slippery", "slippery", "", "f @climb/4; f 6 #push; b 1; 0 .5"),
     ("one_leg_wall", "wall", "l", "f+jog @climb/5; f @top/9 #climb; f .8; 0 .6"),
     ("no_legs_wall", "wall", "lr", "f @climb/8; f @top/12 #climb; f .8; 0 .6"),
     // Long chains.

@@ -2,6 +2,7 @@
 //! The bear winds up, throws, and has to pull the spike back to its paw
 //! before it can throw again. The rules of the rope itself are in `rope.rs`.
 
+use crate::climb::Surface;
 use glam::Vec3;
 
 /// The times of the throw and the yank, in seconds, and the speeds.
@@ -35,19 +36,31 @@ pub struct ThrowParams {
     /// The gravity on a bear that throws in the air, and on the spike, in m/s
     /// each second. 0: the bear falls as always, and the spike flies straight.
     pub gravity: f32,
-    /// The rope runs out for this long after the spike bites, before it holds
-    /// the bear.
-    pub bite: f32,
+    /// The bear throws the spike at most this far, in metres.
+    pub reach: f32,
 }
 
 /// How slow the throw and the yank are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
-    /// The first real throw.
-    #[default]
+    /// The first real throw: the spike flies straight and comes back at once.
     Fast,
+    /// The bear swings the spike around, lobs it, and hauls the rope in.
+    #[default]
     Slow,
+    /// The same with a heavier rope.
     Slower,
+}
+
+impl Style {
+    /// The style with this number, as the game's settings have it.
+    pub fn of(number: i32) -> Style {
+        match number {
+            i32::MIN..=0 => Style::Fast,
+            1 => Style::Slow,
+            _ => Style::Slower,
+        }
+    }
 }
 
 impl ThrowParams {
@@ -67,7 +80,8 @@ impl ThrowParams {
                 spin: 0.22,
                 heave: 2.5,
                 gravity: 9.8,
-                bite: 0.08,
+                reach: 13.0,
+                spare: 2.0,
                 ..ThrowParams::default()
             },
             Style::Slower => ThrowParams {
@@ -82,7 +96,8 @@ impl ThrowParams {
                 spin: 0.25,
                 heave: 3.0,
                 gravity: 9.8,
-                bite: 0.12,
+                reach: 11.0,
+                spare: 2.0,
                 ..ThrowParams::default()
             },
         }
@@ -104,7 +119,7 @@ impl Default for ThrowParams {
             spin: 0.0,
             heave: 0.0,
             gravity: 0.0,
-            bite: 0.0,
+            reach: f32::INFINITY,
         }
     }
 }
@@ -136,6 +151,22 @@ pub fn arc_height(way: Vec3, normal: Vec3, time: f32, gravity: f32) -> f32 {
     } else {
         free
     }
+}
+
+/// Makes the way lower until no rock is in it. The straight line is free: the
+/// bear looked along it.
+pub fn clear_arc(surface: &mut impl Surface, from: Vec3, to: Vec3, height: f32) -> f32 {
+    const PIECES: usize = 6;
+    let mut height = height;
+    for _ in 0..3 {
+        let at = |i: usize| on_arc(from, to, height, i as f32 / PIECES as f32);
+        // The last piece goes into the rock at the target.
+        if (0..PIECES - 1).all(|i| surface.cast(at(i), at(i + 1)).is_none()) {
+            return height;
+        }
+        height *= 0.45;
+    }
+    0.0
 }
 
 /// The place on such a way, for the part `t` of the time.
@@ -177,8 +208,13 @@ pub struct ThrowView {
     pub arms: [bool; 2],
     /// The velocity of the bear, in the world.
     pub velocity: Vec3,
+    /// The bear swings the spike around on its rope before it throws, and hauls
+    /// the rope in hand over hand after a yank.
+    pub heavy: bool,
     /// The angle of the spike that the bear swings around (`spin_angle`).
-    pub spin: Option<f32>,
+    pub spin: f32,
+    /// The rope that came in since the spike is out of the rock, in metres.
+    pub hauled: f32,
     /// Nothing holds the legs: they swing with the throw.
     pub air: bool,
     /// The bear holds a wall: the other paw stays there.
@@ -388,6 +424,50 @@ mod tests {
         assert!((steps as f32 * DT - p.wind_up).abs() < 0.02, "{steps}");
         assert!(hands.aimed);
         assert_eq!(hands.now(), None);
+    }
+
+    #[test]
+    fn a_slower_style_is_slower_in_each_part() {
+        let [fast, slow, slower] = [0, 1, 2].map(|n| ThrowParams::of(Style::of(n)));
+        let time = |p: &ThrowParams| least_time(6.0, 6.0, p);
+        assert!(time(&slow) > 1.8 * time(&fast), "{}", time(&slow));
+        assert!(time(&slower) > 1.3 * time(&slow), "{}", time(&slower));
+        assert!(slow.wind_up > slow.chain_wind_up && slow.chain_wind_up > slow.fall_wind_up);
+        // A throw never needs more rope than there is, with what the bear pays out.
+        assert!(slow.reach <= 15.0 && slower.reach < slow.reach);
+    }
+
+    #[test]
+    fn the_spike_leaves_its_circle_on_the_way_to_the_target() {
+        for seconds in [0.3, 0.36, 0.55, 0.95] {
+            // It starts straight below the paw and only goes one way round.
+            let start = spin_angle(0.0, seconds);
+            assert!((start.sin() + 1.0).abs() < 1e-3, "{start}");
+            let mut last = start;
+            for i in 1..=60 {
+                let now = spin_angle(i as f32 / 60.0, seconds);
+                assert!(now < last + 1e-4);
+                last = now;
+            }
+            // Over the paw, it moves toward the target.
+            assert!((last - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_lob_goes_over_the_line_and_into_the_rock_from_the_front() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(6.0, 4.0, 0.0));
+        let wall = arc_height(to - from, -Vec3::X, 0.5, 9.8);
+        assert!((0.25..0.4).contains(&wall), "{wall}");
+        assert_eq!(on_arc(from, to, wall, 0.0), from);
+        assert_eq!(on_arc(from, to, wall, 1.0), to);
+        // Under a roof, the end of the way still goes up.
+        let up = Vec3::new(2.0, 6.0, 0.0);
+        let roof = arc_height(up, -Vec3::Y, 0.8, 9.8);
+        let end = up - on_arc(Vec3::ZERO, up, roof, 0.98);
+        assert!(end.y > 0.0, "{end}");
+        // With no gravity it is the straight line of the first throw.
+        assert_eq!(arc_height(to, -Vec3::X, 0.5, 0.0), 0.0);
     }
 
     #[test]

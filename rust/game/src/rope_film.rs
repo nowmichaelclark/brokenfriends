@@ -22,7 +22,8 @@
 //!   `down`, `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
 //!   way of the bear around), `again` (puts the bear back at the start, so
 //!   that one run can try many moves), `turn45` (turns the way by degrees),
-//!   `yank_seconds:0.2` (sets a value of `BfRope`).
+//!   `yank_seconds:0.2` (sets a value of `BfRope`), `throw:2` (sets a switch of
+//!   `bear_options.rs`).
 //! - The camera is at `yaw` degrees from behind the bear and `pitch` degrees
 //!   up. It keeps the last value, and moves there smoothly.
 //! - `--bf-rope-free=M` looks from a camera of the film, M metres away, and
@@ -321,6 +322,11 @@ impl BfRopeFilm {
         }
         if f.time == 0.0 {
             for (name, value) in step.names.iter().filter_map(|n| n.split_once(':')) {
+                if let Ok(value) = value.parse::<i32>() {
+                    if bear.bind_mut().set_option(GString::from(name), value) {
+                        continue;
+                    }
+                }
                 let rope = self.node(crate::rope_look::ROPE_GROUP);
                 if let (Some(mut rope), Ok(value)) = (rope, value.parse::<f32>()) {
                     let value = match name {

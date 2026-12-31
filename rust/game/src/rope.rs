@@ -118,6 +118,15 @@ pub struct RopeParams {
     pub max_speed: f32,
     /// The rope stays this far away from the rock at a bend.
     pub skin: f32,
+    /// How stiff the rope is: a rope of 1 m swings on its stretch with this
+    /// many radians each second, and a longer one slower. 0: it does not
+    /// stretch.
+    pub stiff: f32,
+    /// How much of a bounce goes in the first one (1: there is no bounce).
+    pub stretch_damping: f32,
+    /// A bend slips along the rock if the pull to the side is more than this
+    /// part of the push into the rock. 0: a bend stays where it is.
+    pub bend_friction: f32,
 }
 
 impl Default for RopeParams {
@@ -164,6 +173,9 @@ impl Default for RopeParams {
             drag: 0.03,
             max_speed: 16.0,
             skin: 0.03,
+            stiff: 22.0,
+            stretch_damping: 0.6,
+            bend_friction: 0.3,
         }
     }
 }
@@ -291,6 +303,8 @@ struct Bend {
     at: Vec3,
     /// The way out of the rock there.
     out: Vec3,
+    /// The way along the edge that the rope goes over. Zero on a round rock.
+    edge: Vec3,
     /// The rope between this bend and the one before it.
     rope: f32,
 }
@@ -303,7 +317,25 @@ pub struct Line {
     bends: Vec<Bend>,
     /// The rope between the spike and the body, with all bends.
     out: f32,
+    /// How far the rope is stretched after it caught the body, in metres, and
+    /// how fast that changes, in m/s.
+    stretch: f32,
+    stretches: f32,
+    /// The time that is left of `BOUNCES_S`.
+    bounces: f32,
 }
+
+/// A rope that takes away less speed than this does not stretch, in m/s.
+const STRETCH_FROM: f32 = 1.5;
+/// After a catch, the bear takes no rope in for this time: it bounces on the
+/// stretch and does not end higher, in seconds.
+const BOUNCES_S: f32 = 0.8;
+/// The most that a rope stretches, as a part of its free length, and in metres.
+const MOST_STRETCH: (f32, f32) = (0.1, 0.12);
+/// A bend slips at most this fast, in m/s.
+const SLIPS_MS: f32 = 2.0;
+/// Bends nearer to each other than this slip as one, in metres.
+const CLOSE_BENDS_M: f32 = 0.2;
 
 /// How far above its spike a bear may let go of a wall and still hang from it,
 /// in m. From higher up, it falls into the rope.
@@ -362,6 +394,9 @@ impl Line {
             spike: hit.point + hit.normal * p.skin,
             bends: Vec::new(),
             out: 0.0,
+            stretch: 0.0,
+            stretches: 0.0,
+            bounces: 0.0,
         };
         line.follow(body, p);
         line
@@ -403,6 +438,7 @@ impl Line {
         let used = self.used();
         let free = self.pin().distance(body).max(p.shortest);
         self.out = (used + free).min(p.length.max(used + p.shortest));
+        (self.stretch, self.stretches) = (0.0, 0.0);
     }
 
     /// Gives the velocity of a bear that walks, climbs or swims with the
@@ -443,21 +479,32 @@ impl Line {
         let dir = arm.normalize_or(-Vec3::Y);
         // A rock can hold the body back while the rope gets shorter.
         // Then the rope slips, so it does not shoot the body away later.
-        let old = self.free().max(far - SLIP);
+        let rope = self.free().max(far - self.stretch - SLIP);
         // More rope than there is does not come out.
-        let most = (p.length - used).max(old);
-        let long = (old - reel * dt).clamp(p.shortest.min(old), most);
-        self.out = used + long;
-        // How fast the end of the rope goes away from the pin.
-        let pay_out = (long - old) / dt;
-
+        let most = (p.length - used).max(rope);
+        let next = (rope - reel * dt).clamp(p.shortest.min(rope), most);
+        self.out = used + next;
         let radial = velocity.dot(dir);
+        let old = rope + self.stretch;
         // The rope guides the body if it is tight and the body does not
         // go toward the pin faster than the rope gets shorter.
-        let guided = far >= old - TIGHT && radial >= pay_out - 0.05;
         let mut jerk: f32 = 0.0;
+        let holds = far >= old - TIGHT;
+        let reels = (next - rope) / dt;
+        if holds && p.stiff > 0.0 && radial - reels - self.stretches > STRETCH_FROM {
+            // The rope takes the speed over a short way, and not at once.
+            jerk = radial - reels - self.stretches;
+            self.stretches = radial - reels;
+            self.bounces = BOUNCES_S;
+        }
+        self.bounces = (self.bounces - dt).max(0.0);
+        self.relax(next, dt, p);
+        let long = next + self.stretch;
+        // How fast the end of the rope goes away from the pin.
+        let pay_out = (long - old) / dt;
+        let guided = holds && radial >= pay_out - 0.05;
         let (from, start) = if guided {
-            jerk = radial - pay_out;
+            jerk = jerk.max(radial - pay_out);
             // A shorter rope makes a swing faster, as with a skater who
             // pulls the arms in.
             // Near the spike, the arms cannot do that: the bear would whirl.
@@ -479,6 +526,7 @@ impl Line {
             let out = arm / far;
             place = pin + out * long;
             let away = after.dot(out).max(0.0);
+            let mut gives = false;
             after -= out * away;
             if guided {
                 let now = after.length_squared();
@@ -488,18 +536,24 @@ impl Line {
                 }
             } else {
                 jerk = away - pay_out.max(0.0);
+                if p.stiff > 0.0 && jerk > STRETCH_FROM {
+                    // From the next step on, the stretch takes this speed.
+                    self.stretches = away;
+                    self.bounces = BOUNCES_S;
+                    gives = true;
+                }
             }
             let drag = p.drag + CLOSE_DRAG * near_spike(long, p);
             after = after.clamp_length_max(p.max_speed) * (-drag * dt).exp();
-            after += out * pay_out;
+            after += out * if gives { away } else { pay_out };
         } else {
             if guided {
                 after += dir * pay_out;
             }
             // The bear takes in a loose rope. Thus it does not fall into
             // the rope later, and a run goes into a swing with no jerk.
-            if reel >= 0.0 {
-                self.out = used + far.clamp(p.shortest.min(long), long);
+            if reel > 0.0 || (reel == 0.0 && self.bounces <= 0.0) {
+                self.out = used + far.clamp(p.shortest.min(next), next);
             }
         }
         Swing {
@@ -507,6 +561,95 @@ impl Line {
             after,
             tight,
             jerk: jerk.max(0.0),
+        }
+    }
+
+    /// The stretch of the rope goes back, as a spring with a brake. A rope does
+    /// not push, so it stops at its own length.
+    fn relax(&mut self, long: f32, dt: f32, p: &RopeParams) {
+        if p.stiff <= 0.0 || (self.stretch <= 0.0 && self.stretches <= 0.0) {
+            (self.stretch, self.stretches) = (0.0, 0.0);
+            return;
+        }
+        let rate = p.stiff / long.max(0.5).sqrt();
+        let pull = rate * rate * self.stretch + 2.0 * p.stretch_damping * rate * self.stretches;
+        self.stretches -= pull * dt;
+        self.stretch += self.stretches * dt;
+        let most = MOST_STRETCH.0 * long + MOST_STRETCH.1;
+        if self.stretch <= 0.0 {
+            (self.stretch, self.stretches) = (0.0, 0.0);
+        } else if self.stretch > most {
+            (self.stretch, self.stretches) = (most, 0.0);
+        }
+    }
+
+    /// How far the rope is stretched now, in metres.
+    pub fn stretch(&self) -> f32 {
+        self.stretch
+    }
+
+    /// The last bend slips along the rock to where the rope is shorter, if the
+    /// pull to the side is stronger than the friction. Thus a rope that goes
+    /// sideways over an edge goes along with the bear. The bear keeps the rope
+    /// that it has, so it comes down a little. Bends that are close together, as
+    /// at a sharp edge, slip as one. This uses 1 ray cast for each bend that
+    /// slips, and 1 for each piece of rope beside them.
+    pub fn slip(&mut self, surface: &mut impl Surface, body: Vec3, dt: f32, p: &RopeParams) {
+        let end = self.bends.len();
+        if p.bend_friction <= 0.0 || end == 0 {
+            return;
+        }
+        let mut first = end - 1;
+        while first > 0 && self.bends[first - 1].at.distance(self.bends[first].at) < CLOSE_BENDS_M {
+            first -= 1;
+        }
+        let group = first..end;
+        let before = if first > 0 {
+            self.bends[first - 1].at
+        } else {
+            self.spike
+        };
+        let out: Vec3 = self.bends[group.clone()].iter().map(|b| b.out).sum();
+        let out = out.normalize_or(Vec3::Y);
+        let pull = (before - self.bends[first].at).normalize_or_zero()
+            + (body - self.bends[end - 1].at).normalize_or_zero();
+        let into = -pull.dot(out);
+        // Only along the edge, or across the rope on a round rock. Over the edge,
+        // `wrap` finds the place.
+        let edges = self.bends[group.clone()].iter().map(|b| b.edge);
+        let edge = edges.max_by(|a, b| a.length().total_cmp(&b.length()));
+        let edge = edge
+            .filter(|e| *e != Vec3::ZERO)
+            .unwrap_or_else(|| out.cross(body - before).normalize_or_zero());
+        let across = edge * pull.dot(edge);
+        let over = across.length() - p.bend_friction * into.max(0.0);
+        if over <= 0.0 {
+            return;
+        }
+        let step = across.normalize_or_zero() * ((6.0 * over).min(SLIPS_MS) * dt);
+        let mut places = Vec::with_capacity(group.len());
+        for bend in &self.bends[group.clone()] {
+            let to = bend.at + step;
+            let Some(hit) = surface.cast(to + bend.out * 0.15, to - bend.out * 0.15) else {
+                return;
+            };
+            let at = hit.point + bend.out * p.skin;
+            // A step up or down in the rock stops it.
+            if at.distance(to) > 0.08 {
+                return;
+            }
+            places.push(at);
+        }
+        let line: Vec<Vec3> = std::iter::once(before)
+            .chain(places.iter().copied())
+            .chain([body])
+            .collect();
+        if line.windows(2).any(|w| surface.cast(w[0], w[1]).is_some()) {
+            return;
+        }
+        for (i, at) in group.zip(places) {
+            self.bends[i].at = at;
+            self.bends[i].rope = line[i - first].distance(at);
         }
     }
 
@@ -567,7 +710,18 @@ impl Line {
                 return;
             }
             let out = (near.normal + far.normal).normalize_or(near.normal);
-            self.bends.push(Bend { at, out, rope });
+            let edge = near.normal.cross(far.normal);
+            let edge = if edge.length() > 0.2 {
+                edge.normalize()
+            } else {
+                Vec3::ZERO
+            };
+            self.bends.push(Bend {
+                at,
+                out,
+                edge,
+                rope,
+            });
             // The rope can be a little too short now. The next step of
             // the swing puts the body back on its length.
             self.out = self.out.max(self.used() + p.shortest.min(at.distance(to)));
@@ -1124,8 +1278,9 @@ pub fn catch(jerk: f32, after: Vec3, along: Vec3, ahead: Vec3, p: &RopeParams) -
     }
     if jerk >= p.grip_speed {
         return Catch {
-            // The rope burns through the paws and takes half of the speed.
-            velocity: after - along * (0.5 * jerk),
+            // The rope burns through the paws and takes half of the speed. The
+            // stretch of the rope can still have a part of the fall.
+            velocity: after - along * (after.dot(along).min(0.0) + 0.5 * jerk),
             stamina: 1.0,
             lost: true,
         };
@@ -1260,6 +1415,7 @@ pub(crate) mod tests {
         RopeParams {
             skin: 0.0,
             drag: 0.0,
+            stiff: 0.0,
             ..RopeParams::default()
         }
     }
@@ -1500,6 +1656,115 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_rope_that_gives_stops_a_fall_over_a_short_way() {
+        for long in [3.0, 8.0] {
+            let p = RopeParams::default();
+            let (mut line, mut body) = hanging(long, 0.0, &p);
+            let mut v = Vec3::Y * -7.0;
+            let (mut low, mut last, mut hardest): (f32, f32, f32) = (0.0, v.y, 0.0);
+            let mut high = f32::MIN;
+            for i in 0..180 {
+                let s = line.swing(body, v, 0.0, Vec3::ZERO, DT, &p);
+                body += s.travel * DT;
+                v = s.after;
+                hardest = hardest.max(v.y - last);
+                last = v.y;
+                low = low.max(body.length() - long);
+                if i > 30 {
+                    high = high.max(body.y);
+                }
+            }
+            assert!((0.12..0.95).contains(&low), "{long} m: {low} m of stretch");
+            // No step takes all of the speed.
+            assert!(hardest < 4.0, "{long} m: {hardest} m/s in one step");
+            // The end is at rest, at the length of the rope, with no big bounce.
+            assert!((body.length() - long).abs() < 0.02, "{body}");
+            assert!(high < 0.3 - long, "{long} m: {high}");
+            assert!(v.length() < 0.05 && line.stretch() < 0.02);
+        }
+    }
+
+    #[test]
+    fn a_rope_that_gives_does_not_change_a_soft_swing() {
+        let stiff = RopeParams {
+            stiff: 0.0,
+            ..RopeParams::default()
+        };
+        let end = |p: RopeParams| {
+            let (mut line, mut body) = hanging(6.0, 50.0, &p);
+            let mut v = Vec3::ZERO;
+            for _ in 0..400 {
+                let s = line.swing(body, v, 0.0, Vec3::ZERO, DT, &p);
+                body += s.travel * DT;
+                v = s.after;
+            }
+            body
+        };
+        let (a, b) = (end(stiff), end(RopeParams::default()));
+        assert!(a.distance(b) < 0.02, "{a} {b}");
+    }
+
+    #[test]
+    fn a_bend_slips_along_an_edge_after_the_bear() {
+        let p = RopeParams::default();
+        let mut rock = Rock::new(cliff(-30.0));
+        let hit = Hit {
+            point: Vec3::new(-2.0, 0.0, 0.0),
+            normal: Vec3::Y,
+            id: 0,
+        };
+        let run = |rock: &mut Rock<_>, p: &RopeParams| {
+            let mut body = Vec3::new(0.15, 0.2, 0.0);
+            let mut line = Line::new(&hit, body, p);
+            // Down for 5 m, then 6 m to the side.
+            for i in 0..600 {
+                let t = i as f32 / 300.0;
+                let next = Vec3::new(0.15, 0.2 - 5.0 * t.min(1.0), 6.0 * (t - 1.0).max(0.0));
+                line.wrap(rock, body, next, p);
+                line.slip(rock, next, DT, p);
+                body = next;
+                line.follow(body, p);
+            }
+            for _ in 0..120 {
+                line.slip(rock, body, DT, p);
+                line.follow(body, p);
+            }
+            (line, body)
+        };
+        let (line, body) = run(&mut rock, &p);
+        let at = line.pin();
+        // The shortest way over the edge crosses it at 6 m * 2 / (2 + 5).
+        assert!((0.7..2.6).contains(&at.z), "the bend is at {at}");
+        assert!(line.bends.len() <= 2, "{} bends", line.bends.len());
+        let (rough, _) = run(
+            &mut rock,
+            &RopeParams {
+                bend_friction: 0.0,
+                ..p
+            },
+        );
+        assert!(
+            line.out() < rough.out() + 0.01,
+            "{} {}",
+            line.out(),
+            rough.out()
+        );
+        // No part of the rope is in the rock.
+        let all: Vec<Vec3> = line.pins().chain([body]).collect();
+        for w in all.windows(2) {
+            for k in 0..=20 {
+                let deep = (rock.depth)(w[0].lerp(w[1], k as f32 / 20.0));
+                assert!(deep < 0.02, "{deep} m deep");
+            }
+        }
+        // A bend right above the bear stays where it is.
+        let before = line.clone();
+        let mut still = line;
+        still.slip(&mut rock, Vec3::new(0.15, -5.0, at.z), DT, &p);
+        assert!(still.pin().distance(before.pin()) < 0.04);
+    }
+
+    #[test]
     fn the_rope_bends_over_an_edge_and_gets_straight_again() {
         let p = RopeParams::default();
         let mut rock = Rock::new(cliff(-30.0));
@@ -1592,6 +1857,7 @@ pub(crate) mod tests {
         line.bends.push(Bend {
             at,
             out: Vec3::Y,
+            edge: Vec3::ZERO,
             rope,
         });
         line.out = rope + at.distance(body);

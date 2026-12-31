@@ -89,10 +89,12 @@ pub enum Piece {
     RopeWall,
     /// A block of 5 m with an edge to hang from.
     RopeEdge,
+    /// The same with 12 m, for the rappel.
+    RopeCliff,
 }
 
 /// All pieces, in the order of their lanes.
-pub const PIECES: [Piece; 20] = [
+pub const PIECES: [Piece; 21] = [
     Piece::Flat,
     Piece::Drop(40),
     Piece::Drop(80),
@@ -114,6 +116,7 @@ pub const PIECES: [Piece; 20] = [
     Piece::RopeSlide,
     Piece::RopeWall,
     Piece::RopeEdge,
+    Piece::RopeCliff,
 ];
 /// The stage is over the middle of these first pieces, so more pieces at the
 /// end do not move the old ones.
@@ -141,6 +144,7 @@ impl Piece {
             Piece::Slick => (0.0, -1.2),
             Piece::RopeSlide => (5.0, 0.0),
             Piece::RopeEdge => (5.0, 0.0),
+            Piece::RopeCliff => (12.0, 0.0),
             _ => (0.0, 0.0),
         }
     }
@@ -205,6 +209,7 @@ impl Piece {
             }
             Piece::RopeWall => vec![beam(4.4, 3.2, 6.0), block(5.0, 8.2, 11.0)],
             Piece::RopeEdge => vec![block(5.0, -3.0, 2.0)],
+            Piece::RopeCliff => vec![block(12.0, -3.0, 2.0)],
             Piece::Circuit => {
                 let down = 1.2 / 33f32.to_radians().tan();
                 let end = 9.6 + down;
@@ -478,6 +483,7 @@ pub fn parse_place(text: &str) -> Option<Place> {
         "rope_slide" => Place::Stage(Piece::RopeSlide),
         "rope_wall" => Place::Stage(Piece::RopeWall),
         "rope_edge" => Place::Stage(Piece::RopeEdge),
+        "rope_cliff" => Place::Stage(Piece::RopeCliff),
         "hill_up" => Place::HillUp,
         "hill_down" => Place::HillDown,
         "hill_side" => Place::HillSide,
@@ -587,6 +593,11 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_water", "jetty_beam", "", "f+jog @z1.4/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .1; f+jog+jump .12 #leap; f+jog @swim/3; f 1.2 #swim_on; 0 .8"),
     ("rope_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+rope .1 #plant; 0 .4; f @rope/3 #over_edge; 0 .8 #hang; 0+down 1.2 #down; 0 .5; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
     ("rope_edge_jog", "rope_edge", "", "f @z1.3/3; 0+rope .1 #plant; f+jog @rope/3 #over_edge; f 1.2; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
+    // The rappel (`rope_wall.rs`).
+    ("rappel_walk", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2.6 #walk_down; 0 .7 #stop; r 1 #to_the_side; 0 .4; 0+up 2 #up; 0+down @floor/9 #down; 0 .8"),
+    ("rappel_bound", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down .6; 0+down+jog 2 #bounds; 0 .8 #brake; 0+down+jog @floor/6 #bounds_on; 0 .8"),
+    ("rappel_kick", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 1.5; 0+jump .15 #kick; 0 2 #swing_back; 0+up @top/12 #up; 0 .5"),
+    ("rappel_one_arm", "rope_cliff", "R", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2; 0+down+jog 2 #bounds; 0 .8 #brake"),
 ];
 
 /// All cases of the course.

@@ -9,7 +9,10 @@
 #   options: --seeds 1,7,42 (a film: 1)  --cases NAME,NAME (the start of a name)
 #            --script "wall|r|f+jog @climb; f 1"  one case of your own
 #            --every 2 (film each 2nd step)  --jobs 3  --world (the zone
-#            behind the stage)
+#            behind the stage)  --bear throw:2,rappel:0 (switches of the bear,
+#            rust/game/src/bear_options.rs)  --near 3 (the side camera, 3 times
+#            as far away)  --ahead 1.2 (the side camera stands ahead of the
+#            bear, for a bear at a wall)
 #
 # OUT gets report.md (tools/bear_course_table.py explains the numbers),
 # report.json, and clips/: the play camera beside a camera at the side, at
@@ -20,7 +23,7 @@
 # to film and the real places of one zone about 15 min.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,23p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,27p' "$0"; exit 2; }
 out="$1"; shift
 seeds=""; cases=""; script=""; film=0; every=2; jobs=3; compare=""; extra=()
 while [ $# -gt 0 ]; do
@@ -32,6 +35,9 @@ while [ $# -gt 0 ]; do
     --every) every="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --compare) compare="$2"; shift 2 ;;
+    --near) extra+=("--bf-course-near=$2"); shift 2 ;;
+    --ahead) extra+=("--bf-course-ahead=$2"); shift 2 ;;
+    --bear) extra+=("--bf-bear=$2"); shift 2 ;;
     --world) extra+=("--bf-course-world=1"); shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac

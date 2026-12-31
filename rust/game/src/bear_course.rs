@@ -1181,7 +1181,10 @@ impl BfBearCourse {
         let w = a.start.way;
         let forward = Vector3::new(w.x, 0.0, w.y);
         let side = Vector3::new(w.y, 0.0, -w.x) * a.side_sign;
-        let eye = a.side_at + side * 1.45 - forward * 0.32 + Vector3::new(0.0, 0.2, 0.0);
+        let number = |name| arg(name).and_then(|s| s.parse::<f32>().ok());
+        let near = number("near").unwrap_or(1.0);
+        let forward = forward * (1.0 - number("ahead").unwrap_or(0.0) / 0.32);
+        let eye = a.side_at + (side * 1.45 - forward * 0.32 + Vector3::new(0.0, 0.2, 0.0)) * near;
         camera.look_at_from_position(eye, a.side_at);
         // The engine moves a camera at the end of the frame, after this draw.
         // Without this, both pictures are one step behind the bear.

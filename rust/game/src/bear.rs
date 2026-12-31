@@ -2,6 +2,7 @@
 
 use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
+use crate::bear_options::Options;
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
     find_grab, hang, hang_cost, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input,
@@ -50,6 +51,9 @@ const LOST_M: f32 = 6.0;
 pub(crate) fn in_the_air(t: &crate::terrain::BfTerrain, at: Vector3) -> bool {
     at.y > t.height_at(at.x, at.z) || t.in_cave(at.x, at.y, at.z)
 }
+
+/// A press of jump that is shorter than this is a tap, in seconds.
+const TAP_S: f32 = 0.11;
 
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
@@ -242,6 +246,11 @@ pub struct BfBear {
     #[export]
     #[init(val = 0.55)]
     jump_height: f32,
+
+    /// A tap of jump keeps this part of the height that is left.
+    #[export]
+    #[init(val = 0.35)]
+    tap_jump_part: f32,
 
     /// The gravity on the bear in m/s each second.
     #[export]
@@ -1470,6 +1479,8 @@ pub struct BfBear {
     /// The bear is in the curtain of this fall now (for the events).
     in_fall: Option<u32>,
 
+    /// The switches of the dev menu (`bear_options.rs`).
+    options: Options,
     /// The rope with the spike (`bear/rope_glue.rs`).
     rope: rope_glue::RopeKit,
     /// The bear floats now, or it is under water.
@@ -1531,6 +1542,9 @@ pub struct BfBear {
     wet_shown: [f32; PARTS],
 
     timers: JumpTimers,
+    /// How long the player holds the button of this jump. `None`: the height is
+    /// set, or the bear did not jump.
+    jump_held: Option<f32>,
     jump_was_down: bool,
     let_go_was_down: bool,
     mode: Mode,
@@ -1575,6 +1589,7 @@ impl ICharacterBody3D for BfBear {
         self.base_mut().add_to_group(BEAR_GROUP);
         self.build_body();
         self.flow_from_command_line();
+        self.options_from_command_line();
 
         // When a new zone shows, go to its start point.
         let tree = self.base().get_tree();
@@ -1770,6 +1785,27 @@ impl BfBear {
     #[func]
     pub fn seam_health(&self, part: GString) -> f32 {
         limb_index(&part).map_or(0.0, |i| self.seams.health(i))
+    }
+
+    /// The switches of the bear now (the dev menu shows them).
+    pub fn options(&self) -> Options {
+        self.options
+    }
+
+    /// Sets a switch of the bear (`bear_options.rs`), for example "throw". Gives
+    /// false if there is no such switch or value.
+    #[func]
+    pub fn set_option(&mut self, key: GString, value: i32) -> bool {
+        let key = key.to_string();
+        let done = u8::try_from(value).is_ok_and(|value| self.options.set(&key, value));
+        if done {
+            self.tape_action(tape::Action::Switch {
+                key: key.clone(),
+                value: value as u8,
+            });
+            self.event(&format!("switch:{key}:{value}"));
+        }
+        done
     }
 
     /// Tells if the bear tumbles now (it is a ragdoll).
@@ -2370,6 +2406,19 @@ impl BfBear {
             velocity.z = vz;
         }
 
+        // A short press of jump is a low jump.
+        if let Some(held) = self.jump_held {
+            if self.jump_was_down && held < TAP_S && self.options.is_on("low_jump") {
+                self.jump_held = Some(held + delta);
+            } else {
+                self.jump_held = None;
+                if !self.jump_was_down && velocity.y > 0.0 && self.options.is_on("low_jump") {
+                    velocity.y *= self.tap_jump_part.clamp(0.1, 1.0).sqrt();
+                    self.event("low_jump");
+                }
+            }
+        }
+
         // Gravity and the jump.
         if on_floor {
             velocity.y = velocity.y.max(0.0);
@@ -2379,8 +2428,10 @@ impl BfBear {
             } else {
                 1.0
             };
-            velocity.y =
-                (velocity.y - self.fall_acceleration * factor * delta).max(-self.max_fall_speed);
+            let gravity = self
+                .throw_gravity()
+                .unwrap_or(self.fall_acceleration * factor);
+            velocity.y = (velocity.y - gravity * delta).max(-self.max_fall_speed);
             // Warm air lifts the bear, up to the speed that the air gives.
             if self.lift.y > 0.0 && self.lift.x > velocity.y {
                 velocity.y = (velocity.y + self.lift.y * delta).min(self.lift.x);
@@ -2397,6 +2448,7 @@ impl BfBear {
             let height = self.jump_height * gait.jump_scale * (1.0 - self.ground_slow * 0.8);
             velocity.y = jump_speed(height, self.fall_acceleration);
             self.presses.forget_jump();
+            self.jump_held = Some(0.0);
             self.event("jump");
             // In a corner under a roof there is no room for a jump.
             let place = to_glam(self.base().get_global_position());

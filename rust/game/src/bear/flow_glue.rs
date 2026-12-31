@@ -1133,6 +1133,10 @@ impl BfBear {
         let position = path.at(time) + Vec3::Y * lift;
         self.base_mut().set_global_position(to_godot(position));
         self.base_mut().set_velocity(Vector3::ZERO);
+        if let Some(wall) = self.goes_over_edge() {
+            // It turns around on the way, with its face to the wall.
+            self.turn_to((-wall.x).atan2(-wall.z), delta);
+        }
         if part < 1.0 {
             self.mode = Mode::Mantle { time };
             return;
@@ -1140,6 +1144,7 @@ impl BfBear {
         self.mode = Mode::Walk;
         self.after_change();
         self.base_mut().set_velocity(to_godot(path.end));
+        self.hangs_over_edge();
     }
 
     /// Writes what the animation reads about this step.

@@ -4,12 +4,14 @@
 
 use crate::rope::RopeParams;
 use crate::rope_sign::{self, on_screen, Says, Sign};
-use crate::rope_throw::ThrowParams;
+use crate::rope_throw::{Style, ThrowParams};
+use crate::rope_wall::WallParams;
 use crate::worn_rope::{loops_left, WornMesh, WornParams, WornSwing};
 use glam::Vec3;
 use godot::classes::base_material_3d::{CullMode, Flags, ShadingMode, Transparency};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
+use godot::classes::node::PhysicsInterpolationMode;
 use godot::classes::{
     ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, Shader, ShaderMaterial,
     StandardMaterial3D,
@@ -47,6 +49,8 @@ pub struct RopeShow {
     pub sign: Option<(Sign, f32)>,
     /// The points already lie on the ground: no more sag.
     pub laid: bool,
+    /// The bear whips the rope to get the spike out: how far it is (0 to 1).
+    pub whip: Option<f32>,
     /// How near the spike is to coming out (0 to 1).
     pub loose: f32,
     /// The spike is in this paw of the bear: 0 is the left one.
@@ -293,6 +297,54 @@ pub struct BfRope {
     #[init(val = RopeParams::default().loose_hold_seconds)]
     loose_hold_seconds: f32,
 
+    /// How stiff the rope is when it catches the bear: a rope of 1 m swings on
+    /// its stretch with this many radians each second. 0: it does not stretch.
+    #[export]
+    #[init(val = RopeParams::default().stiff)]
+    stiffness: f32,
+
+    /// How much of the bounce goes in the first one (1: no bounce).
+    #[export]
+    #[init(val = RopeParams::default().stretch_damping)]
+    stretch_damping: f32,
+
+    /// A bend slips along an edge if the pull to the side is more than this part
+    /// of the push into the rock. 0: it stays where it is.
+    #[export]
+    #[init(val = RopeParams::default().bend_friction)]
+    bend_friction: f32,
+
+    /// In a rappel, the legs hold the middle of the bear this far from the rock,
+    /// in metres.
+    #[export]
+    #[init(val = WallParams::default().stand_off)]
+    stand_off_m: f32,
+
+    /// In a rappel, the feet step to the side at this speed, in m/s.
+    #[export]
+    #[init(val = WallParams::default().side_speed)]
+    wall_side_speed: f32,
+
+    /// A bound pushes off the rock at this speed, in m/s.
+    #[export]
+    #[init(val = WallParams::default().bound_kick)]
+    bound_kick: f32,
+
+    /// The rope runs through the paws at this speed in a bound, in m/s.
+    #[export]
+    #[init(val = WallParams::default().bound_speed)]
+    bound_speed: f32,
+
+    /// A bound comes back to the rock this fast, in m/s each second.
+    #[export]
+    #[init(val = WallParams::default().bound_back)]
+    bound_back: f32,
+
+    /// The bear goes over an edge backwards in this time, in seconds.
+    #[export]
+    #[init(val = WallParams::default().over_seconds)]
+    over_edge_seconds: f32,
+
     /// The thickness of the rope in metres.
     #[export]
     #[init(val = 0.011)]
@@ -391,14 +443,38 @@ impl BfRope {
             no_hold_grip: self.no_hold_grip,
             firm_hold_grip: self.firm_hold_grip.max(self.no_hold_grip + 0.01),
             loose_hold_seconds: self.loose_hold_seconds.max(0.1),
+            stiff: self.stiffness.max(0.0),
+            stretch_damping: self.stretch_damping.clamp(0.1, 2.0),
+            bend_friction: self.bend_friction.max(0.0),
             ..RopeParams::default()
         }
     }
 
-    /// The times of the throw and the yank. `None`: the spike goes and comes
-    /// at once.
-    pub fn throw_params(&self) -> Option<ThrowParams> {
-        self.real_throw.then(|| ThrowParams {
+    /// The tuning values of the rappel.
+    pub fn wall_params(&self) -> WallParams {
+        WallParams {
+            stand_off: self.stand_off_m.clamp(0.12, 0.35),
+            side_speed: self.wall_side_speed.max(0.0),
+            bound_kick: self.bound_kick.max(0.2),
+            bound_speed: self.bound_speed.max(0.2),
+            bound_back: self.bound_back.max(1.0),
+            over_seconds: self.over_edge_seconds.max(0.2),
+            ..WallParams::default()
+        }
+    }
+
+    /// The times of the throw and the yank in this style. `None`: the spike goes
+    /// and comes at once. The values of the node are the times of the fast
+    /// style. In the other styles, the bear swings the spike around, lobs it, and
+    /// hauls the rope in hand over hand (`ThrowParams::of`).
+    pub fn throw_params(&self, style: Style) -> Option<ThrowParams> {
+        if !self.real_throw {
+            return None;
+        }
+        if style != Style::Fast {
+            return Some(ThrowParams::of(style));
+        }
+        Some(ThrowParams {
             wind_up: self.wind_up_seconds.max(0.0),
             chain_wind_up: self.chain_wind_up_seconds.max(0.0),
             throw_speed: self.real_throw_speed.max(1.0),
@@ -407,6 +483,7 @@ impl BfRope {
             catch: self.catch_seconds.max(0.0),
             keep_press: self.keep_press_seconds.max(0.0),
             spare: self.spare_rope_m.max(0.1),
+            ..ThrowParams::of(Style::Fast)
         })
     }
 
@@ -451,6 +528,8 @@ impl BfRope {
         cone.set_material(&metal.upcast::<Material>());
         let mut spike = MeshInstance3D::new_alloc();
         spike.set_name("Spike");
+        // `draw` moves it in each frame, together with the end of the rope.
+        spike.set_physics_interpolation_mode(PhysicsInterpolationMode::OFF);
         spike.set_mesh(&cone);
         spike.set_visible(false);
         self.base_mut().add_child(&spike);
@@ -612,6 +691,7 @@ impl BfRope {
             },
             self.shake,
             self.shake_time,
+            self.show.whip,
         );
         let mesh = array_mesh(WornMesh::plain(&line, 0.5 * self.thickness_m.max(0.002)));
         if let Some(tube) = &mut self.tube {
@@ -623,7 +703,13 @@ impl BfRope {
             }
         }
         // The spike points into the rock. A loose one wiggles.
-        let wiggle = self.show.loose * self.show.loose * 0.25 * (self.shake_time * 31.0).sin();
+        // The wave of a whip gets to it at the end.
+        let whip = self
+            .show
+            .whip
+            .map_or(0.0, |w| ((w - 0.6) / 0.3).clamp(0.0, 1.0));
+        let loose = self.show.loose.max(whip * 1.2);
+        let wiggle = loose * loose * 0.25 * (self.shake_time * 31.0).sin();
         let dir = self.show.spike_dir.normalize_or(-Vec3::Y);
         let side = dir.any_orthonormal_vector();
         let dir = (dir + side * wiggle).normalize();
@@ -690,12 +776,24 @@ impl BfRope {
 /// The line that the rope is drawn along: through all pins, with a sag in
 /// the free part (the one that ends at pin `free`) and a shake that goes
 /// away.
-fn curve(pins: &[Vec3], free: usize, sag: f32, shake: f32, time: f32) -> Vec<Vec3> {
+///
+/// `whip` is how far a wave went that runs up the free part to the spike.
+fn curve(
+    pins: &[Vec3],
+    free: usize,
+    sag: f32,
+    shake: f32,
+    time: f32,
+    whip: Option<f32>,
+) -> Vec<Vec3> {
+    /// How high the wave is, and how long a part of the rope it takes.
+    const WAVE_M: f32 = 0.2;
+    const WAVE_PART: f32 = 0.13;
     let mut line = vec![pins[0]];
     for (i, w) in pins.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let long = a.distance(b);
-        let bent = i + 1 == free && (sag > 0.0 || shake > 1e-4);
+        let bent = i + 1 == free && (sag > 0.0 || shake > 1e-4 || whip.is_some());
         let n = if bent {
             ((long / PIECE_M).ceil() as usize).clamp(1, MAX_PIECES)
         } else {
@@ -712,6 +810,14 @@ fn curve(pins: &[Vec3], free: usize, sag: f32, shake: f32, time: f32) -> Vec<Vec
                 p.y -= 4.0 * t * (1.0 - t) * (sag * long * level).min(0.35);
                 let wave = (t * std::f32::consts::PI * 3.0).sin() * (time * 38.0).cos();
                 p += side * (shake * wave);
+                if let Some(gone) = whip {
+                    // The arm goes up and down first, and then the wave is off.
+                    let from_wave = (t - (1.1 - 1.2 * gone)) / WAVE_PART;
+                    let high = (WAVE_M * long.min(4.0) / 4.0) * (gone * 5.0).min(1.0);
+                    let up = (Vec3::Y - along * along.y).normalize_or(side);
+                    let up = (up + side).normalize_or(side);
+                    p += up * (high * (-from_wave * from_wave).exp() * (t * 12.0).min(1.0));
+                }
             }
             line.push(p);
         }
@@ -764,7 +870,7 @@ mod tests {
             Vec3::new(1.0, 4.0, 0.0),
             Vec3::new(3.0, 1.0, 0.0),
         ];
-        let line = curve(&pins, 2, 0.06, 0.02, 0.3);
+        let line = curve(&pins, 2, 0.06, 0.02, 0.3, None);
         for pin in pins {
             let near = line
                 .iter()
@@ -773,13 +879,23 @@ mod tests {
             assert!(near < 1e-3, "{pin}: {near}");
         }
         // A tight rope with no shake is straight.
-        assert_eq!(curve(&pins, 2, 0.0, 0.0, 0.3).len(), pins.len());
+        assert_eq!(curve(&pins, 2, 0.0, 0.0, 0.3, None).len(), pins.len());
         // A loose rope sags.
         let level = [Vec3::ZERO, Vec3::X * 4.0];
-        let low = curve(&level, 1, 0.06, 0.0, 0.0)
+        let low = curve(&level, 1, 0.06, 0.0, 0.0, None)
             .iter()
             .map(|p| p.y)
             .fold(f32::MAX, f32::min);
         assert!((-0.4..-0.1).contains(&low), "{low}");
+        // A wave goes from the bear to the spike, and both ends stay.
+        let level = [Vec3::X * 6.0, Vec3::ZERO];
+        let mut last = f32::MIN;
+        for gone in [0.3, 0.5, 0.7, 0.9] {
+            let line = curve(&level, 1, 0.0, 0.0, 0.0, Some(gone));
+            let top = line.iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            assert!(top.y > 0.08 && top.x > last, "{gone}: {top}");
+            assert_eq!(line[0], level[0]);
+            last = top.x;
+        }
     }
 }

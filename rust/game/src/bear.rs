@@ -2012,7 +2012,7 @@ impl BfBear {
     /// Tells if the stamina was gone and the bear cannot climb yet.
     #[func]
     pub fn is_exhausted(&self) -> bool {
-        self.exhausted
+        self.exhausted || self.pants_on_rope()
     }
 
     /// Sets how much of the bear shows (0 to 1). The follow camera fades

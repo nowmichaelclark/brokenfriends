@@ -6,9 +6,9 @@
 use super::*;
 use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
-    button, catch, find_target, ground_place, hold_of, quick_target, rest_until, rope_profile,
-    shore_target, stamina_on_rope, strain, swing_aim, takes_hit, throw_range, Act, Hold, Place,
-    Rope, RopeEvent, RopeParams, RopeProfile, NOTHING,
+    button, catch, find_target, ground_place, hold_of, needs_breath, quick_target, rest_until,
+    rope_profile, shore_target, stamina_on_rope, strain, swing_aim, takes_hit, throw_range, Act,
+    Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile, NOTHING,
 };
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
@@ -103,6 +103,12 @@ pub(super) struct RopeKit {
     rests: f32,
     /// The bear is at the top of its rope: it can't go up more, so it rests.
     at_top: bool,
+    /// The player still holds the push up that took the bear off its rope.
+    used_up: bool,
+    /// The bear came off the rock tired, and gets its breath back first.
+    pants: bool,
+    /// It hangs and pants since an earlier step.
+    panted: bool,
     /// The bear held a wall in the last step.
     climbed: bool,
     /// How long the bear pulls at the end of its rope, in seconds.
@@ -311,7 +317,18 @@ impl BfBear {
             velocity: to_glam(self.base().get_velocity()),
             wall: self.rope.wall,
             arms: [self.limbs.has(0), self.limbs.has(1)],
+            pants: if self.pants_on_rope() {
+                1.0 - 0.6 * self.stamina / self.rope.p.pants_until.max(0.01)
+            } else {
+                0.0
+            },
         })
+    }
+
+    /// Tells if the bear hangs on its rope to get its breath back. It does not
+    /// go up or take the rock until then.
+    pub(super) fn pants_on_rope(&self) -> bool {
+        self.rope.pants && self.rope.rope.hangs()
     }
 
     fn rope_place(&self) -> Place {
@@ -357,7 +374,7 @@ impl BfBear {
             w if w < 0.0 => -p.down_speed * can.down_part,
             _ => 0.0,
         };
-        if wanted > 0.0 && (self.exhausted || self.stamina <= 0.0) {
+        if wanted > 0.0 && (self.exhausted || self.stamina <= 0.0 || self.pants_on_rope()) {
             wanted = 0.0;
         }
         let step = p.reel_accel * delta;
@@ -444,7 +461,10 @@ impl BfBear {
         // The player pulls at the rope: the bear takes it and hangs. From a
         // wall, it goes on up the rope. From the ground, it leaps into it.
         let in_air = place == Place::Air && self.air_time > self.coyote_time;
-        let pulls = self.rope.wants > 0.0 && can.up_part > 0.0;
+        // The push that took the bear off its rope, onto the rock or the top, is
+        // used up. If not, it goes back and forth between the two.
+        self.rope.used_up &= self.rope.wants > 0.0;
+        let pulls = self.rope.wants > 0.0 && can.up_part > 0.0 && !self.rope.used_up;
         let free = !matches!(self.mode, Mode::Mantle { .. });
         if (pulls || (jump && in_air)) && free && self.take_rope(place) {
             return false;
@@ -518,15 +538,14 @@ impl BfBear {
         match act {
             Act::Nothing => {}
             Act::PullBack => {
-                let below = match &self.rope.rope {
-                    // Also if the rope goes over an edge above the bear.
-                    Rope::Planted(planted) if planted.on_bear => body.y - planted.hit.point.y,
+                let far = match &self.rope.rope {
+                    Rope::Planted(planted) => planted.left_behind(body),
                     _ => 0.0,
                 };
                 self.rope.replant = place == Place::Wall
                     && can.can_plant
-                    && p.replant_below > 0.0
-                    && below >= p.replant_below;
+                    && p.replant_far > 0.0
+                    && far >= p.replant_far;
                 self.rope_back();
             }
             Act::Throw => {
@@ -1065,9 +1084,11 @@ impl BfBear {
             return;
         }
         if self.rope.reel > 0.0 && self.climb_over_top() {
+            self.rope.used_up = true;
             return;
         }
         if self.rope.reel > 0.0 && self.take_rock_at_spike(wish) {
+            self.rope.used_up = true;
             return;
         }
         // At the top of the rope with no place to stand, the bear goes on up
@@ -1086,8 +1107,9 @@ impl BfBear {
         if wish == Vector2::ZERO || self.stamina >= self.rope.rests {
             self.rope.rests = 0.0;
         }
-        if self.rope.rests == 0.0 {
+        if self.rope.rests == 0.0 && !self.rope.pants {
             self.try_grab(delta, wish);
+            self.rope.used_up = matches!(self.mode, Mode::Climb(_));
         }
     }
 
@@ -1171,6 +1193,7 @@ impl BfBear {
         if way.length() > stops
             || self.regrab_left > 0.0
             || self.exhausted
+            || self.rope.pants
             || !self.gait_profile().climb.can_climb
         {
             return false;
@@ -1492,6 +1515,15 @@ impl BfBear {
                 self.event("rope_rest");
                 on_floor = false;
             }
+        }
+        if climbs || self.swimming || self.stamina >= p.pants_until {
+            self.rope.pants = false;
+        } else if off_wall && needs_breath(self.stamina, &p) {
+            self.rope.pants = true;
+        }
+        let pants = self.pants_on_rope();
+        if pants != std::mem::replace(&mut self.rope.panted, pants) {
+            self.event(if pants { "rope_pants" } else { "rope_rested" });
         }
         if climbs || on_floor || self.swimming {
             self.rope.rests = 0.0;

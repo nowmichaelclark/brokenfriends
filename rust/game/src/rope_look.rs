@@ -245,12 +245,18 @@ pub struct BfRope {
     #[init(val = ThrowParams::default().spare)]
     spare_rope_m: f32,
 
-    /// On a wall this far above its spike, in metres, one press takes the
-    /// spike along: it comes back, and the bear plants it where it is. 0: a
-    /// press only pulls it back.
+    /// On rock this far from its spike, in metres, one press takes the spike
+    /// along: it comes back, and the bear plants it where it is. 0: a press only
+    /// pulls it back.
     #[export]
-    #[init(val = RopeParams::default().replant_below)]
-    replant_below_m: f32,
+    #[init(val = RopeParams::default().replant_far)]
+    replant_far_m: f32,
+
+    /// A tired bear that comes off the rock hangs on its rope and pants until it
+    /// has this much strength (0 to 1). 0: it goes on at once.
+    #[export]
+    #[init(val = RopeParams::default().pants_until)]
+    pants_until_part: f32,
 
     /// How far the game looks around the aim for a good place, in degrees.
     #[export]
@@ -354,7 +360,8 @@ impl BfRope {
     pub fn params(&self) -> RopeParams {
         RopeParams {
             length: self.length_m.max(1.0),
-            replant_below: self.replant_below_m.max(0.0),
+            replant_far: self.replant_far_m.max(0.0),
+            pants_until: self.pants_until_part.clamp(0.0, 1.0),
             rest_seconds: self.rest_seconds.max(0.0),
             up_speed: self.up_speed.max(0.0),
             down_speed: self.down_speed.max(0.0),

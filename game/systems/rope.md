@@ -53,9 +53,14 @@ materials are guesses.
   `rest_until` says when it takes the wall again. `strain` counts the pull at
   the end of the rope, also in leaps out of the water (`rope_pulled_out`).
   Such a leap does not start a hang.
-- **A tall climb:** `replant_below_m` (2 m; 0 turns it off) is from where on a
-  press on a wall takes the spike along (`rope_replant`). `rope_far_below` is
-  the orange ring of a tired climber (`far_below` in `rope_sign.rs`).
+- **A tall climb:** `replant_far_m` (2 m; 0 is off): from there on, a press on
+  the rock takes the spike along (`left_behind`, `rope_replant`).
+  `rope_far_below` is the orange ring of a tired climber (`far_below`).
+- **Panting:** `pants_until_part` (0.5; 0 is off), `needs_breath`, events
+  `rope_pants` and `rope_rested`, `RopeMove::pants` for the pose. `used_up` is
+  a push up that already took the bear off its rope.
+- **Paws and rock:** `RopePose::holds` and `keep_out` stop a paw where the way
+  from the body to its hold meets rock (up to 4 rays each step).
 - **Worn:** one mesh of about 2,500 triangles and one draw call, made once.
   It is a child of the body part. The ragdoll gets a copy.
 - **The sign** is looked up each 0.1 s in the air (at most 0.5 ms, 0.2 to 0.3 ms

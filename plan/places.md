@@ -45,7 +45,7 @@ parts it is whole. Only mud, salt and lava have cells. Turf hides most of it.
 A height map has one height for each place, so it has no overhang.
 `rust/worldgen/src/rocks/lintel.rs` adds the rock that hangs out:
 
-- **Outcrops:** the bare rock round each cave mouth, with a hard part over the way
+- **Outcrops:** the bare rock round the cave mouths on steep slopes, with a hard part over the way
   in and more rock at one side than at the other.
 - **Shelves:** up to 110 in a world, on faces of 48 degrees and more, 8 m high. A
   hard bed stands out, and the bear can stand on it. Where the cliff stands in a

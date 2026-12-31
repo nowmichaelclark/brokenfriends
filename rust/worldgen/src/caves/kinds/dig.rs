@@ -9,7 +9,7 @@
 use super::super::build::{dist2, Land, Rng};
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
 use super::super::field::grain_depth;
-use super::super::forms::{PoolPlan, Sponge};
+use super::super::forms::{PoolPlan, Sponge, DIP};
 use super::super::grain::{Grain, GrainWorld};
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
@@ -780,6 +780,9 @@ impl<'a> Dig<'a> {
         self.events(e, steps, (0.0, 1.0));
         for (at, level) in wet {
             self.pool(at, level);
+            if let Some(p) = self.extra.pools.last_mut() {
+                p.note = DIP;
+            }
         }
         e
     }

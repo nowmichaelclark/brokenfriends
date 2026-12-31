@@ -276,13 +276,13 @@ Where: Claude Code. Model: Opus 5.5, medium.
 
 ## S-272
 
-**Build: the camera on the rope** (`rope.md`, "What is left"). It must show the way that the bear swings, and in a rappel the ground below. The look belongs to the player (`game/systems/bear.md`), so ask Mikey with a film before it turns by itself.
+**Mikey tries the camera on the rope.** It is built as a switch, and it is off, because the look belongs to the player. In a rappel, it goes beside the wall and looks down. In a swing, it goes behind one end of the swing. A turn of the look stops it. In the game: hold Back (or F10), page "Bear and rope". Question: on, off, or only in a rappel? The same page has two more moves that are off: a slower pull over an edge (`heave`), and feet that meet a wall by themselves in a swing (`feet_first`: in 5 reckless trips, 1 tumble on the rope and not 7).
 
-Where: Claude Code. Model: Opus 5.5, high.
+Where: Mikey.
 
 ## S-273
 
-**Fix: open faults of climbing and swimming.** From S-262: the bear climbs down into the edge of a rock deep in a cave and is put back (plain seed 42 at (27.3, -204.3, 335.5)); a small put-back at the stepping stones (seed 7 near (-256, 201)). From `inbox.md`: 32 swims in 23 s in a shallow stream (plain seed 7 at (-478.6, 224.5, -147.9); on 2027-01-01, walks over it in four directions gave 3 swims in 20 s at most, so look at the way of the bot); a fast river holds the bear 6 to 9 cm too low.
+**Fix: open faults of climbing and swimming.** From S-262: the bear climbs down into the edge of a rock deep in a cave and is put back (plain seed 42 at (27.3, -204.3, 335.5)); a small put-back at the stepping stones (seed 7 near (-256, 201)). From `inbox.md`: 32 swims in 23 s in a shallow stream (plain seed 7 at (-478.6, 224.5, -147.9); on 2027-01-01, walks over it in four directions gave 3 swims in 20 s at most, so look at the way of the bot).
 
 Where: Claude Code. Model: Opus 5.5, high.
 

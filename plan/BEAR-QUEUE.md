@@ -7,13 +7,13 @@ Take the first **ready** row of "Build", unless Mikey names one. Specs: `bear.md
 | # | Row | Status |
 |---|---|---|
 | S-274 | Watch the films of the rope and pick the throw, or try it in the game | **ready** |
+| S-272 | Try the camera on the rope and two more moves, all off now: keep which? | **ready** |
 | S-264 | Put the bear work (draft PR #123, with #121 and #106 in it) on `main`? | **ready** |
 
 ## Build
 | # | Row | Play | Model, effort | Status |
 |---|---|---|---|---|
 | S-271 | Small moves: a short press gives a low jump, and more from the inbox | S-274 | Opus 5.5, medium | **ready** |
-| S-272 | The camera on the rope | S-274 | Opus 5.5, high | after S-274 |
 | S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 
 ## Tune, Fix and Speed

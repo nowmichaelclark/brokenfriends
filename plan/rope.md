@@ -278,7 +278,8 @@ velocity, so a different thing can be there. Three ideas to start from:
 
 ## What is left
 
-1. The camera on the rope. It must show the way that the bear swings.
+1. The camera on the rope is built as a switch, and it is off (S-272). Mikey says
+   if it stays.
 2. A bot task that goes down a cliff and up again (a scripted check exists:
    `tools/rope-film.sh check`).
 3. The sound of the rope and the spike.

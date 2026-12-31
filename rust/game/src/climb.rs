@@ -70,6 +70,22 @@ pub struct ClimbParams {
     pub drain_per_second: f32,
     /// The part of the drain on the least steep surface (0 to 1).
     pub gentle_drain_factor: f32,
+    /// The part of the speed into the wall that carries the bear up it after
+    /// a grab (0 to 1).
+    pub carry_up: f32,
+    /// The part of the speed along the wall that stays after a grab (0 to 1).
+    pub carry_along: f32,
+    /// How fast the paws stop that speed on firm ground, in m/s each second.
+    pub carry_brake: f32,
+    /// How fast the climb gets to its speed, in m/s each second.
+    pub climb_acceleration: f32,
+    /// The speed of a scramble on all fours up a slope, in m/s.
+    pub scramble_speed: f32,
+    /// How fast the paws stop the speed of the run in a scramble, in m/s
+    /// each second.
+    pub scramble_brake: f32,
+    /// The stamina that a scramble uses each second.
+    pub scramble_drain: f32,
 }
 
 impl Default for ClimbParams {
@@ -92,6 +108,13 @@ impl Default for ClimbParams {
             let_go_slide_speed: 1.5,
             drain_per_second: 1.0 / 30.0,
             gentle_drain_factor: 0.3,
+            carry_up: 0.6,
+            carry_along: 0.8,
+            carry_brake: 11.0,
+            climb_acceleration: 9.0,
+            scramble_speed: 1.8,
+            scramble_brake: 4.0,
+            scramble_drain: 1.0 / 18.0,
         }
     }
 }
@@ -190,6 +213,27 @@ pub fn stamina_drain(angle: f32, moving: bool, sliding: bool, p: &ClimbParams) -
     p.drain_per_second * (p.gentle_drain_factor + (1.0 - p.gentle_drain_factor) * steep)
 }
 
+/// Up to this slope the bear scrambles at full speed, and on a slope steeper
+/// than the second one it climbs, in degrees.
+const SCRAMBLE_DEGREES: (f32, f32) = (63.0, 70.0);
+
+/// On a real wall, a bear in a hurry climbs a little faster: this part of a
+/// scramble (about 0.95 m/s).
+const WALL_HURRY: f32 = 0.22;
+
+/// Tells how much of a scramble the bear can do, from 0 to 1, on a face of
+/// this angle with this much stamina. It slows down before it is tired.
+pub fn scramble_share(angle: f32, grip: f32, stamina: f32, p: &ClimbParams) -> f32 {
+    let (full, none) = SCRAMBLE_DEGREES;
+    let slope = ((none - angle.to_degrees()) / (none - full)).clamp(0.0, 1.0);
+    let strength = ((stamina - 0.06) / 0.24).clamp(0.0, 1.0);
+    if grip < p.firm_grip {
+        0.0
+    } else {
+        slope.max(WALL_HURRY) * strength
+    }
+}
+
 /// The result of one climb step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -222,6 +266,34 @@ pub struct Climb {
     pub hop_speed: f32,
     /// How fast the hop speed goes down, in m/s each second.
     hop_decay: f32,
+    /// The way of the hop on the wall (right, up), 1 long.
+    pub hop_way: Vec2,
+    /// The speed that the bear brought to the wall (right, up), in m/s. The
+    /// paws stop it.
+    pub carry: Vec2,
+    /// The speed of the climb from the stick (right, up), in m/s.
+    pub pull: Vec2,
+    /// How much the bear scrambles, from 0 (it climbs) to 1.
+    pub scramble: f32,
+    /// How long the bear pushes at a place where the climb can't go on, in
+    /// seconds.
+    pub blocked: f32,
+}
+
+/// The fastest that a grab carries the bear up the wall, in m/s.
+const CARRY_UP_MAX: f32 = 2.4;
+
+/// Gives the speed on the wall (right, up) that a bear keeps when it grabs
+/// it with this velocity. The speed into the wall goes up it.
+pub fn carry_onto_wall(velocity: Vec3, normal: Vec3, p: &ClimbParams) -> Vec2 {
+    let (right, up) = wall_axes(normal);
+    let into = (-velocity.dot(normal)).max(0.0);
+    let along = p.carry_along.clamp(0.0, 1.0);
+    let rise = velocity.dot(up);
+    // The push into the wall lifts the bear. A fast fall goes on down until
+    // the paws hold.
+    let vertical = (rise * along + into * p.carry_up.clamp(0.0, 1.0)).min(CARRY_UP_MAX);
+    Vec2::new(velocity.dot(right) * along, vertical)
 }
 
 impl Climb {
@@ -241,7 +313,35 @@ impl Climb {
             travel: 0.0,
             hop_speed: 0.0,
             hop_decay: 0.0,
+            hop_way: Vec2::Y,
+            // On a slippery wall, the slide has the speed down already.
+            carry: if grip >= p.firm_grip {
+                carry_onto_wall(velocity, hit.normal, p)
+            } else {
+                let c = carry_onto_wall(velocity, hit.normal, p);
+                Vec2::new(c.x, c.y.max(0.0))
+            },
+            pull: Vec2::ZERO,
+            scramble: 0.0,
+            blocked: 0.0,
         }
+    }
+
+    /// Brings the scramble to `share` in about 0.2 s. The first step of a
+    /// climb takes it at once.
+    pub fn set_scramble(&mut self, share: f32, dt: f32) {
+        self.scramble = if self.travel == 0.0 {
+            share
+        } else {
+            self.scramble + (share - self.scramble).clamp(-5.0 * dt, 5.0 * dt)
+        };
+    }
+
+    /// Stops the bear on the wall.
+    pub fn stop(&mut self) {
+        self.carry = Vec2::ZERO;
+        self.pull = Vec2::ZERO;
+        self.hop_speed = 0.0;
     }
 
     /// Tells if a hop up the wall is in progress.
@@ -249,12 +349,19 @@ impl Climb {
         self.hop_speed > 0.0
     }
 
-    /// Starts a hop up the wall. The bear goes `height` metres up in
-    /// `time` seconds. A hop in progress is not changed.
-    pub fn hop(&mut self, height: f32, time: f32) {
+    /// Starts a hop on the wall. The bear goes `height` metres in `time`
+    /// seconds, the way of the stick (right, up): up with no stick, and
+    /// never down. A hop in progress is not changed.
+    pub fn hop(&mut self, way: Vec2, height: f32, time: f32) {
         if self.is_hopping() {
             return;
         }
+        let way = Vec2::new(way.x, way.y.max(0.0));
+        self.hop_way = if way.length() > 0.3 {
+            way.normalize()
+        } else {
+            Vec2::Y
+        };
         let time = time.max(0.05);
         // The speed goes down in a straight line to 0.
         self.hop_speed = 2.0 * height.max(0.0) / time;
@@ -265,6 +372,13 @@ impl Climb {
     pub fn slide_velocity(&self) -> Vec3 {
         let (_, up) = wall_axes(self.normal);
         -up * self.slide_speed
+    }
+
+    /// Gives the velocity of the bear on the wall, in the world.
+    pub fn velocity(&self) -> Vec3 {
+        let (right, up) = wall_axes(self.normal);
+        let v = self.pull + self.carry + self.hop_way * self.hop_speed;
+        right * v.x + up * (v.y - self.slide_speed)
     }
 
     /// Moves the bear for one step. `input` is (right, up) on the wall,
@@ -278,6 +392,8 @@ impl Climb {
     ) -> Step {
         let (right, up) = wall_axes(self.normal);
         let hold = p.hold();
+        let blocked = std::mem::replace(&mut self.blocked, 0.0);
+        let pushes = if input.length() > 0.3 { dt } else { 0.0 };
 
         // The slide.
         let along = p.gravity * slope_angle(self.normal).sin();
@@ -288,8 +404,20 @@ impl Climb {
             };
         }
 
-        let velocity = (right * input.x + up * input.y) * p.climb_speed - up * self.slide_speed
-            + up * self.hop_speed;
+        // The stick, and the speed that the bear brought to the wall.
+        let share = self.scramble;
+        let speed = p.climb_speed + (p.scramble_speed - p.climb_speed).max(0.0) * share;
+        let want = input * speed;
+        // In a scramble, the speed of the run goes over into the speed of the
+        // paws. On a wall it comes on top.
+        let way = want.normalize_or_zero();
+        let has = self.carry.dot(way).clamp(0.0, want.length());
+        let want = want - way * has * share;
+        self.pull += (want - self.pull).clamp_length_max(p.climb_acceleration * dt);
+        let velocity = self.velocity();
+        let brake = p.carry_brake + (p.scramble_brake - p.carry_brake) * share;
+        let hold_back = brake * self.grip.clamp(0.2, 1.0) * dt;
+        self.carry -= self.carry.clamp_length_max(hold_back);
         self.hop_speed = (self.hop_speed - self.hop_decay * dt).max(0.0);
         let moved = velocity * dt;
         let dist = moved.length();
@@ -322,6 +450,21 @@ impl Climb {
             below = surface.cast(from, from - dir * (dist + p.half_height));
         }
         let Some(below) = below else {
+            // The edge is thin or has a groove behind it: the bear reaches
+            // over it.
+            if input.y > 0.3 {
+                if let Some(feet) = self.over_the_edge(surface, p) {
+                    return Step::Ground { feet };
+                }
+            }
+            // A slow bear stops at the edge and holds on. A fast one goes on
+            // with its speed.
+            let holds = self.slide_speed < 0.01 && velocity.length() < 1.2 * speed.max(0.5);
+            if holds && surface.cast(self.centre, self.centre - depth).is_some() {
+                self.stop();
+                self.blocked = blocked + pushes;
+                return Step::Hold;
+            }
             return Step::LetGo { velocity };
         };
         let angle = slope_angle(below.normal);
@@ -329,6 +472,13 @@ impl Climb {
             return Step::Ground { feet: below.point };
         }
         if angle > p.max_angle {
+            // Too steep for these paws. A bear that came from a flatter place
+            // stops at the edge of it and holds on.
+            if self.angle <= p.max_angle && self.slide_speed < 0.01 {
+                self.stop();
+                self.blocked = blocked + pushes;
+                return Step::Hold;
+            }
             return Step::LetGo { velocity };
         }
 
@@ -355,6 +505,25 @@ impl Climb {
         self.put_on(surface, near, centre, dt, p);
         self.angle = angle;
         Step::Hold
+    }
+
+    /// Looks for a place to stand behind the edge above the bear, as far as its
+    /// arms reach.
+    fn over_the_edge(&self, surface: &mut impl Surface, p: &ClimbParams) -> Option<Vec3> {
+        let into = Vec3::new(-self.normal.x, 0.0, -self.normal.z).normalize_or_zero();
+        let high = self.centre + Vec3::Y * 2.0 * p.half_height;
+        for k in 1..=5 {
+            let over = high + into * (0.13 * k as f32);
+            // Something is in the way over the edge.
+            if surface.cast(high, over).is_some() {
+                return None;
+            }
+            let hit = surface.cast(over, over - Vec3::Y * 4.0 * p.half_height);
+            if let Some(hit) = hit.filter(|h| slope_angle(h.normal) < p.stop_angle) {
+                return Some(hit.point);
+            }
+        }
+        None
     }
 
     /// Puts the bear at `centre` on the surface of `hit`.
@@ -438,6 +607,35 @@ mod tests {
         fn grip(&mut self, _hit: &Hit) -> f32 {
             self.grip
         }
+    }
+
+    /// The speed on a long face of `degrees` after `seconds`, and the most.
+    fn scramble_on(degrees: f32, seconds: f32, stamina: f32) -> (f32, f32) {
+        let p = ClimbParams::default();
+        let mut ground = Ground::new(ramp(degrees, 100.0), 1.0);
+        let mut c = on_ramp(&mut ground, 2.0);
+        c.travel = 0.0;
+        let run = c.normal * Vec3::new(-3.2, 0.0, -3.2);
+        c.carry = carry_onto_wall(run, c.normal, &p);
+        let mut most = 0f32;
+        for _ in 0..(seconds / DT) as usize {
+            let share = scramble_share(c.angle, c.grip, stamina, &p);
+            c.set_scramble(share, DT);
+            c.step(&mut ground, Vec2::Y, DT, &p);
+            most = most.max(c.velocity().length());
+        }
+        (c.velocity().length(), most)
+    }
+
+    #[test]
+    fn a_bear_scrambles_up_a_slope_and_climbs_a_wall() {
+        let (slope, burst) = scramble_on(56.0, 1.5, 1.0);
+        assert!((slope - 1.8).abs() < 0.1, "{slope}");
+        assert!(burst > 1.85 && burst < 2.6, "{burst}");
+        let (wall, _) = scramble_on(75.0, 1.5, 1.0);
+        assert!((wall - 0.94).abs() < 0.05, "{wall}");
+        let (weak, _) = scramble_on(56.0, 1.5, 0.06);
+        assert!((weak - 0.7).abs() < 0.05, "{weak}");
     }
 
     /// Flat ground, then a ramp that starts at x = 0, then a flat top at
@@ -548,6 +746,45 @@ mod tests {
     }
 
     #[test]
+    fn a_run_into_a_wall_goes_on_up_it() {
+        let p = ClimbParams::default();
+        let mut ground = Ground::new(ramp(80.0, 3.0), 1.0);
+        let from = Vec3::new(-1.0, 1.5, 0.0);
+        let hit = ground.cast(from, from + Vec3::X * 4.0).expect("the ramp");
+        let rise = |velocity: Vec3, ground: &mut Ground<_>| {
+            let mut climb = Climb::start(ground, hit, velocity, &p);
+            let start = climb.centre;
+            for _ in 0..60 {
+                assert_eq!(climb.step(ground, Vec2::ZERO, DT, &p), Step::Hold);
+            }
+            assert!(climb.velocity().length() < 1e-3);
+            climb.centre - start
+        };
+        let run = rise(Vec3::new(3.2, 0.0, 0.0), &mut ground);
+        assert!((0.1..0.3).contains(&run.y), "{run}");
+        // A fast fall skids down before the paws hold, and a run past the
+        // wall goes on to the side.
+        let fall = rise(Vec3::new(0.2, -4.0, 0.0), &mut ground);
+        assert!((-0.6..-0.2).contains(&fall.y), "{fall}");
+        let past = rise(Vec3::new(1.0, 0.0, 2.0), &mut ground);
+        assert!(past.z > 0.05, "{past}");
+    }
+
+    #[test]
+    fn a_hop_goes_the_way_of_the_stick() {
+        let p = ClimbParams::default();
+        let mut ground = Ground::new(ramp(80.0, 5.0), 1.0);
+        let mut climb = on_ramp(&mut ground, 2.0);
+        let start = climb.centre;
+        climb.hop(Vec2::new(1.0, 0.0), 0.35, 0.25);
+        while climb.is_hopping() {
+            climb.step(&mut ground, Vec2::ZERO, DT, &p);
+        }
+        let way = climb.centre - start;
+        assert!(way.z.abs() > 0.3 && way.y.abs() < 0.02, "{way}");
+    }
+
+    #[test]
     fn a_move_to_the_side_keeps_the_height() {
         let p = ClimbParams::default();
         let mut ground = Ground::new(ramp(80.0, 3.0), 1.0);
@@ -558,7 +795,8 @@ mod tests {
         }
         assert!((climb.centre.y - start.y).abs() < 0.005);
         let moved = (climb.centre.z - start.z).abs();
-        assert!((moved - 2.0 * p.climb_speed).abs() < 0.02, "moved {moved}");
+        // The start takes a moment (`climb_acceleration`).
+        assert!((moved - 2.0 * p.climb_speed).abs() < 0.04, "moved {moved}");
         assert!((climb.travel - moved).abs() < 0.02);
     }
 
@@ -668,11 +906,11 @@ mod tests {
         let mut ground = Ground::new(ramp(90.0 - 1e-3, 30.0), 1.0);
         let mut climb = on_ramp(&mut ground, 1.0);
         let start = climb.centre.y;
-        climb.hop(0.35, 0.25);
+        climb.hop(Vec2::Y, 0.35, 0.25);
         assert!(climb.is_hopping());
         // A second hop in the air does not stack.
         let speed = climb.hop_speed;
-        climb.hop(5.0, 0.25);
+        climb.hop(Vec2::Y, 5.0, 0.25);
         assert_eq!(climb.hop_speed, speed);
         // The stick is neutral. Only the hop moves the bear.
         for _ in 0..60 {

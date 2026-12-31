@@ -37,6 +37,17 @@ impl BfBear {
             paddle_acceleration: self.paddle_acceleration,
             thick_accel_loss: self.thick_accel_loss,
             water_drag: self.water_drag,
+            glide_fade: if self.flow_water {
+                self.glide_fade
+            } else {
+                0.0
+            },
+            glide_fade_under: if self.flow_water {
+                self.glide_fade_under
+            } else {
+                0.0
+            },
+            glide_turn: self.glide_turn_degrees.to_radians(),
             thick_drag: self.thick_drag,
             thick_paddle_viscosity: self.thick_paddle_viscosity,
             thick_paddle_stamina_seconds: self.thick_paddle_stamina_seconds,
@@ -102,13 +113,24 @@ impl BfBear {
         };
         let line = swim::float_line(self.wet.mean(), density, &p);
         let was_swimming = self.swimming;
+        // A leap takes the bear out of the water.
+        if self.leap_left > 0.0 && self.base().get_velocity().y > 0.0 {
+            self.water_state = WaterState::Dry;
+            return false;
+        }
         let state = swim::classify(depth, below, self.swimming, line, &p);
         match (self.swimming, state == WaterState::Swim, self.water) {
             (false, true, Some(w)) => {
                 // Wade in, or fall in from above.
                 self.swimming = true;
+                self.swim_spin = 0.0;
                 let mut velocity = self.base().get_velocity();
-                velocity.y = velocity.y.max(-self.water_entry_speed.max(0.0));
+                let fastest = if self.flow_water {
+                    self.plunge_speed
+                } else {
+                    self.water_entry_speed
+                };
+                velocity.y = velocity.y.max(-fastest.max(0.0));
                 self.base_mut().set_velocity(velocity);
                 self.thrown = None;
                 self.event(&format!("swim_start:#{}:{}", w.number, w.kind));
@@ -134,6 +156,10 @@ impl BfBear {
                 self.event("dive_start");
             } else {
                 self.event("dive_end");
+                // A bear that swims up fast with the button held leaps on.
+                if self.rise_down && self.base().get_velocity().y > 0.6 && self.leap() {
+                    return false;
+                }
             }
             self.splash_burst();
         }
@@ -158,6 +184,31 @@ impl BfBear {
         }
     }
 
+    /// A leap out of the water, with the speed that the bear has. Gives true
+    /// if the bear is in the air now.
+    fn leap(&mut self) -> bool {
+        let limbs = swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &self.swim_params());
+        let thin = self.water.is_some_and(|w| w.viscosity < 0.5);
+        if !self.flow_water || self.exhausted || !thin || limbs < 0.3 {
+            return false;
+        }
+        let mut velocity = self.base().get_velocity();
+        let up = jump_speed(self.water_leap_height * limbs, self.fall_acceleration);
+        velocity.y = velocity.y.max(up);
+        self.base_mut().set_velocity(velocity);
+        self.stamina = (self.stamina - self.water_leap_stamina.max(0.0)).max(0.0);
+        self.leap_left = 0.3;
+        self.leaps = true;
+        self.swimming = false;
+        self.diving = false;
+        self.water_state = WaterState::Dry;
+        self.after_change();
+        self.presses.forget_jump();
+        self.event("leap_water");
+        self.splash_burst();
+        true
+    }
+
     /// One step of a bear that floats or dives: the float spring or the push
     /// up and down, the paddle, the viscosity, the current and the stamina
     /// (`swim::swim_step`). At the surface, then the bank: a low bank is a
@@ -166,6 +217,10 @@ impl BfBear {
         let Some(w) = self.water else {
             return;
         };
+        if !self.diving && self.presses.take_jump(self.jump_buffer_time) && self.leap() {
+            self.base_mut().move_and_slide();
+            return;
+        }
         let p = self.swim_params();
         let feet = self.base().get_global_position();
         let mut velocity = self.base().get_velocity();
@@ -182,7 +237,9 @@ impl BfBear {
                 wish: [wish.x, wish.y],
                 jog,
                 dive: self.diving.then_some(vertical),
-                speed_scale: swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &p),
+                // A ball drifts to its limbs a little faster than it wriggles.
+                speed_scale: swim::limb_speed(self.limbs.arms(), self.limbs.legs(), &p)
+                    .max(if self.is_ball() { 0.5 } else { 0.0 }),
                 wind: [self.wind.x, self.wind.z],
                 wet: self.wet.mean(),
                 stamina: self.stamina,
@@ -199,14 +256,28 @@ impl BfBear {
         self.paddling = out.paddling;
         self.swim_jog = jog && !self.exhausted;
         let v = out.velocity;
-        self.base_mut().set_velocity(Vector3::new(v[0], v[1], v[2]));
+        let velocity = self.rope_tether(Vector3::new(v[0], v[1], v[2]), delta);
+        self.base_mut().set_velocity(velocity);
         self.base_mut().move_and_slide();
         self.stay_above_ground();
 
         if wish != Vector2::ZERO {
             let wanted = wish.x.atan2(wish.y);
-            let step = self.turn_speed_degrees.to_radians() * delta;
-            self.yaw += angle_difference(self.yaw, wanted).clamp(-step, step);
+            let left = angle_difference(self.yaw, wanted);
+            if self.flow_water {
+                // The turn starts and ends softly.
+                let most = self.swim_turn_degrees.to_radians();
+                let ease = self.swim_turn_ease.to_radians().max(0.1) * delta;
+                let want = (left * 9.0).clamp(-most, most);
+                self.swim_spin += (want - self.swim_spin).clamp(-ease, ease);
+                self.yaw += self.swim_spin * delta;
+            } else {
+                let step = self.turn_speed_degrees.to_radians() * delta;
+                self.yaw += left.clamp(-step, step);
+            }
+        } else {
+            self.swim_spin *= (-8.0 * delta).exp();
+            self.yaw += self.swim_spin * delta;
         }
         self.air_time = 0.0;
         self.timers = JumpTimers::default();
@@ -338,13 +409,9 @@ impl BfBear {
         self.swimming = false;
         self.bank_stuck = StuckTimer::default();
         self.yaw = wish.x.atan2(wish.y);
-        self.mantle_len = plan.seconds;
-        self.base_mut().set_velocity(Vector3::ZERO);
-        self.mode = Mode::Mantle {
-            from: self.base().get_global_position(),
-            to: Vector3::new(top.point.x, top.point.y + 0.02, top.point.z),
-            time: 0.0,
-        };
+        let to = Vector3::new(top.point.x, top.point.y + 0.02, top.point.z);
+        let speed = self.view.velocity;
+        self.start_mantle(to, speed, plan.seconds);
         true
     }
 

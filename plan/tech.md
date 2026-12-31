@@ -263,7 +263,7 @@ Cloud containers usually have no GPU, and some have no Vulkan.
 |---|---|
 | Godot bindings | `godot`, pinned to 0.5.5. Change it only together with the Godot version. |
 | Music | `dlcore`, the audio core of Ballad Falls, pinned to a commit (`BfMusic`) |
-| Cutscenes | `bentfables`, the scene player of Bent Fables, pinned to a commit (`BfCutscene`) |
+| Cutscenes | `bentplayer`, the scene player of Bent Fables, pinned to a commit (`BfCutscene`) |
 | Noise | our own gradient noise in `bf-worldgen` (`noise.rs`). It has derivatives and gives the same bits on all computers. |
 | Erosion look | our port of the erosion filter by Rune Skovbo Johansen (`erosion_filter.rs`, MPL-2.0, from the CPU code in `bevy_erosion_filter`) |
 | Threads | `rayon` |

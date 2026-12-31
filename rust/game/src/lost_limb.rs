@@ -3,6 +3,7 @@
 //! so it stays in the world at almost no cost. The bear sews it on
 //! again when it touches it.
 
+use crate::bear::in_the_air;
 use crate::bear_shape::PartId;
 use crate::swim::{part_push, PartWater};
 use crate::terrain::{BfTerrain, WaterAt, TERRAIN_GROUP};
@@ -98,6 +99,16 @@ impl BfLostLimb {
         self.limb
     }
 
+    /// The distance from a point to the nearest part of the limb, in metres.
+    pub fn distance_to(&self, point: Vector3) -> f32 {
+        let at = self.base().get_global_transform();
+        let [a, b] = self.float.map_or([Vector3::ZERO; 2], |f| f.ends);
+        let (a, b) = (at * a, at * b);
+        let along = b - a;
+        let part = (point - a).dot(along) / along.length_squared().max(1e-6);
+        point.distance_to(a + along * part.clamp(0.0, 1.0))
+    }
+
     /// Tells if the limb floats in water.
     pub fn is_afloat(&self) -> bool {
         self.afloat
@@ -145,6 +156,9 @@ impl BfLostLimb {
                 return false;
             };
             let t = terrain.bind();
+            if in_the_air(&t, at) {
+                return false;
+            }
             t.floor_at(at.x, at.y, at.z) - t.floor_slack_at(at.x, at.y, at.z)
         };
         if !fell_through(at.y, floor) {

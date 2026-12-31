@@ -116,6 +116,22 @@ impl Thread {
         }
     }
 
+    /// Moves the thread and the limb out of a body. `out` gives the move
+    /// that brings a point out (zero for a point that is outside).
+    pub fn keep_out(&mut self, out: impl Fn(Vec3) -> Vec3) {
+        for i in 1..POINTS {
+            let by = out(self.points[i]);
+            self.points[i] += by;
+            self.last[i] += by;
+        }
+        // The middle of the limb can be in the body with both ends out.
+        let by = out(self.points[LIMB_JOINT].lerp(self.points[LIMB_TIP], 0.5));
+        for i in LIMB_JOINT..=LIMB_TIP {
+            self.points[i] += by;
+            self.last[i] += by;
+        }
+    }
+
     /// The joint end of the limb and its direction to the tip.
     pub fn limb(&self) -> (Vec3, Vec3) {
         let a = self.points[LIMB_JOINT];
@@ -132,6 +148,32 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limb_on_a_thread_hangs_beside_a_round_body() {
+        let p = ThreadParams::default();
+        let socket = Vec3::new(0.05, 1.0, 0.0);
+        let (centre, radius) = (Vec3::new(0.0, 0.93, 0.0), 0.10);
+        let out = |q: Vec3| {
+            let d = q - centre;
+            d.normalize_or(Vec3::X) * (radius - d.length()).max(0.0)
+        };
+        let mut t = Thread::new(socket, Vec3::X, 0.15, &p);
+        let mut last = Vec3::ZERO;
+        for i in 0..400 {
+            t.step(1.0 / 60.0, socket, -10.0, &p);
+            t.keep_out(out);
+            let (a, dir) = t.limb();
+            for k in 0..=4 {
+                let q = a + dir * 0.15 * (k as f32 / 4.0);
+                assert!(q.distance(centre) > radius - 0.012, "{i}: {q}");
+            }
+            if i > 390 {
+                assert!(a.distance(last) < 1e-3, "it does not shake");
+            }
+            last = a;
+        }
+    }
 
     #[test]
     fn a_limb_on_a_thread_swings_down_and_keeps_its_length() {

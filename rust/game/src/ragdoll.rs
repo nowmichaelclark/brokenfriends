@@ -33,18 +33,46 @@ pub struct RagdollPart {
     pub dangling_socket: Option<Vector3>,
 }
 
+/// A bear that comes off a wall flat stays flat for this time, in seconds.
+const FLAT_S: f32 = 0.16;
+/// Then it pops back into its shape: how fast that ends, and how often it
+/// wobbles in a second.
+const POP_S: f32 = 0.11;
+const POP_HZ: f32 = 4.2;
+
+/// How much of the shape at the hit still shows after `t` seconds: 1 at
+/// first, and below 0 for a moment (too round) on the way to 0.
+fn pop(t: f32) -> f32 {
+    let t = (t - FLAT_S).max(0.0);
+    if t > 7.0 * POP_S {
+        return 0.0;
+    }
+    (-t / POP_S).exp() * (std::f32::consts::TAU * POP_HZ * t).cos()
+}
+
+/// A mesh with a scale, and its place with no scale.
+struct Shape {
+    mesh: Gd<MeshInstance3D>,
+    scale: Basis,
+    local: Transform3D,
+}
+
 struct Body {
     id: PartId,
     node: Gd<RigidBody3D>,
     joint: Option<Gd<Joint3D>>,
     last_velocity: Vector3,
     float: FloatShape,
+    /// The meshes that come back to their shape.
+    shapes: Vec<Shape>,
 }
 
 /// The bodies and the joints of a tumble.
 pub struct Ragdoll {
     root: Gd<Node3D>,
     bodies: Vec<Body>,
+    /// The time since the start, in seconds.
+    age: f32,
 }
 
 /// Gives an orthonormal basis with its X axis along `dir`.
@@ -99,6 +127,17 @@ impl Ragdoll {
                 })
                 .collect();
             add_looks(&mut node, &looks);
+            let shapes = node
+                .get_children()
+                .iter_shared()
+                .filter_map(|c| c.try_cast::<MeshInstance3D>().ok())
+                .zip(&part.looks)
+                .map(|(mesh, look)| Shape {
+                    mesh,
+                    scale,
+                    local: look.local,
+                })
+                .collect();
             node.add_collision_exception_with(&*owner);
             root.add_child(&node);
             node.set_global_transform(Transform3D::new(basis, part.global.origin));
@@ -111,11 +150,16 @@ impl Ragdoll {
                 joint: None,
                 last_velocity: v,
                 float: FloatShape::new(part.id, &part.def),
+                shapes,
             });
         }
 
         // The joints: each part on the body.
-        let mut ragdoll = Ragdoll { root, bodies };
+        let mut ragdoll = Ragdoll {
+            root,
+            bodies,
+            age: 0.0,
+        };
         for part in &parts {
             if part.id == PartId::Body {
                 continue;
@@ -171,7 +215,25 @@ impl Ragdoll {
     /// change of velocity that gravity did not make.
     pub fn step(&mut self, dt: f32, gravity: Vector3) -> Vec<(usize, f32)> {
         let mut hits = Vec::new();
+        let was = pop(self.age);
+        self.age += dt;
+        let k = pop(self.age);
         for body in &mut self.bodies {
+            if k != was {
+                for shape in &mut body.shapes {
+                    let part =
+                        |i: usize| Vector3::from_array(std::array::from_fn(|j| f32::from(i == j)));
+                    let mix = |i: usize, to: Vector3| part(i) + (to - part(i)) * k;
+                    let scale = Basis::from_cols(
+                        mix(0, shape.scale.col_a()),
+                        mix(1, shape.scale.col_b()),
+                        mix(2, shape.scale.col_c()),
+                    );
+                    shape
+                        .mesh
+                        .set_transform(Transform3D::new(scale, Vector3::ZERO) * shape.local);
+                }
+            }
             let v = body.node.get_linear_velocity();
             let change = v - body.last_velocity - gravity * dt;
             body.last_velocity = v;
@@ -293,5 +355,19 @@ impl RagdollPart {
             Collider::Sphere { centre, .. } => centre.normalize_or(glam::Vec3::NEG_Y),
         };
         Vector3::new(dir.x, dir.y, dir.z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flat_bear_stays_flat_for_a_moment_and_pops_back() {
+        assert_eq!(pop(0.0), 1.0);
+        assert_eq!(pop(FLAT_S), 1.0);
+        let least = (0..60).map(|i| pop(i as f32 / 60.0)).fold(1.0, f32::min);
+        assert!((-0.5..-0.1).contains(&least), "{least}");
+        assert_eq!(pop(1.0), 0.0);
     }
 }

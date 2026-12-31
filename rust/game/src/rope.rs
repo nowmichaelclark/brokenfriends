@@ -494,7 +494,7 @@ impl Line {
         if reel < 0.0 {
             // The rope runs out only as the bear pulls at it. Loose rope would let
             // the bear fall into it.
-            let pulled = (far - self.stretch - reel * dt).max(p.shortest.min(rope));
+            let pulled = (far - self.stretch - reel * dt).max(rope);
             next = next.min(pulled);
         }
         self.out = used + next;
@@ -503,7 +503,13 @@ impl Line {
         // The rope guides the body if it is tight and the body does not
         // go toward the pin faster than the rope gets shorter.
         let mut jerk: f32 = 0.0;
-        let holds = far >= old - TIGHT;
+        // The bend of a stretched rope can move a little under it.
+        let near = if self.stretch > 0.0 {
+            TIGHT_AT_A_BEND
+        } else {
+            TIGHT
+        };
+        let holds = far >= old - near;
         let reels = (next - rope) / dt;
         if holds && p.stiff > 0.0 && radial - reels - self.stretches > STRETCH_FROM {
             // The rope takes the speed over a short way, and not at once.
@@ -550,8 +556,10 @@ impl Line {
                 }
             } else {
                 jerk = away - pay_out.max(0.0);
-                let room = self.stretch < 0.95 * most_stretch(next);
-                if p.stiff > 0.0 && room && jerk > STRETCH_FROM {
+                // Only a rope that was loose gives here. One that is stretched
+                // already has this fall, and must stop it.
+                let loose = self.stretch <= 0.01;
+                if p.stiff > 0.0 && loose && jerk > STRETCH_FROM {
                     // From the next step on, the stretch takes this speed.
                     self.stretches = away;
                     self.bounces = BOUNCES_S;
@@ -1846,6 +1854,75 @@ pub(crate) mod tests {
                 }
                 assert!(n > 10, "only {n} steps");
             }
+        }
+    }
+
+    #[test]
+    fn no_rope_on_a_rough_wall_throws_the_bear() {
+        // Many falls and swings at a wall with bumps, with the reel going down
+        // or still. The bear only loses energy, and the rope does not jerk it in
+        // each step.
+        let p = RopeParams::default();
+        let mut seed = 7u32;
+        let mut roll = move |from: f32, to: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            from + (to - from) * (seed >> 8) as f32 / 16_777_216.0
+        };
+        for case in 0..250 {
+            let (a, b) = (roll(0.0, 6.0), roll(0.0, 6.0));
+            let (high, wide) = (roll(0.1, 0.9), roll(0.8, 2.4));
+            let mut rock = Rock::new(move |v: Vec3| {
+                -(v.x + high * ((v.y * wide + a).sin() + (v.z * 1.3 * wide + b).sin()))
+            });
+            let mut body = Vec3::new(3.0, 0.0, 0.0);
+            let Some(hit) = rock.cast(body, body - Vec3::X * 8.0) else {
+                continue;
+            };
+            let mut line = Line::new(&hit, body, &p);
+            let mut v = Vec3::ZERO;
+            // It climbs around the spike first, then falls.
+            let to = Vec3::new(roll(1.2, 3.0), roll(-2.0, 3.0), roll(-3.0, 3.0));
+            for i in 1..=60 {
+                let next = Vec3::new(3.0, 0.0, 0.0).lerp(to, i as f32 / 60.0);
+                line.wrap(&mut rock, body, next, &p);
+                body = next;
+                line.follow(body, &p);
+            }
+            v += Vec3::new(roll(-3.0, 3.0), roll(-9.0, 1.0), roll(-5.0, 5.0));
+            let mut most = 0.5 * v.length_squared() + p.gravity * body.y;
+            let (mut hard, mut worst) = (0, 0.0f32);
+            for i in 0..300 {
+                let reel = if i % 120 > 80 { -1.6 } else { 0.0 };
+                let s = line.swing(body, v, reel, Vec3::ZERO, DT, &p);
+                let mut next = body + s.travel * DT;
+                v = s.after;
+                let ahead = |to: Vec3| to + (to - body).normalize_or_zero() * 0.1;
+                if let Some(hit) = rock.cast(body, ahead(next)) {
+                    // It slides along the rock, or stops there.
+                    v -= hit.normal * v.dot(hit.normal).min(0.0);
+                    next = body + v * DT;
+                    if rock.cast(body, ahead(next)).is_some() {
+                        (v, next) = (Vec3::ZERO, body);
+                    }
+                }
+                line.wrap(&mut rock, body, next, &p);
+                line.slip(&mut rock, next, DT, &p);
+                body = next;
+                hard = if s.jerk > 3.0 { hard + 1 } else { 0 };
+                worst = worst.max(s.jerk);
+                assert!(
+                    hard < 5,
+                    "case {case}, step {i}: {hard} pulls, {} m/s",
+                    s.jerk
+                );
+                let rate = p.stiff / line.free().max(0.5).sqrt();
+                let has = 0.5 * v.length_squared()
+                    + p.gravity * body.y
+                    + 0.5 * (rate * line.stretch()).powi(2);
+                assert!(has < most + 6.0, "case {case}, step {i}: {has} of {most}");
+                most = most.min(has + 0.5);
+            }
+            assert!(worst < 16.0, "case {case}: a pull of {worst} m/s");
         }
     }
 

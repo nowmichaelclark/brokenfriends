@@ -250,7 +250,8 @@ fn dig(d: &mut Dig, r: &mut Rng, p: &Plan, parts: &[(V3, V3, Sect)], turn: f32) 
 
     // A ledge goes round along the wall from one balcony to the next.
     stops.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
-    let low = stops.first().map_or(turn, |s| s.2 + r.range(1.4, 2.4));
+    // (On the side away from the hill, which covers the floor on its own side.)
+    let low = turn + PI + r.range(-1.1, 1.1);
     let floor = go(c, low, wall(parts, c, low, c[1] + 1.5) - 1.0);
     let foot = d.joint(floor, &Sect::slot(2.2, 4.0));
     d.inside(room, foot);

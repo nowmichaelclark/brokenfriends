@@ -410,6 +410,26 @@ impl<'a> Dig<'a> {
         k
     }
 
+    /// How much is dug so far, for [`Dig::back_to`].
+    pub fn mark(&self) -> [usize; 5] {
+        [
+            self.nodes.len(),
+            self.edges.len(),
+            self.mouths.len(),
+            self.air.len(),
+            self.stones.len(),
+        ]
+    }
+
+    /// Takes away all that was dug since the mark.
+    pub fn back_to(&mut self, [nodes, edges, mouths, air, stones]: [usize; 5]) {
+        self.nodes.truncate(nodes);
+        self.edges.truncate(edges);
+        self.mouths.truncate(mouths);
+        self.air.truncate(air);
+        self.stones.truncate(stones);
+    }
+
     // ---- the ground ----
 
     pub fn ground(&self, p: V3) -> f32 {

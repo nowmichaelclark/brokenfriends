@@ -173,7 +173,8 @@ pub fn joints(map: &mut HeightMap, geo: &Geology) {
                 (old[i + r * n] - old[i - r * n]) / run,
             );
             let slope = gx.hypot(gz);
-            let on = smoothstep(1.1, 1.9, slope);
+            // Only on a real wall: on each hillside the bays hid its big shape.
+            let on = smoothstep(1.5, 2.3, slope);
             if on <= 0.0 {
                 continue;
             }
@@ -211,7 +212,7 @@ pub fn runnels(map: &mut HeightMap, geo: &Geology) {
     let old = map.data.clone();
     let r = (5.0 / m).round().max(1.0) as usize;
     let params = ErosionParams {
-        strength: 0.15,
+        strength: 0.08,
         ..ErosionParams::default()
     };
     const LONG_M: f32 = 150.0;
@@ -477,10 +478,10 @@ pub fn flights(map: &mut HeightMap, water: &Water, geo: &Geology) {
     let old = map.data.clone();
     let r = (4.0 / m).round().max(1.0) as usize;
     // Hard rock breaks in tall steps, and thin beds in low ones.
-    let tall = 1.6 + 2.8 * u(0);
-    let (long, wide) = (7.0 + 9.0 * u(1), 5.0 + 5.0 * u(2));
+    let tall = 2.4 + 3.6 * u(0);
+    let (long, wide) = (9.0 + 14.0 * u(1), 6.0 + 9.0 * u(2));
     // The low side of this is the share of the slopes with no rock.
-    let bare_from = -0.1 + 0.16 * u(3);
+    let bare_from = 0.08 + 0.12 * u(3);
     map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
         if z < r || z + r >= n {
             return;
@@ -508,7 +509,7 @@ pub fn flights(map: &mut HeightMap, water: &Water, geo: &Geology) {
             let warp = 2.5 * fbm(wx / 17.0, wz / 17.0, seed ^ 10, 2, 2.0, 0.5).value;
             let side = |a: [f32; 2], w: f32| ((wx * a[0] + wz * a[1] + warp) / w).floor() as i32;
             let block = hash01(side(geo.joints[0], wide), side(geo.joints[1], long), seed);
-            let v = old[i] / tall + 0.6 * block + 0.4 * warp / tall;
+            let v = old[i] / tall + 0.9 * block + 0.6 * warp / tall;
             let t = v - v.floor();
             *h += (smoothstep(0.0, 0.4, t).max(t) - t) * tall * part;
         }
@@ -542,7 +543,7 @@ pub fn weather(
     let bay_m = 2.5 + 3.0 * hash01(1, 0x3EA7, seed);
     let long = 11.0 + 14.0 * hash01(2, 0x3EA7, seed);
     let params = ErosionParams {
-        strength: 0.15,
+        strength: 0.08,
         ..ErosionParams::default()
     };
     const LONG_M: f32 = 120.0;

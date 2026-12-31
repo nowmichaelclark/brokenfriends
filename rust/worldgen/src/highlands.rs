@@ -1085,7 +1085,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::fall_site::deepen_mouths(&water, &mut heights, &riverbed);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
-            crate::landform::cliffs::flights(&mut heights, &water, g);
+            // The benches of the valleys are the steps of a slope. Low steps on
+            // each hillside hid its shape.
+            if params.valleys.bench <= 0.0 {
+                crate::landform::cliffs::flights(&mut heights, &water, g);
+            }
             crate::landform::cliffs::talus(&mut heights, &water, g);
             bare = crate::landform::pavement::show(&mut heights, &water, g);
         }

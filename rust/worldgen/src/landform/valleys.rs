@@ -71,16 +71,16 @@ const LAKE_ROUND: usize = 4;
 /// layer and of a soft one, and how much slower a river cuts the hard one.
 pub fn stands(rock: Rock) -> (f32, f32, f32) {
     match rock {
-        Rock::Limestone => (3.6, 0.62, 0.35),
-        Rock::Marble => (0.95, 0.95, 1.0),
-        Rock::Gypsum => (1.6, 0.55, 0.5),
-        Rock::Salt => (0.8, 0.8, 1.0),
-        Rock::Sandstone => (4.2, 0.52, 0.28),
-        Rock::Quartzite => (3.8, 0.66, 0.3),
-        Rock::Mudstone => (1.2, 0.5, 0.6),
-        Rock::Basalt => (3.4, 0.6, 0.35),
-        Rock::Granite => (0.85, 0.85, 1.0),
-        Rock::Ironstone => (3.0, 0.5, 0.3),
+        Rock::Limestone => (3.6, 0.52, 0.35),
+        Rock::Marble => (0.6, 0.6, 1.0),
+        Rock::Gypsum => (1.4, 0.45, 0.5),
+        Rock::Salt => (0.65, 0.65, 1.0),
+        Rock::Sandstone => (4.2, 0.45, 0.28),
+        Rock::Quartzite => (3.8, 0.55, 0.3),
+        Rock::Mudstone => (1.0, 0.42, 0.6),
+        Rock::Basalt => (3.4, 0.5, 0.35),
+        Rock::Granite => (0.7, 0.7, 1.0),
+        Rock::Ironstone => (3.0, 0.45, 0.3),
         Rock::Ice => (0.75, 0.75, 1.0),
     }
 }

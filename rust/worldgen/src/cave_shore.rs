@@ -295,10 +295,11 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
             // they fade out.
             let most = n.iter().map(|c| c.0.shore_m).fold(f32::MIN, f32::max);
             v.shore_m = (-caves.cave_value(v.pos)).min(most);
-            // Past the wet cells there is no water for the bear.
+            // Past the wet cells there is no water for the bear: the shore stays
+            // at the gap between the two corners of rock.
             let own = [v.pos[0], v.pos[2]].map(|p| (p / cell).round() as i32);
             if !cells.get(&(own[0], own[1])).is_some_and(|w| w.wet) {
-                v.shore_m = v.shore_m.min(0.0);
+                v.shore_m = v.shore_m.min(-INTO_ROCK_M);
             }
             v.in_air = v.shore_m > 0.0;
             let m = out.vertices.len() as u32;

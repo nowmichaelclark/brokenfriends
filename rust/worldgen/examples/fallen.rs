@@ -56,6 +56,13 @@ fn main() {
                     let (dx, dz) = (c[0] - n.pos[0], c[2] - n.pos[2]);
                     let yaw = (-dx).atan2(-dz).to_degrees().rem_euclid(360.0);
                     let e = [n.pos[0] + dx * 0.12, n.pos[2] + dz * 0.12];
+                    // The eye is in the air: over a block, not in it.
+                    let eye = (0..8)
+                        .map(|i| y + 1.2 + 0.5 * i as f32)
+                        .find(|y| g.caves.cave_value([e[0], *y, e[1]]) < -0.5);
+                    let Some(eye) = eye else {
+                        continue;
+                    };
                     views.push(format!(
                         "{seed},{:.1},{:.1},{yaw:.0},{:.0},{:.1},1",
                         e[0],
@@ -65,7 +72,7 @@ fn main() {
                         } else {
                             14
                         },
-                        y + 1.2
+                        eye
                     ));
                 }
                 views.dedup();

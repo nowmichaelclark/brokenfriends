@@ -1,6 +1,6 @@
 //! The third-person camera.
 
-use crate::bear::{BfBear, BEAR_GROUP};
+use crate::bear::{in_the_air, BfBear, BEAR_GROUP};
 use crate::lost_limb::BEAR_PARTS_LAYER;
 use crate::motion::{
     arm_pitch, bear_distance, body_room, clear_distance, fade_at, follow_lift, out_of_ground,
@@ -199,6 +199,59 @@ pub struct BfFollowCamera {
     #[init(val = 90.0)]
     swing_return_degrees: f32,
 
+    /// The camera looks over a face that the bear slides down with at least
+    /// this angle to the face, in degrees.
+    #[export]
+    #[init(val = 16.0)]
+    slide_over_degrees: f32,
+
+    /// The camera goes up over the bear in a slide down a steep face.
+    #[export]
+    #[init(val = true)]
+    slide_camera: bool,
+
+    /// A bear that hangs or climbs with rock behind the camera: the camera
+    /// turns softly to the open side of the rock.
+    #[export]
+    #[init(val = true)]
+    open_camera: bool,
+
+    /// It turns if it has less room than this, in parts of `distance`.
+    #[export]
+    #[init(val = 0.5)]
+    open_below: f32,
+
+    /// How fast this turn starts and ends (a higher number is faster).
+    #[export]
+    #[init(val = 5.0)]
+    open_rate: f32,
+
+    /// How far a hard hit shakes the camera, in metres.
+    #[export]
+    #[init(val = 0.03)]
+    hit_shake_m: f32,
+
+    /// The turn to the open side now, and its speed, in radians.
+    open: Eased,
+    /// Where that turn goes to, or `None` if it has room.
+    open_goal: Option<f32>,
+    /// How long the bear holds on with no room behind the camera, in seconds.
+    open_wait: f32,
+    /// How long an edge hid the bear in this hold, in seconds.
+    over_edge: f32,
+    /// How far the look point is lower for a bear that holds on, in metres.
+    hold_low: f32,
+    /// The player turned the look since the bear holds on.
+    open_hands_off: bool,
+    /// The time since the player turned the look, in seconds.
+    look_idle: f32,
+    /// All that the camera turned by itself since the start, in radians
+    /// (`turned_alone`).
+    alone: f32,
+    /// The player turned the look in this slide.
+    slide_hands_off: bool,
+    /// The extra pitch for a slide now, in radians.
+    slide_lift: f32,
     /// The angle around the bear in radians.
     yaw: f32,
     /// The extra turn around the bear that a wall needs now, in radians
@@ -295,6 +348,22 @@ impl ICamera3D for BfFollowCamera {
         }
 
         let mut target = bear.get_global_position() + Vector3::new(0.0, self.look_height, 0.0);
+        // Of a bear that holds on, the camera looks at the middle: over its
+        // head can be the top of an edge that hides it.
+        let holds = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .is_ok_and(|b| b.bind().holds_on());
+        // On the rope, the rock behind the camera changes all the time. A look
+        // that the player turned a moment ago stays; then the bear must show.
+        let on_rope = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .is_ok_and(|b| b.bind().on_its_rope());
+        self.look_idle += delta;
+        let low = if holds { HOLD_LOWER_M } else { 0.0 };
+        self.hold_low += (low - self.hold_low) * (1.0 - (-10.0 * delta).exp());
+        target.y -= self.hold_low;
         // A bear that is deep in the water takes the camera under water, also
         // in a tumble (S-170).
         let swim = bear
@@ -302,6 +371,10 @@ impl ICamera3D for BfFollowCamera {
             .try_cast::<BfBear>()
             .ok()
             .and_then(|b| b.bind().swim_level());
+        // The camera goes up a step with the drawn bear, not with its body.
+        if let Ok(b) = bear.clone().try_cast::<BfBear>() {
+            target.y += b.bind().drawn_height();
+        }
         let bear_y = bear.get_global_position().y + BEAR_MIDDLE_M;
         self.under = swim.is_some_and(|level| {
             // Nobody sees the bear below a surface of mud: go down sooner.
@@ -332,6 +405,28 @@ impl ICamera3D for BfFollowCamera {
         let roof_y = swim
             .filter(|_| under > 0.0)
             .map(|l| l + 1.4 * (1.0 - under) - self.under_clearance_m * under);
+        // Behind a bear that slides down a steep face is only the face. The
+        // camera goes up over it and looks down the way, until the player
+        // turns the look: the look belongs to the player.
+        let slide = bear.clone().try_cast::<BfBear>().ok().and_then(|b| {
+            let b = b.bind();
+            // The paws that catch the face do not end the view.
+            let held = b.held_wall().filter(|_| self.slide_lift > 0.02);
+            b.slide_normal().or(held)
+        });
+        if slide.is_none() {
+            self.slide_hands_off = false;
+        }
+        let slide = slide.filter(|_| self.slide_camera && !self.slide_hands_off);
+        let wanted = slide.map_or(0.0, |n| {
+            let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+            let rise = -(n.x * sin_yaw + n.z * cos_yaw) / n.y.max(0.05);
+            let least = rise.atan() + self.slide_over_degrees.to_radians();
+            (least.min(self.lift_max_degrees.to_radians()) - self.pitch).max(0.0)
+        });
+        let rate = if wanted > self.slide_lift { 6.0 } else { 2.0 };
+        self.slide_lift += (wanted - self.slide_lift) * (1.0 - (-rate * delta).exp());
+        let tilt = self.pitch + self.slide_lift;
         // The direction from the target to the camera at a yaw and a pitch.
         let direction = |yaw: f32, pitch: f32| {
             let (sin_yaw, cos_yaw) = yaw.sin_cos();
@@ -407,7 +502,7 @@ impl ICamera3D for BfFollowCamera {
         // player sees, so there only the sphere counts.
         let field = near_cave
             && !terrain.as_ref().is_some_and(|t| {
-                t.floor_at(target.x, target.y, target.z) > target.y
+                in_the_rock(t, target)
                     && bodies
                         .as_ref()
                         .is_some_and(|b| b.sweep(target, Vector3::UP, 0.0).is_some())
@@ -517,7 +612,7 @@ impl ICamera3D for BfFollowCamera {
             let in_rock = |d: f32| {
                 terrain.as_ref().filter(|_| field).is_some_and(|t| {
                     let p = boom.at(d);
-                    t.floor_at(p[0], p[1], p[2]) > p[1]
+                    in_the_rock(t, to_vector(p))
                 })
             };
             let (from, to) = free?;
@@ -526,6 +621,24 @@ impl ICamera3D for BfFollowCamera {
             }
             let now = self.current_distance.clamp(from, to);
             Some((if in_rock(now) { to } else { from }, to))
+        };
+        // The camera itself is not in the ground or in a body, at the distance
+        // that it has now.
+        let in_the_open = |yaw: f32, pitch: f32| -> bool {
+            let p = boom(yaw, pitch).at(self.current_distance);
+            let ground = terrain.as_ref().is_none_or(|t| {
+                if near_cave {
+                    !in_the_rock(t, to_vector(p))
+                } else {
+                    let top = t.camera_heights_at(p[0], p[2], near_radius).y;
+                    p[1] >= top + self.close_clearance_m
+                }
+            });
+            let up = Vector3::UP;
+            ground
+                && bodies
+                    .as_ref()
+                    .is_none_or(|b| b.sweep(to_vector(p), up, 0.0).is_some())
         };
         // Only for a bear with no free place for the camera: the room on
         // the straight line from the look point, cheap, for many looks.
@@ -560,6 +673,30 @@ impl ICamera3D for BfFollowCamera {
             }
         };
 
+        // Under an edge, the rock is behind the camera of a bear that hangs or
+        // climbs. The camera turns to the open side and stays there. It stops
+        // for the rest of the hold when the player turns the look.
+        if !holds {
+            self.open_hands_off = false;
+            self.open_goal = None;
+            self.open_wait = 0.0;
+        }
+        if holds && self.open_camera && !self.open_hands_off {
+            let least = self.distance * self.open_below.clamp(0.0, 0.8);
+            let room = |turn: f32| line_room(self.yaw + turn, tilt);
+            let tight = room(self.open_goal.unwrap_or(self.open.at)) < least;
+            self.open_wait = if tight { self.open_wait + delta } else { 0.0 };
+            if self.open_wait > OPEN_WAIT_S {
+                self.open_goal = open_side(self.open.at, self.distance * 0.9, least, room);
+                self.open_wait = 0.0;
+            }
+        }
+        let before = self.open.at;
+        let goal = self.open_goal.unwrap_or(before);
+        self.open.step(goal, self.open_rate.max(0.5), delta);
+        self.alone += self.open.at - before;
+        let base = self.yaw + self.open.at;
+
         // The turn and the lift of a tight place go back slowly.
         let swing_back = toward_zero(self.swing, self.swing_return_degrees.to_radians() * delta);
         let lift_back = follow_lift(
@@ -567,14 +704,27 @@ impl ICamera3D for BfFollowCamera {
             0.0,
             self.lift_return_degrees.to_radians() * delta,
         );
-        let mut straight = false;
-        let (from, wanted) = if let Some(d) = reach(self.yaw + swing_back, self.pitch + lift_back) {
+        let (mut straight, mut over) = (false, false);
+        // Until the camera is on the open side, and at a wall that a swing
+        // ends at, it goes up or around to a place with room, so the bear
+        // stays in view.
+        let least = if holds && (!self.open_hands_off || (on_rope && self.look_idle > LOOK_REST_S))
+        {
+            self.min_distance_m
+        } else {
+            0.0
+        };
+        let roomy = |d: &(f32, f32)| d.1 >= least;
+        let (from, wanted) = if let Some(d) =
+            reach(base + swing_back, tilt + lift_back).filter(roomy)
+        {
             self.swing = swing_back;
             self.lift = lift_back;
             d
         } else if let Some(d) = (self.swing != 0.0 || self.lift != 0.0)
-            .then(|| reach(self.yaw + self.swing, self.pitch + self.lift))
+            .then(|| reach(base + self.swing, tilt + self.lift))
             .flatten()
+            .filter(roomy)
         {
             d
         } else {
@@ -588,7 +738,7 @@ impl ICamera3D for BfFollowCamera {
             let lo = -limit;
             let lifted = |yaw: f32| {
                 room_pitch(
-                    self.pitch.max(lo),
+                    tilt.max(lo),
                     hi,
                     lo,
                     self.lift_steps,
@@ -597,26 +747,62 @@ impl ICamera3D for BfFollowCamera {
                 )
             };
             let mut swing = 0.0;
-            let mut found = lifted(self.yaw);
+            let mut found = lifted(base);
             if found.1 < self.min_distance_m {
                 let offsets = SWING_OFFSETS_DEGREES.map(f32::to_radians);
-                let base = self.yaw;
                 if let Some(o) = swing_yaw(&offsets, self.min_distance_m, |o| lifted(base + o).1) {
                     swing = o;
                     found = lifted(base + o);
                 }
             }
-            self.swing = swing;
-            self.lift = found.0 - self.pitch;
-            straight = true;
-            // The line can start in a body: go to its free part at once.
-            (found.1, found.1)
+            // A soft step there, or if that is in the rock, more of the way.
+            let turned = [1.0 - (-HOLD_TURN_RATE * delta).exp(), 0.5, 1.0]
+                .into_iter()
+                .filter(|_| least > 0.0)
+                .map(|part| {
+                    let swing = self.swing + (swing - self.swing) * part;
+                    (swing, self.lift + (found.0 - tilt - self.lift) * part)
+                })
+                .enumerate()
+                .find_map(|(i, (swing, lift))| {
+                    let (yaw, pitch) = (base + swing, tilt + lift);
+                    let d = reach(yaw, pitch);
+                    if let Some(d) = d.filter(roomy) {
+                        return Some((swing, lift, d));
+                    }
+                    // An edge between the bear and a camera in the open: the
+                    // camera goes on over it, and does not cut to the bear.
+                    if i == 0 && self.over_edge < OVER_EDGE_S && in_the_open(yaw, pitch) {
+                        over = true;
+                        return Some((swing, lift, (0.0, self.current_distance)));
+                    }
+                    d.filter(|_| i == 0).map(|d| (swing, lift, d))
+                });
+            match turned {
+                Some((swing, lift, d)) => {
+                    self.swing = swing;
+                    self.lift = lift;
+                    d
+                }
+                None => {
+                    self.swing = swing;
+                    self.lift = found.0 - tilt;
+                    straight = true;
+                    // The line can start in a body: go to its free part at once.
+                    (found.1, found.1)
+                }
+            }
         };
         if too_high.get() {
             self.rise *= 0.5;
         }
-        let yaw = self.yaw + self.swing;
-        let pitch = self.pitch + self.lift;
+        self.over_edge = match (over, holds) {
+            (true, _) => self.over_edge + delta,
+            (false, true) => self.over_edge,
+            (false, false) => 0.0,
+        };
+        let yaw = base + self.swing;
+        let pitch = tilt + self.lift;
         let mut boom = boom(yaw, pitch);
         if straight {
             // The place came from the straight line.
@@ -662,6 +848,10 @@ impl ICamera3D for BfFollowCamera {
             .y
             .max(water_at(position.x, position.z) + near_radius);
         drop(terrain);
+        // A hit shakes the place of the camera, never the look.
+        if let Ok(b) = bear.clone().try_cast::<BfBear>() {
+            position += to_vector(b.bind().hit_shake().to_array()) * self.hit_shake_m;
+        }
         self.base_mut().set_global_position(position);
         // The look is the look of the player, wherever the camera is. Only
         // just under the surface, where the camera cannot go up, a look
@@ -679,13 +869,75 @@ impl ICamera3D for BfFollowCamera {
             let shown = if self.base().is_current() {
                 let feet = bear.get_global_position();
                 let far = bear_distance(to_array(position), to_array(feet));
-                fade_at(far, self.fade_end_m, self.fade_start_m)
+                let shown = fade_at(far, self.fade_end_m, self.fade_start_m);
+                shown.max(if holds { HOLD_LEAST_SHOWN } else { 0.0 })
             } else {
                 1.0
             };
             bear.bind_mut().set_shown(shown);
         }
     }
+}
+
+/// How fast the camera goes up or around for a bear that holds on and has no
+/// room behind it, in parts of the way for each second.
+const HOLD_TURN_RATE: f32 = 14.0;
+/// This much of a bear that holds on shows also with the camera at its head.
+const HOLD_LEAST_SHOWN: f32 = 0.35;
+/// In one hold, an edge can hide the bear for this long while the camera goes
+/// over it, in seconds.
+const OVER_EDGE_S: f32 = 0.5;
+/// The look point of a bear that holds on is this much lower, in metres.
+const HOLD_LOWER_M: f32 = 0.12;
+/// The camera has no room for this long before it turns to the open side.
+const OPEN_WAIT_S: f32 = 0.1;
+/// A look that the player turned stays for this long, also with the bear on
+/// its rope out of view, in seconds.
+const LOOK_REST_S: f32 = 0.7;
+
+/// A value that starts and stops softly on its way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Eased {
+    at: f32,
+    speed: f32,
+}
+
+impl Eased {
+    /// One step to `goal`, as a spring that does not go past it.
+    fn step(&mut self, goal: f32, rate: f32, dt: f32) {
+        let off = self.at - goal;
+        let push = self.speed + rate * off;
+        let fade = (-rate * dt).exp();
+        self.at = goal + (off + push * dt) * fade;
+        self.speed = (self.speed - rate * push * dt) * fade;
+    }
+}
+
+/// Finds the turn to the open side of a rock: the smallest one from `now`
+/// with the room `full`, and a little more if there is room too. If no turn
+/// has it, the one with the most room, if that is more than `least`.
+fn open_side(now: f32, full: f32, least: f32, room: impl Fn(f32) -> f32) -> Option<f32> {
+    let step = 30f32.to_radians();
+    let mut best: Option<(f32, f32)> = None;
+    for i in 1..=6 {
+        for side in [1.0, -1.0] {
+            let turn = now + side * step * i as f32;
+            let r = room(turn);
+            if r >= full {
+                let more = turn + side * step * 0.7;
+                return Some(if room(more) >= full { more } else { turn });
+            }
+            if r > least && best.is_none_or(|(_, b)| r > b) {
+                best = Some((turn, r));
+            }
+        }
+    }
+    best.map(|(turn, _)| turn)
+}
+
+/// Tells if a point is under the floor of the terrain or in the rock of a cave.
+fn in_the_rock(t: &BfTerrain, p: Vector3) -> bool {
+    !in_the_air(t, p) && t.floor_at(p.x, p.y, p.z) > p.y
 }
 
 /// The height of the middle of the bear above its feet, in metres.
@@ -950,6 +1202,15 @@ impl BfFollowCamera {
 
     fn turn(&mut self, yaw: f32, pitch: f32) {
         self.yaw += yaw;
+        // The look goes on from where it is.
+        if yaw.abs() + pitch.abs() > 1e-3 {
+            self.pitch += std::mem::take(&mut self.slide_lift);
+            self.slide_hands_off = true;
+            self.yaw += std::mem::take(&mut self.open).at;
+            self.open_goal = None;
+            self.open_hands_off = true;
+            self.look_idle = 0.0;
+        }
         let lo = self.min_pitch_degrees.to_radians();
         let hi = self.max_pitch_degrees.to_radians().max(lo);
         self.pitch = (self.pitch + pitch).clamp(lo, hi.min(1.55));
@@ -965,8 +1226,28 @@ impl BfFollowCamera {
         (self.yaw, self.pitch)
     }
 
+    /// The look of the player as the picture shows it, with the turn to the
+    /// open side: the way that an aim goes.
+    pub fn aim(&self) -> (f32, f32) {
+        (self.yaw + self.open.at, self.pitch)
+    }
+
+    /// All that the camera turned around the bear by itself, in radians. A
+    /// stick that the player holds keeps its way in the world during a turn.
+    pub fn turned_alone(&self) -> f32 {
+        self.alone
+    }
+
     /// Sets the look of the player (a replay).
     pub fn set_look(&mut self, yaw: f32, pitch: f32) {
+        if (self.yaw - yaw).abs() + (self.pitch - pitch).abs() > 1e-3 {
+            self.slide_lift = 0.0;
+            self.slide_hands_off = true;
+            self.open = Eased::default();
+            self.open_goal = None;
+            self.open_hands_off = true;
+            self.look_idle = 0.0;
+        }
         self.yaw = yaw;
         self.pitch = pitch;
     }
@@ -979,4 +1260,46 @@ fn terrain_collision_rid(terrain: &Gd<BfTerrain>) -> Option<Rid> {
     let mut collision = node.get("collision").try_to::<Gd<Object>>().ok()?;
     let rid = collision.call("get_rid", &[]).try_to::<Rid>().ok()?;
     rid.is_valid().then_some(rid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_turn_to_the_open_side_is_soft_and_ends_there() {
+        let mut e = Eased::default();
+        let (goal, dt) = (2.0f32, 1.0 / 60.0);
+        let (mut fastest, mut speed) = (0.0f32, 0.0f32);
+        for i in 0..120 {
+            let before = e.at;
+            e.step(goal, 5.0, dt);
+            let now = (e.at - before) / dt;
+            // No jerk at the start, and never past the goal.
+            assert!((now - speed).abs() < 1.0, "step {i}: {speed} to {now}");
+            assert!(e.at <= goal + 1e-3);
+            (speed, fastest) = (now, fastest.max(now));
+        }
+        assert!((e.at - goal).abs() < 0.01, "{}", e.at);
+        assert!(fastest < 4.0, "{fastest}");
+        // The same way at another frame rate.
+        let mut slow = Eased::default();
+        (0..30).for_each(|_| slow.step(goal, 5.0, 1.0 / 30.0));
+        let mut fast = Eased::default();
+        (0..120).for_each(|_| fast.step(goal, 5.0, 1.0 / 120.0));
+        assert!((slow.at - fast.at).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_open_side_is_the_nearest_turn_with_room() {
+        // Rock behind the camera, open to the right from 75 degrees on.
+        let room = |turn: f32| if turn > 75f32.to_radians() { 1.9 } else { 0.4 };
+        let turn = open_side(0.0, 1.7, 0.9, room).unwrap();
+        assert!((turn.to_degrees() - 111.0).abs() < 0.1, "{turn}");
+        // No room at all: no turn.
+        assert_eq!(open_side(0.0, 1.7, 0.9, |_| 0.5), None);
+        // Some room is better than none.
+        let some = open_side(0.0, 1.7, 0.9, |t| if t < -1.5 { 1.2 } else { 0.3 });
+        assert!((some.unwrap().to_degrees() + 90.0).abs() < 0.1);
+    }
 }

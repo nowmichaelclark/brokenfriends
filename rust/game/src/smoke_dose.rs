@@ -35,6 +35,22 @@ pub struct DoseStep {
     pub died: Option<Cause>,
 }
 
+/// Rock this high over the feet, close to a cave, means that the bear is
+/// under the ground, in metres. A steep hillside has less: its 1 m cells can
+/// be a little higher than a bear that stands on them.
+const UNDER_ROCK_M: f32 = 3.0;
+
+/// Tells if a bear is under the ground, in a cave. There is no smoke there,
+/// up to the roof (Mikey, 2026-12-20). `in_cave(up)` tells if the point `up`
+/// metres over the feet is in the air of a cave. The feet are where the rock
+/// starts, so the test is in the air over them: 1 m up, and at the body for a
+/// bear close to the roof. A bear that holds a wall or touches the roof can be
+/// a few centimetres in the rock. Then `rock_over` decides, the ground of the
+/// hill over the feet in metres, if a cave is near.
+pub fn is_under_ground(in_cave: impl Fn(f32) -> bool, near_cave: bool, rock_over: f32) -> bool {
+    in_cave(1.0) || in_cave(0.2) || (near_cave && rock_over > UNDER_ROCK_M)
+}
+
 /// The smoke that the bear has taken.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SmokeDose {
@@ -139,6 +155,63 @@ mod tests {
             }
         }
         last
+    }
+
+    #[test]
+    fn no_smoke_up_to_the_roof_of_a_cave_and_smoke_above_ground() {
+        use bf_worldgen::caves::{CaveParams, Caves};
+        use bf_worldgen::fingerprint::{GAME_SIZE, GAME_SPACING};
+        use bf_worldgen::highlands::{generate, HighlandsParams};
+        use bf_worldgen::smoke::{SmokeEdge, SmokeParams};
+        let zone = generate(42, GAME_SIZE, GAME_SPACING, &HighlandsParams::default());
+        let ground = &zone.heights;
+        let smoke = SmokeParams::default();
+        let caves = Caves::generate(&zone, &smoke, &CaveParams::default());
+        let edge = SmokeEdge::new(42, ground.world_size() * 0.5, smoke);
+        let under = |x: f32, y: f32, z: f32| {
+            is_under_ground(
+                |up| caves.in_cave(ground, [x, y + up, z]),
+                caves.near_cave([x, y, z]),
+                ground.sample_world(x, z) - y,
+            )
+        };
+        // The cave where a leap from the rope killed the bear, past the wall.
+        let (x, z) = (406.0, -683.0);
+        assert!(edge.depth_m(x, z, 0.0) > 45.0);
+        let floor = caves
+            .floor_below(ground, [x, 9.0, z], 20.0)
+            .expect("a cave");
+        let mut roof = floor + 0.3;
+        while caves.in_cave(ground, [x, roof, z]) {
+            roof += 0.05;
+        }
+        assert!(roof - floor > 1.5, "{floor} to {roof}");
+        // The feet, from the floor to a head that is in the roof.
+        let steps = ((roof - floor) / 0.05) as i32;
+        for i in 0..=steps {
+            let y = floor + i as f32 * 0.05;
+            assert!(under(x, y, z), "{y} of {floor} to {roof}");
+        }
+        // Above the ground, the smoke counts: on the hill over this cave, and
+        // all around the zone.
+        assert!(!under(x, ground.sample_world(x, z) + 0.02, z));
+        let mut tried = 0;
+        for i in 0..720 {
+            let angle = i as f32 * 0.5f32.to_radians();
+            for r in (600..940).step_by(10) {
+                let (x, z) = (angle.cos() * r as f32, angle.sin() * r as f32);
+                let y = ground.sample_world(x, z);
+                // A hole of a mouth has no ground at the top.
+                if caves.near_cave([x, y, z]) {
+                    continue;
+                }
+                tried += 1;
+                assert!(!under(x, y, z), "at {x}, {z}");
+                // On a steep face, the body is lower than the cell.
+                assert!(!under(x, y - 1.5, z), "at the face at {x}, {z}");
+            }
+        }
+        assert!(tried > 10_000, "{tried}");
     }
 
     #[test]

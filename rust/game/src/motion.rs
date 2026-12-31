@@ -44,6 +44,17 @@ impl JumpTimers {
         }
         false
     }
+
+    /// A jump press from another movement (a climb, a roll) counts for
+    /// `seconds` more.
+    pub fn remember(&mut self, seconds: f32) {
+        self.buffer_left = self.buffer_left.max(seconds);
+    }
+
+    /// The bear can jump for `seconds` more, as after an edge.
+    pub fn forgive(&mut self, seconds: f32) {
+        self.coyote_left = self.coyote_left.max(seconds);
+    }
 }
 
 /// Gives the start speed of a jump that goes `height` metres up.

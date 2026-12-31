@@ -1,19 +1,22 @@
 # The bear: model, materials and animation
 
 Status: draft, 2026-11-14, from Mikey's notes and reference photos.
-Decisions R17 and R18 are Mikey's. The method is a proposal.
+Decisions R17, R18 and R35 are Mikey's. The method is a proposal.
 
-## The look (R17)
+## The look (R17, R35)
 
-The bear looks like an old, classic teddy bear (early 1900s style):
-- a long body with a small hump at the back, and long arms that reach
-  past the hips
-- long, thin legs with big feet
-- a long snout, a stitched black nose and mouth, small black button
-  eyes, round ears
-- pale felt pads on the paws and the feet
-- short, worn mohair fur in honey or tan colours
-- simple shapes, with joints at the neck, the shoulders and the hips
+The bear looks like an old, classic teddy bear, with a round body (R35):
+- a big, round head with a short snout, a stitched black nose, a mouth of
+  thread, black button eyes and round ears
+- a round belly, and a small hump at the back
+- short, thick arms and legs with round feet. The arms still reach past
+  the hips
+- pale felt pads on the paws and the feet, and a seam down the belly and
+  the back
+- short, worn mohair fur in honey or tan colours, flat on the cloth. Long
+  fur can be a graphics setting later
+- simple shapes, with joints at the neck, the shoulders and the hips. The
+  limbs can bend a little, as a stuffed limb does
 
 ## How the bear is made: in code, not from a file
 

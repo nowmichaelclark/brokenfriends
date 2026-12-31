@@ -173,6 +173,10 @@ fn knock_on_rope(v: Vec3, n: Vec3, feet: bool, p: &KnockParams) -> Knock {
     }
 }
 
+/// The arms reach this far past the place where the bear stops below its
+/// spike, in meters.
+const ARMS_M: f32 = 0.25;
+
 impl BfBear {
     /// The rope buttons of the keyboard and the gamepad: R or X for the
     /// rope, E or the right trigger for up, Q or the left trigger for down.
@@ -1001,6 +1005,9 @@ impl BfBear {
         if self.rope.reel > 0.0 && self.climb_over_top() {
             return;
         }
+        if self.rope.reel > 0.0 && self.take_rock_at_spike(wish) {
+            return;
+        }
         // At the top of the rope with no place to stand, the bear goes on up
         // the rock with its paws.
         let mut wish = wish;
@@ -1078,6 +1085,67 @@ impl BfBear {
         let speed = to_glam(self.base().get_velocity());
         self.start_mantle(to, speed, self.mantle_time * 1.4);
         self.set_hanging(false);
+        true
+    }
+
+    /// A bear that goes up its rope takes the rock around the spike with its
+    /// paws, also a roof, and climbs on from there. Gives false if it cannot.
+    fn take_rock_at_spike(&mut self, wish: Vector2) -> bool {
+        let Rope::Planted(planted) = &self.rope.rope else {
+            return false;
+        };
+        let (pin, close) = (planted.line.pin(), self.rope.p.close);
+        let body = self.middle();
+        let way = pin - body;
+        let far = close + ARMS_M;
+        // At a wall, the rope takes the bear farther up, to the edge.
+        let stops = match self.rope.wall {
+            Some(_) => self.rope.p.shortest + 0.1,
+            None => far,
+        };
+        if way.length() > stops
+            || self.regrab_left > 0.0
+            || self.exhausted
+            || !self.gait_profile().climb.can_climb
+        {
+            return false;
+        }
+        let p = self.climb_params();
+        let Some(mut surface) = self.surface() else {
+            return false;
+        };
+        // At the spike first, then where the stick points, then around.
+        let way = way.normalize_or(Vec3::Y);
+        let ahead = Vec3::new(wish.x, 0.0, wish.y).normalize_or(Vec3::new(
+            self.yaw.sin(),
+            0.0,
+            self.yaw.cos(),
+        ));
+        let side = ahead.cross(Vec3::Y);
+        let ways = [Vec3::ZERO, ahead, side, -side, -ahead];
+        let hit = ways.into_iter().find_map(|w| {
+            let (dir, far) = if w == Vec3::ZERO {
+                (way, far)
+            } else {
+                ((w + way * 0.6).normalize(), close)
+            };
+            let hit = surface.cast(body, body + dir * far)?;
+            let angle = slope_angle(hit.normal);
+            (angle > p.start_angle && angle <= p.max_angle).then_some(hit)
+        });
+        let Some(hit) = hit else {
+            return false;
+        };
+        let speed = to_glam(self.base().get_velocity());
+        let climb = Climb::start(&mut surface, hit, speed, &p);
+        self.set_hanging(false);
+        self.rope.rests = 0.0;
+        self.base_mut().set_velocity(Vector3::ZERO);
+        // The body swings from the rope to its place on the rock.
+        self.grab_gap = body - climb.centre;
+        self.mode = Mode::Climb(climb);
+        self.was_sliding = false;
+        self.event("grab:spike");
         true
     }
 

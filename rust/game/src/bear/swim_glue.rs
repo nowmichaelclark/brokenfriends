@@ -15,6 +15,11 @@ use godot::classes::cpu_particles_3d::EmissionShape;
 use godot::classes::image::Format;
 use godot::classes::{Curve, Gradient, Image, ImageTexture, PlaneMesh};
 
+/// A stream this fast against the bear makes it reach for the rock, in m/s, and
+/// its paws reach this far from the middle of the body, in meters.
+const STREAM_SPEED: f32 = 0.2;
+const STREAM_REACH_M: f32 = 0.38;
+
 impl BfBear {
     /// Gives the tuning values of the swim from the exported fields.
     pub(super) fn swim_params(&self) -> SwimParams {
@@ -226,6 +231,7 @@ impl BfBear {
         let mut velocity = self.base().get_velocity();
         velocity += self.fall_push(delta, velocity);
         let vertical = f32::from(self.rise_down) - f32::from(self.dive_down);
+        let flow = self.flow_at_paws(delta, wish, &w);
         let out = swim_step(
             &SwimInput {
                 velocity: [velocity.x, velocity.y, velocity.z],
@@ -233,7 +239,7 @@ impl BfBear {
                 level: w.level,
                 density: w.density,
                 viscosity: w.viscosity,
-                flow: w.flow,
+                flow,
                 wish: [wish.x, wish.y],
                 jog,
                 dive: self.diving.then_some(vertical),
@@ -292,6 +298,31 @@ impl BfBear {
         }
         // A steep or high bank: the bear can grab it from the water.
         self.try_grab(delta, wish);
+    }
+
+    /// Gives the current that carries the bear. Against a stream, its paws
+    /// pull it along the rock beside it or below it. This uses 3 ray casts at
+    /// most, and none in still water.
+    fn flow_at_paws(&mut self, delta: f32, wish: Vector2, w: &WaterAt) -> [f32; 2] {
+        let flow = Vec2::from(w.flow);
+        let way = Vec2::new(wish.x, wish.y).normalize_or_zero();
+        let against = -way.dot(flow);
+        let paws = self.limbs.arms() > 0 && !self.exhausted && self.stream_hold > 0.0;
+        let holds = paws && against > STREAM_SPEED.max(0.3 * flow.length()) && {
+            let body = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT * 0.5;
+            let side = Vec3::new(-way.y, 0.0, way.x) * STREAM_REACH_M;
+            let ways = [side, -side, Vec3::NEG_Y * STREAM_REACH_M];
+            self.surface().is_some_and(|mut rock| {
+                let mut near = |to: Vec3| rock.cast(body, body + to).is_some();
+                ways.into_iter().any(&mut near)
+            })
+        };
+        if holds && self.stream_held == 0.0 {
+            self.event("stream_hold");
+        }
+        let step = 4.0 * delta;
+        self.stream_held += (f32::from(holds) - self.stream_held).clamp(-step, step);
+        (flow * (1.0 - self.stream_hold.clamp(0.0, 1.0) * self.stream_held)).into()
     }
 
     /// What the strokes need to know (`anim_swim.rs`). The current carries

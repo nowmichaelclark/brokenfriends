@@ -1270,6 +1270,11 @@ impl BfBear {
         let bounds = self.rhythm.goes_on(self.climb_hop_time);
         view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35 || bounds);
         view.duck = self.duck.part;
+        let hangs = match mode {
+            Mode::Climb(c) => hang(c.angle),
+            _ => 0.0,
+        };
+        view.hang += (hangs - view.hang).clamp(-5.0 * delta, 5.0 * delta);
         view.hop_row = self.rhythm.row;
         view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
         view.balance = balance.level;

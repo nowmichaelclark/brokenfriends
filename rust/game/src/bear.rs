@@ -4,8 +4,8 @@ use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
-    find_grab, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input, Climb,
-    ClimbParams, Hit, Rhythm, Step, Surface,
+    find_grab, hang, hang_cost, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input,
+    Climb, ClimbParams, Hit, Rhythm, Step, Surface,
 };
 use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
@@ -96,6 +96,11 @@ fn to_glam(v: Vector3) -> Vec3 {
 fn to_godot(v: Vec3) -> Vector3 {
     Vector3::new(v.x, v.y, v.z)
 }
+
+/// Under a roof, the drawn bear turns this part of the way to upright, and it is
+/// this much lower.
+const HANG_TILT: f32 = 0.65;
+const HANG_LOWER_M: f32 = 0.08;
 
 /// The physics world as a climbing surface. Each `cast` is one ray cast.
 struct RaySurface {
@@ -290,6 +295,16 @@ pub struct BfBear {
     #[export]
     #[init(val = 110.0)]
     climb_max_degrees: f32,
+
+    /// With two arms, the bear climbs on hand over hand under a roof up to this angle.
+    #[export]
+    #[init(val = 150.0)]
+    hang_max_degrees: f32,
+
+    /// Hand over hand, the climb uses the stamina this many times as fast.
+    #[export]
+    #[init(val = 3.0)]
+    hang_stamina_factor: f32,
 
     /// How far the paws reach past the body to find a wall, in metres.
     #[export]
@@ -553,6 +568,11 @@ pub struct BfBear {
     #[export]
     #[init(val = 0.45)]
     sew_distance_m: f32,
+
+    /// A lost limb hops to its bear from this far, in metres, when the bear stands or hangs still.
+    #[export]
+    #[init(val = 1.1)]
+    limb_hop_m: f32,
 
     /// The bear must stand still on a lost limb this long to sew it on, in seconds.
     #[export]
@@ -1103,6 +1123,8 @@ pub struct BfBear {
     last_relief: f32,
     /// How fast a swimming bear turns now, in rad/s.
     swim_spin: f32,
+    /// How much the paws hold on to the rock beside a stream (0 to 1).
+    stream_held: f32,
     /// The balance of the bear on its feet.
     balance: Balance,
     /// The way from the place on the wall to the body, just after a grab.
@@ -1281,6 +1303,12 @@ pub struct BfBear {
     #[export]
     #[init(val = 2600.0)]
     swim_turn_ease: f32,
+
+    /// Against a stream, the paws of a bear near a bank or the ground hold on to the rock
+    /// and take away this part of the current (0 to 1).
+    #[export]
+    #[init(val = 0.85)]
+    stream_hold: f32,
 
     /// How fast the stick turns a glide in the water, in degrees per second.
     #[export]
@@ -2503,7 +2531,13 @@ impl BfBear {
         let p = self.climb_params();
         let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
         let push = Vec3::new(wish.x, 0.0, wish.y).normalize_or_zero();
-        let Some(hit) = find_grab(&mut surface, centre, push, &p) else {
+        // On the ground, a roof is no wall. A leap gets hold of it.
+        let most = if self.base().is_on_floor() {
+            p.grab_angle
+        } else {
+            p.max_angle
+        };
+        let Some(hit) = find_grab(&mut surface, centre, push, most, &p) else {
             self.push_time = 0.0;
             return;
         };
@@ -2631,7 +2665,7 @@ impl BfBear {
                 (1.0, 1.0)
             };
             climb.hop(way, self.climb_hop_height * higher, self.climb_hop_time);
-            let cost = cost * self.climb_hop_stamina.max(0.0);
+            let cost = cost * self.climb_hop_stamina.max(0.0) * hang_cost(climb.angle, &p);
             self.stamina -= cost * gait.climb.stamina_factor;
             let row = self.rhythm.row;
             self.event(&if row > 0 {
@@ -3212,6 +3246,7 @@ impl BfBear {
         let dives = self.diving || (self.swimming && self.dive_down);
         // On a slope, it holds the wall or sits, in place of standing.
         let rests = match self.mode {
+            Mode::Walk if self.hangs_on_rope() => self.view.velocity.length() < 0.5,
             Mode::Walk => self.base().is_on_floor() || self.swimming,
             Mode::Climb(climb) => climb.velocity().length() < 0.1,
             Mode::Slide(slide) => slide.velocity.length() < 0.3,
@@ -3279,7 +3314,7 @@ impl BfBear {
         // feet.
         let (up, more) = if self.swimming {
             (HALF_HEIGHT, 1.5)
-        } else if self.is_climbing() {
+        } else if self.is_climbing() || self.hangs_on_rope() {
             (HALF_HEIGHT, 1.0)
         } else {
             (0.1, 1.0)
@@ -3291,15 +3326,22 @@ impl BfBear {
             .get_nodes_in_group(LOST_LIMB_GROUP)
             .iter_shared()
             .filter_map(|n| n.try_cast::<BfLostLimb>().ok())
-            .find(|l| {
-                let limb = l.bind().limb();
-                self.seams.stage(limb) == Stage::Detached
+            .filter(|l| {
+                self.seams.stage(l.bind().limb()) == Stage::Detached
                     && (l.bind().is_frozen()
                         || l.bind().is_afloat()
                         || l.get_linear_velocity().length() < 0.4)
-                    && l.bind().distance_to(centre) <= reach
-            });
-        let Some(lost) = found else {
+            })
+            .map(|l| {
+                let far = l.bind().distance_to(centre);
+                (far, l)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let near = found.as_ref().is_some_and(|(far, _)| *far <= reach);
+        if let (false, Some((far, limb))) = (near, &found) {
+            self.call_limb(*far, limb.clone(), centre);
+        }
+        let Some((_, lost)) = found.filter(|_| near) else {
             if self.wet_left <= 0.0 {
                 self.sew_hold = 0.0;
             }
@@ -3317,6 +3359,27 @@ impl BfBear {
                 model.bind_mut().set_sewn(limb, true);
             }
             self.puff(limb, 6);
+        }
+    }
+
+    /// A lost limb that the bear can see hops to it. One that is very near
+    /// comes out of its crack too.
+    fn call_limb(&mut self, far: f32, mut limb: Gd<BfLostLimb>, centre: Vector3) {
+        const NEAR_M: f32 = 0.7;
+        if far > self.limb_hop_m {
+            return;
+        }
+        let at = limb.get_global_position();
+        let way = to_glam(at - centre).normalize_or(Vec3::NEG_Y);
+        let sees = self.surface().is_some_and(|mut rock| {
+            let hit = rock.cast(to_glam(centre), to_glam(at));
+            hit.is_none_or(|h| to_godot(h.point).distance_to(at) < 0.15)
+        });
+        if far > NEAR_M && !sees {
+            return;
+        }
+        if limb.bind_mut().hop_to(centre + to_godot(way * 0.18)) {
+            self.event("limb_hops");
         }
     }
 
@@ -3425,12 +3488,14 @@ impl BfBear {
         // With one arm, the bear holds only less steep surfaces.
         let max = match self.gait_profile().climb.max_degrees {
             Some(limit) => self.climb_max_degrees.min(limit),
-            None => self.climb_max_degrees,
+            None => self.climb_max_degrees.max(self.hang_max_degrees),
         };
         ClimbParams {
             start_angle: start.to_radians(),
             stop_angle: (start - self.climb_stop_margin_degrees.max(0.0)).to_radians(),
             max_angle: max.max(start).to_radians(),
+            grab_angle: max.min(self.climb_max_degrees).max(start).to_radians(),
+            hang_drain: self.hang_stamina_factor,
             radius: RADIUS,
             half_height: HALF_HEIGHT,
             reach: self.climb_reach.max(0.02),
@@ -3473,8 +3538,15 @@ impl BfBear {
         };
         let (target, rate, mode) = match self.mode {
             Mode::Climb(climb) => {
-                let (_, up) = wall_axes(climb.normal);
-                let (up, forward) = (to_godot(up), to_godot(-climb.normal));
+                // Under a roof, the legs hang down from the arms.
+                let level =
+                    Vec3::new(climb.normal.x, 0.0, climb.normal.z).normalize_or(climb.normal);
+                let wall = climb
+                    .normal
+                    .lerp(level, HANG_TILT * self.view.hang)
+                    .normalize();
+                let (_, up) = wall_axes(wall);
+                let (up, forward) = (to_godot(up), to_godot(-wall));
                 let basis = Basis::from_cols(up.cross(forward), up, forward);
                 (
                     basis.get_quaternion(),
@@ -3515,7 +3587,12 @@ impl BfBear {
         let basis = Basis::from_quaternion(turn);
         // The body turns around the centre of the bear, not around the feet.
         let pivot = Vector3::new(0.0, HALF_HEIGHT, 0.0);
-        let place = pivot - basis * pivot;
+        let hangs = if matches!(self.mode, Mode::Climb(_)) {
+            HANG_LOWER_M * self.view.hang
+        } else {
+            0.0
+        };
+        let place = pivot - basis * pivot + Vector3::DOWN * hangs;
         body.set_basis(basis);
         // The ground near the eye has clefts and cups that the collision does not
         // have. The drawn bear goes down into them.

@@ -150,6 +150,8 @@ pub struct MoveView {
     pub hop_row: u32,
     /// The bear goes low under a roof: 1 is all the way down.
     pub duck: f32,
+    /// The bear hangs from its paws under a roof: 1 is its full weight.
+    pub hang: f32,
     /// The place of the nearest lost limb of the bear, in the world.
     pub limb_near: Option<Vec3>,
 }
@@ -191,6 +193,7 @@ impl Default for MoveView {
             scramble: false,
             hop_row: 0,
             duck: 0.0,
+            hang: 0.0,
             blocked: false,
             limb_near: None,
         }

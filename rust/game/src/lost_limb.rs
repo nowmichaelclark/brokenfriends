@@ -25,6 +25,9 @@ pub const BEAR_PARTS_LAYER: u32 = 1 << 4;
 const LOST_ANGULAR_DAMP: f32 = 6.0;
 /// The speed damping of a lost limb (1/s).
 const LOST_LINEAR_DAMP: f32 = 0.6;
+/// A limb hops to its bear in this time, in seconds, and this high.
+const HOP_S: f32 = 0.42;
+const HOP_HIGH_M: f32 = 0.22;
 /// The physics layer of the world.
 pub const WORLD_LAYER: u32 = 1;
 
@@ -47,6 +50,9 @@ pub struct BfLostLimb {
     gravity: f32,
     /// The limb is in water that is deep enough to float in.
     afloat: bool,
+    /// The limb hops to its bear: from where, to where, and how far it is
+    /// (0 to 1).
+    hop: Option<(Vector3, Vector3, f32)>,
     base: Base<RigidBody3D>,
 }
 
@@ -54,6 +60,9 @@ pub struct BfLostLimb {
 impl IRigidBody3D for BfLostLimb {
     fn physics_process(&mut self, delta: f64) {
         let dt = delta as f32;
+        if self.hop_on(dt) {
+            return;
+        }
         self.age += dt;
         let speed = self.base().get_linear_velocity().length();
         let spin = self.base().get_angular_velocity().length();
@@ -107,6 +116,45 @@ impl BfLostLimb {
         let along = b - a;
         let part = (point - a).dot(along) / along.length_squared().max(1e-6);
         point.distance_to(a + along * part.clamp(0.0, 1.0))
+    }
+
+    /// The limb hops in an arc to `to`, near its bear. Gives false if it is on
+    /// its way already.
+    pub fn hop_to(&mut self, to: Vector3) -> bool {
+        if self.hop.is_some() {
+            return false;
+        }
+        let from = self.base().get_global_position();
+        self.hop = Some((from, to, 0.0));
+        self.base_mut().set_freeze_mode(FreezeMode::STATIC);
+        self.base_mut().set_freeze_enabled(true);
+        self.base_mut().set_physics_process(true);
+        true
+    }
+
+    /// One step of the hop. After it, the limb falls and rolls again. Gives
+    /// false if there is none.
+    fn hop_on(&mut self, dt: f32) -> bool {
+        let Some((from, to, part)) = self.hop else {
+            return false;
+        };
+        let part = part + dt / HOP_S;
+        let high = HOP_HIGH_M * 4.0 * part * (1.0 - part).max(0.0);
+        let at = from.lerp(to, part.min(1.0)) + Vector3::UP * high;
+        self.base_mut().set_global_position(at);
+        self.base_mut().global_rotate(
+            Vector3::UP
+                .cross(to - from)
+                .try_normalized()
+                .unwrap_or(Vector3::UP),
+            12.0 * dt,
+        );
+        self.hop = (part < 1.0).then_some((from, to, part));
+        if self.hop.is_none() {
+            (self.rest, self.age) = (0.0, 0.0);
+            self.base_mut().set_freeze_enabled(false);
+        }
+        true
     }
 
     /// Tells if the limb floats in water.

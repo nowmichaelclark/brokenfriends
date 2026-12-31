@@ -41,6 +41,11 @@ pub struct ClimbParams {
     /// The bear cannot hold a surface steeper than this angle (an
     /// overhang is more than 90 degrees).
     pub max_angle: f32,
+    /// On the ground, the bear starts no climb on a surface steeper than this.
+    pub grab_angle: f32,
+    /// Under a roof that leans out by [`HANG_DEGREES`], the climb uses the
+    /// stamina this many times as fast.
+    pub hang_drain: f32,
     /// The radius of the body.
     pub radius: f32,
     /// The distance from the centre of the bear to its feet.
@@ -93,7 +98,9 @@ impl Default for ClimbParams {
         Self {
             start_angle: 50f32.to_radians(),
             stop_angle: 45f32.to_radians(),
-            max_angle: 110f32.to_radians(),
+            max_angle: 150f32.to_radians(),
+            grab_angle: 110f32.to_radians(),
+            hang_drain: 3.0,
             radius: 0.11,
             half_height: 0.20,
             reach: 0.14,
@@ -132,6 +139,22 @@ pub fn slope_angle(normal: Vec3) -> f32 {
     normal.y.clamp(-1.0, 1.0).acos()
 }
 
+/// From the first angle on, the bear hangs from its arms more and more, and at
+/// the second one with its full weight, in degrees.
+const HANG_DEGREES: (f32, f32) = (105.0, 130.0);
+
+/// Gives how much a bear on a surface of this angle hangs from its arms, from
+/// 0 (its legs carry it too) to 1.
+pub fn hang(angle: f32) -> f32 {
+    let (from, full) = HANG_DEGREES;
+    ((angle.to_degrees() - from) / (full - from)).clamp(0.0, 1.0)
+}
+
+/// Gives how many times as much strength a move costs because the bear hangs.
+pub fn hang_cost(angle: f32, p: &ClimbParams) -> f32 {
+    1.0 + (p.hang_drain - 1.0).max(0.0) * hang(angle)
+}
+
 /// Gives the directions "right" and "up" on a wall, for a bear that
 /// looks at the wall.
 pub fn wall_axes(normal: Vec3) -> (Vec3, Vec3) {
@@ -153,11 +176,13 @@ pub fn wall_input(wish: Vec2, normal: Vec3) -> Vec2 {
 
 /// Looks for a surface that the bear can start to climb. `wish` is the
 /// unit move direction on the ground. The bear must push into the
-/// surface, and the surface must be too steep to walk.
+/// surface, and the surface must be too steep to walk. `most` is the
+/// steepest surface that it grabs.
 pub fn find_grab(
     surface: &mut impl Surface,
     centre: Vec3,
     wish: Vec3,
+    most: f32,
     p: &ClimbParams,
 ) -> Option<Hit> {
     let length = p.radius + p.reach;
@@ -170,7 +195,7 @@ pub fn find_grab(
         };
         let angle = slope_angle(hit.normal);
         let out = Vec3::new(hit.normal.x, 0.0, hit.normal.z).normalize_or_zero();
-        if angle > p.start_angle && angle <= p.max_angle && -wish.dot(out) > 0.35 {
+        if angle > p.start_angle && angle <= most && -wish.dot(out) > 0.35 {
             return Some(hit);
         }
     }
@@ -263,16 +288,21 @@ impl Rhythm {
 }
 
 /// Gives the stamina that the climb uses each second. A bear that
-/// holds still on firm ground uses none. A steep surface uses more.
+/// holds still on firm ground uses none, but under a roof its arms get tired.
+/// A steep surface uses more.
 pub fn stamina_drain(angle: f32, moving: bool, sliding: bool, p: &ClimbParams) -> f32 {
     if !moving && !sliding {
-        return 0.0;
+        return p.drain_per_second * hang(angle);
     }
     let quarter = std::f32::consts::FRAC_PI_2;
     let range = (quarter - p.start_angle).max(1e-3);
     let steep = ((angle - p.start_angle) / range).clamp(0.0, 1.0);
-    p.drain_per_second * (p.gentle_drain_factor + (1.0 - p.gentle_drain_factor) * steep)
+    let steep = p.gentle_drain_factor + (1.0 - p.gentle_drain_factor) * steep;
+    p.drain_per_second * steep * hang_cost(angle, p)
 }
+
+/// Hand over hand, the bear is this part slower than on a wall.
+const HANG_SLOWER: f32 = 0.3;
 
 /// The stick to the side that takes the bear along the rim of an overhang.
 const RIM_STICK: f32 = 0.15;
@@ -558,7 +588,7 @@ impl Climb {
         // The stick, and the speed that the bear brought to the wall.
         let share = self.scramble;
         let speed = p.climb_speed + (p.scramble_speed - p.climb_speed).max(0.0) * share;
-        let want = input * speed;
+        let want = input * speed * (1.0 - HANG_SLOWER * hang(self.angle));
         // In a scramble, the speed of the run goes over into the speed of the
         // paws. On a wall it comes on top.
         let way = want.normalize_or_zero();
@@ -857,8 +887,38 @@ mod tests {
     }
 
     #[test]
-    fn a_bear_at_the_crease_of_an_overhang_can_leave_it() {
+    fn a_bear_climbs_hand_over_hand_under_a_roof_and_it_costs_much() {
+        // The roof leans out by 45 degrees: 135.
         let p = ClimbParams::default();
+        let hit = Crease.cast(Vec3::new(0.0, 1.2, 1.0), Vec3::new(0.0, 1.2, -1.0));
+        let mut c = Climb::start(&mut Crease, hit.unwrap(), Vec3::ZERO, &p);
+        let (mut wall, mut roof) = (0.0, 0.0);
+        let mut steps = 0;
+        while c.centre.y < 3.5 && steps < 1200 {
+            assert_eq!(c.step(&mut Crease, Vec2::Y, DT, &p), Step::Hold);
+            let used = stamina_drain(c.angle, true, false, &p) * DT;
+            if c.angle < 2.0 {
+                wall += used;
+            } else {
+                roof += used;
+            }
+            steps += 1;
+        }
+        // 0.8 m of wall, then 2.1 m of roof.
+        assert!(c.centre.y >= 3.5 && c.centre.z > 1.3, "{}", c.centre);
+        assert!(wall < 0.06 && (0.35..0.6).contains(&roof), "{wall} {roof}");
+        // Its arms get tired also when it holds still, but not on a wall.
+        assert!(stamina_drain(c.angle, false, false, &p) > 0.03);
+        assert_eq!(stamina_drain(1.6, false, false, &p), 0.0);
+    }
+
+    #[test]
+    fn a_bear_at_the_crease_of_an_overhang_can_leave_it() {
+        // One arm can't hang from a roof.
+        let p = ClimbParams {
+            max_angle: 110f32.to_radians(),
+            ..ClimbParams::default()
+        };
         let hit = Crease.cast(Vec3::new(0.0, 1.2, 1.0), Vec3::new(0.0, 1.2, -1.0));
         let mut top = Climb::start(&mut Crease, hit.unwrap(), Vec3::ZERO, &p);
         for _ in 0..240 {
@@ -965,15 +1025,15 @@ mod tests {
         let p = ClimbParams::default();
         let mut steep = Ground::new(ramp(70.0, 3.0), 1.0);
         let centre = Vec3::new(-0.12, 0.2, 0.0);
-        assert!(find_grab(&mut steep, centre, Vec3::X, &p).is_some());
-        assert!(find_grab(&mut steep, centre, -Vec3::X, &p).is_none());
-        assert!(find_grab(&mut steep, centre, Vec3::Z, &p).is_none());
+        assert!(find_grab(&mut steep, centre, Vec3::X, p.grab_angle, &p).is_some());
+        assert!(find_grab(&mut steep, centre, -Vec3::X, p.grab_angle, &p).is_none());
+        assert!(find_grab(&mut steep, centre, Vec3::Z, p.grab_angle, &p).is_none());
         // Too far away.
         let far = Vec3::new(-0.6, 0.2, 0.0);
-        assert!(find_grab(&mut steep, far, Vec3::X, &p).is_none());
+        assert!(find_grab(&mut steep, far, Vec3::X, p.grab_angle, &p).is_none());
         // A slope that the bear can walk does not start a climb.
         let mut gentle = Ground::new(ramp(40.0, 3.0), 1.0);
-        assert!(find_grab(&mut gentle, centre, Vec3::X, &p).is_none());
+        assert!(find_grab(&mut gentle, centre, Vec3::X, p.grab_angle, &p).is_none());
     }
 
     #[test]
@@ -984,7 +1044,7 @@ mod tests {
         // above the feet.
         let x = 2.0 / 55f32.to_radians().tan();
         let centre = Vec3::new(x - 0.19, 2.0 + 0.03, 0.0);
-        assert!(find_grab(&mut ground, centre, Vec3::X, &p).is_some());
+        assert!(find_grab(&mut ground, centre, Vec3::X, p.grab_angle, &p).is_some());
     }
 
     #[test]

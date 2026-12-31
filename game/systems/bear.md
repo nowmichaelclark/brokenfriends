@@ -3,13 +3,11 @@
 This file is part of what the build is now (`game/README.md`). It tells how this part of the game works today. Read it when your row touches this part.
 
 - **`BfBear`** is the teddy bear, a `CharacterBody3D`, 0.40 m tall.
-  Its collision shape is a capsule. It walks, jogs and
-  jumps. The jump has coyote time and a jump buffer. When a new zone
-  shows, the bear goes to the flattest place near the centre. If the
-  bear is below the ground, the code puts it back on the ground.
+  Its collision shape is a capsule. When a new zone shows, the bear goes to
+  the flattest place near the centre. If the bear is below the ground, the
+  code puts it back.
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
-  each movement into the next. The bear answers the stick in the same step
-  as before.
+  each movement into the next.
   - **Turns and air.** A turn at a run takes the speed around. The air
     keeps the speed of the jump. The stick bends it, and can brake it.
   - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
@@ -44,24 +42,30 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Ball** (`ball.rs`, a draft; `ball_rolls`). With no limbs, the stick
     rolls the bear like a ball at a jog, faster down a hill. Jump is a low
     hop. The first limb that it sews on ends it.
-  - **Slopes.** The bear runs a little faster down and a little slower up.
+  - **Slopes.** A run is a little faster down and slower up.
   - **For the poses.** `MoveView` tells the animation the state, the state
     before, the speeds, the balance, and how far a wall, the ground and water
     are.
+  - **Duck** (`ducks`). Under a roof a little too low, the bear goes on bent.
   - **Compare.** `--bf-flow-off=turns,air,landings,slide,roll,tumble,climb,edges,water,balance,slopes,steps,fails`
     (or `all`) turns parts off. Each part also has a switch on `Bear`.
 - **Climbing** (`rust/game/src/climb.rs`, R11). The bear climbs each
   surface that is too steep to walk (more than 50 degrees).
   - **Start.** Push into the surface. On the ground, the climb starts
     after 0.15 s, or after 0.03 s in a run. In the air, it starts at once.
-    The speed of the bear carries it on up or along the wall for a moment.
-  - **Move.** "Into the wall" is up. "Away from the wall" is down.
-    Left and right move to the side.
+    Its speed carries it up or along the wall for a moment.
+  - **Move.** "Into the wall" is up, "away from it" is down. Left and
+    right go to the side.
   - **Stop.** The climb stops on ground flatter than 45 degrees. At
-    the edge of a ledge, the bear moves onto the top in 0.2 s and walks or
-    runs on.
-  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s.
-    One hop uses 4% of the stamina.
+    the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.
+  - **Overhang.** With two arms, the bear goes on hand over hand under rock of
+    up to 150 degrees (`hang_max_degrees`), slower, for up to 3 times the
+    strength, also when it holds still. A leap grabs a roof too. Up its rope,
+    it takes the rock at the spike. Where it can't go on, the paws feel for a
+    way on both sides.
+  - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s, for
+    4% of the stamina. A press just as it ends makes the next one go higher
+    for half (`hop_rhythm`).
   - **Jump off.** Jump with the stick away from the wall. For 0.4 s
     after that, the bear cannot grab a wall. It keeps most of a fast fall.
     A tired bear only hops.
@@ -74,7 +78,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
   - **Jog (R20).** A jog on the ground uses stamina: 20 s from full to
     empty. At zero, the bear is tired and walks until 30% is back.
   - **Stamina.** A ring near the bear shows it (`BfStaminaRing`). The
-    stamina goes down only while the bear moves or slides. A steep
+    stamina goes down only while the bear moves, slides or hangs. A steep
     wall uses more. At zero, the bear lets go, and the ring is red
     until 30% is back. The stamina comes back on the ground in 3 s.
   - **Grip.** Each ground type has a grip from 0 to 1. Rust rock
@@ -89,15 +93,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 - **`BfBearModel`** is the visible bear (R17, R35), a child of `BfBear`.
   Rust makes it when the game starts.
   - **Parts.** Each part is a union of SDF shapes (ellipsoids and
-    round cones). An SDF gives the distance to the nearest surface.
-    `fast-surface-nets` makes a mesh from it (`bear_shape.rs`).
+    round cones). `fast-surface-nets` makes a mesh from it
+    (`bear_shape.rs`).
   - **Separate meshes.** The body, the head, two ears, two arms and
     two legs are 8 meshes. The origin of each mesh is its joint (neck,
-    shoulder, hip, ear base), so a part turns around its joint.
+    shoulder, hip, ear base).
   - **Details.** The round bear (R35) has a big head, a short snout,
-    button eyes, a stitched nose and a mouth of thread. The paws and
-    the soles have pale felt pads. The body has a round belly and a
-    hump at the back. The arms reach past the hips.
+    button eyes, a stitched nose, a mouth of thread, pale felt pads, a round
+    belly and a hump at the back. The arms reach past the hips.
   - **Seams.** The body has a seam down the belly and the back. Each
     part has a seam position at its joint for tearing (`tear.rs`), with
     no ring that shows.
@@ -129,7 +132,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     for a graphics setting later (R35). Off, it costs nothing.
   - **Wet.** Each part has a wet value from 0 to 1. Wet fur is darker,
     in locks and a little shiny. Code sets it with
-    `set_part_wet("LeftArm", 1.0)`. The swim sets it (see `swimming.md`).
+    `set_part_wet("LeftArm", 1.0)`. The swim sets it.
   - **Cost.** About 10 000 triangles and 8 draw calls (plus the
     shadow passes).
 - **The animation** (R18, `rust/game/src/anim.rs`, `anim/`). The bear
@@ -186,15 +189,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     arm x1.6, one leg x1.15, no legs x1.3 (the factors multiply). A
     bear without arms lets go of a wall.
   - **Debug keys.** 1 to 4 remove or give back a limb. 0 gives back all.
-    Code calls `set_limb("LeftArm", false)` and `restore_limbs()`.
   - **Recorder.** Each sample has the number of limbs and the gait.
     Each change is an event (`limb_off:LeftArm`, `gait:hop`).
 - **Tumbles and torn seams** (R11, R12, `tumble.rs`, `ragdoll.rs`,
   `tear.rs`, `verlet.rs`, `lost_limb.rs`).
-  - **Tumble.** A slam (see Hits) makes the bear tumble. So does a slide
-    off a wall at 3 m/s or more. The bear becomes a
-    ragdoll: 6 Jolt rigid bodies (the body, the head and four limbs)
-    with cone-twist joints. The ears stay on the head. The ragdoll
+  - **Tumble.** A slam (see Hits) or a slide off a wall at 3 m/s or more
+    makes the bear a ragdoll: 6 Jolt rigid bodies with cone-twist joints. It
     starts with the speed of the bear and turns over its motion.
   - **Get up.** When the body is at rest for 0.2 s (0.7 s at least,
     3.2 s at most), the bear stands up where the body lies. It looks along
@@ -212,7 +212,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     costs almost nothing. At most 12 lost limbs stay in the world.
     One that falls through the ground far from the camera goes back on it.
   - **Sew a limb on.** Be still for 1 s, 0.45 m or less from a lost limb.
-    Holding a wall, the seat or a slow swim (0.7 m) counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
+    From 1.1 m, it hops to the bear (`limb_hop_m`). Holding a wall or a rope,
+    the seat or a slow swim counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
     and removes the lost limbs.
   - **Dev tools.** Key 5 (or the dev menu, Limbs page) throws the bear a
     little, and key 6 hard. Code calls `damage_seam("LeftArm", 0.5)`.

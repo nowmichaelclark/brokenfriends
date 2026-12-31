@@ -68,7 +68,7 @@ use self::body::{slope_height, smooth_noise, BodyNow};
 use self::bonk::Bonk;
 use self::feet::{leg_wave, probe, Foot, FootState};
 use self::life::{Life, Rest};
-use self::limb::{angles_near, Limb};
+use self::limb::{angles_near, turn_toward, Limb};
 use self::seat::Somersault;
 use self::wall::{Hold, HoldState, OnWall};
 use crate::anim_swim::{between_arms, SwimAnim, SwimAnimParams, SwimMove};
@@ -94,6 +94,9 @@ const SIDE: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
 /// If the bear moves more than this distance in one step, it is a jump
 /// to a new place (for example a restart). The animation starts again.
 const TELEPORT_M: f32 = 1.0;
+/// A limb that comes to a slope turns no faster than this, in radians each
+/// second.
+const LIMB_TURN: f32 = 27.0;
 
 /// The height of the middle of the bear above its feet, in metres: half of
 /// its height (`HALF_HEIGHT` of the bear).
@@ -105,6 +108,10 @@ const BODY_RADIUS: f32 = 0.11;
 /// How short and how long a pulling arm of a bear that lies may get. The
 /// shoulder passes close over the paw, so the arm has to get short.
 const CRAWL_STRETCH: (f32, f32) = (0.58, 1.2);
+/// A bear that ducks bends forward by this angle, in radians, and gets lower
+/// by this part.
+const DUCK_PITCH: f32 = 1.25;
+const DUCK_SQUASH: f32 = 0.26;
 
 /// How short and how long a leg may get. A short leg is a bent leg.
 const LEG_STRETCH: (f32, f32) = (0.48, 1.14);
@@ -1233,6 +1240,7 @@ impl BearAnim {
             + life.breath
             + on_wall.squash
             + pull.squash
+            + now.view.duck * DUCK_SQUASH * (1.0 - self.lie)
             + self.ball.squash(p.lie_angle);
         let hang = self.hang.update(dt, on_wall.hang).clamp_length_max(0.07)
             + Vec3::new(0.0, pull.up, pull.ahead);
@@ -1259,7 +1267,8 @@ impl BearAnim {
             + give.max(0.0) * self.flow.give_pitch * (1.0 - self.lie)
             + sway * 0.6 * smooth_noise(self.time * 0.31, 50.0)
             + life.pitch
-            + 1.15 * self.rise_pitch();
+            + 1.15 * self.rise_pitch()
+            + now.view.duck * DUCK_PITCH * (1.0 - self.lie);
         let roll = tilt.y - walk_weight * p.waddle * (TAU * mid_stance).cos()
             + life.roll
             + sway * smooth_noise(self.time * 0.43, 60.0)
@@ -1406,7 +1415,14 @@ impl BearAnim {
                             }
                         }
                     }
-                    let dir = (body.to_local * to).normalize_or(rest_dir);
+                    let mut dir = (body.to_local * to).normalize_or(rest_dir);
+                    if self.was_climbing && (self.gallops || self.grab_time < 0.25) {
+                        // The bear comes to a slope fast, and its body turns at
+                        // once. The limb gets there a moment later.
+                        let last = self.limbs[i].now() * rest_dir;
+                        let past = Vec3::new(SIDE[i] * 0.6, 0.0, 0.8);
+                        dir = turn_toward(last, dir, past, LIMB_TURN * dt);
+                    }
                     let length = (to.length() / rest_length).clamp(limits.0, limits.1);
                     self.limbs[i].follow(SIDE[i], dir, length, dt);
                     (dir, length)

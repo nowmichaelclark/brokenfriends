@@ -34,6 +34,10 @@ pub struct RopeParams {
     pub close: f32,
     /// How far the paws reach to plant the spike by hand.
     pub hand_reach: f32,
+    /// On a wall this far above its spike, a press of the button takes the
+    /// spike along: it comes back, and the bear plants it where it is. 0: a
+    /// press only pulls it back.
+    pub replant_below: f32,
     /// The speed of a thrown spike in m/s.
     pub throw_speed: f32,
     /// The speed of a spike that comes back in m/s.
@@ -119,6 +123,7 @@ impl Default for RopeParams {
             length: 15.0,
             shortest: 0.3,
             close: 0.6,
+            replant_below: 2.0,
             hand_reach: 0.35,
             throw_speed: 40.0,
             return_speed: 60.0,
@@ -922,6 +927,17 @@ impl Planted {
         false
     }
 
+    /// How far the spike is below a bear that does not hang on its rope, in
+    /// metres. A bend on the way does not count: the rope comes off it in the
+    /// fall. 0 if the rope comes from above.
+    pub fn below(&self, body: Vec3) -> f32 {
+        if self.on_bear && !self.hanging && self.line.pin().y < body.y {
+            (body.y - self.hit.point.y).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// A bear that let go takes the loose rope again if it touches it.
     pub fn take_again(&mut self, body: Vec3, p: &RopeParams) -> bool {
         let Some(loose) = self.loose else {
@@ -1651,8 +1667,12 @@ pub(crate) mod tests {
         };
         // From over the spike, it falls first.
         assert!(!planted.rest(body + Vec3::Y));
+        assert!((planted.below(body + Vec3::Y * 6.0) - 5.88).abs() < 1e-4);
+        assert_eq!(planted.below(body - Vec3::Y), 0.0);
         assert!(planted.rest(body) && planted.hanging);
         assert!(!planted.rest(body));
+        // On the rope, no fall waits.
+        assert_eq!(planted.below(body + Vec3::Y * 6.0), 0.0);
     }
 
     #[test]

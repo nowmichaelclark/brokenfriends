@@ -1,6 +1,7 @@
 //! The visible teddy bear: meshes from `bear_shape`, the fur material,
 //! the wet value of each part, and the pose of the parts (`anim`).
 
+use crate::anim::limb::{near_turn, turn_on};
 use crate::anim::{AnimInput, AnimParams, BearAnim, Ground, Pose, Rig, LIMBS};
 use crate::anim_swim::SwimAnimParams;
 use crate::bear_looks::{self, FurLayers};
@@ -1123,9 +1124,10 @@ impl BfBearModel {
         let bends = self.limb_bend_deg > 0.0 || self.bent;
         self.bent = self.limb_bend_deg > 0.0;
         let stands = 1.0 - blend.map_or(0.0, |b| b.weight());
-        let mix = |i: usize, to: glam::Affine3A| -> Transform3D {
+        let mut turns = blend.map_or([None; 8], |b| b.to);
+        let mut mix = |i: usize, to: glam::Affine3A| -> Transform3D {
             match blend.and_then(|b| b.from[i].map(|from| (from, b.weight()))) {
-                Some((from, k)) => to_transform(&mix_affine(&from, &to, k)),
+                Some((from, k)) => to_transform(&mix_affine(&from, &to, k, &mut turns[i])),
                 None => to_transform(&to),
             }
         };
@@ -1158,6 +1160,9 @@ impl BfBearModel {
                     }
                 }
             }
+        }
+        if let Some(blend) = &mut self.blend {
+            blend.to = turns;
         }
     }
 
@@ -1473,6 +1478,7 @@ impl BfBearModel {
         let time = self.get_up_time.max(0.01);
         self.blend = Some(Blend {
             from,
+            to: [None; 8],
             left: time,
             total: time,
         });
@@ -1808,13 +1814,22 @@ fn to_affine(t: &Transform3D) -> glam::Affine3A {
     )
 }
 
-/// Mixes two transforms: `k` 0 gives `a`, 1 gives `b`.
-fn mix_affine(a: &glam::Affine3A, b: &glam::Affine3A, k: f32) -> glam::Affine3A {
+/// Mixes two transforms: `k` 0 gives `a`, 1 gives `b`. `last` is the turn of
+/// `b` in the last step.
+fn mix_affine(
+    a: &glam::Affine3A,
+    b: &glam::Affine3A,
+    k: f32,
+    last: &mut Option<glam::Quat>,
+) -> glam::Affine3A {
     let (sa, ra, ta) = a.to_scale_rotation_translation();
     let (sb, rb, tb) = b.to_scale_rotation_translation();
+    let ra = ra.normalize();
+    let rb = near_turn(rb.normalize(), last.unwrap_or(ra));
+    *last = Some(rb);
     glam::Affine3A::from_scale_rotation_translation(
         sa.lerp(sb, k),
-        ra.normalize().slerp(rb.normalize(), k),
+        turn_on(ra, rb, k),
         ta.lerp(tb, k),
     )
 }
@@ -1842,6 +1857,8 @@ struct Blend {
     /// The ragdoll pose of each part, in the space of its parent, in the
     /// order of `PartId::ALL`.
     from: [Option<glam::Affine3A>; 8],
+    /// The turn of each part of the animation in the last step.
+    to: [Option<glam::Quat>; 8],
     left: f32,
     total: f32,
 }

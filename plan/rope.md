@@ -147,9 +147,18 @@ goes away or breaks, a spike in it comes out too.
 - **At the end of the rope at a wall.** With up, the bear takes the wall again
   and climbs on, with no stick or the stick to any side. Only a stick that
   points away from the wall keeps it on the rope.
-- **Take the spike along.** On a wall 2 m or more above its spike, one press
-  yanks the spike, and the bear plants it where it is then. It has no rope for
-  that moment. Nearer to the spike, a press only pulls it back.
+- **Take the spike along.** On rock 2 m or more from its spike, below it or to
+  the side, one press yanks the spike, and the bear plants it where it is then.
+  It has no rope for that moment. Nearer to the spike, or well below it, a
+  press only pulls it back.
+- **A tired bear pants.** A bear that comes off the rock with about a third of
+  its strength or less hangs on its rope and pants until it has half of it. Its
+  head hangs, its body goes with each breath, and the ring of its strength is
+  red. It can swing, go down and let go, but not go up or take the rock. The
+  fall before stays as it is.
+- **One push up is one way up.** The push that took the bear from its rope onto
+  the rock or the top does not take the rope again. The player lets go of the
+  button first.
 - **The spike is far below.** A climber with less than half of its strength and
   its spike 4 m or more below sees an orange ring at the spike, or at the edge
   of the screen on that side: a rest can be a long fall now, about two times as

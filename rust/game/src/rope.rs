@@ -34,10 +34,13 @@ pub struct RopeParams {
     pub close: f32,
     /// How far the paws reach to plant the spike by hand.
     pub hand_reach: f32,
-    /// On a wall this far above its spike, a press of the button takes the
-    /// spike along: it comes back, and the bear plants it where it is. 0: a
-    /// press only pulls it back.
-    pub replant_below: f32,
+    /// On rock this far from its spike, a press of the button takes the spike
+    /// along: it comes back, and the bear plants it where it is. 0: a press only
+    /// pulls it back.
+    pub replant_far: f32,
+    /// A tired bear that comes off the rock hangs on its rope and pants until it
+    /// has this much strength (0 to 1). 0: it does not.
+    pub pants_until: f32,
     /// The speed of a thrown spike in m/s.
     pub throw_speed: f32,
     /// The speed of a spike that comes back in m/s.
@@ -123,7 +126,8 @@ impl Default for RopeParams {
             length: 15.0,
             shortest: 0.3,
             close: 0.6,
-            replant_below: 2.0,
+            replant_far: 2.0,
+            pants_until: 0.5,
             hand_reach: 0.35,
             throw_speed: 40.0,
             return_speed: 60.0,
@@ -314,6 +318,12 @@ pub fn rest_until(stamina: f32, players_wish: bool) -> f32 {
     } else {
         (stamina + 0.15).clamp(0.6, 1.0)
     }
+}
+
+/// Tells if a bear that comes off the rock with this much strength is too tired
+/// to go on: it pants first.
+pub fn needs_breath(stamina: f32, p: &RopeParams) -> bool {
+    stamina < 0.7 * p.pants_until
 }
 
 /// How long the bear pulls at the end of its rope, in seconds. It counts on
@@ -933,6 +943,17 @@ impl Planted {
     pub fn below(&self, body: Vec3) -> f32 {
         if self.on_bear && !self.hanging && self.line.pin().y < body.y {
             (body.y - self.hit.point.y).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// How far the bear on the rock is from its spike, in metres. 0 if the spike
+    /// is well above it: then the rope still helps.
+    pub fn left_behind(&self, body: Vec3) -> f32 {
+        let way = self.hit.point - body;
+        if self.on_bear && !self.hanging && way.y < 0.5 * way.length() {
+            way.length()
         } else {
             0.0
         }
@@ -1669,6 +1690,11 @@ pub(crate) mod tests {
         assert!(!planted.rest(body + Vec3::Y));
         assert!((planted.below(body + Vec3::Y * 6.0) - 5.88).abs() < 1e-4);
         assert_eq!(planted.below(body - Vec3::Y), 0.0);
+        // To the side counts as well, but not far below the spike.
+        assert!((planted.left_behind(body + Vec3::X * 3.0) - 3.0).abs() < 0.1);
+        assert!(planted.left_behind(body + Vec3::Y * 3.0) > 2.8);
+        assert_eq!(planted.left_behind(body - Vec3::Y * 3.0), 0.0);
+        assert!(needs_breath(0.2, &p) && !needs_breath(0.4, &p));
         assert!(planted.rest(body) && planted.hanging);
         assert!(!planted.rest(body));
         // On the rope, no fall waits.

@@ -1094,6 +1094,28 @@ impl BfBearModel {
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         let air = input.view.state == crate::flow::MoveState::Air;
+        for (arm, hold) in self.rope.holds().into_iter().enumerate() {
+            let free = hold.map_or(1.0, |(from, to)| {
+                let (from, to) = (
+                    input.model.transform_point3(from),
+                    input.model.transform_point3(to),
+                );
+                let long = to.distance(from).max(0.01);
+                // A paw is round: its middle stays a little away from the rock.
+                let past = (to - from) * (1.0 + 0.02 / long);
+                // Also where the bear is in a moment: the arm needs some time.
+                [glam::Vec3::ZERO, input.view.velocity * 0.06]
+                    .into_iter()
+                    .filter_map(|soon| {
+                        ground
+                            .cast(from + soon, from + soon + past)
+                            .map(|hit| (soon, hit))
+                    })
+                    .map(|(soon, hit)| (hit.point.distance(from + soon) - 0.02) / long)
+                    .fold(1.0, f32::min)
+            });
+            self.rope.keep_out(arm, free, input.dt);
+        }
         self.rope
             .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
         self.throw

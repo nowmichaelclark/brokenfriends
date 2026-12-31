@@ -481,6 +481,29 @@ pub(super) fn notch(zone: &Zone, p: [f32; 2]) -> Option<[f32; 2]> {
     None
 }
 
+/// Where a shelf is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Site {
+    /// Beside a fall: the way to the water (X, Z) and how far it is. No rock goes
+    /// past the edge of it.
+    Fall([f32; 3]),
+    /// Over the water at the foot of a cliff.
+    Notch,
+    /// On a dry face.
+    Face,
+}
+
+impl Site {
+    /// Which ones come first.
+    pub(super) fn rank(self) -> u8 {
+        match self {
+            Site::Fall(_) => 0,
+            Site::Notch => 1,
+            Site::Face => 2,
+        }
+    }
+}
+
 /// The hard rock at both sides of the leaps of the falls: the place on the bank,
 /// and the way to the water with how far it is.
 ///
@@ -517,16 +540,14 @@ pub(super) fn beside_falls(zone: &Zone) -> Vec<([f32; 2], [f32; 3])> {
 }
 
 /// A shelf of hard rock on a steep face at a place, if the face is high enough.
-/// `wet`: it is the roof of a notch over the water. `beside`: the way to the water
-/// of a fall and how far it is: no rock goes past the edge of it.
 pub(super) fn shelf(
     zone: &Zone,
     at: [f32; 2],
-    wet: bool,
-    beside: Option<[f32; 3]>,
+    site: Site,
     style: &RockStyle,
     seed: u32,
 ) -> Option<Portal> {
+    let wet = site == Site::Notch;
     let h = |x: f32, z: f32| zone.heights.sample_world(x, z);
     let slope = |e: f32| {
         [
@@ -565,7 +586,7 @@ pub(super) fn shelf(
         shelf.thick += 0.5;
     }
     let turn = [way[1], -way[0]];
-    if let Some([x, z, far]) = beside {
+    if let Site::Fall([x, z, far]) = site {
         let most = far + 0.5;
         // It shows beside the white water from far away.
         shelf.out = 1.5 * shelf.out + 0.3;

@@ -407,6 +407,7 @@ pub fn outcrops(
 
 /// The shelves of hard rock on the steep faces of a world.
 fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) -> Vec<Portal> {
+    use super::lintel::Site;
     /// One try in each square of this size, in metres.
     const CELL_M: f32 = 26.0;
     /// The most shelves of a world.
@@ -415,7 +416,7 @@ fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) ->
     let half = (0.5 * zone.heights.size as f32 * zone.heights.spacing - 30.0).min(740.0);
     let n = (2.0 * half / CELL_M) as i32;
     let seed = zone.seed ^ 0x5E1F;
-    let mut sites: Vec<(u32, [f32; 2], u32, Option<[f32; 3]>)> = (0..n * n)
+    let mut sites: Vec<(u32, [f32; 2], Site)> = (0..n * n)
         .into_par_iter()
         .filter_map(|c| {
             let (i, k) = (c % n, c / n);
@@ -431,9 +432,9 @@ fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) ->
             }
             let hash = hash2(i, k, seed ^ 3);
             if let Some(q) = super::lintel::notch(zone, p) {
-                return Some((hash, q, 1, None));
+                return Some((hash, q, Site::Notch));
             }
-            (!crate::caves::wet_near(zone, p[0], p[1], 6.0)).then_some((hash, p, 2, None))
+            (!crate::caves::wet_near(zone, p[0], p[1], 6.0)).then_some((hash, p, Site::Face))
         })
         .collect();
     let clear = |p: [f32; 2]| {
@@ -448,15 +449,13 @@ fn shelves(zone: &Zone, caves: &Caves, busy: &[Exclusion], style: &RockStyle) ->
             .into_iter()
             .enumerate()
             .filter(|(_, (p, _))| p[0].abs() < half && p[1].abs() < half && clear(*p))
-            .map(|(i, (p, way))| (hash2(i as i32, 5, seed), p, 0, Some(way))),
+            .map(|(i, (p, way))| (hash2(i as i32, 5, seed), p, Site::Fall(way))),
     );
     // The falls and the notches first: there are few of them.
-    sites.sort_unstable_by_key(|s| (s.2, s.0));
+    sites.sort_unstable_by_key(|s| (s.2.rank(), s.0));
     let mut made: Vec<Portal> = sites
         .par_iter()
-        .filter_map(|(hash, p, kind, beside)| {
-            super::lintel::shelf(zone, *p, *kind == 1, *beside, style, *hash)
-        })
+        .filter_map(|(hash, p, site)| super::lintel::shelf(zone, *p, *site, style, *hash))
         .collect();
     made.truncate(MOST);
     for (i, p) in made.iter_mut().enumerate() {

@@ -482,7 +482,13 @@ impl Line {
         let rope = self.free().max(far - self.stretch - SLIP);
         // More rope than there is does not come out.
         let most = (p.length - used).max(rope);
-        let next = (rope - reel * dt).clamp(p.shortest.min(rope), most);
+        let mut next = (rope - reel * dt).clamp(p.shortest.min(rope), most);
+        if reel < 0.0 {
+            // The rope runs out only as the bear pulls at it. Loose rope would let
+            // the bear fall into it.
+            let pulled = (far - self.stretch - reel * dt).max(p.shortest.min(rope));
+            next = next.min(pulled);
+        }
         self.out = used + next;
         let radial = velocity.dot(dir);
         let old = rope + self.stretch;

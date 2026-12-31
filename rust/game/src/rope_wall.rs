@@ -334,6 +334,10 @@ mod tests {
             let most = way.iter().map(|b| b.x).fold(0.0, f32::max);
             assert!((0.4..1.1).contains(&most), "{long} m: {most} m out");
             assert!((2..=5).contains(&lands), "{long} m: {lands} landings");
+            // The paws hold the rope all the way: it is no fall.
+            let fastest = way.windows(2).map(|w| (w[0].y - w[1].y) / DT);
+            let fastest = fastest.fold(0.0, f32::max);
+            assert!(fastest < 4.6, "{long} m: {fastest} m/s down");
         }
     }
 

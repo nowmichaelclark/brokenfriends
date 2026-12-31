@@ -369,7 +369,7 @@ impl Kind {
         }
     }
 
-    /// Sets the steps after the base for this landform.
+    /// How much the rain cuts this land (`valleys.rs`).
     fn valleys(self, geo: &Geology) -> valleys::ValleyParams {
         let rise_m = match geo.crust {
             Crust::Quiet => 45.0,
@@ -398,11 +398,6 @@ impl Kind {
             Rock::Granite => 1600.0,
             Rock::Limestone | Rock::Marble => 2600.0,
         } * (0.6 + 1.6 * hash01(11, 0x7A11, geo.seed));
-        let e = |n: &str| {
-            std::env::var(n)
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(1.0)
         valleys::ValleyParams {
             rise_m: rise_m * rise,
             cut: cut * (0.35 + 0.55 * geo.age + 0.35 * geo.wet),
@@ -411,6 +406,7 @@ impl Kind {
         }
     }
 
+    /// Sets the steps after the base for this landform.
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
         // The pass that takes away thin spikes keeps the edges.
         p.max_bend_m = 2.4;

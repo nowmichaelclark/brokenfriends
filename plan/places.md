@@ -70,6 +70,16 @@ forms put on a slope looked like a wall that somebody had built.)
 - The blocks of the ground lie at different heights, with a step between them. A
   dark line round each block looked like a drawing.
 
+## Large caves (2026-12-31)
+
+- `caves/kinds/fallen.rs`: where ways of two or three levels pass close to each
+  other, the rock between them falls. The room has balconies, a ledge from level
+  to level, a hill of blocks, a lake and in some a hole up to the day.
+- `Form` in `caves/kinds/dig.rs`: each 14 to 36 m of a passage has a form of its
+  own (keyhole, low slot, crack, gallery, a dip with water). The rock says which.
+- `--example relief` shows the shape of a land from above. `--example fallen` lists
+  the fallen rooms and draws cuts through them.
+
 ## Scale
 
 - Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and

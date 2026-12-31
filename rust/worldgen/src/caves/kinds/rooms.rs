@@ -611,7 +611,19 @@ pub(super) fn spheres(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
 
 /// A bottle: a small hole over a deep vault, with a way out at its foot.
 pub(super) fn vent(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option<()> {
-    let deep = size.of([22.0, 45.0, 85.0]) * r.range(0.85, 1.25);
+    // A low hill has a small one: the tube at its foot has to come out.
+    [1.0, 0.7, 0.5].into_iter().find_map(|k| {
+        let before = d.mark();
+        let made = vent_of(d, r, p, size, k);
+        if made.is_none() {
+            d.back_to(before);
+        }
+        made
+    })
+}
+
+fn vent_of(d: &mut Dig, r: &mut Rng, p: &Place, size: Size, part: f32) -> Option<()> {
+    let deep = part * size.of([22.0, 45.0, 85.0]) * r.range(0.85, 1.25);
     let half = deep * r.range(0.26, 0.36);
     let floor = [p.x, p.y - deep, p.z];
     let vault = Sect::slot(half, deep * 0.86)

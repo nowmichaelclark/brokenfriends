@@ -112,7 +112,15 @@ fn plans(d: &Dig, r: &mut Rng, size: Size) -> Vec<Plan> {
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut windows: Vec<Window> = Vec::new();
             for (_, v) in &near {
-                if windows.iter().all(|o| (o.at[1] - v.at[1]).abs() > LEVEL_M) {
+                // Two on one level are on two sides of the room.
+                let apart = |o: &Window| {
+                    let side = |w: &Window| [w.at[0] - c[0], w.at[2] - c[2]];
+                    let (a, b) = (side(o), side(v));
+                    let dot = a[0] * b[0] + a[1] * b[1];
+                    (o.at[1] - v.at[1]).abs() > LEVEL_M
+                        || dot < 0.2 * a[0].hypot(a[1]) * b[0].hypot(b[1])
+                };
+                if windows.len() < MOST_WINDOWS && windows.iter().all(apart) {
                     windows.push(*v);
                 }
             }

@@ -356,6 +356,11 @@ impl BfBear {
             } else {
                 0.0
             },
+            rappels: self.rope.wall_p.is_some()
+                && self.rope.wall.is_some()
+                && self.limbs.legs() > 0
+                && reel <= 0.05,
+            bounds: self.rope.feet.is_bounding(),
         })
     }
 

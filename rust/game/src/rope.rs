@@ -584,6 +584,7 @@ impl Line {
     }
 
     /// How far the rope is stretched now, in metres.
+    #[cfg(test)]
     pub fn stretch(&self) -> f32 {
         self.stretch
     }

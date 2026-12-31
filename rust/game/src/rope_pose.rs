@@ -40,6 +40,14 @@ const LEAP_S: f32 = 0.7;
 const PANTS_S: f32 = 0.35;
 /// The middle of the body, relative to the body joint.
 const CHEST: Vec3 = Vec3::new(0.0, 0.05, 0.0);
+/// The paw that brakes a rappel holds the rope here, at the hip, relative to
+/// the body joint. The other paw holds it this high over `PAST_FACE`.
+const BRAKE: Vec3 = Vec3::new(-0.112, -0.045, 0.062);
+const GUIDE_HOLD: f32 = 0.1;
+/// The paw takes this time to go to the hip and back, in seconds.
+const BRAKE_S: f32 = 0.35;
+/// The feet make at most this many steps on the wall in one second.
+const STEPS: f32 = 5.5;
 /// How fast a paw goes back from rock: whole ways in each second.
 const KEEP_OUT_RATE: f32 = 12.0;
 /// The time that the feet take from the swing to a wall and back, in seconds.
@@ -63,6 +71,10 @@ pub struct RopeMove {
     pub arms: [bool; 2],
     /// How hard a tired bear pants while it rests, from 0 to 1.
     pub pants: f32,
+    /// The bear goes down a wall, or stands on it, with one paw as the brake.
+    pub rappels: bool,
+    /// Its feet are off the wall between two bounds.
+    pub bounds: bool,
 }
 
 /// The state of the pose between two steps.
@@ -90,6 +102,10 @@ pub struct RopePose {
     /// How much of the walk on a wall shows (0 to 1), and the last wall.
     feet: f32,
     wall: Vec3,
+    /// How much of the rappel shows in the arms, and of a bound in the legs
+    /// (0 to 1).
+    brake: f32,
+    bound: f32,
     /// The way of each limb from the pose below.
     round: [Round; 4],
     /// The lean of the body: ahead, and around itself.
@@ -126,6 +142,8 @@ impl Default for RopePose {
             goals: [Vec3::Z; 2],
             feet: 0.0,
             wall: Vec3::Z,
+            brake: 0.0,
+            bound: 0.0,
             round: [Round::default(); 4],
             lean: SecondOrder::new(1.7, 0.5, 0.8, Vec2::ZERO),
             drop: SecondOrder::new(2.6, 0.4, 0.0, 0.0),
@@ -237,6 +255,9 @@ impl RopePose {
     /// The arms that hold the rope, the highest one first.
     pub fn paws_from_top(&self, arms: [bool; 2]) -> Vec<usize> {
         let mut out: Vec<usize> = (0..2).filter(|&arm| arms[arm]).collect();
+        if self.brake > 0.5 {
+            return out;
+        }
         out.sort_by(|a, b| {
             let up = |arm: usize| hold(self.climbed, 1 - arm).0;
             up(*b).total_cmp(&up(*a))
@@ -309,6 +330,9 @@ impl RopePose {
         if m.reel.abs() < RUNS_THROUGH && now.is_some() {
             self.climbed += m.reel * dt;
         }
+        let brakes = m.rappels && m.arms == [true; 2] && now.is_some();
+        let to = if brakes { dt } else { -dt };
+        self.brake = (self.brake + to / BRAKE_S).clamp(0.0, 1.0);
         let paws = self.paws(along, m.arms);
         self.holds = [None; 2];
         for (arm, paw) in paws.into_iter().enumerate() {
@@ -337,8 +361,14 @@ impl RopePose {
         let n = to_body * self.wall;
         if at_wall.is_some() {
             let v = to_body * m.velocity;
-            self.walked += (v - n * v.dot(n)).length() * dt;
+            // Long steps on a fast way down: short legs cannot step faster.
+            let speed = (v - n * v.dot(n)).length();
+            self.walked += (speed * dt / 0.11).min(STEPS * dt);
         }
+        let flies = m.bounds && at_wall.is_some();
+        let to = if flies { dt / 0.12 } else { -dt / 0.18 };
+        self.bound = (self.bound + to).clamp(0.0, 1.0);
+        let tuck = self.bound * self.bound * (3.0 - 2.0 * self.bound);
         for leg in 0..2 {
             let side = [1.0, -1.0][leg];
             let i = leg + 2;
@@ -350,9 +380,10 @@ impl RopePose {
             let mut long = a.z.clamp(0.6, 1.12);
             if on_wall > 0.0 {
                 use std::f32::consts::PI;
-                let u = self.walked / 0.11 * PI + leg as f32 * PI;
-                let step = 0.35 * u.sin();
-                let off = 0.12 * u.cos().max(0.0);
+                let u = self.walked * PI + leg as f32 * PI;
+                // The leg that is off the rock goes the other way.
+                let step = 0.42 * u.sin() * (1.0 - tuck);
+                let off = 0.24 * u.cos().max(0.0) * (1.0 - tuck);
                 let to = -n * (0.95 - off) - Vec3::Y * (0.55 - step) + Vec3::X * (side * 0.18);
                 // The legs go to the wall below the body, never through it.
                 let (from, to) = (
@@ -360,7 +391,8 @@ impl RopePose {
                     ahead_and_side(to.normalize_or(-Vec3::Y)),
                 );
                 dir = from_ahead_and_side(from.lerp(to, on_wall));
-                long += (0.92 - long) * on_wall;
+                let bent = 0.95 - 0.8 * off - 0.2 * tuck;
+                long += (bent - long) * on_wall;
             }
             reach(
                 &mut pose.limbs[i],
@@ -507,8 +539,11 @@ impl RopePose {
                 // The right paw is the higher one at the start.
                 let (up, off) = hold(self.climbed, 1 - arm);
                 let side = [1.0, -1.0][arm];
-                out[arm] =
-                    Some(PAST_FACE + along * up + Vec3::new(side * (0.012 + off), 0.0, 0.4 * off));
+                let climbs =
+                    PAST_FACE + along * up + Vec3::new(side * (0.012 + off), 0.0, 0.4 * off);
+                let brakes = [PAST_FACE + along * GUIDE_HOLD, BRAKE][arm];
+                let b = self.brake * self.brake * (3.0 - 2.0 * self.brake);
+                out[arm] = Some(climbs.lerp(brakes, b));
             }
         }
         out
@@ -549,6 +584,8 @@ mod tests {
             wall: None,
             arms: [true, true],
             pants: 0.0,
+            rappels: false,
+            bounds: false,
         }
     }
 

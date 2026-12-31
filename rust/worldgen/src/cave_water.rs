@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::cave_light::Lamps;
 use crate::cave_shore::{self, Surface};
-use crate::caves::forms::{Gours, PoolPlan};
+use crate::caves::forms::{Gours, PoolPlan, DIP};
 use crate::caves::{Caves, EdgeKind, HookKind, MouthKind, VoidKind};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
@@ -1076,11 +1076,12 @@ impl Gen<'_> {
         Some((wet, level))
     }
 
-    /// The wet cells of a lake with this level, if the basin holds it.
-    fn lake(&mut self, start: (i32, i32), level: f32) -> Option<Wet> {
+    /// The wet cells of a lake with this level, if the basin holds it. `most`: the
+    /// most cells that it can have.
+    fn lake(&mut self, start: (i32, i32), level: f32, most: usize) -> Option<Wet> {
         let f = self.floor(start, level + 0.8)?;
         let deep = (f - level + LAKE_DEPTH_M).max(3.0);
-        self.fill(start, level, deep, 9000, true)
+        self.fill(start, level, deep, most, true)
     }
 
     /// The first of the levels `at(0)`, `at(1)`…, each lower than the last, where
@@ -1089,18 +1090,22 @@ impl Gen<'_> {
     fn first_that_holds(&mut self, plan: &PoolPlan) -> Option<usize> {
         let start = self.cell_of(plan.at[0], plan.at[2]);
         let at = |k: usize| plan.level_at(k);
-        if self.lake(start, at(0)).is_some() {
+        if self.lake(start, at(0), plan.most_cells()).is_some() {
             return Some(0);
+        }
+        if plan.note == DIP {
+            // Much lower than planned there is nothing to swim in.
+            return (1..3).find(|k| self.lake(start, at(*k), plan.most_cells()).is_some());
         }
         let mut good = (0..LAKE_TRIES).rev().find(|&k| {
             self.floor(start, at(k) + 0.8)
                 .is_some_and(|f| f < at(k) - 0.5)
         })?;
-        self.lake(start, at(good))?;
+        self.lake(start, at(good), plan.most_cells())?;
         let mut leaks = 0;
         while good - leaks > 1 {
             let mid = (good + leaks) / 2;
-            if self.lake(start, at(mid)).is_some() {
+            if self.lake(start, at(mid), plan.most_cells()).is_some() {
                 good = mid;
             } else {
                 leaks = mid;
@@ -1141,9 +1146,14 @@ impl Gen<'_> {
             self.note("lake: leaks");
             return None;
         };
-        for k in first..LAKE_TRIES {
+        let tries = match () {
+            _ if plan.note == DIP => 3,
+            _ if self.caves.grain.is_some() => LAKE_TRIES.min(first + 5),
+            _ => LAKE_TRIES,
+        };
+        for k in first..tries {
             let level = plan.level_at(k);
-            let Some(mut wet) = self.lake(start, level) else {
+            let Some(mut wet) = self.lake(start, level, plan.most_cells()) else {
                 self.note("lake: leaks");
                 continue;
             };
@@ -1711,10 +1721,10 @@ impl CaveWater {
         out.stats = std::mem::take(&mut gen.stats);
         // The sky visibility of each cell.
         for b in &mut out.bodies {
-            for (c, w) in &mut b.cells {
+            b.cells.par_iter_mut().for_each(|(c, w)| {
                 let (x, z) = (c.0 as f32 * cell, c.1 as f32 * cell);
                 w.sky = caves.sky_visibility(ground, [x, w.level + 0.4, z]);
-            }
+            });
         }
         out.rebuild_index();
         out.find_strips(caves, ground);
@@ -1751,7 +1761,8 @@ impl CaveWater {
                     }
                 }
             }
-            for (c, w) in &beside {
+            let beside: Vec<_> = beside.into_iter().collect();
+            let strip = |(c, w): &((i32, i32), WaterCell)| -> Option<((i32, i32), Strip)> {
                 // A stream falls from cell to cell: the mean of the wet cells
                 // beside this one.
                 let levels = N8.iter().filter_map(|d| wet.get(&(c.0 + d.0, c.1 + d.1)));
@@ -1762,7 +1773,7 @@ impl CaveWater {
                 };
                 if b.gour.is_none() && w.floor < w.level - STRIP_DEEP_M {
                     // Past an open end: the surface does not show there.
-                    continue;
+                    return None;
                 }
                 // Also on the very edge of the cell: against a wall that leans, the
                 // last water is a wedge there.
@@ -1782,14 +1793,19 @@ impl CaveWater {
                     })
                     .filter(|f| *f < w.level - 0.05)
                     .fold(f32::INFINITY, f32::min);
-                if floor.is_finite() {
-                    self.strip.entry(*c).or_default().push(Strip {
+                floor.is_finite().then(|| {
+                    let s = Strip {
                         body: b.number,
                         level: w.level,
                         floor,
                         flow: w.flow,
-                    });
-                }
+                    };
+                    (*c, s)
+                })
+            };
+            let found: Vec<_> = beside.par_iter().filter_map(strip).collect();
+            for (c, s) in found {
+                self.strip.entry(c).or_default().push(s);
             }
         }
     }

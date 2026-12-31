@@ -26,7 +26,7 @@ something without Mikey (R29).
 | Tool | Use it to | Run | Limits |
 |---|---|---|---|
 | Full check | Check a row | `tools/check.sh` (`--quick`: no Godot) | About 5 min. |
-| Plan check | Check `QUEUE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
+| Plan check | Check both queues against `rows.md` | `tools/check-plan.py` | Table format only. |
 | Doc check | Check the size of each doc and the head of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. |
 | Style scan | List long sentences and wordy words in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. |
 | Workflow cost | See the docs-only commits and the agenda size of each week | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. |

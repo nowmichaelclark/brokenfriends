@@ -148,7 +148,7 @@ struct Generated {
     shade: Vec<ShadePiece>,
     /// Where the ground has the shape of its rock near the eye.
     /// The bytes are its tile.
-    relief: (Relief, Vec<u8>),
+    relief: (Relief, Vec<u8>, Vec<u8>),
 }
 
 /// The parts of a zone that the worker thread makes from one recipe.
@@ -599,6 +599,7 @@ impl BfTerrain {
                 m: GROUND_M,
             };
             let relief_tile = ground_relief::tile(relief.rock(), &tone);
+            let hollows = ground_relief::hollow_light(&zone);
             // Alpha is the edge value of the cave mouths
             // (`bf_worldgen::caves::mouths`): the light shader cuts the ground
             // where it is under one half. The sand of the dunes takes up to 90
@@ -626,7 +627,7 @@ impl BfTerrain {
                 rocks,
                 sun,
                 shade,
-                relief: (relief, relief_tile),
+                relief: (relief, relief_tile, hollows),
             });
         });
         self.pending = Some(receiver);
@@ -1250,7 +1251,11 @@ impl BfTerrain {
     }
 
     /// Gives the shape of the ground near the eye to the light terrain shader.
-    fn set_relief(&mut self, terrain: &Gd<Node3D>, (relief, tile): (Relief, Vec<u8>)) {
+    fn set_relief(
+        &mut self,
+        terrain: &Gd<Node3D>,
+        (relief, tile, hollows): (Relief, Vec<u8>, Vec<u8>),
+    ) {
         use ground_relief::{LOW_PX, RELIEF_DEEP_M, RELIEF_M, RELIEF_PX, RELIEF_SLOPE};
         let Ok(mut material) = terrain.get("material").try_to::<Gd<Object>>() else {
             return;
@@ -1269,9 +1274,16 @@ impl BfTerrain {
             let bytes = PackedByteArray::from(bytes);
             Image::create_from_data(n as i32, n as i32, false, format, &bytes)
         };
+        // How much of the relief shows, and the light of the hollows of a cliff.
+        let both: Vec<u8> = relief
+            .mask()
+            .iter()
+            .zip(&hollows)
+            .flat_map(|(a, b)| [*a, *b])
+            .collect();
         let maps = (
             picture(RELIEF_PX, Format::RGBA8, &tile),
-            picture(relief.side(), Format::R8, relief.mask()),
+            picture(relief.side(), Format::RG8, &both),
             picture(LOW_PX, Format::R8, &ground_relief::low_tile(relief.rock())),
         );
         if let (Some(mut tile), Some(mask), Some(mut low)) = maps {
@@ -1282,6 +1294,8 @@ impl BfTerrain {
             give("relief_map", self.relief_texture.to_variant());
             give("relief_mask", of(&mask));
             give("relief_low", of(&low));
+            give("hollow_low", ground_relief::HOLLOW.0.to_variant());
+            give("hollow_high", ground_relief::HOLLOW.1.to_variant());
             give("relief_deep_m", RELIEF_DEEP_M.to_variant());
             give("relief_slope", RELIEF_SLOPE.to_variant());
             give("relief_m", RELIEF_M.to_variant());

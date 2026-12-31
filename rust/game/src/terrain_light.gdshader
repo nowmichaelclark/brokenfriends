@@ -106,6 +106,9 @@ uniform float relief_m = 0.0;
 uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
 uniform sampler2D relief_low : filter_linear_mipmap, repeat_enable;
 uniform sampler2D relief_mask : hint_default_black, filter_linear, repeat_disable;
+// Its second value is the light in the hollows of a cliff: 0 and 1 are these.
+uniform float hollow_low = 0.4;
+uniform float hollow_high = 1.3;
 uniform float relief_deep_m = 0.36;
 uniform float sky_side = 1.0;
 uniform float relief_slope = 2.0;
@@ -118,6 +121,8 @@ varying float v_bed;
 // ground went back for it, in the world.
 varying vec2 v_relief;
 varying vec3 v_back;
+// The light in a hollow of a cliff.
+varying float v_hollow;
 
 // The place of `pos` in `_region_map`. A place outside the map reads
 // item 0: `bounds` then makes the value count for nothing. Without the
@@ -245,9 +250,12 @@ void vertex() {
 
 	v_relief = vec2(0.0);
 	v_back = vec3(0.0);
+	v_hollow = 1.0;
 	if (relief_m > 0.0) {
 		// On a steep slope the tile lies on the wall.
-		float part = scale > 2.0 ? 1.0 : textureLod(relief_mask, UV2, 0.0).r;
+		vec2 mask = textureLod(relief_mask, UV2, 0.0).rg;
+		float part = scale > 2.0 ? 1.0 : mask.r;
+		v_hollow = mix(hollow_low, hollow_high, mask.g);
 		float on_top = smoothstep(0.6, 0.68, w_normal.y);
 		// Between two sides of the rock it fades out.
 		float side = smoothstep(0.0, 0.25, abs(abs(w_normal.x) - abs(w_normal.z)) / max(length(w_normal.xz), 0.01));
@@ -378,6 +386,7 @@ void fragment() {
 		vec3 bed = textureLod(strata_map, vec2(0.5, bed_at / strata_m), log2(max(px, 1.0))).rgb;
 		colour.rgb = mix(colour.rgb, bed, 0.8 * wall);
 	}
+	colour.rgb *= mix(1.0, v_hollow, wall);
 	if (wall_map_m > 0.0) {
 		// The colour map has one colour for each metre of the plan, and a wall
 		// goes up 4 m in that.

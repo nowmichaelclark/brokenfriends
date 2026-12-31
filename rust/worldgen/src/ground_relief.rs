@@ -202,17 +202,17 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         // The beds come out one over the other, and each one is broken in flags.
         Some(Rock::Sandstone) => {
             let c = joints(p, 10, 5, 9, 71);
-            let flag = 0.3 * (c.own[0] - 0.5) + 0.05 * smooth(0.3, 0.0, c.edge);
+            let flag = 0.9 * (c.own[0] - 0.5) + 0.05 * smooth(0.3, 0.0, c.edge);
             let t = 3.0 * (0.5 + 1.1 * soft(p, 4, 72) + 0.3 * soft(p, 13, 73)) + flag;
             let step = t.floor() + smooth(0.0, 0.09, t - t.floor());
-            let joint = 0.09 * (1.0 - smooth(0.04, 0.16, c.edge));
+            let joint = 0.05 * (1.0 - smooth(0.03, 0.1, c.edge));
             0.13 * (step - 2.7) - joint + 0.5 * rough
         }
         // Sharp pieces that lean.
         Some(Rock::Quartzite) => {
             let c = joints(p, 14, 7, 12, 81);
             let small = net(p, 31, 0.2, 82);
-            block(&c, 0.24, 0.22, (0.14, 0.22)) - 0.05 + 0.045 * (small.own[0] - 0.5) + 0.3 * rough
+            block(&c, 0.42, 0.3, (0.05, 0.12)) - 0.03 + 0.045 * (small.own[0] - 0.5) + 0.3 * rough
         }
         // Round sheets that peel off, one over the other.
         Some(Rock::Granite) => {
@@ -220,7 +220,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let round = 0.1 * smooth(0.0, 0.9, c.edge);
             // On a sheet lies a part of the one that was over it.
             let sheet = smooth(0.0, 0.03, soft(p, 7, 92) + 0.3 * soft(p, 19, 93) - 0.06);
-            block(&c, 0.2, 0.06, (0.1, 0.3)) + round + 0.09 * sheet - 0.2 + 0.6 * rough
+            block(&c, 0.34, 0.1, (0.05, 0.16)) + round + 0.09 * sheet - 0.2 + 0.6 * rough
         }
         // Flat blocks with deep clefts between them, and pans on them.
         Some(Rock::Limestone | Rock::Marble) => {
@@ -229,7 +229,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             // Rain cuts small channels to the clefts.
             let runs = net(p, 34, 0.0, 113);
             let run = 0.05 * smooth(0.12, 0.0, runs.edge) * smooth(0.75, 0.3, c.edge);
-            block(&c, 0.08, 0.04, (0.24, 0.26)) - 0.07 * pan - run + 0.3 * rough - 0.03
+            block(&c, 0.26, 0.09, (0.12, 0.16)) - 0.07 * pan - run + 0.3 * rough - 0.03
         }
         // Lumps of old lava, with cinders on them.
         Some(Rock::Basalt) => {
@@ -244,7 +244,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
         // A crust in broken slabs.
         Some(Rock::Ironstone) => {
             let c = joints(p, 14, 7, 9, 121);
-            block(&c, 0.16, 0.12, (0.1, 0.2)) - 0.04 + 0.5 * rough
+            block(&c, 0.36, 0.2, (0.05, 0.12)) - 0.03 + 0.5 * rough
         }
         None => -0.05 + rough,
     };
@@ -275,7 +275,7 @@ fn heights(rock: Option<Rock>) -> &'static [f32] {
             .collect();
         // The edge of a crack jumps from one pixel to the next, and close by it
         // looked like the teeth of a zip. Worn by 2 pixels (3 cm) it is a line.
-        for step in [1, RELIEF_PX, 1, RELIEF_PX, 1, RELIEF_PX] {
+        for step in [1, RELIEF_PX, 1, RELIEF_PX] {
             h = soft_along(&h, step);
         }
         h
@@ -452,6 +452,93 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>, colours: &[[u8; 3]]) -> Vec<u8> {
         .map(|k| {
             let mean = near(&least, k, &|a, b| a + b, 0.0) / 9.0;
             (mean.min(2.0 * least[k]) * 255.0) as u8
+        })
+        .collect()
+}
+
+/// The least and the most light of [`hollow_light`].
+pub const HOLLOW: (f32, f32) = (0.4, 1.3);
+
+/// How much of the open sky each square sees against a flat face with the same
+/// slope, from `HOLLOW.0` (0) to `HOLLOW.1` (255): a gully in a cliff and the
+/// back of a ledge are dark, an edge is light. The sky of the renderer is one
+/// flat colour, so with no such light a cliff was a sheet with painted bands.
+///
+/// It is the mean of the ground on rings around a place, against the place. The
+/// two sides of a ring cancel the slope, so a smooth steep face gets 1.
+///
+/// Rock at the water is dark up to where the waves reach: a cliff met a lake in a
+/// line with no trace of the water on it.
+pub fn hollow_light(zone: &Zone) -> Vec<u8> {
+    let heights = &zone.heights;
+    const RINGS_M: [f32; 5] = [3.0, 6.0, 12.0, 24.0, 48.0];
+    const WAYS: usize = 8;
+    let n = heights.size;
+    let m = n / MASK_STEP;
+    let spacing = heights.spacing;
+    let ways: [[f32; 2]; WAYS] = std::array::from_fn(|k| {
+        let (sin, cos) = crate::detmath::sin_cos(std::f32::consts::TAU * k as f32 / WAYS as f32);
+        [cos, sin]
+    });
+    let at = |x: isize, z: isize| {
+        let q = |v: isize| v.clamp(0, n as isize - 1) as usize;
+        heights.data[q(z) * n + q(x)]
+    };
+    // The level of the water in each square that has some.
+    let field = zone.water.level_field();
+    let level: Vec<f32> = (0..m * m)
+        .into_par_iter()
+        .map(|k| {
+            let i = k / m * MASK_STEP * n + k % m * MASK_STEP;
+            match zone.water.owner.get(i) {
+                Some(o) if *o != 0 => field[i],
+                _ => f32::MIN,
+            }
+        })
+        .collect();
+    let water_near = |k: usize| {
+        let (x, z) = (k % m, k / m);
+        let mut top = f32::MIN;
+        for z in z.saturating_sub(2)..=(z + 2).min(m - 1) {
+            for l in &level[z * m + x.saturating_sub(2)..=z * m + (x + 2).min(m - 1)] {
+                top = top.max(*l);
+            }
+        }
+        top
+    };
+    (0..m * m)
+        .into_par_iter()
+        .map(|k| {
+            let (x, z) = ((k % m * MASK_STEP) as isize, (k / m * MASK_STEP) as isize);
+            let here = at(x, z);
+            let s = 2isize;
+            let slope = (at(x + s, z) - at(x - s, z)).hypot(at(x, z + s) - at(x, z - s))
+                / (2.0 * s as f32 * spacing);
+            let deep: f32 = RINGS_M
+                .iter()
+                .map(|r| {
+                    let sum: f32 = ways
+                        .iter()
+                        .map(|d| {
+                            let step = |v: f32| (v * r / spacing).round() as isize;
+                            at(x + step(d[0]), z + step(d[1])) - here
+                        })
+                        .sum();
+                    sum / (WAYS as f32 * r)
+                })
+                .sum::<f32>()
+                / RINGS_M.len() as f32
+                / (1.0 + slope * slope).sqrt();
+            let light = 1.0 - if deep > 0.0 { 3.4 * deep } else { 1.6 * deep };
+            let level = water_near(k);
+            let wet = if level > f32::MIN {
+                1.0 - smooth(0.5, 2.4, here - level)
+            } else {
+                0.0
+            };
+            let light = light * (1.0 - 0.4 * wet);
+            let part = (light - HOLLOW.0) / (HOLLOW.1 - HOLLOW.0);
+            (part.clamp(0.0, 1.0) * 255.0).round() as u8
         })
         .collect()
 }

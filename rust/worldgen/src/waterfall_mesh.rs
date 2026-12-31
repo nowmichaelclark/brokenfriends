@@ -577,7 +577,12 @@ fn run_column(fr: &Frame, u: f32, landings: &mut Vec<Landing>) -> Vec<Drop> {
             let steep = (was.y - w.y) / STEP_M;
             if pool || steep < 0.25 {
                 // The foam thins out down the pool.
-                let reach = 0.8 + p.foam_reach * w.hit.sqrt();
+                // Between two steps of a fall it has no time for that: dark water on
+                // each tread made the fall a stair of white panels.
+                let ahead = (1..=(5.0 / STEP_M) as usize)
+                    .any(|j| fr.steep_in.get(k + j).is_some_and(|d| *d <= 0.0));
+                let more = if ahead { 3.0 } else { 1.0 };
+                let reach = (0.8 + p.foam_reach * w.hit.sqrt()) * more;
                 w.white *= 1.0 - (STEP_M / reach).min(1.0);
             } else {
                 // Rough rock beats air into the water.

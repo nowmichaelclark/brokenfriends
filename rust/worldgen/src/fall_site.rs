@@ -645,30 +645,30 @@ fn leap_widths(leaps: &[[usize; 3]], inp: &ProfileInput, much: f32) -> Vec<f32> 
             wide[i] = 1.0 + (v - 1.0) * much;
         }
     };
-    if inp.form == FallForm::Slide {
-        // A slide gets wider and narrower with the swells of its rock.
-        for i in inp.lip..=inp.foot {
-            let s = (i - inp.lip) as f32 * COURSE_STEP_M;
-            let wave = gradient_noise(s / 13.0, 2.5, inp.key ^ 0x31DE).value;
-            set(i, 1.0 + (0.9 * wave).clamp(-0.4, 0.5));
-        }
+    // The rock is not the same all the way down: the water spreads on the smooth
+    // parts and is held together in the broken ones.
+    let long = 9.0 + 0.9 * inp.width;
+    for i in inp.lip..=inp.foot {
+        let s = (i - inp.lip) as f32 * COURSE_STEP_M;
+        let wave = gradient_noise(s / long, 2.5, inp.key ^ 0x31DE).value;
+        let end = (s.min((inp.foot - i) as f32 * COURSE_STEP_M) / 6.0).min(1.0);
+        set(i, 1.0 + (1.7 * wave).clamp(-0.5, 0.75) * end);
     }
     for (k, &[brink, base, next]) in leaps.iter().enumerate() {
-        let notch = 0.45 + 0.55 * r(k, 91);
-        let fan = 1.0 + 0.6 * r(k, 92);
+        // A low step is too short for a notch and a fan.
+        if inp.nat[brink] - inp.nat[next.max(base)] < 5.0 {
+            continue;
+        }
+        let notch = 0.45 + 0.45 * r(k, 91);
+        let fan = 1.05 + 0.75 * r(k, 92);
         for i in brink..=base {
             let t = (i - brink) as f32 / (base - brink).max(1) as f32;
             set(i, notch + (fan - notch) * t);
         }
         // Down to the next brink the water gathers again.
-        let then = if k + 1 < leaps.len() {
-            0.45 + 0.55 * r(k + 1, 91)
-        } else {
-            1.0
-        };
         for i in base..next.max(base) {
             let t = smooth((i - base) as f32 / (next - base).max(1) as f32);
-            set(i, fan + (then - fan) * t);
+            set(i, fan + (0.8 - fan) * t);
         }
     }
     // No hard corner in the banks: the mean over 2 m to each side.

@@ -469,12 +469,49 @@ pub(super) fn notch(zone: &Zone, p: [f32; 2]) -> Option<[f32; 2]> {
     None
 }
 
+/// The hard rock at both sides of the leaps of the falls: the place on the bank,
+/// and the way to the water with how far it is.
+///
+/// A river falls where hard rock holds it up. That bed goes on beside the water, and
+/// its broken edge stands out of the banks. With smooth banks a fall was a strip of
+/// paper on a hill.
+pub(super) fn beside_falls(zone: &Zone) -> Vec<([f32; 2], [f32; 3])> {
+    let mut out = Vec::new();
+    for f in &zone.water.falls {
+        let c = &f.course;
+        if f.thick || f.height_m < 7.0 || c.pts.len() < 8 {
+            continue;
+        }
+        // The steepest places, from the lip down, each some way from the last one.
+        let mut last = f32::MIN;
+        for i in 0..c.pts.len() - 6 {
+            let (a, b) = (&c.pts[i], &c.pts[i + 6]);
+            let s = c.s_of(i);
+            if a.water - b.water < 3.5 || s - last < 9.0 {
+                continue;
+            }
+            last = s;
+            let p = c.at(s + 1.0);
+            for (k, side) in [-1.0f32, 1.0].into_iter().enumerate() {
+                // More rock at one side than at the other.
+                let far = 2.4 + 2.6 * hash01(i as i32, k as i32, f.number ^ zone.seed ^ 0xFA15);
+                let n = side * (p.half + p.pool + far);
+                let at = [p.x - p.dir[1] * n, p.z + p.dir[0] * n];
+                out.push((at, [side * p.dir[1], -side * p.dir[0], far]));
+            }
+        }
+    }
+    out
+}
+
 /// A shelf of hard rock on a steep face at a place, if the face is high enough.
-/// `wet`: it is the roof of a notch over the water.
+/// `wet`: it is the roof of a notch over the water. `beside`: the way to the water
+/// of a fall and how far it is: no rock goes past the edge of it.
 pub(super) fn shelf(
     zone: &Zone,
     at: [f32; 2],
     wet: bool,
+    beside: Option<[f32; 3]>,
     style: &RockStyle,
     seed: u32,
 ) -> Option<Portal> {
@@ -521,6 +558,19 @@ pub(super) fn shelf(
         shelf.thick += 0.5;
     }
     let turn = [way[1], -way[0]];
+    if let Some([x, z, far]) = beside {
+        let most = far + 0.5;
+        // It shows beside the white water from far away.
+        shelf.out = 1.5 * shelf.out + 0.3;
+        shelf.over = 1.4 * shelf.over + 0.4;
+        shelf.thick += 0.4;
+        if x * turn[0] + z * turn[1] > 0.0 {
+            shelf.right = shelf.right.min(most);
+        } else {
+            shelf.left = shelf.left.min(most);
+        }
+        shelf.wide = 0.9 * shelf.left.min(shelf.right);
+    }
     let ground = |x: f32, z: f32| {
         h(
             at[0] + turn[0] * x - turn[1] * z,

@@ -282,7 +282,7 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 ## S-273
 
-**Fix: open faults of climbing and swimming.** From S-262: the bear climbs down into the edge of a rock deep in a cave and is put back (plain seed 42 at (27.3, -204.3, 335.5)); a small put-back at the stepping stones (seed 7 near (-256, 201)). From `inbox.md`: a very slippery wall is grabbed and lost two times a second (seed 1 plain near (369, 163)); 32 swims in 23 s in a shallow stream (plain seed 7 at (-478.6, 224.5, -147.9)); a fast river holds the bear 6 to 9 cm too low.
+**Fix: open faults of climbing and swimming.** From S-262: the bear climbs down into the edge of a rock deep in a cave and is put back (plain seed 42 at (27.3, -204.3, 335.5)); a small put-back at the stepping stones (seed 7 near (-256, 201)). From `inbox.md`: 32 swims in 23 s in a shallow stream (plain seed 7 at (-478.6, 224.5, -147.9); on 2027-01-01, walks over it in four directions gave 3 swims in 20 s at most, so look at the way of the bot); a fast river holds the bear 6 to 9 cm too low.
 
 Where: Claude Code. Model: Opus 5.5, high.
 

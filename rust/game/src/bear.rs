@@ -5,7 +5,7 @@ use crate::bear_model::{BfBearModel, LimbLook};
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
     find_grab, hang, hang_cost, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input,
-    Climb, ClimbParams, Hit, Rhythm, Step, Surface,
+    Climb, ClimbParams, Hit, Rhythm, Stall, Step, Surface,
 };
 use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
@@ -35,6 +35,8 @@ use godot::prelude::*;
 const RADIUS: f32 = 0.11;
 /// The distance from the feet to the centre of the bear in metres.
 const HALF_HEIGHT: f32 = 0.20;
+/// After a jump in a corner under a roof, the paws reach for this time.
+const ROOF_REACH_S: f32 = 0.25;
 /// Ground this far above the bear is not the ground under it: the bear is in
 /// the rock of a cave wall (`open_ground`), in metres.
 const ROCK_OVER_M: f32 = 1.0;
@@ -1102,6 +1104,11 @@ pub struct BfBear {
     duck: duck_glue::Duck,
     /// The hops up a wall, one after the other.
     rhythm: Rhythm,
+    /// The bear pushes on at one place of a wall.
+    stall: Stall,
+    /// A jump under a low roof: the paws reach for the roof for this time, in
+    /// seconds.
+    roof_reach: f32,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -1609,6 +1616,7 @@ impl ICharacterBody3D for BfBear {
         self.stick_rest = if pushes { 0.0 } else { self.stick_rest + delta };
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
+        self.roof_reach = (self.roof_reach - delta).max(0.0);
         self.leap_left = (self.leap_left - delta).max(0.0);
 
         let jump_pressed = self.rope_buttons(delta, rope, jump_pressed);
@@ -2390,6 +2398,11 @@ impl BfBear {
             velocity.y = jump_speed(height, self.fall_acceleration);
             self.presses.forget_jump();
             self.event("jump");
+            // In a corner under a roof there is no room for a jump.
+            let place = to_glam(self.base().get_global_position());
+            if self.corner.pushes(place) {
+                self.roof_reach = ROOF_REACH_S;
+            }
         }
 
         velocity = self.rope_tether(velocity, delta);
@@ -2536,12 +2549,19 @@ impl BfBear {
         let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
         let push = Vec3::new(wish.x, 0.0, wish.y).normalize_or_zero();
         // On the ground, a roof is no wall. A leap gets hold of it.
-        let most = if self.base().is_on_floor() {
+        let leaps = self.roof_reach > 0.0;
+        let most = if self.base().is_on_floor() && !leaps {
             p.grab_angle
         } else {
             p.max_angle
         };
-        let Some(hit) = find_grab(&mut surface, centre, push, most, &p) else {
+        let found = find_grab(&mut surface, centre, push, most, &p).or_else(|| {
+            // The roof over the head of a bear in a wedge.
+            let up = (push + Vec3::Y * 0.7).normalize();
+            let hit = surface.cast(centre, centre + up * (p.radius + p.reach))?;
+            (leaps && slope_angle(hit.normal) <= most && push.dot(hit.normal) < -0.2).then_some(hit)
+        });
+        let Some(hit) = found else {
             self.push_time = 0.0;
             return;
         };
@@ -2555,7 +2575,7 @@ impl BfBear {
         } else {
             self.grab_delay
         };
-        if self.base().is_on_floor() && self.push_time < delay {
+        if self.base().is_on_floor() && self.push_time < delay && !leaps {
             return;
         }
         self.push_time = 0.0;
@@ -2685,7 +2705,9 @@ impl BfBear {
         }
 
         // A push at a place where the climb can't go on costs nothing.
-        let moving = input.length() > 0.05 && climb.blocked == 0.0;
+        let pushes = input.length() > 0.3 && !climb.is_hopping();
+        self.stall.update(climb.centre, pushes, delta);
+        let moving = input.length() > 0.05 && climb.blocked == 0.0 && !self.stall.is_stuck();
         let sliding = climb.slide_speed > 0.01;
         let share = if self.flow_climb && self.jog_down && moving && input.y > -0.3 {
             let limbs = match self.limbs.count() {

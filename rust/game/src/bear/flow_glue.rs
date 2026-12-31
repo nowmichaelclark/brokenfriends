@@ -1276,7 +1276,11 @@ impl BfBear {
         };
         view.hang += (hangs - view.hang).clamp(-5.0 * delta, 5.0 * delta);
         view.hop_row = self.rhythm.row;
-        view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
+        view.blocked = match mode {
+            Mode::Climb(c) => c.blocked > 0.35 || self.stall.is_stuck(),
+            Mode::Walk => on_floor && self.corner.is_shut(),
+            _ => false,
+        };
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;

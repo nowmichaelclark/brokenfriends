@@ -60,9 +60,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.
   - **Overhang.** With two arms, the bear goes on hand over hand under rock of
     up to 150 degrees (`hang_max_degrees`), slower, for up to 3 times the
-    strength, also when it holds still. A leap grabs a roof too. Up its rope,
-    it takes the rock at the spike. Where it can't go on, the paws feel for a
-    way on both sides.
+    strength, also when it holds still. A leap grabs a roof, and so does a jump
+    in the wedge under it. Up its rope, it takes the rock at the spike. With
+    no way on, a paw feels for a hold and slips back (`blocked.rs`).
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s, for
     4% of the stamina. A press just as it ends makes the next one go higher
     for half (`hop_rhythm`).
@@ -151,8 +151,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
-    the ground, and the paws for a wall. A landing takes the body 4 to
-    8 cm down.
+    the ground, and the paws for a wall. A landing sinks 4 to 8 cm.
   - **Hit** (`bonk.rs`). The side that hits is flat for a moment, and the
     head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep

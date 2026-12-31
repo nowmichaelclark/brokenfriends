@@ -20,6 +20,8 @@ const MAX_BENDS: usize = 24;
 const TIGHT: f32 = 0.002;
 /// The body can be this far past the end of the rope, in metres.
 const SLIP: f32 = 0.05;
+/// The same for a rope whose bend slips.
+const TIGHT_AT_A_BEND: f32 = 0.02;
 
 /// The tuning values of the rope. The bear copies them from its
 /// exported fields. Lengths are in metres, times in seconds.
@@ -548,7 +550,8 @@ impl Line {
                 }
             } else {
                 jerk = away - pay_out.max(0.0);
-                if p.stiff > 0.0 && jerk > STRETCH_FROM {
+                let room = self.stretch < 0.95 * most_stretch(next);
+                if p.stiff > 0.0 && room && jerk > STRETCH_FROM {
                     // From the next step on, the stretch takes this speed.
                     self.stretches = away;
                     self.bounces = BOUNCES_S;
@@ -587,7 +590,7 @@ impl Line {
         let pull = rate * rate * self.stretch + 2.0 * p.stretch_damping * rate * self.stretches;
         self.stretches -= pull * dt;
         self.stretch += self.stretches * dt;
-        let most = MOST_STRETCH.0 * long + MOST_STRETCH.1;
+        let most = most_stretch(long);
         if self.stretch <= 0.0 {
             (self.stretch, self.stretches) = (0.0, 0.0);
         } else if self.stretch > most {
@@ -603,8 +606,8 @@ impl Line {
 
     /// The last bend slips along the rock to where the rope is shorter, if the
     /// pull to the side is stronger than the friction. Thus a rope that goes
-    /// sideways over an edge goes along with the bear. The bear keeps the rope
-    /// that it has, so it comes down a little. Bends that are close together, as
+    /// sideways over an edge goes along with the bear. The bear takes the rope
+    /// in that this frees. Bends that are close together, as
     /// at a sharp edge, slip as one. This uses 1 ray cast for each bend that
     /// slips, and 1 for each piece of rope beside them.
     pub fn slip(&mut self, surface: &mut impl Surface, body: Vec3, dt: f32, p: &RopeParams) {
@@ -660,9 +663,17 @@ impl Line {
         if line.windows(2).any(|w| surface.cast(w[0], w[1]).is_some()) {
             return;
         }
+        let far = self.pin().distance(body);
+        let tight = far > self.free() + self.stretch - TIGHT_AT_A_BEND;
         for (i, at) in group.zip(places) {
             self.bends[i].at = at;
             self.bends[i].rope = line[i - first].distance(at);
+        }
+        if tight {
+            // The way got shorter. The paws take that rope in: loose rope here would
+            // let the bear fall into it again and again.
+            let free = self.pin().distance(body) - self.stretch;
+            self.out = self.out.min(self.used() + free.max(p.shortest));
         }
     }
 
@@ -1265,6 +1276,11 @@ pub fn ground_place(
     })
 }
 
+/// The most that a rope of this length stretches, in metres.
+fn most_stretch(long: f32) -> f32 {
+    MOST_STRETCH.0 * long + MOST_STRETCH.1
+}
+
 /// What a rope does that stops a fall.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Catch {
@@ -1775,6 +1791,62 @@ pub(crate) mod tests {
         let mut still = line;
         still.slip(&mut rock, Vec3::new(0.15, -5.0, at.z), DT, &p);
         assert!(still.pin().distance(before.pin()) < 0.04);
+    }
+
+    #[test]
+    fn a_rope_that_slips_and_gives_never_makes_the_bear_faster() {
+        // The spike is in one face, and the bear falls on the other side of an
+        // upright corner: the bend slips down the edge while the rope catches.
+        let p = RopeParams::default();
+        for lean in [0.0f32, 0.3, -0.3] {
+            for (vx, vy, vz) in [(-2.0, -5.0, -1.0), (0.0, -8.0, 0.0), (1.5, -3.0, -2.5)] {
+                let mut rock = Rock::new(move |v: Vec3| (-(v.x + lean * v.y)).min(-v.z));
+                let hit = Hit {
+                    point: Vec3::new(-1.8, 0.0, 0.0),
+                    normal: Vec3::Z,
+                    id: 0,
+                };
+                let mut body = Vec3::new(-1.8, 0.2, 0.3);
+                let mut line = Line::new(&hit, body, &p);
+                // Around the corner, and out into the air.
+                for to in [Vec3::new(0.8, 0.8, 0.4), Vec3::new(1.4, 1.0, -1.3)] {
+                    let from = body;
+                    for i in 1..=60 {
+                        let next = from.lerp(to, i as f32 / 60.0);
+                        line.wrap(&mut rock, body, next, &p);
+                        body = next;
+                        line.follow(body, &p);
+                    }
+                }
+                assert!(!line.bends.is_empty());
+                let mut v = Vec3::new(vx, vy, vz);
+                let mut most = 0.5 * v.length_squared() + p.gravity * body.y;
+                let mut hard = 0;
+                let mut n = 0;
+                for i in 0..240 {
+                    let s = line.swing(body, v, 0.0, Vec3::ZERO, DT, &p);
+                    let next = body + s.travel * DT;
+                    if (rock.depth)(next) > -0.1 {
+                        break; // The rock is not a part of this test.
+                    }
+                    n = i;
+                    line.wrap(&mut rock, body, next, &p);
+                    line.slip(&mut rock, next, DT, &p);
+                    (body, v) = (next, s.after);
+                    let case = format!("lean {lean}, start {vx} {vy} {vz}, step {i}");
+                    // One hard pull is a catch. A row of them is a fault.
+                    hard = if s.jerk > 1.5 { hard + 1 } else { 0 };
+                    assert!(hard < 4, "{case}: {hard} hard pulls, {} m/s", s.jerk);
+                    let rate = p.stiff / line.free().max(0.5).sqrt();
+                    let has = 0.5 * v.length_squared()
+                        + p.gravity * body.y
+                        + 0.5 * (rate * line.stretch()).powi(2);
+                    assert!(has < most + 3.0, "{case}: {has} of {most}");
+                    most = most.min(has + 0.2);
+                }
+                assert!(n > 10, "only {n} steps");
+            }
+        }
     }
 
     #[test]

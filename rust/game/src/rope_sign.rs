@@ -41,6 +41,8 @@ pub enum Says {
     TooFast,
     /// The rope does not get there.
     TooFar,
+    /// The bear is on a wall and gets tired, and its spike is far below it.
+    FarBelow,
 }
 
 /// The sign in the world.
@@ -62,6 +64,19 @@ pub struct Shown {
     sign: Option<Sign>,
     /// 0 to 1.
     strength: f32,
+}
+
+/// The sign for a spike that is this far below a bear on a wall, in m. The
+/// bear falls about two times as far.
+const FAR_BELOW_M: f32 = 4.0;
+/// It shows with less strength than this, and goes with more than `RESTED`.
+const TIRED: f32 = 0.5;
+const RESTED: f32 = 0.65;
+
+/// Tells if a climber should see that its spike is far below. `shows`: the
+/// sign is there now.
+pub fn far_below(below: f32, stamina: f32, shows: bool) -> bool {
+    below >= FAR_BELOW_M && stamina < if shows { RESTED } else { TIRED }
 }
 
 impl Shown {
@@ -380,6 +395,15 @@ mod tests {
         assert!((long.from.y + 24.4).abs() < 0.1, "{}", long.from.y);
         // The wind-up costs reach, too.
         assert!(!falls.later(0.16).reaches(up(11.5)) && falls.reaches(up(11.5)));
+    }
+
+    #[test]
+    fn a_tired_climber_sees_that_its_spike_is_far_below() {
+        assert!(!far_below(12.0, 0.9, false) && far_below(12.0, 0.45, false));
+        assert!(!far_below(2.0, 0.1, false));
+        // It does not blink while the strength goes up and down a little.
+        assert!(far_below(12.0, 0.6, true) && !far_below(12.0, 0.6, false));
+        assert!(!far_below(12.0, 0.7, true));
     }
 
     #[test]

@@ -1145,6 +1145,8 @@ pub struct BfBear {
     last_relief: f32,
     /// How fast a swimming bear turns now, in rad/s.
     swim_spin: f32,
+    /// The number and the level of the water in the last step of a swim.
+    swim_level: Option<(u32, f32)>,
     /// How much the paws hold on to the rock beside a stream (0 to 1).
     stream_held: f32,
     /// The balance of the bear on its feet.

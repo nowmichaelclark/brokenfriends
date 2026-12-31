@@ -611,7 +611,10 @@ impl BearAnim {
     pub(super) fn vaults(now: &Now) -> bool {
         let v = &now.view;
         let feet = now.limbs.has(2) && now.limbs.has(3);
-        v.state == MoveState::Mantle && v.rise > 0.0 && v.rise < VAULT_RISE_M && feet
+        // The last bit of a climb is low too, but the bear hangs on its paws there.
+        let climbed = v.before == MoveState::Climb;
+        let low = v.rise > 0.0 && v.rise < VAULT_RISE_M;
+        v.state == MoveState::Mantle && low && feet && !climbed
     }
 
     /// The bear pulls itself over an edge: the hands stay on it and push

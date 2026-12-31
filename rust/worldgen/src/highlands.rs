@@ -475,7 +475,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .land
         .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
-        crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), g);
+        let level = land.as_ref().and_then(|b| b.sea).filter(|_| l.sea > 0.0);
+        crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.

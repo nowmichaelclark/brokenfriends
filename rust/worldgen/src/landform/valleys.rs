@@ -37,6 +37,9 @@ pub struct ValleyParams {
     /// A river starts where this much rain comes together, in square metres:
     /// a small number gives many small valleys, a large one a few wide ones.
     pub start_m2: f32,
+    /// How wide the flat floor of a valley is: 1 is 35 m to each side of a river
+    /// that drains one square kilometre.
+    pub floor: f32,
 }
 
 /// The power of the rain area in the rule of the rivers.
@@ -47,6 +50,14 @@ const LEVELS: [(usize, usize); 3] = [(8, 26), (4, 8), (2, 5)];
 const STEP_CUT: f32 = 0.17;
 /// How far round a hill the land is compared with it, in squares of 8 m.
 const WIDE_SQUARES: usize = 22;
+/// A river makes a floor where at least this much rain comes together, in square
+/// metres, and the floor rises this much for each metre to the side.
+const FLOOR_FROM_M2: f32 = 9000.0;
+const FLOOR_RISE: f32 = 0.06;
+/// A hollow deeper than this keeps its lake, in metres. The rock this far round it
+/// is hardly cut, in squares of 8 m.
+const LAKE_DEEP_M: f32 = 2.5;
+const LAKE_ROUND: usize = 4;
 
 /// How steep the slopes of a rock stand (metres up for each metre), of a hard
 /// layer and of a soft one, and how much slower a river cuts the hard one.
@@ -110,10 +121,16 @@ impl Level {
     }
 
     /// One step of time.
-    fn step(&self, h: &mut [f32], up: &[f32], cut: &[f32], start_m2: f32, hard: &Hard) {
+    fn step(&self, h: &mut [f32], up: &[f32], cut: &[f32], p: &ValleyParams, hard: &Hard) {
         let (n, m) = (self.n, self.m);
         h.iter_mut().zip(up).for_each(|(h, up)| *h += up);
-        let filled = drainage::fill_basins(h, n, 4e-4 * m, None);
+        // The rise is uneven, so a river on a flat floor bends.
+        let bend = |i: usize| {
+            let (x, z) = self.world(i);
+            let v = fbm(x / 60.0, z / 60.0, hard.seed ^ 0xBE, 2, 2.0, 0.6).value;
+            m * (4e-4 + 3e-3 * v * v)
+        };
+        let filled = drainage::fill_with(h, n, bend, None);
         let flow = drainage::flow(&filled, n);
         // The rivers, from the mouth up.
         let force: Vec<f32> = flow
@@ -122,7 +139,7 @@ impl Level {
             .zip(cut)
             .map(|(a, cut)| {
                 let rain = a * m * m;
-                cut * pow(rain, AREA_POWER) * rain / (rain + start_m2)
+                cut * pow(rain, AREA_POWER) * rain / (rain + p.start_m2)
             })
             .collect();
         for &i in flow.order.iter().rev() {
@@ -143,7 +160,17 @@ impl Level {
         }
         // The slopes over them, from low to high. A slope that was as steep at
         // the start may stay.
+        // Beside a river the ground is flat: the river moved from side to side.
         let s = n as isize;
+        let mut floor: Vec<f32> = flow
+            .area
+            .par_iter()
+            .map(|a| {
+                let rain = a * m * m;
+                let wide = 0.035 * p.floor * rain.sqrt();
+                wide * smoothstep(FLOOR_FROM_M2, 3.0 * FLOOR_FROM_M2, rain)
+            })
+            .collect();
         for &i in flow.order.iter().rev() {
             let i = i as usize;
             let (cx, cz) = ((i % n) as isize, (i / n) as isize);
@@ -154,7 +181,7 @@ impl Level {
             let steep = hard.at(h[i], x, z).0;
             // The rock is not the same everywhere.
             let steep = steep * (0.75 + 0.5 * hash01(cx as i32 / 3, cz as i32 / 3, hard.seed));
-            let mut most = f32::INFINITY;
+            let (mut most, mut wide) = (f32::INFINITY, floor[i]);
             for (dx, dz) in [
                 (1, 0),
                 (-1, 0),
@@ -172,9 +199,14 @@ impl Level {
                     } else {
                         m * std::f32::consts::SQRT_2
                     };
+                    if floor[j] > far {
+                        wide = wide.max(floor[j] - far);
+                        most = most.min(h[j] + FLOOR_RISE * far);
+                    }
                     most = most.min(h[j] + (steep * far).max(self.first[i] - self.first[j]));
                 }
             }
+            floor[i] = wide;
             h[i] = h[i].min(most);
         }
     }
@@ -238,7 +270,15 @@ fn finer(d: &[f32], n: usize, by: usize) -> Vec<f32> {
 }
 
 /// Cuts the net of valleys into a land.
-pub fn cut(map: &mut HeightMap, p: &ValleyParams, strata: Option<&Strata>, g: &Geology) {
+///
+/// `sea`: the level of its sea, if the land says it.
+pub fn cut(
+    map: &mut HeightMap,
+    p: &ValleyParams,
+    strata: Option<&Strata>,
+    sea: Option<f32>,
+    g: &Geology,
+) {
     if p.rise_m <= 0.0 && p.cut <= 0.0 {
         return;
     }
@@ -261,10 +301,22 @@ pub fn cut(map: &mut HeightMap, p: &ValleyParams, strata: Option<&Strata>, g: &G
     let big_n = n;
     let coarse = &all[all.len() - 1];
     let wide = mean_of(coarse, n, WIDE_SQUARES);
-    let soft: Vec<f32> = coarse
+    // A lake keeps its hollow, and the sea its floor.
+    let filled = drainage::fill_basins(coarse, n, 0.0, None);
+    let lake: Vec<f32> = coarse
         .iter()
-        .zip(&wide)
-        .map(|(h, w)| STEP_CUT * p.cut * (1.0 - 0.88 * smoothstep(8.0, 45.0, h - w)))
+        .zip(&filled)
+        .map(|(h, f)| f32::from(f - h > LAKE_DEEP_M || sea.is_some_and(|s| *h < s)))
+        .collect();
+    let free: Vec<f32> = mean_of(&lake, n, LAKE_ROUND)
+        .into_iter()
+        .map(|near| 1.0 - smoothstep(0.0, 0.3, near))
+        .collect();
+    let soft: Vec<f32> = (0..n * n)
+        .map(|i| {
+            let alone = smoothstep(8.0, 45.0, coarse[i] - wide[i]);
+            STEP_CUT * p.cut * (1.0 - 0.88 * alone) * (0.12 + 0.88 * free[i])
+        })
         .collect();
     let mut change: Vec<f32> = Vec::new();
     let mut change_n = 0;
@@ -285,21 +337,22 @@ pub fn cut(map: &mut HeightMap, p: &ValleyParams, strata: Option<&Strata>, g: &G
             // A plain gets the first hollows, so the rain has a way to go.
             h.par_iter_mut().enumerate().for_each(|(i, h)| {
                 let (x, z) = level.world(i);
-                *h += 3.0 * fbm(x / 140.0, z / 140.0, seed, 4, 2.0, 0.6).value;
+                *h += 3.0 * free[i] * fbm(x / 140.0, z / 140.0, seed, 4, 2.0, 0.6).value;
             });
         }
         // Some parts rise more than others, and some not at all.
+        let still = finer(&free, big_n, n / big_n);
         let up: Vec<f32> = (0..n * n)
             .into_par_iter()
             .map(|i| {
                 let (x, z) = level.world(i);
                 let v = fbm(x / 760.0, z / 760.0, seed ^ 0x51, 2, 2.0, 0.5).value;
-                p.rise_m * smoothstep(-0.45, 0.45, v) / total as f32
+                p.rise_m * smoothstep(-0.45, 0.45, v) * still[i] / total as f32
             })
             .collect();
         let own: Vec<f32> = finer(&soft, big_n, n / big_n);
         for _ in 0..steps {
-            level.step(&mut h, &up, &own, p.start_m2, &hard);
+            level.step(&mut h, &up, &own, p, &hard);
         }
         change = h.iter().zip(&level.first).map(|(a, b)| a - b).collect();
         change_n = n;

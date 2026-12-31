@@ -384,6 +384,9 @@ impl Kind {
             // The river needs its bed as it is.
             Kind::GreatFall => (0.0, 0.0),
             Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
+            // Ice made those valleys: the rain only starts to change them.
+            Kind::Glacial | Kind::Horns => (0.35, 0.45),
+            Kind::Coast => (0.5, 0.8),
             _ => (1.0, 1.0),
         };
         // Water runs off mud at once, and sinks into limestone.
@@ -399,6 +402,7 @@ impl Kind {
             rise_m: rise_m * rise,
             cut: cut * (0.35 + 0.55 * geo.age + 0.35 * geo.wet),
             start_m2,
+            floor: 0.4 + 2.0 * hash01(12, 0x7A11, geo.seed) * (0.4 + 0.6 * geo.age),
         }
     }
 

@@ -10,6 +10,7 @@
 //! Rock with no beds opens in sheets, far from each other, so it has a few
 //! steps only, and not on each side.
 
+use super::valleys::Rivers;
 use crate::detmath::smoothstep;
 use crate::geology::{Geology, Rock};
 use crate::heightmap::HeightMap;
@@ -90,7 +91,15 @@ fn steps(strata: Option<&Strata>, geo: &Geology, (low, high): (f32, f32)) -> Vec
 }
 
 /// Turns the slopes of a land into cliffs with level ground between them.
-pub fn cut(map: &mut HeightMap, strata: Option<&Strata>, geo: &Geology, part: f32) {
+///
+/// A river keeps the bed that it cut, with its own steps (`fall_site.rs`).
+pub fn cut(
+    map: &mut HeightMap,
+    strata: Option<&Strata>,
+    geo: &Geology,
+    rivers: Option<&Rivers>,
+    part: f32,
+) {
     if part <= 0.0 {
         return;
     }
@@ -122,7 +131,8 @@ pub fn cut(map: &mut HeightMap, strata: Option<&Strata>, geo: &Geology, part: f3
             } else {
                 smoothstep(-0.05, 0.25, long)
             };
-            let w = part * on * here;
+            let bed = rivers.map_or(0.0, |r| r.near(wx, wz));
+            let w = part * on * here * (1.0 - bed);
             let wave = 2.6 * fbm(wx / 46.0, wz / 46.0, seed ^ 1, 2, 2.0, 0.5).value;
             let v = *h - lean[0] * wx - lean[1] * wz + wave;
             let i = all.partition_point(|b| b.high <= v).min(all.len() - 1);
@@ -152,7 +162,7 @@ mod tests {
         for (i, h) in map.data.iter_mut().enumerate() {
             *h = (i % 256) as f32 * 0.9;
         }
-        cut(&mut map, None, &geo, 1.0);
+        cut(&mut map, None, &geo, None, 1.0);
         let slope = |i: usize| map.data[i + 1] - map.data[i];
         let row = 128 * 256;
         let flat = (row..row + 255).filter(|i| slope(*i) < 0.45).count();

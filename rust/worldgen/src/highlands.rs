@@ -480,7 +480,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         rivers =
             crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
         let bench = params.valleys.bench;
-        crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, bench);
+        crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, rivers.as_ref(), bench);
         // A bare dome stands because its rock has no cracks: it stays round.
         if l.kind != crate::landform::Kind::Domes {
             crate::landform::cliffs::joints(&mut eroded, g);
@@ -1109,6 +1109,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
+            crate::rims::narrow_falls(&mut water, &heights);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);

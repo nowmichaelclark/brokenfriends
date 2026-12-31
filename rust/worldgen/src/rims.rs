@@ -746,6 +746,57 @@ pub(crate) fn shave_fins(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// Where a wall of rock came to stand in the sheet of a fall, the fall gets
+/// narrow there: a dam beside it has to stay, and the water goes past it.
+pub(crate) fn narrow_falls(water: &mut Water, heights: &HeightMap) {
+    /// Rock this much over the water line stands in the sheet, in metres.
+    const OVER_M: f32 = 5.0;
+    /// No fall gets less than this part of its width.
+    const LEAST: f32 = 0.35;
+    /// The lip and the foot fit the river there: these points stay.
+    const ENDS: usize = 3;
+    for f in &mut water.falls {
+        let c = &f.course;
+        if c.pts.is_empty() || c.foot <= c.lip + 2 * ENDS {
+            continue;
+        }
+        let range = c.lip + ENDS..c.foot + 1 - ENDS;
+        let free: Vec<f32> = c.pts[range.clone()]
+            .iter()
+            .map(|p| {
+                let side = |s: f32| {
+                    let mut o = LEAST * p.half;
+                    while o < 0.85 * p.half {
+                        let (x, z) = (p.x - s * o * p.dir[1], p.z + s * o * p.dir[0]);
+                        if heights.sample_world(x, z) > p.water + OVER_M {
+                            return o;
+                        }
+                        o += 0.5;
+                    }
+                    p.half
+                };
+                side(1.0).min(side(-1.0))
+            })
+            .collect();
+        let mut course = c.clone();
+        let mut any = false;
+        for (k, i) in range.enumerate() {
+            // The sheet draws in before the rock, not at it.
+            let near = (0..free.len())
+                .filter(|j| j.abs_diff(k) < 24)
+                .map(|j| free[j] + 0.12 * j.abs_diff(k).saturating_sub(4) as f32)
+                .fold(f32::MAX, f32::min);
+            if near < course.pts[i].half {
+                course.pts[i].half = near;
+                any = true;
+            }
+        }
+        if any {
+            crate::fall_site::set_path(f, course);
+        }
+    }
+}
+
 /// Gives each thin rim a second row. A shore of one sample in front of a drop
 /// is a blade of rock, and the edge of the water hangs over the drop.
 pub(crate) fn thicken(water: &Water, heights: &mut HeightMap) {

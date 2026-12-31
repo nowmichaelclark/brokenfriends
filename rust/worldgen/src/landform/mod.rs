@@ -381,9 +381,11 @@ impl Kind {
         let (rise, cut) = match self {
             // The rain goes into the rock there, not over it.
             Kind::Towers | Kind::Cockpit | Kind::Blades => (0.2, 0.3),
-            Kind::Fins | Kind::Maze | Kind::Pools => (0.3, 0.4),
+            Kind::Fins | Kind::Pools => (0.3, 0.4),
             // The river needs its bed as it is.
             Kind::GreatFall => (0.0, 0.0),
+            // Its canyons stand under water: rain would let the water out.
+            Kind::Maze => (0.0, 0.0),
             Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
             // Ice made those valleys: the rain only starts to change them.
             Kind::Glacial | Kind::Horns => (0.35, 0.45),
@@ -392,7 +394,7 @@ impl Kind {
         };
         let bench = match self {
             // The wide fall needs its river bed as it is, and a tower its wall.
-            Kind::GreatFall | Kind::Blades | Kind::Fins | Kind::Pools => 0.0,
+            Kind::GreatFall | Kind::Maze | Kind::Blades | Kind::Fins | Kind::Pools => 0.0,
             Kind::Towers | Kind::Cockpit | Kind::Spires => 0.5,
             // Bare domes are smooth.
             Kind::Domes => 0.0,

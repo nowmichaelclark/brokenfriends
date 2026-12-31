@@ -295,12 +295,31 @@ pub struct Rivers {
     m: f32,
     /// The squares with a large river.
     at: Vec<(u16, u16)>,
+    /// How near each square is to a river of any size: 1 in it, 0 far off.
+    near: Vec<f32>,
 }
 
-/// A river is large where this much rain comes together, in square metres.
+/// A river is large where this much rain comes together, in square metres, and
+/// a stream from the second number on.
 const LARGE_M2: f32 = 160_000.0;
+const STREAM_M2: f32 = 18_000.0;
 
 impl Rivers {
+    /// How near a place is to a stream or a river: 1 in it, 0 from about 24 m on.
+    pub fn near(&self, x: f32, z: f32) -> f32 {
+        let part = |w: f32| {
+            let v = (w / self.m + self.n as f32 * 0.5 - 0.5).clamp(0.0, self.n as f32 - 1.001);
+            (v as usize, v - v.floor())
+        };
+        let ((x, tx), (z, tz)) = (part(x), part(z));
+        let row = |z: usize| {
+            let i = z * self.n + x;
+            self.near[i] + (self.near[i + 1] - self.near[i]) * tx
+        };
+        let v = row(z) + (row(z + 1) - row(z)) * tz;
+        smoothstep(0.02, 0.3, v)
+    }
+
     /// True if no large river comes nearer than `r` metres to the place.
     pub fn far_from(&self, at: [f32; 2], r: f32) -> bool {
         let half = self.n as f32 * 0.5;
@@ -412,9 +431,15 @@ pub fn cut(
     }
     let m = map.spacing * LEVELS[0].0 as f32;
     let flow = drainage::flow(&drainage::fill_basins(&h, n, 4e-4 * m, None), n);
+    let streams: Vec<f32> = flow
+        .area
+        .iter()
+        .map(|a| f32::from(a * m * m > STREAM_M2))
+        .collect();
+    let near = mean_of(&streams, n, 1);
     let at = (0..n * n)
         .filter(|&i| flow.area[i] * m * m > LARGE_M2)
         .map(|i| ((i % n) as u16, (i / n) as u16))
         .collect();
-    Some(Rivers { n, m, at })
+    Some(Rivers { n, m, at, near })
 }

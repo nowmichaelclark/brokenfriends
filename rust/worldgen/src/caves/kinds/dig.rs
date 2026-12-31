@@ -2031,6 +2031,9 @@ impl<'a> Dig<'a> {
                 y += 1.5;
             }
         }
+        // Nor on a place where two ways meet.
+        let joints = self.nodes.iter().filter(|n| n.kind == NodeKind::Joint);
+        ways.extend(joints.map(|n| (n.pos, 1.0)));
         // No block fills the middle of a room.
         let rooms: Vec<V3> = self
             .nodes
@@ -2046,7 +2049,7 @@ impl<'a> Dig<'a> {
 }
 
 /// The middle lines of the tunnels: points, and how much room each needs.
-fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
+pub(super) fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
     let mut ways: Vec<(V3, f32)> = Vec::new();
     for e in edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
         for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {

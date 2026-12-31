@@ -77,12 +77,8 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let e = (p.edge * 2.4).clamp(0.0, 1.0);
             let high = 0.35 + 2.1 * own * own;
             // The top broke open when the lava below pushed it up.
-            let split = 1.0
-                - smoothstep(
-                    0.02,
-                    0.2,
-                    (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs(),
-                );
+            let split =
+                1.0 - smoothstep(0.02, 0.2, (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs());
             let open = if own > 0.45 {
                 0.6 * split * smoothstep(0.25, 0.7, e)
             } else {

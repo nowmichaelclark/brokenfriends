@@ -16,7 +16,7 @@ use super::super::build::Rng;
 use super::super::forms::PoolPlan;
 use super::super::NodeKind;
 use super::deep::way_of;
-use super::dig::{dir, flat, go, heading, up, Dig, Sect, Step, V3};
+use super::dig::{closes, dir, flat, go, heading, tunnels, up, Dig, Sect, Step, V3};
 use super::Size;
 use crate::detmath::sin_cos;
 use std::f32::consts::{PI, TAU};
@@ -329,16 +329,31 @@ fn ledge(
 /// The hill of what fell down, with the hole that it left in the roof.
 fn hill(d: &mut Dig, r: &mut Rng, p: &Plan, parts: &[(V3, V3, Sect)], turn: f32) {
     let (c, half, high) = (p.c, p.half, p.high);
-    let peak = high * r.range(0.26, 0.4);
-    let foot = up(go(c, turn, 0.22 * half), -1.0);
-    let cone = Sect::slot(0.68 * half, peak)
-        .prof([1.0, 0.68, 0.4, 0.1])
-        .round(1.5);
-    d.pillar(foot, foot, cone);
-    let on_hill = |t: f32| peak * (1.0 - t / 0.68).max(0.0);
+    // It lies where it closes no way: a stone that does goes away again.
+    let mut ways = tunnels(&d.edges);
+    let joints = d.nodes.iter().filter(|n| n.kind == NodeKind::Joint);
+    ways.extend(joints.map(|n| (n.pos, 1.2)));
+    let (tall, spin) = (r.range(0.26, 0.4), r.range(-0.3, 0.3));
+    let mut found = None;
+    for k in 0..24 {
+        let part = [1.0, 0.8, 0.6][k / 8];
+        let a = turn + spin + [0.0, 0.5, -0.5, 1.0, -1.0, 1.8, -1.8, PI][k % 8];
+        let foot = up(go(c, a, (0.22 + 0.4 * (1.0 - part)) * half), -1.0);
+        let cone = Sect::slot(0.68 * part * half, tall * part * high)
+            .prof([1.0, 0.68, 0.4, 0.1])
+            .round(1.5);
+        d.pillar(foot, foot, cone);
+        if d.stones.last().is_some_and(|s| !closes(s, &ways)) {
+            found = Some((foot, 0.68 * part, tall * part * high));
+            break;
+        }
+        d.stones.pop();
+    }
+    let (foot, wide, peak) = found.unwrap_or((up(c, -1.0), 0.6, 0.0));
+    let on_hill = |t: f32| peak * (1.0 - t / wide).max(0.0);
     for _ in 0..(half * 1.7) as usize {
         let a = r.range(0.0, TAU);
-        let t = r.f().max(r.f()) * 0.85;
+        let t = r.f().max(r.f()) * 1.25 * wide;
         // A few are as large as a house.
         let size = r.range(1.1, 2.4) + half * 0.16 * r.f() * r.f() * r.f();
         let q = up(go(foot, a, t * half), on_hill(t) + size * 0.2);
@@ -348,7 +363,7 @@ fn hill(d: &mut Dig, r: &mut Rng, p: &Plan, parts: &[(V3, V3, Sect)], turn: f32)
     // Whole plates of the old floors lie against the hill.
     for _ in 0..3 {
         let a = r.range(0.0, TAU);
-        let q = up(go(foot, a, 0.45 * half), on_hill(0.45) + 1.0);
+        let q = up(go(foot, a, 0.66 * wide * half), on_hill(0.66 * wide) + 1.0);
         let long = half * r.range(0.2, 0.32);
         d.block(
             q,

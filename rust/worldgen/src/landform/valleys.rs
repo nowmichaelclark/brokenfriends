@@ -63,17 +63,17 @@ const LAKE_ROUND: usize = 4;
 /// layer and of a soft one, and how much slower a river cuts the hard one.
 fn stands(rock: Rock) -> (f32, f32, f32) {
     match rock {
-        Rock::Limestone => (3.6, 0.8, 0.35),
-        Rock::Marble => (1.5, 1.5, 1.0),
-        Rock::Gypsum => (1.6, 0.7, 0.5),
-        Rock::Salt => (1.2, 1.2, 1.0),
-        Rock::Sandstone => (4.2, 0.65, 0.28),
-        Rock::Quartzite => (3.8, 0.9, 0.3),
-        Rock::Mudstone => (1.3, 0.62, 0.6),
-        Rock::Basalt => (3.4, 0.8, 0.35),
-        Rock::Granite => (1.35, 1.35, 1.0),
-        Rock::Ironstone => (3.0, 0.6, 0.3),
-        Rock::Ice => (1.1, 1.1, 1.0),
+        Rock::Limestone => (3.6, 0.62, 0.35),
+        Rock::Marble => (0.95, 0.95, 1.0),
+        Rock::Gypsum => (1.6, 0.55, 0.5),
+        Rock::Salt => (0.8, 0.8, 1.0),
+        Rock::Sandstone => (4.2, 0.52, 0.28),
+        Rock::Quartzite => (3.8, 0.66, 0.3),
+        Rock::Mudstone => (1.2, 0.5, 0.6),
+        Rock::Basalt => (3.4, 0.6, 0.35),
+        Rock::Granite => (0.85, 0.85, 1.0),
+        Rock::Ironstone => (3.0, 0.5, 0.3),
+        Rock::Ice => (0.75, 0.75, 1.0),
     }
 }
 
@@ -93,12 +93,13 @@ impl Hard<'_> {
         };
         let v = h - self.lean[0] * x - self.lean[1] * z;
         let i = s.ends().partition_point(|e| *e <= v) as i32;
-        // Hard and soft take turns, and some layers are of a middle kind.
-        let middle = hash01(i, 0x5AF7, self.seed) < 0.2;
-        match (i % 2 == 0, middle) {
-            (_, true) => (0.5 * (steep + soft) * 0.8, 0.6),
-            (true, _) => (steep, slow),
-            (false, _) => (soft, 1.25),
+        // One layer in three is hard, so a wall has a cliff, and slopes to walk on
+        // over and under it. Two hard ones can touch.
+        match hash01(i, 0x5AF7, self.seed) {
+            _ if i % 3 == 0 => (steep, slow),
+            v if v < 0.12 => (steep, slow),
+            v if v < 0.35 => (0.35 * (steep + soft), 0.7),
+            _ => (soft, 1.25),
         }
     }
 }

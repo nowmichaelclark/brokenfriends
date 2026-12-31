@@ -398,6 +398,11 @@ impl Kind {
             Rock::Granite => 1600.0,
             Rock::Limestone | Rock::Marble => 2600.0,
         } * (0.6 + 1.6 * hash01(11, 0x7A11, geo.seed));
+        let e = |n: &str| {
+            std::env::var(n)
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(1.0)
         valleys::ValleyParams {
             rise_m: rise_m * rise,
             cut: cut * (0.35 + 0.55 * geo.age + 0.35 * geo.wet),

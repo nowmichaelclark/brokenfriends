@@ -16,7 +16,10 @@ materials are guesses.
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
 | `rope_lie.rs` | How the drawn rope lies on rock and ground. |
 | `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
-| `rope_throw.rs` | The times of a real throw and yank. |
+| `rope_throw.rs` | The times of a real throw and yank, in three styles (`Style`), the swing of the spike and the arc of its flight. |
+| `rope_cord.rs` | The drawn rope with weight, from the throw until the spike is back: a line of 26 points. Only the look. |
+| `rope_wall.rs` | The rappel: legs on the wall, steps, bounds, and the way over an edge. |
+| `bear_options.rs` | The switches of the bear, for the dev menu, the tape and `--bf-bear=`. |
 | `throw_pose.rs` | The pose of the throw, the yank and the catch, over the pose on the rope. |
 | `rope.gdshader` | Strands, metal, the swing of the loops, how many loops show. |
 | `rope_film.rs` | The scripted check and film (`tools/rope-film.sh`). |
@@ -31,6 +34,18 @@ materials are guesses.
   The bear falls in this time, so the rope gives `spare_rope_m` more for the
   catch and pulls it in again. Farther away, or with no rock there, the
   throw misses (`rope_miss`), and the bear waits for its spike.
+- **Styles:** switch `throw` (0 fast, 1 like a rope, 2 like a heavy rope). 0 has
+  the exported values of `BfRope`. The other two have theirs in `ThrowParams::of`.
+- **Switches** (dev menu, page "Bear and rope"; `tools/bear-course.sh --bear
+  throw:2,rappel:0`): `throw`, `give`, `slip`, `rappel`, `edge`, `lift`,
+  `low_jump`. All but `throw` are on. The tape of a playtest records a change.
+- **Give and slip:** `Line::relax` is a damped spring on the length (`stiffness`,
+  `stretch_damping`). `Line::slip` moves close bends together along the edge
+  (`bend_friction`).
+- **Rappel:** `WallFeet::step` gives the push of the legs. `hang` adds it to the
+  swing. `find_wall` looks for the rock with 1 to 5 rays each step.
+  `RopeMove::rappels` puts one paw at the hip. `go_over_edge` uses the way of a
+  mantle, backwards.
 - **Hooks in `bear.rs`:** `rope_buttons` before the mode, `hang` in place of
   `walk`, `rope_after` after the mode, `rope_tether` before a move. The air
   after a swing is the normal air of `flow.rs`.
@@ -71,7 +86,8 @@ materials are guesses.
    `rope_no_target`, `rope_no_place`,
   `rope_no_hold`, `rope_catch`, `rope_take`, `rope_land`, `rope_top`,
   `rope_kick`, `rope_leap`, `rope_let_go`, `rope_pull_back`, `rope_home`,
-  `rope_loose`, `rope_from_tumble`, `tired:rope`, `tumble:rope_wall`, `bonk:rope`, `slam:rope`,
+  `rope_yank`, `rope_over_edge`, `rope_lowered`, `rope_bound`,
+  `rope_bound_lands`, `rope_loose`, `rope_from_tumble`, `tired:rope`, `tumble:rope_wall`, `bonk:rope`, `slam:rope`,
   `wreck:rope`.
 - **Replays** have the rope buttons (`r`, `u`, `d` on the tape).
 - **Check:** `tools/rope-film.sh check --seed 1 --place 52.0,363.9,68.0

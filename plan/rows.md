@@ -264,49 +264,13 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-264
 
-**Build: the next part of the bear** (draft PR #121, `claude/bear-round-7` at 8cf9e8e). A tired bear pants on its rope until half its strength is back, a paw that finds no hold shows it, and the bear climbs up from a wedge. Built, and its GitHub checks pass. Left: the full check with long trips through many worlds, and Mikey's yes before it goes to `main`.
+**Mikey: put the bear work of December on `main`?** Draft PR #123 has it all: the round before (PR #121: a tired bear pants on its rope, a paw with no hold shows it, a way up out of a wedge) and the new rope (the throw, the give, the rappel, the way over an edge, the switches). The checks that ran and their results are in the PR. A yes to #123 closes #121 and #106 too.
 
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-265
-
-**Build: a slower throw and yank.** Mikey, 2026-12-31, on the films of the throw and the yank: "that's still super fast. I was hoping for something that looks more realistic and slow". Make two versions, a slow one and a slower one, film both at game speed, and let Mikey pick. Files: `rope_throw.rs` (the times) and `throw_pose.rs` (the body). A slower throw costs reach in a fall: check that the ring (`rope_sign.rs`) still tells the truth.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-266
-
-**Build: rappel.** Mikey, 2026-12-31: "maybe adding some nuance like being able to rapple downwards, better physics with the rope itself". Today LT is a plain slide down the rope. Done when the bear on its rope leans back with its feet on the wall, walks down with LT, bounds down with LT and the jog button, stops when the player lets go, and steps to the side with the stick. Test: a unit test for each rule, a scripted film down a cliff and into a cave, and the bear course before and after.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-267
-
-**Build: over the edge from the top.** With the spike in the ground near an edge, LT takes the bear backwards over the edge and into the rappel, with no fall first. Today it has to walk over and drop 0.3 m. Done when a scripted run does it on five cliffs of three seeds.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-268
-
-**Build: rope physics.** Two limits of `rope.md`: the rope is stiff like a bar when it catches the bear, and a bend does not slide along the rock, so a rope that goes sideways over a face makes a zigzag. Give the rope a small stretch with a damped end, and let a bend slip along the rock when the pull is stronger than the friction. Keep the one distance of the lab (hub wiki, `Lab/A rope with a spike`): no chain of bodies carries the bear.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-269
-
-**Build: the drawn rope has weight.** While the spike flies or comes back, the rope is a straight line. Make it a line of points with weight that trails behind the spike, whips at a yank, falls and lies on the ground. It is only the look: it never moves the bear.
-
-Where: Claude Code. Model: Opus 5.5, high.
-
-## S-270
-
-**Build: switches in the game.** Mikey, 2026-12-31: "If you're not sure about something then you can add it as optional or toggleable in game". A page in the dev menu with the throw style and each new move. The replay tape writes a change of a switch, so a replay stays true.
-
-Where: Claude Code. Model: Opus 5.5, medium.
+Where: Mikey.
 
 ## S-271
 
-**Build: small moves.** From `inbox.md`: a short press of jump gives a low jump. Take more from there if they are small. Each one gets a switch (S-270).
+**Build: small moves.** The low jump after a short press is in. Take more small moves from `inbox.md`. Each one gets a switch (`bear_options.rs`).
 
 Where: Claude Code. Model: Opus 5.5, medium.
 
@@ -324,6 +288,6 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 ## S-274
 
-**Mikey watches and picks.** The films of the throw in its styles, the yank, the rappel and the step over the edge. Then two questions about feel: which throw, and how fast the way down is. In the game: hold Back (or F10), page "Bear and rope".
+**Mikey watches and picks.** The films show the throw in its three versions, the yank, the rappel and the step over the edge. Two questions about feel: which throw, and is the way down fast enough? In the game: hold Back (or F10), page "Bear and rope".
 
 Where: Mikey.

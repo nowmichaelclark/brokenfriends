@@ -9,7 +9,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
   each movement into the next.
   - **Turns and air.** A turn at a run takes the speed around. The air
-    keeps the speed of the jump. The stick bends it, and can brake it.
+    keeps the speed of the jump. The stick bends it. A short press
+    jumps low.
   - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
     bear that stands loses a part of its speed.
   - **Hits** (`knock.rs`, `knock_*` on `Bear`). A wall costs a fast bear: a
@@ -21,7 +22,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     of a fall of up to 4.3 m. Jump 0.25 s before a wall catches it at up to
     12 m/s; the stick alone holds 5.
   - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
-    bear. It uses 3% of the stamina.
+    bear. It uses 3% stamina.
   - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
     the bear sits down and slides. The stick to the side carves. The stick up
     the hill brakes, and on a steep face the paws then hold. Without a brake,

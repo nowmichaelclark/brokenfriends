@@ -19,7 +19,6 @@ Take the first **ready** row of "Build", unless Mikey names one. Specs: `bear.md
 ## Tune, Fix and Speed
 | # | Row | Model, effort | Status |
 |---|---|---|---|
-| S-273 | The open faults of climbing and swimming | Opus 5.5, high | **ready** |
 | S-126 | Tune the walk animation | Sonnet 5.5, medium | waiting on S-137 |
 | S-130 | Tune the climbing hands and the gaits | Sonnet 5.5, medium | waiting on S-137 |
 | S-155 | Check the tear and tumble values | Sonnet 5.5, medium | waiting on the next playtest |

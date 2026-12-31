@@ -1144,6 +1144,11 @@ impl BfBear {
         self.mode = Mode::Walk;
         self.after_change();
         self.base_mut().set_velocity(to_godot(path.end));
+        // The way ends a little over the ground. The feet go onto it at once, so
+        // the walk goes on with no moment in the air.
+        if path.end.y >= 0.0 {
+            self.base_mut().apply_floor_snap();
+        }
         self.hangs_over_edge();
     }
 

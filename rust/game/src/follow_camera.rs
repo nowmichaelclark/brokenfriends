@@ -6,6 +6,7 @@ use crate::motion::{
     arm_pitch, bear_distance, body_room, clear_distance, fade_at, follow_lift, out_of_ground,
     room_past_a_wall, room_pitch, swing_yaw, Boom,
 };
+use crate::rope_view::RopeView;
 use crate::terrain::{BfTerrain, TERRAIN_GROUP};
 use godot::classes::input::MouseMode;
 use godot::classes::{
@@ -241,6 +242,8 @@ pub struct BfFollowCamera {
     over_edge: f32,
     /// How far the look point is lower for a bear that holds on, in metres.
     hold_low: f32,
+    /// The turn of the camera on the rope (a switch, `rope_view.rs`).
+    rope_view: RopeView,
     /// The player turned the look since the bear holds on.
     open_hands_off: bool,
     /// The time since the player turned the look, in seconds.
@@ -431,7 +434,17 @@ impl ICamera3D for BfFollowCamera {
         });
         let rate = if wanted > self.slide_lift { 6.0 } else { 2.0 };
         self.slide_lift += (wanted - self.slide_lift) * (1.0 - (-rate * delta).exp());
-        let tilt = self.pitch + self.slide_lift;
+        // On the rope, it shows the wall below and the way of the swing.
+        let hang = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .ok()
+            .and_then(|b| b.bind().rope_hang());
+        let before = self.rope_view.turn;
+        self.rope_view
+            .step(hang, self.yaw + self.open.at, self.pitch, delta);
+        self.alone += self.rope_view.turn - before;
+        let tilt = self.pitch + self.slide_lift.max(self.rope_view.lift);
         // Under a low roof, the camera follows close to the floor.
         let flat = tilt.min(DUCK_TILT);
         let tilt = if self.open_camera {
@@ -695,7 +708,7 @@ impl ICamera3D for BfFollowCamera {
         }
         if holds && self.open_camera && !self.open_hands_off {
             let least = self.distance * self.open_below.clamp(0.0, 0.8);
-            let room = |turn: f32| line_room(self.yaw + turn, tilt);
+            let room = |turn: f32| line_room(self.yaw + self.rope_view.turn + turn, tilt);
             let tight = room(self.open_goal.unwrap_or(self.open.at)) < least;
             self.open_wait = if tight { self.open_wait + delta } else { 0.0 };
             if self.open_wait > OPEN_WAIT_S {
@@ -707,7 +720,7 @@ impl ICamera3D for BfFollowCamera {
         let goal = self.open_goal.unwrap_or(before);
         self.open.step(goal, self.open_rate.max(0.5), delta);
         self.alone += self.open.at - before;
-        let base = self.yaw + self.open.at;
+        let base = self.yaw + self.open.at + self.rope_view.turn;
 
         // The turn and the lift of a tight place go back slowly.
         let swing_back = toward_zero(self.swing, self.swing_return_degrees.to_radians() * delta);
@@ -1221,7 +1234,9 @@ impl BfFollowCamera {
         self.yaw += yaw;
         // The look goes on from where it is.
         if yaw.abs() + pitch.abs() > 1e-3 {
-            self.pitch += std::mem::take(&mut self.slide_lift);
+            let (rope_turn, rope_lift) = self.rope_view.take();
+            self.yaw += rope_turn;
+            self.pitch += std::mem::take(&mut self.slide_lift).max(rope_lift);
             self.slide_hands_off = true;
             self.yaw += std::mem::take(&mut self.open).at;
             self.open_goal = None;
@@ -1246,7 +1261,7 @@ impl BfFollowCamera {
     /// The look of the player as the picture shows it, with the turn to the
     /// open side: the way that an aim goes.
     pub fn aim(&self) -> (f32, f32) {
-        (self.yaw + self.open.at, self.pitch)
+        (self.yaw + self.open.at + self.rope_view.turn, self.pitch)
     }
 
     /// All that the camera turned around the bear by itself, in radians. A
@@ -1259,6 +1274,7 @@ impl BfFollowCamera {
     pub fn set_look(&mut self, yaw: f32, pitch: f32) {
         if (self.yaw - yaw).abs() + (self.pitch - pitch).abs() > 1e-3 {
             self.slide_lift = 0.0;
+            self.rope_view.take();
             self.slide_hands_off = true;
             self.open = Eased::default();
             self.open_goal = None;

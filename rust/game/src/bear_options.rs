@@ -31,8 +31,14 @@ const fn on(key: &'static str, label: &'static str) -> Switch {
     }
 }
 
+const fn off(key: &'static str, label: &'static str) -> Switch {
+    let mut switch = on(key, label);
+    switch.start = 0;
+    switch
+}
+
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 8] = [
+pub const SWITCHES: [Switch; 10] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -59,6 +65,11 @@ pub const SWITCHES: [Switch; 8] = [
         "The bear pulls itself up over the ground in a swing",
     ),
     on("low_jump", "A short press of jump is a low jump"),
+    off(
+        "camera",
+        "The camera turns on the rope, until you turn the look",
+    ),
+    off("heave", "A slower pull over the edge of a wall"),
 ];
 
 /// The values of all switches.

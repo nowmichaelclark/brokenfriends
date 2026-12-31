@@ -61,6 +61,9 @@ pub const GRIP_META: &str = "bf_grip";
 /// After a slide off a slippery wall, the bear on the ground leaves such walls
 /// alone for this time, in seconds.
 const SLIPPED_S: f32 = 3.0;
+/// With the switch "heave", the way over the edge of a wall takes this much
+/// longer.
+const HEAVE_SLOWER: f32 = 2.3;
 /// The collider metadata that gives the softness of an object (0 to 1).
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
@@ -2819,7 +2822,12 @@ impl BfBear {
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
                 let to = to_godot(feet) + Vector3::new(0.0, 0.008, 0.0);
-                self.start_mantle(to, climb.velocity(), self.mantle_time);
+                let slower = if self.options.is_on("heave") {
+                    HEAVE_SLOWER
+                } else {
+                    1.0
+                };
+                self.start_mantle(to, climb.velocity(), self.mantle_time * slower);
             }
             Step::LetGo { velocity } => {
                 self.event("let_go:slide_or_edge");

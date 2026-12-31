@@ -997,6 +997,14 @@ impl Gen<'_> {
                 if floor.is_none() && self.no_bottom(n, probe) {
                     return None;
                 }
+                // A thin ledge at the shore can hide a shaft: the water runs out
+                // under the ledge.
+                if !under && self.caves.grain.is_some() && floor.is_some_and(|f| f >= level) {
+                    let low = self.floor(n, level + 0.05);
+                    if low.is_some_and(|f| f < floor_min) {
+                        return None;
+                    }
+                }
                 if let Some(f) = floor {
                     if f < floor_min {
                         // A hole down to a lower passage: the water drains.

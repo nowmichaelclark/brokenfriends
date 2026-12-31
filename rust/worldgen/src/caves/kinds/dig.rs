@@ -767,7 +767,11 @@ impl<'a> Dig<'a> {
     /// Digs a passage from node `a` to node `b` along the steps.
     pub fn way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
         let (steps, wet) = self.varied(&self.finer(steps));
-        let steps = &steps;
+        let steps = &if self.vary > 0.0 {
+            necked(&steps)
+        } else {
+            steps
+        };
         let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
         let radii = steps.iter().map(|(_, s)| s.r()).collect();
         let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
@@ -2228,4 +2232,22 @@ pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: imp
         k += 1;
         held[k - 1]
     });
+}
+/// Puts a neck between a tall narrow place and a low wide one. A straight mix of
+/// the two makes a fin of air, wide and tall and thinner than a hand.
+fn necked(steps: &[Step]) -> Vec<Step> {
+    const MUCH: f32 = 1.5;
+    let mut out = Vec::with_capacity(steps.len() + 4);
+    for (i, &(q, t)) in steps.iter().enumerate() {
+        if let Some(&(p, s)) = i.checked_sub(1).and_then(|j| steps.get(j)) {
+            let (wide, tall) = (t.half / s.half, t.high / s.high);
+            if (wide > MUCH && tall < 1.0 / MUCH) || (wide < 1.0 / MUCH && tall > MUCH) {
+                let mut n = if s.half < t.half { s } else { t };
+                n.high = s.high.min(t.high);
+                out.push(([0, 1, 2].map(|k| 0.5 * (p[k] + q[k])), n));
+            }
+        }
+        out.push((q, t));
+    }
+    out
 }

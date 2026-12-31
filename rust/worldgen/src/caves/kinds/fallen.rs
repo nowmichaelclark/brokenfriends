@@ -29,7 +29,9 @@ const REACH_M: f32 = 34.0;
 const LINK_SLOPE: f32 = 0.55;
 const LEDGE_SLOPE: f32 = 0.42;
 /// The day comes in if the rock over the room is thinner than this, in metres.
-const DAY_M: f32 = 46.0;
+const DAY_M: f32 = 58.0;
+/// How many old ways open into one room at most.
+const MOST_WINDOWS: usize = 7;
 /// How many places get a try.
 const TRIES: usize = 60;
 
@@ -110,7 +112,15 @@ fn plans(d: &Dig, r: &mut Rng, size: Size) -> Vec<Plan> {
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut windows: Vec<Window> = Vec::new();
             for (_, v) in &near {
-                if windows.iter().all(|o| (o.at[1] - v.at[1]).abs() > LEVEL_M) {
+                // Two on one level are on two sides of the room.
+                let apart = |o: &Window| {
+                    let side = |w: &Window| [w.at[0] - c[0], w.at[2] - c[2]];
+                    let (a, b) = (side(o), side(v));
+                    let dot = a[0] * b[0] + a[1] * b[1];
+                    (o.at[1] - v.at[1]).abs() > LEVEL_M
+                        || dot < 0.2 * a[0].hypot(a[1]) * b[0].hypot(b[1])
+                };
+                if windows.len() < MOST_WINDOWS && windows.iter().all(apart) {
                     windows.push(*v);
                 }
             }
@@ -123,7 +133,10 @@ fn plans(d: &Dig, r: &mut Rng, size: Size) -> Vec<Plan> {
                 continue;
             }
             let day = if over < DAY_M { 1.2 } else { 0.0 };
-            let score = windows.len().min(4) as f32 + day + 0.8 * r.f();
+            let low = windows.iter().map(|w| w.at[1]).fold(f32::MAX, f32::min);
+            let top = windows.iter().map(|w| w.at[1]).fold(f32::MIN, f32::max);
+            let levels = (top - low) / (0.5 * high);
+            let score = 0.6 * windows.len() as f32 + 1.5 * levels + day + 0.8 * r.f();
             out.push(Plan {
                 c,
                 half,

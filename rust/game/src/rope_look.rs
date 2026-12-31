@@ -245,6 +245,13 @@ pub struct BfRope {
     #[init(val = ThrowParams::default().spare)]
     spare_rope_m: f32,
 
+    /// On a wall this far above its spike, in metres, one press takes the
+    /// spike along: it comes back, and the bear plants it where it is. 0: a
+    /// press only pulls it back.
+    #[export]
+    #[init(val = RopeParams::default().replant_below)]
+    replant_below_m: f32,
+
     /// How far the game looks around the aim for a good place, in degrees.
     #[export]
     #[init(val = RopeParams::default().aim_help.to_degrees())]
@@ -347,6 +354,7 @@ impl BfRope {
     pub fn params(&self) -> RopeParams {
         RopeParams {
             length: self.length_m.max(1.0),
+            replant_below: self.replant_below_m.max(0.0),
             rest_seconds: self.rest_seconds.max(0.0),
             up_speed: self.up_speed.max(0.0),
             down_speed: self.down_speed.max(0.0),
@@ -662,7 +670,9 @@ impl BfRope {
         if let Some(material) = &mut self.sign_material {
             let colour = match sign.says {
                 Says::Holds => Color::from_rgba(1.0, 0.96, 0.78, 0.95),
-                Says::ComesLoose => Color::from_rgba(1.0, 0.60, 0.20, 0.95),
+                Says::ComesLoose | Says::TooFast | Says::FarBelow => {
+                    Color::from_rgba(1.0, 0.45, 0.05, 0.95)
+                }
                 Says::TooFar => Color::from_rgba(1.0, 0.36, 0.24, 0.95),
             };
             material.set_albedo(colour.with_alpha(colour.a * strength));

@@ -5,12 +5,12 @@
 
 use super::*;
 use crate::flow::{
-    along_rock, face_rest, landing, leap_from_fall, over_the_lip, sand_slide_ends, sand_takes,
-    slide_bend, slide_ends, slide_step, slope_speed, steer, Balance, FlowParams, Footing, Landing,
-    MoveState, Path, Rates, Roll, SlideInput, Step as Footstep, Touch,
+    along_rock, crack_way, face_rest, landing, leap_from_fall, over_the_lip, sand_slide_ends,
+    sand_takes, slide_bend, slide_ends, slide_step, slope_speed, steer, Balance, FlowParams,
+    Footing, Landing, MoveState, Path, Rates, Roll, SlideInput, Step as Footstep, Touch,
 };
 use crate::knock::{self, ground, Knock, Reach};
-use godot::classes::{CapsuleShape3D, KinematicCollision3D, PhysicsShapeQueryParameters3D};
+use godot::classes::KinematicCollision3D;
 
 /// A bear goes on along a rock for this long after it touched it, in seconds.
 const BESIDE_S: f32 = 0.15;
@@ -31,6 +31,10 @@ pub(super) struct Slide {
     loose: f32,
     /// The hit of the ground in this step, in m/s.
     bump: f32,
+    /// How long rock on both sides holds the seat, in seconds.
+    wedged: f32,
+    /// The way along the crack that holds the seat.
+    crack: Vec3,
 }
 
 /// The steepest ground that a slide stays on. A steeper face is a fall.
@@ -40,6 +44,11 @@ const OFF_GROUND_S: f32 = 0.07;
 /// A sliding bear that is this near to the face still brakes and steers, in
 /// metres.
 const SLIDE_NEAR_M: f32 = 0.35;
+/// A sliding bear that is slower than this between rocks sits fast, in m/s.
+const WEDGED_SPEED: f32 = 0.15;
+/// After this time in a crack, the bear crawls the way of the stick, in
+/// seconds.
+const WEDGED_S: f32 = 0.25;
 /// How far the snap holds a slide on the ground, in metres.
 const SLIDE_SNAP_M: f32 = 0.16;
 /// The snap of Godot for the other movements, in metres.
@@ -403,6 +412,8 @@ impl BfBear {
             tuck: self.dive_down,
             loose: 0.0,
             bump: 0.0,
+            wedged: 0.0,
+            crack: Vec3::ZERO,
         });
         self.thrown = None;
         self.push_time = 0.0;
@@ -505,7 +516,14 @@ impl BfBear {
         }
         slide.time += delta;
 
-        let before = slide.velocity - pull;
+        // A bear that sits fast in a crack crawls out of it.
+        let crawl = if slide.wedged > WEDGED_S {
+            slide.velocity = Vec3::ZERO;
+            slide.crack * self.walk_speed
+        } else {
+            Vec3::ZERO
+        };
+        let before = slide.velocity - pull + crawl;
         {
             let mut base = self.base_mut();
             base.set_floor_max_angle(SLIDE_MAX_DEGREES.to_radians());
@@ -521,6 +539,25 @@ impl BfBear {
             .is_on_wall()
             .then(|| to_glam(self.base().get_wall_normal()));
         self.stay_above_ground();
+        let went = to_glam(self.base().get_global_position()).distance(feet);
+        let slow = slide.wedged > WEDGED_S || went < WEDGED_SPEED * delta;
+        let crack = if slow && on_floor && wish.length() > 0.3 {
+            // A low roof counts as a ceiling, thus all the hits.
+            let wish = Vec2::new(wish.x, wish.y);
+            let base = self.base_mut();
+            (0..base.get_slide_collision_count())
+                .filter_map(|i| base.get_slide_collision(i))
+                .find_map(|c| crack_way(normal, to_glam(c.get_normal()), wish))
+        } else {
+            None
+        };
+        slide.wedged = match crack {
+            Some(way) => {
+                slide.crack = way;
+                (slide.wedged + delta).min(2.0 * WEDGED_S)
+            }
+            None => (slide.wedged - delta).max(0.0),
+        };
         // Godot sets the speed down to 0 on a floor, so the hit comes from
         // the normals.
         let hit = |n: Vec3| (-before.dot(n)).max(0.0);
@@ -554,7 +591,7 @@ impl BfBear {
         if on_floor {
             slide.off = 0.0;
             slide.lip = false;
-            let beside = wall.map_or(before, |n| before + n * hit(n)) + pull;
+            let beside = wall.map_or(before, |n| before + n * hit(n)) + pull - crawl;
             slide.bump = hardest;
             slide.velocity = slide_bend(beside, slide.normal, normal, &p);
             slide.normal = normal;
@@ -1047,41 +1084,6 @@ impl BfBear {
         feet.y > now.y + 0.05 && !self.fits(feet + Vec3::Y * 0.03)
     }
 
-    /// Tells if the body of the bear has room with its feet at this place.
-    fn fits(&mut self, feet: Vec3) -> bool {
-        let shape = self
-            .fit_shape
-            .get_or_insert_with(|| {
-                let mut capsule = CapsuleShape3D::new_gd();
-                capsule.set_radius(RADIUS - 0.015);
-                capsule.set_height(HALF_HEIGHT * 2.0 - 0.03);
-                capsule
-            })
-            .clone();
-        let me = self.base().get_rid();
-        let mask = self.base().get_collision_mask();
-        let Some(mut space) = self
-            .base()
-            .get_world_3d()
-            .and_then(|w| w.get_direct_space_state())
-        else {
-            return true;
-        };
-        let mut query = PhysicsShapeQueryParameters3D::new_gd();
-        query.set_shape(&shape);
-        query.set_collision_mask(mask);
-        query.set_exclude(&Array::from(&[me]));
-        query.set_transform(Transform3D::new(
-            Basis::IDENTITY,
-            to_godot(feet + Vec3::Y * HALF_HEIGHT),
-        ));
-        space
-            .intersect_shape_ex(&query)
-            .max_results(1)
-            .done()
-            .is_empty()
-    }
-
     /// Goes over an edge on a smooth way: it starts with the speed that the
     /// bear has and ends with the speed that the stick asks for.
     pub(super) fn start_mantle(&mut self, to: Vector3, start: Vec3, seconds: f32) {
@@ -1264,7 +1266,16 @@ impl BfBear {
         view.bonk = bonk;
         view.flat = flat;
         view.limb_near = limb_near;
-        view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35);
+        // Hops in rhythm are bounds, one after the other.
+        let bounds = self.rhythm.goes_on(self.climb_hop_time);
+        view.scramble = matches!(mode, Mode::Climb(c) if c.scramble > 0.35 || bounds);
+        view.duck = self.duck.part;
+        let hangs = match mode {
+            Mode::Climb(c) => hang(c.angle),
+            _ => 0.0,
+        };
+        view.hang += (hangs - view.hang).clamp(-5.0 * delta, 5.0 * delta);
+        view.hop_row = self.rhythm.row;
         view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
         view.balance = balance.level;
         view.tip = balance.tip;

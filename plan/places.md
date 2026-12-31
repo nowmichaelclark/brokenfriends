@@ -70,12 +70,15 @@ forms put on a slope looked like a wall that somebody had built.)
 - The blocks of the ground lie at different heights, with a step between them. A
   dark line round each block looked like a drawing.
 
-## Valleys and large caves (2026-12-31)
+## Valleys (2026-12-31)
 
 - `landform/valleys.rs`: rain cuts one net of valleys into each land of rock
   (stream power, with hard and soft layers). Large rivers get a flat floor.
 - `landform/benches.rs`: a slope turns into cliffs with level ground between them.
   Low steps on each hillside hid its shape, so `cliffs.rs` works on walls only.
+
+## Large caves (2026-12-31)
+
 - `caves/kinds/fallen.rs`: where ways of two or three levels pass close to each
   other, the rock between them falls. The room has balconies, a ledge from level
   to level, a hill of blocks, a lake and in some a hole up to the day.

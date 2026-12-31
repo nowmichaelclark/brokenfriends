@@ -262,3 +262,14 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
+## S-264
+
+**Build: the next part of the bear** (draft PR #121, `claude/bear-round-7` at 8cf9e8e). A tired bear pants on its rope until half its strength is back, a paw that finds no hold shows it, and the bear climbs up from a wedge. Built, and its GitHub checks pass. Left: the full check with long trips through many worlds, and Mikey's yes before it goes to `main`.
+
+Where: Claude Code. Model: Opus 5.5, high.
+
+## S-265
+
+**Build: a slower throw and yank.** Mikey, 2026-12-31, on the films of the throw and the yank: "that's still super fast. I was hoping for something that looks more realistic and slow". Make two versions, a slow one and a slower one, film both at game speed, and let Mikey pick. Files: `rope_throw.rs` (the times) and `throw_pose.rs` (the body). A slower throw costs reach in a fall: check that the ring (`rope_sign.rs`) still tells the truth.
+
+Where: Claude Code. Model: Opus 5.5, high.

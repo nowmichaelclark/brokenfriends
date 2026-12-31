@@ -8,7 +8,7 @@
 //! target. A catch puts the paw on that circle again, so the next throw
 //! starts with the speed of the catch.
 
-use crate::anim::limb::Limb;
+use crate::anim::limb::{roll_between, Limb};
 use crate::anim::{Pose, Rig};
 use crate::rope_throw::{Act, ThrowView};
 use crate::spring::SecondOrder;
@@ -59,6 +59,8 @@ pub struct ThrowPose {
     /// body. 1 is the rest length of the limb.
     ends: [SecondOrder<Vec3>; 4],
     limbs: [Limb; 4],
+    /// How far each limb rolls from the pose below, in radians.
+    rolls: [Option<f32>; 4],
     /// The turn of the head to the side, and down.
     look: SecondOrder<Vec2>,
     /// The first step of a throw or a yank.
@@ -84,6 +86,7 @@ impl Default for ThrowPose {
             shift: SecondOrder::new(5.0, 0.6, 0.0, Vec3::ZERO),
             ends: [SecondOrder::new(5.0, 0.7, 0.5, -Vec3::Y); 4],
             limbs: [Limb::default(); 4],
+            rolls: [None; 4],
             look: SecondOrder::new(5.0, 0.8, 0.5, Vec2::ZERO),
             starts: false,
             stands: 1.0,
@@ -186,6 +189,7 @@ impl ThrowPose {
         self.shift.reset(Vec3::ZERO);
         self.swell.reset(0.0);
         self.look.reset(Vec2::ZERO);
+        self.rolls = [None; 4];
         self.last = None;
         self.starts = true;
     }
@@ -722,9 +726,8 @@ impl ThrowPose {
         let unit = rest / long;
         let turn = self.limbs[i].aim(side, unit, dir, dt);
         let theirs = turn_of(&old.limbs[i]);
-        let turn = theirs.slerp(turn, self.weight());
-        let turn =
-            (Quat::from_rotation_arc((turn * unit).normalize_or(dir), dir) * turn).normalize();
+        let w = self.weight();
+        let turn = roll_between((theirs, turn), unit, dir, w, &mut self.rolls[i]);
         let longer = Mat3::IDENTITY
             + Mat3::from_cols(unit * unit.x, unit * unit.y, unit * unit.z) * (stretch - 1.0);
         pose.limbs[i] = Affine3A::from_mat3_translation(

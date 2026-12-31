@@ -148,11 +148,11 @@ impl Cord {
             }
         }
         // The rock stops each point that went into it in this step.
-        for i in 0..n {
+        for (i, &from) in before.iter().enumerate().take(n) {
             if i == 0 && spike.is_some() {
                 continue;
             }
-            let (from, to) = (before[i], self.points[i]);
+            let to = self.points[i];
             let way = to - from;
             let long = way.length();
             if long < 1e-5 {

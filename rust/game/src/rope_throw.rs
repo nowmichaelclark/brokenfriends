@@ -82,7 +82,6 @@ impl ThrowParams {
                 gravity: 9.8,
                 reach: 13.0,
                 spare: 2.0,
-                ..ThrowParams::default()
             },
             Style::Slower => ThrowParams {
                 wind_up: 0.95,
@@ -98,7 +97,6 @@ impl ThrowParams {
                 gravity: 9.8,
                 reach: 11.0,
                 spare: 2.0,
-                ..ThrowParams::default()
             },
         }
     }

@@ -615,6 +615,7 @@ pub fn with_ground(all: &mut HighlandsParams, draw: &Draw, force: Option<Kind>) 
         sea,
     });
     all.falls.slant_part = 0.62;
+    all.falls.leap_width = 1.0;
     // Water over hard rock is clear, and soft rock gives it mud.
     all.water.clear_part = match geo.rock {
         Rock::Mudstone => 0.25,

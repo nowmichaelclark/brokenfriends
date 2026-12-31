@@ -1577,13 +1577,23 @@ impl BfBear {
             self.rope_act(act, place, false, can);
             return;
         }
+        if now != Now::Release || self.rope.rope != Rope::Coiled {
+            return;
+        }
+        // The bear jumped, wound up in the air, and has its feet on the ground
+        // again: the spike still goes to the place that it had in view.
+        let landed = !aimed && place == Place::Ground;
         // A bear that got to a wall in the meantime needs its paws there.
-        if now != Now::Release || self.rope.rope != Rope::Coiled || !(free || aimed) {
+        if !(free || aimed || landed) {
             return;
         }
         let p = self.rope.p;
         let body = self.middle();
-        let hit = self.rope_target(place, aimed, can, 0.0);
+        let hit = if landed {
+            self.still_there(real.reach.min(p.length) * can.throw_part)
+        } else {
+            self.rope_target(place, aimed, can, 0.0)
+        };
         let (hit, grip) = match (hit, self.surface()) {
             (Some(hit), Some(mut surface)) => {
                 let grip = surface.grip(&hit);
@@ -1617,8 +1627,18 @@ impl BfBear {
             _ => 0.0,
         };
         self.rope.cord = None;
-        self.rope.from_air = place == Place::Air;
+        self.rope.from_air = place == Place::Air || landed;
         self.event(&format!("rope_throw:{:.1}m", hit.point.distance(body)));
+    }
+
+    /// The place that the wind-up was for, if the bear can still hit it.
+    fn still_there(&mut self, range: f32) -> Option<Hit> {
+        let at = self.rope.throws_at?;
+        let body = self.middle();
+        let way = (at - body).normalize_or(Vec3::Y);
+        let hit = self.surface()?.cast(body, at + way * 0.3)?;
+        let near = hit.point.distance(at) < 0.4 && hit.point.distance(body) < range;
+        near.then_some(hit)
     }
 
     /// The spike that the bear swings around on its rope before a throw: where it

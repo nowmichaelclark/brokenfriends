@@ -11,9 +11,8 @@ use glam::Vec3;
 use godot::classes::base_material_3d::{CullMode, Flags, ShadingMode, Transparency};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::mesh::{ArrayType, PrimitiveType};
-use godot::classes::node::PhysicsInterpolationMode;
 use godot::classes::{
-    ArrayMesh, CylinderMesh, INode3D, Material, MeshInstance3D, Node3D, Shader, ShaderMaterial,
+    ArrayMesh, INode3D, Material, MeshInstance3D, Node3D, Shader, ShaderMaterial,
     StandardMaterial3D,
 };
 use godot::prelude::*;
@@ -513,24 +512,14 @@ impl BfRope {
         self.base_mut().add_child(&tube);
         self.tube = Some(tube);
 
-        // The spike: a cone with its point down, and its origin at the point
-        // where it goes into the rock.
-        let mut cone = CylinderMesh::new_gd();
-        cone.set_top_radius(0.011);
-        cone.set_bottom_radius(0.001);
-        cone.set_height(self.spike_length_m.max(0.02));
-        cone.set_radial_segments(6);
-        cone.set_rings(1);
+        // The spike: `draw` makes its mesh in the world, as that of the rope.
         let mut metal = StandardMaterial3D::new_gd();
         metal.set_albedo(self.spike_colour);
         metal.set_metallic(0.6);
         metal.set_roughness(0.45);
-        cone.set_material(&metal.upcast::<Material>());
         let mut spike = MeshInstance3D::new_alloc();
         spike.set_name("Spike");
-        // `draw` moves it in each frame, together with the end of the rope.
-        spike.set_physics_interpolation_mode(PhysicsInterpolationMode::OFF);
-        spike.set_mesh(&cone);
+        spike.set_material_override(&metal.upcast::<Material>());
         spike.set_visible(false);
         self.base_mut().add_child(&spike);
         self.spike = Some(spike);
@@ -713,13 +702,11 @@ impl BfRope {
         let dir = self.show.spike_dir.normalize_or(-Vec3::Y);
         let side = dir.any_orthonormal_vector();
         let dir = (dir + side * wiggle).normalize();
-        let turn = glam::Quat::from_rotation_arc(-Vec3::Y, dir);
-        let place = top + dir * (0.18 * self.spike_length_m);
+        // With a transform of its own, the spike would be one step behind the end
+        // of the rope while the bear swings it around.
+        let mesh = array_mesh(cone(top, dir, self.spike_length_m.max(0.02)));
         if let Some(spike) = &mut self.spike {
-            spike.set_global_transform(Transform3D::new(
-                Basis::from_quaternion(Quaternion::new(turn.x, turn.y, turn.z, turn.w)),
-                Vector3::new(place.x, place.y, place.z),
-            ));
+            spike.set_mesh(&mesh);
         }
     }
 
@@ -823,6 +810,38 @@ fn curve(
         }
     }
     line
+}
+
+/// The spike: a cone with its head at the end of the rope and its point along
+/// `dir`.
+fn cone(at: Vec3, dir: Vec3, long: f32) -> WornMesh {
+    const SIDES: i32 = 6;
+    const HEAD_R: f32 = 0.011;
+    let (from, to) = (at - dir * (0.32 * long), at + dir * (0.68 * long));
+    let a = dir.any_orthonormal_vector();
+    let b = dir.cross(a);
+    let mut mesh = WornMesh {
+        positions: vec![from],
+        normals: vec![-dir],
+        uvs: Vec::new(),
+        colours: Vec::new(),
+        indices: Vec::new(),
+    };
+    for i in 0..SIDES {
+        let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+        let out = a * cos + b * sin;
+        let rim = from + out * HEAD_R;
+        // The head, the side at the head, and the side at the point.
+        mesh.positions.extend([rim, rim, to + out * 0.001]);
+        mesh.normals.extend([-dir, out, out]);
+        let (now, next) = (1 + 3 * i, 1 + 3 * ((i + 1) % SIDES));
+        mesh.indices.extend([0, now, next]);
+        mesh.indices
+            .extend([now + 1, now + 2, next + 1, next + 1, now + 2, next + 2]);
+    }
+    mesh.uvs = vec![glam::Vec2::ZERO; mesh.positions.len()];
+    mesh.colours = vec![[1.0; 3]; mesh.positions.len()];
+    mesh
 }
 
 fn ring_mesh(parts: usize) -> Gd<ArrayMesh> {

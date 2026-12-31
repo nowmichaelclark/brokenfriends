@@ -116,7 +116,7 @@ impl Default for MeshParams {
             plume_widths: 3.0,
             plume_min_m: 14.0,
             edge_fade_m: 2.0,
-            skirt_m: 0.35,
+            skirt_m: SKIRT_M,
         }
     }
 }
@@ -199,6 +199,9 @@ struct Corner {
     /// of each kind, at the same place.
     flowing: bool,
 }
+
+/// How far the sheet goes into the bank, in metres.
+pub(crate) const SKIRT_M: f32 = 0.35;
 
 /// Two wet samples of two bodies whose levels differ by more than this are
 /// not joined, in metres.

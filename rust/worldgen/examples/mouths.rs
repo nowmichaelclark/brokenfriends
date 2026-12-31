@@ -371,12 +371,29 @@ fn main() {
         );
         let h = w * 9 / 16;
         let style = RockStyle::for_recipe(&recipe);
-        let portals = portal::place(&g.zone, &world.caves, &g.obstacles, &recipe);
+        let portals = portal::outcrops(&g.zone, &world.caves, &g.obstacles, &recipe);
         println!(
             "seed {seed}: wild {:.2}, {}",
             recipe.dials.wild,
             style.summary()
         );
+        for p in portals
+            .iter()
+            .filter(|p| p.kind == portal::PortalKind::Shelf)
+        {
+            let (o, t) = (p.form.origin, p.form.turn);
+            let (x, z) = (
+                o[0] - 11.0 * t[1] + 5.0 * t[0],
+                o[2] + 11.0 * t[0] + 5.0 * t[1],
+            );
+            let yaw = (x - o[0]).atan2(z - o[2]).to_degrees();
+            let y = g.zone.heights.sample_world(x, z);
+            let rock = g.zone.geology.as_ref().map(|r| r.rock_at(o[0], o[2]));
+            println!(
+                "shelf at {o:.0?} {rock:?}: view {seed},{x:.1},{z:.1},{yaw:.0},10,{:.1}",
+                (o[1] - y - 1.0).max(1.0)
+            );
+        }
         let mut rows: Vec<Vec<u8>> = Vec::new();
         let mut n = 0;
         for (si, sys) in world.caves.systems.iter().enumerate() {
@@ -476,6 +493,17 @@ fn main() {
                     at[1],
                     at[2]
                 );
+                // The place to look at it in the game: `seed,x,z,yaw,pitch`.
+                for (far, side) in [(9.0, 2.0), (16.0, -7.0)] {
+                    let f = m.facing;
+                    let eye = [
+                        m.pos[0] - far * f[0] + side * f[1],
+                        m.pos[2] - far * f[1] - side * f[0],
+                    ];
+                    let (dx, dz) = (m.pos[0] - eye[0], m.pos[2] - eye[1]);
+                    let yaw = (-dx).atan2(-dz).to_degrees();
+                    println!("    view {seed},{:.1},{:.1},{yaw:.0},8", eye[0], eye[1]);
+                }
             }
         }
         let wide = if eye.is_some() && to.is_some() { 1 } else { 4 };

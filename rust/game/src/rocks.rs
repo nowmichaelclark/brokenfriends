@@ -43,6 +43,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ROCK_SHADER: &str = include_str!("rock.gdshader");
+const OUTCROP_SHADER: &str = include_str!("outcrop.gdshader");
 
 /// The side of the detail texture, in pixels.
 const DETAIL_SIZE: i32 = 256;
@@ -58,7 +59,7 @@ const BODY_SECONDS: f64 = 0.25;
 
 /// The far mesh of the rock at a cave mouth has voxels this many times
 /// bigger. Smaller than `FAR_VOXEL`: the brow must not lose its opening.
-const PORTAL_FAR_VOXEL: f32 = 2.0;
+const PORTAL_FAR_VOXEL: f32 = 2.4;
 
 /// The meshes of one form.
 struct Built {
@@ -93,6 +94,11 @@ pub struct BfRocks {
     #[init(val = 220.0)]
     near_range_m: f32,
 
+    /// The same for the bare rock on the slopes and round the cave mouths.
+    #[export]
+    #[init(val = 60.0)]
+    outcrop_range_m: f32,
+
     /// A form gets its collision body when the bear is this near to its
     /// edge, in metres.
     #[export]
@@ -104,10 +110,9 @@ pub struct BfRocks {
     #[init(val = true)]
     shadows: bool,
 
-    /// Rock around each cave mouth (`bf_worldgen::rocks::portal`): brows,
-    /// arches, blocks. Off: this part is not finished.
+    /// A bare outcrop round each cave mouth (`bf_worldgen::rocks::lintel`).
     #[export]
-    #[init(val = false)]
+    #[init(val = true)]
     mouth_rocks: bool,
 
     /// The number of forms that get their nodes in one frame.
@@ -141,6 +146,8 @@ pub struct BfRocks {
     /// The meshes that came from the threads and wait for their nodes.
     waiting: Vec<Built>,
     material: Option<Gd<ShaderMaterial>>,
+    /// The look of the rock round the cave mouths: that of its hill.
+    outcrop: Option<Gd<ShaderMaterial>>,
     since_bodies: f64,
     /// The zone number, so a late mesh of an old zone is dropped.
     generation: u32,
@@ -164,6 +171,13 @@ impl INode3D for BfRocks {
             }
         }
         self.material = Some(material);
+        let mut shader = Shader::new_gd();
+        shader.set_code(OUTCROP_SHADER);
+        let mut outcrop = ShaderMaterial::new_gd();
+        outcrop.set_shader(&shader);
+        // Drawn before the ground, so the ground behind it costs nothing.
+        outcrop.set_render_priority(-1);
+        self.outcrop = Some(outcrop);
         let tree = self.base().get_tree();
         if let Some(node) = tree.get_first_node_in_group(TERRAIN_GROUP) {
             let mut node = node;
@@ -258,13 +272,21 @@ impl BfRocks {
             let caves = world.as_ref().map(|w| &w.caves);
             let portals = match (caves, t.recipe()) {
                 (Some(c), Some(recipe)) if self.mouth_rocks => {
-                    portal::place(zone, c, t.obstacles(), recipe)
+                    portal::outcrops(zone, c, t.obstacles(), recipe)
                 }
                 _ => Vec::new(),
             };
-            if let (Some((map, side_m)), Some(m)) = (t.sun_texture(), &mut self.material) {
-                m.set_shader_parameter("sun_map", &map.to_variant());
-                m.set_shader_parameter("sun_map_m", &side_m.to_variant());
+            if let Some((map, side_m)) = t.sun_texture() {
+                for m in [&mut self.material, &mut self.outcrop]
+                    .into_iter()
+                    .flatten()
+                {
+                    m.set_shader_parameter("sun_map", &map.to_variant());
+                    m.set_shader_parameter("sun_map_m", &side_m.to_variant());
+                }
+            }
+            if let Some(m) = &mut self.outcrop {
+                give_ground(m, &t, zone.geology.as_ref().map(|g| g.rock));
             }
             (
                 rocks.as_ref().clone(),
@@ -530,7 +552,14 @@ impl BfRocks {
         };
         let (centre, reach) = ([form.origin[0], form.origin[2]], form.reach_m);
         let name = format!("Rock_{}_{}", kind.replace(' ', "_"), form.number);
-        let near_m = self.near_range_m.max(10.0);
+        // The outcrops are many and lie on their hill: from some way off the
+        // simple mesh is enough.
+        let near_m = if b.index < rocks.forms.len() {
+            self.near_range_m
+        } else {
+            self.outcrop_range_m
+        }
+        .max(10.0);
         let view = self.view_distance();
         let margin = reach;
         // One box for both meshes: Godot measures the range from the middle
@@ -543,9 +572,26 @@ impl BfRocks {
             Vector3::new(lo[0], lo[1], lo[2]),
             Vector3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]),
         );
-        let near = self.mesh_node(&b.near, &format!("{name}_near"), near_m, margin, 0.0, view);
+        let look = if b.index < rocks.forms.len() {
+            &self.material
+        } else {
+            &self.outcrop
+        };
+        let Some(look) = look.clone() else {
+            return;
+        };
+        let near = self.mesh_node(
+            &b.near,
+            &look,
+            &format!("{name}_near"),
+            near_m,
+            margin,
+            0.0,
+            view,
+        );
         let far = self.mesh_node(
             &b.far,
+            &look,
             &format!("{name}_far"),
             0.0,
             margin,
@@ -571,9 +617,11 @@ impl BfRocks {
 
     /// A mesh node in the range from `begin` to the view distance (or
     /// `max_m` if that is shorter).
+    #[allow(clippy::too_many_arguments)]
     fn mesh_node(
         &mut self,
         data: &RockMesh,
+        material: &Gd<ShaderMaterial>,
         name: &str,
         max_m: f32,
         margin: f32,
@@ -583,10 +631,9 @@ impl BfRocks {
         if data.indices.is_empty() {
             return None;
         }
-        let material = self.material.clone()?;
         let mut node = MeshInstance3D::new_alloc();
         node.set_name(name);
-        node.set_mesh(&make_mesh(data, &material));
+        node.set_mesh(&make_mesh(data, material));
         node.set_cast_shadows_setting(if self.shadows {
             ShadowCastingSetting::ON
         } else {
@@ -660,6 +707,30 @@ impl BfRocks {
                 pl.body = Some(body);
             }
         }
+    }
+}
+
+/// Gives the look of the steep ground of the terrain to a material: the tile of
+/// its rock, the shape in it and the layers by height.
+fn give_ground(
+    m: &mut Gd<ShaderMaterial>,
+    t: &BfTerrain,
+    rock: Option<bf_worldgen::geology::Rock>,
+) {
+    if let Some(tile) = crate::terrain::ground_texture(rock) {
+        m.set_shader_parameter("ground_tile", &tile.to_variant());
+    }
+    let shape = t.relief_texture();
+    m.set_shader_parameter("relief_on", &(shape.is_some() as i32 as f32).to_variant());
+    if let Some(map) = shape {
+        m.set_shader_parameter("relief_map", &map.to_variant());
+    }
+    m.set_shader_parameter("bed_map_m", &0.0f32.to_variant());
+    if let Some((map, [low, high, x, z])) = t.bed_texture() {
+        m.set_shader_parameter("bed_map", &map.to_variant());
+        m.set_shader_parameter("bed_low", &low.to_variant());
+        m.set_shader_parameter("bed_lean", &Vector2::new(*x, *z).to_variant());
+        m.set_shader_parameter("bed_map_m", &high.to_variant());
     }
 }
 

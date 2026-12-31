@@ -372,10 +372,10 @@ impl Kind {
     /// How much the rain cuts this land (`valleys.rs`).
     fn valleys(self, geo: &Geology) -> valleys::ValleyParams {
         let rise_m = match geo.crust {
-            Crust::Quiet => 45.0,
-            Crust::Pulled => 60.0,
-            Crust::Rising => 100.0,
-            _ => 80.0,
+            Crust::Quiet => 28.0,
+            Crust::Pulled => 38.0,
+            Crust::Rising => 62.0,
+            _ => 50.0,
         };
         let (rise, cut) = match self {
             // The rain goes into the rock there, not over it.
@@ -398,10 +398,15 @@ impl Kind {
             Rock::Granite => 1600.0,
             Rock::Limestone | Rock::Marble => 2600.0,
         } * (0.6 + 1.6 * hash01(11, 0x7A11, geo.seed));
+        // In a rock of mud each gully grows into a valley. In a hard one only the
+        // large rivers cut, and the small ones fall into their canyons.
+        let (_, soft, slow) = valleys::stands(geo.rock);
+        let power = 0.58 + 0.3 * (1.0 - slow) * hash01(13, 0x7A11, geo.seed) + 0.1 * soft;
         valleys::ValleyParams {
             rise_m: rise_m * rise,
-            cut: cut * (0.35 + 0.55 * geo.age + 0.35 * geo.wet),
+            cut: cut * (0.06 + 0.12 * geo.age + 0.07 * geo.wet),
             start_m2,
+            power,
             floor: 0.4 + 2.0 * hash01(12, 0x7A11, geo.seed) * (0.4 + 0.6 * geo.age),
         }
     }

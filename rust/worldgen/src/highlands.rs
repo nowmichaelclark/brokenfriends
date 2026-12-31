@@ -474,9 +474,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let rock = params
         .land
         .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
+    let mut rivers = None;
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         let level = land.as_ref().and_then(|b| b.sea).filter(|_| l.sea > 0.0);
-        crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
+        rivers =
+            crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
         crate::landform::cliffs::joints(&mut eroded, g);
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.
@@ -511,7 +513,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                 g,
                 fill,
                 params.land.is_some_and(|l| l.kind.great()),
-                |at, r| plan.is_none_or(|p| p.far_from(at, r + 20.0)),
+                |at, r| {
+                    // A great river does not run through a ring lake or a maze.
+                    plan.is_none_or(|p| p.far_from(at, r + 20.0))
+                        && rivers.as_ref().is_none_or(|v| v.far_from(at, r + 12.0))
+                },
             )
         }
         _ => Default::default(),

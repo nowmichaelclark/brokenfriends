@@ -37,23 +37,28 @@ pub struct ValleyParams {
     /// A river starts where this much rain comes together, in square metres:
     /// a small number gives many small valleys, a large one a few wide ones.
     pub start_m2: f32,
+    /// How much more a large river cuts than a small one, as a power of the rain
+    /// area. At 0.45 all of them cut, and the net is even. At 0.8 only the large
+    /// ones do: the small ones hang over them, and end in falls.
+    pub power: f32,
     /// How wide the flat floor of a valley is: 1 is 35 m to each side of a river
     /// that drains one square kilometre.
     pub floor: f32,
 }
 
-/// The power of the rain area in the rule of the rivers.
-const AREA_POWER: f32 = 0.45;
 /// The squares of the levels, in samples of the map, and the steps on each.
 const LEVELS: [(usize, usize); 3] = [(8, 26), (4, 8), (2, 5)];
-/// How far a river cuts in one step at `cut` 1, on ground of middle rock.
-const STEP_CUT: f32 = 0.17;
+/// How fast a river that drains one square kilometre cuts, in metres of its
+/// course for each step, at `cut` 1.
+const STEP_CUT: f32 = 80.0;
 /// How far round a hill the land is compared with it, in squares of 8 m.
 const WIDE_SQUARES: usize = 22;
 /// A river makes a floor where at least this much rain comes together, in square
 /// metres, and the floor rises this much for each metre to the side.
 const FLOOR_FROM_M2: f32 = 9000.0;
 const FLOOR_RISE: f32 = 0.06;
+/// It does not cut a slope that is steeper than this.
+const FLOOR_STEP: f32 = 0.9;
 /// A hollow deeper than this keeps its lake, in metres. The rock this far round it
 /// is hardly cut, in squares of 8 m.
 const LAKE_DEEP_M: f32 = 2.5;
@@ -61,7 +66,7 @@ const LAKE_ROUND: usize = 4;
 
 /// How steep the slopes of a rock stand (metres up for each metre), of a hard
 /// layer and of a soft one, and how much slower a river cuts the hard one.
-fn stands(rock: Rock) -> (f32, f32, f32) {
+pub fn stands(rock: Rock) -> (f32, f32, f32) {
     match rock {
         Rock::Limestone => (3.6, 0.62, 0.35),
         Rock::Marble => (0.95, 0.95, 1.0),
@@ -93,12 +98,10 @@ impl Hard<'_> {
         };
         let v = h - self.lean[0] * x - self.lean[1] * z;
         let i = s.ends().partition_point(|e| *e <= v) as i32;
-        // One layer in three is hard, so a wall has a cliff, and slopes to walk on
-        // over and under it. Two hard ones can touch.
+        // Hard and soft take turns: a cliff, and a slope to walk on under it.
         match hash01(i, 0x5AF7, self.seed) {
-            _ if i % 3 == 0 => (steep, slow),
-            v if v < 0.12 => (steep, slow),
-            v if v < 0.35 => (0.35 * (steep + soft), 0.7),
+            v if v < 0.18 => (0.35 * (steep + soft), 0.7),
+            _ if i % 2 == 0 => (steep, slow),
             _ => (soft, 1.25),
         }
     }
@@ -140,7 +143,7 @@ impl Level {
             .zip(cut)
             .map(|(a, cut)| {
                 let rain = a * m * m;
-                cut * pow(rain, AREA_POWER) * rain / (rain + p.start_m2)
+                cut * pow(rain * 1e-6, p.power) * rain / (rain + p.start_m2)
             })
             .collect();
         for &i in flow.order.iter().rev() {
@@ -172,6 +175,7 @@ impl Level {
                 wide * smoothstep(FLOOR_FROM_M2, 3.0 * FLOOR_FROM_M2, rain)
             })
             .collect();
+        let river: Vec<bool> = floor.iter().map(|f| *f > 0.0).collect();
         for &i in flow.order.iter().rev() {
             let i = i as usize;
             let (cx, cz) = ((i % n) as isize, (i / n) as isize);
@@ -200,7 +204,8 @@ impl Level {
                     } else {
                         m * std::f32::consts::SQRT_2
                     };
-                    if floor[j] > far {
+                    // (Not over a step of the river: that is a fall.)
+                    if floor[j] > far && h[i] - h[j] < FLOOR_STEP * far && !river[i] {
                         wide = wide.max(floor[j] - far);
                         most = most.min(h[j] + FLOOR_RISE * far);
                     }
@@ -209,6 +214,15 @@ impl Level {
             }
             floor[i] = wide;
             h[i] = h[i].min(most);
+        }
+        // The squares at the edge of the map go down with those beside them.
+        for k in 0..n {
+            for (edge, inner) in [(k, n + k), (n * (n - 1) + k, n * (n - 2) + k)]
+                .into_iter()
+                .chain([(k * n, k * n + 1), (k * n + n - 1, k * n + n - 2)])
+            {
+                h[edge] = h[edge].min(self.first[edge] + h[inner] - self.first[inner]);
+            }
         }
     }
 }
@@ -270,6 +284,28 @@ fn finer(d: &[f32], n: usize, by: usize) -> Vec<f32> {
         .collect()
 }
 
+/// The large rivers that the rain made.
+pub struct Rivers {
+    n: usize,
+    m: f32,
+    /// The squares with a large river.
+    at: Vec<(u16, u16)>,
+}
+
+/// A river is large where this much rain comes together, in square metres.
+const LARGE_M2: f32 = 160_000.0;
+
+impl Rivers {
+    /// True if no large river comes nearer than `r` metres to the place.
+    pub fn far_from(&self, at: [f32; 2], r: f32) -> bool {
+        let half = self.n as f32 * 0.5;
+        self.at.iter().all(|&(x, z)| {
+            let d = |i: u16, w: f32| (f32::from(i) - half) * self.m - w;
+            d(x, at[0]).hypot(d(z, at[1])) > r
+        })
+    }
+}
+
 /// Cuts the net of valleys into a land.
 ///
 /// `sea`: the level of its sea, if the land says it.
@@ -279,9 +315,9 @@ pub fn cut(
     strata: Option<&Strata>,
     sea: Option<f32>,
     g: &Geology,
-) {
+) -> Option<Rivers> {
     if p.rise_m <= 0.0 && p.cut <= 0.0 {
-        return;
+        return None;
     }
     let seed = g.seed ^ 0x7A11_E455;
     let hard = Hard {
@@ -313,6 +349,10 @@ pub fn cut(
         .into_iter()
         .map(|near| 1.0 - smoothstep(0.0, 0.3, near))
         .collect();
+    // The low ground stays low, and flat: a wide valley is a good place too.
+    let calm: Vec<f32> = (0..n * n)
+        .map(|i| free[i] * smoothstep(-14.0, 6.0, coarse[i] - wide[i]))
+        .collect();
     let soft: Vec<f32> = (0..n * n)
         .map(|i| {
             let alone = smoothstep(8.0, 45.0, coarse[i] - wide[i]);
@@ -342,7 +382,7 @@ pub fn cut(
             });
         }
         // Some parts rise more than others, and some not at all.
-        let still = finer(&free, big_n, n / big_n);
+        let still = finer(&calm, big_n, n / big_n);
         let up: Vec<f32> = (0..n * n)
             .into_par_iter()
             .map(|i| {
@@ -360,4 +400,16 @@ pub fn cut(
     }
     let d = finer(&change, change_n, map.size / change_n);
     map.data.par_iter_mut().zip(&d).for_each(|(h, d)| *h += d);
+    // Where the large rivers run now, in squares of 8 m.
+    let (mut h, mut n) = (map.data.clone(), map.size);
+    while n > big_n {
+        (h, n) = (half_of(&h, n), n / 2);
+    }
+    let m = map.spacing * LEVELS[0].0 as f32;
+    let flow = drainage::flow(&drainage::fill_basins(&h, n, 4e-4 * m, None), n);
+    let at = (0..n * n)
+        .filter(|&i| flow.area[i] * m * m > LARGE_M2)
+        .map(|i| ((i % n) as u16, (i / n) as u16))
+        .collect();
+    Some(Rivers { n, m, at })
 }

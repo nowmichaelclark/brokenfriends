@@ -309,6 +309,9 @@ pub struct Hold {
     /// The button of the rope, and the push along it (1 is up).
     pub rope: bool,
     pub climb: f32,
+    /// The camera looks from this height, in degrees (below 0: up). `None`: as
+    /// always. An aimed throw goes where it looks.
+    pub look: Option<f32>,
 }
 
 /// What a step waits for.
@@ -388,6 +391,10 @@ fn parse_hold(text: &str) -> Option<Hold> {
             }
             "up" | "down" => {
                 h.climb = if token == "up" { 1.0 } else { -1.0 };
+                None
+            }
+            other if other.starts_with("look") => {
+                h.look = Some(other[4..].parse().ok()?);
                 None
             }
             other if other.starts_with('s') => {
@@ -593,6 +600,8 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_water", "jetty_beam", "", "f+jog @z1.4/3; f+jog+jump .15; f+jog+rope @rope/1.5 #throw; f @rise/3 #swing; f .1; f+jog+jump .12 #leap; f+jog @swim/3; f 1.2 #swim_on; 0 .8"),
     ("rope_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+rope .1 #plant; 0 .4; f @rope/3 #over_edge; 0 .8 #hang; 0+down 1.2 #down; 0 .5; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
     ("rope_edge_jog", "rope_edge", "", "f @z1.3/3; 0+rope .1 #plant; f+jog @rope/3 #over_edge; f 1.2; 0+up @top/8 #up; b .8 #walk_on; 0+rope .1; 0 .6"),
+    // An aimed throw from the ground, and the pull that gets the spike back.
+    ("rope_yank", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+rope+look-22 .5 #aim; 0+look-22 1.8 #throw; 0 .4; 0+rope .1 #yank; 0 2.2"),
     // The rappel (`rope_wall.rs`).
     ("rappel_walk", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2.6 #walk_down; 0 .7 #stop; r 1 #to_the_side; 0 .4; 0+up 2 #up; 0+down @floor/9 #down; 0 .8"),
     ("rappel_bound", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down .6; 0+down+jog 2 #bounds; 0 .8 #brake; 0+down+jog @floor/6 #bounds_on; 0 .8"),

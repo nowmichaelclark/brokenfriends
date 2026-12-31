@@ -796,7 +796,11 @@ impl BfBearCourse {
             return;
         };
         let yaw = (-a.start.way.x).atan2(-a.start.way.y);
-        camera.bind_mut().set_look(yaw, 16f32.to_radians());
+        let case = a.cases.get(a.index);
+        let look = case.and_then(|c| c.steps.get(a.step)?.hold.look);
+        camera
+            .bind_mut()
+            .set_look(yaw, look.unwrap_or(16.0).to_radians());
     }
 }
 

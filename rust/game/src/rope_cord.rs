@@ -28,6 +28,11 @@ const GRAVITY: f32 = 9.8;
 const KEEPS: f32 = 0.985;
 /// The part of its speed that a point keeps in 1/60 s on the ground.
 const KEEPS_ON_GROUND: f32 = 0.6;
+/// A free point never goes faster than the paws haul the rope in and a little
+/// more, or than this, in m/s. Without the limit, each pull adds to the one
+/// before, and the spike shoots past the bear.
+const HAULED_PART: f32 = 1.1;
+const FREE_MS: f32 = 6.0;
 /// The rope lies this far over the rock, in metres.
 const LIES_AT: f32 = 0.02;
 
@@ -36,6 +41,8 @@ const LIES_AT: f32 = 0.02;
 pub struct Cord {
     points: [Vec3; POINTS],
     last: [Vec3; POINTS],
+    /// The length of the rope in the last step.
+    long: Option<f32>,
 }
 
 impl Cord {
@@ -45,6 +52,7 @@ impl Cord {
         Some(Cord {
             points,
             last: points,
+            long: None,
         })
     }
 
@@ -87,14 +95,20 @@ impl Cord {
         let piece = long.max(0.05) / n as f32;
         let small = dt / SMALL_STEPS as f32;
         let keeps = KEEPS.powf(60.0 * small);
+        let hauls = self.long.map_or(0.0, |was| (was - long) / dt.max(1e-4));
+        self.long = Some(long);
+        let fastest = match spike {
+            Some(_) => f32::INFINITY,
+            None => (HAULED_PART * hauls).max(FREE_MS) * small,
+        };
         let before = self.points;
         let (spike_from, paw_from) = (self.points[0], self.points[n]);
         for s in 1..=SMALL_STEPS {
             let part = s as f32 / SMALL_STEPS as f32;
             for i in 0..=n {
                 let now = self.points[i];
-                self.points[i] +=
-                    (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                let goes = (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                self.points[i] += goes.clamp_length_max(fastest);
                 self.last[i] = now;
             }
             self.points[n] = paw_from.lerp(paw, part);
@@ -127,6 +141,10 @@ impl Cord {
                 if let (Some(_), true) = (spike, i > 0) {
                     self.points[i] = near(self.points[i], self.points[0], piece * i as f32);
                 }
+            }
+            if spike.is_none() {
+                let goes = self.points[0] - self.last[0];
+                self.points[0] = self.last[0] + goes.clamp_length_max(fastest);
             }
         }
         // The rock stops each point that went into it in this step.
@@ -262,6 +280,27 @@ mod tests {
             before = cord.spike();
         }
         assert!(cord.spike().distance(paw) < 0.25, "{}", cord.spike());
+    }
+
+    #[test]
+    fn the_spike_comes_no_faster_than_the_paws_haul_it_in() {
+        // On the ground: a spike high in a wall, and the paw low.
+        let paw = Vec3::new(0.0, 0.3, 0.0);
+        let mut rock = Rock::new(|v: Vec3| -v.y);
+        for speed in [8.0, 14.0, 20.0] {
+            let mut cord = Cord::along(&[Vec3::new(5.0, 4.7, 0.0), paw]).unwrap();
+            cord.kick(Vec3::new(-3.0, -2.0, 0.0), DT);
+            let mut long = cord.spike().distance(paw) + 0.2;
+            let mut before = cord.spike();
+            while long > 0.4 {
+                long -= speed * DT;
+                cord.step(&mut rock, None, paw, long, DT);
+                let now = before.distance(cord.spike()) / DT;
+                assert!(now < 1.2 * speed + 1.0, "{now} m/s at {speed} m/s");
+                before = cord.spike();
+            }
+            assert!(before.distance(paw) < 0.45);
+        }
     }
 
     #[test]

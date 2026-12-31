@@ -481,8 +481,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
         let bench = params.valleys.bench;
         crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, bench);
-        crate::landform::cliffs::joints(&mut eroded, g);
-        crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
+        // A bare dome stands because its rock has no cracks: it stays round.
+        if l.kind != crate::landform::Kind::Domes {
+            crate::landform::cliffs::joints(&mut eroded, g);
+            crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
+        }
         // The wide fall needs its river bed as it is.
         if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);
@@ -1087,7 +1090,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
             // The benches of the valleys are the steps of a slope. Low steps on
             // each hillside hid its shape.
-            if params.valleys.bench <= 0.0 {
+            if params.valleys.cut <= 0.0 {
                 crate::landform::cliffs::flights(&mut heights, &water, g);
             }
             crate::landform::cliffs::talus(&mut heights, &water, g);

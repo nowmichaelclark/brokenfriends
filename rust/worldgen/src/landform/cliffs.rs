@@ -33,7 +33,7 @@ fn shelves(strata: Option<&Strata>, geo: &Geology, (low, high): (f32, f32)) -> V
         // Rock with no layers opens in sheets, far from each other.
         None => (0..200)
             .scan(low, |h, i| {
-                *h += 16.0 + 34.0 * u(i, 0);
+                *h += 30.0 + 50.0 * u(i, 0);
                 Some(*h)
             })
             .collect(),
@@ -45,7 +45,10 @@ fn shelves(strata: Option<&Strata>, geo: &Geology, (low, high): (f32, f32)) -> V
     all.push(high);
     for (i, h) in all.into_iter().enumerate() {
         let i = i as i32;
-        let parts = ((h - last) / (15.0 + 14.0 * u(i, 1))).floor().max(1.0);
+        let parts = match strata {
+            Some(_) => ((h - last) / (15.0 + 14.0 * u(i, 1))).floor().max(1.0),
+            None => 1.0,
+        };
         for k in 1..=parts as i32 {
             let at = last + (h - last) * (k as f32 - 0.3 * u(i * 16 + k, 2)) / parts;
             if out.last().is_none_or(|o| at - o.0 > APART_M) {

@@ -14,6 +14,7 @@
 mod bays;
 mod deep;
 mod dig;
+mod fallen;
 mod flow;
 mod fronts;
 mod rooms;
@@ -397,6 +398,10 @@ fn dig_one(g: &Ground, kind: CaveKind, p: &Place, size: Size, index: usize) -> O
     if goal > 0 && size != Size::Small {
         deep::go_deep(&mut d, &mut rng, size);
         deep::break_into(&mut d, &mut rng, kind);
+        // Lava leaves no floors one over the other.
+        if kind != LavaTube && (size == Size::Big || rng.f() < 0.6) {
+            fallen::collapse(&mut d, &mut rng, size);
+        }
     }
     d.more_doors(&mut rng, goal, size.of([24.0, 80.0, 130.0]));
     done(d, kind, key, index)

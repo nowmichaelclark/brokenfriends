@@ -394,8 +394,8 @@ impl Kind {
             // The wide fall needs its river bed as it is, and a tower its wall.
             Kind::GreatFall | Kind::Blades | Kind::Fins | Kind::Pools => 0.0,
             Kind::Towers | Kind::Cockpit | Kind::Spires => 0.5,
-            // Bare domes are smooth. The steps are in the valleys between them.
-            Kind::Domes => 0.45,
+            // Bare domes are smooth.
+            Kind::Domes => 0.0,
             _ => 1.0,
         };
         // Water runs off mud at once, and sinks into limestone.

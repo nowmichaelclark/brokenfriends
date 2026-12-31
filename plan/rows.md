@@ -276,7 +276,7 @@ Where: Claude Code. Model: Opus 5.5, medium.
 
 ## S-272
 
-**Mikey tries the camera on the rope.** It is built as a switch, and it is off, because the look belongs to the player. In a rappel, it goes beside the wall and looks down. In a swing, it goes behind one end of the swing. A turn of the look stops it. In the game: hold Back (or F10), page "Bear and rope". Question: on, off, or only in a rappel? The same page has two more moves that are off: a slower pull over an edge (`heave`), and feet that meet a wall by themselves in a swing (`feet_first`: in 5 reckless trips, 1 tumble on the rope and not 7).
+**Mikey tries the camera on the rope.** It is built as a switch, and it is off, because the look belongs to the player. In a rappel, it goes beside the wall and looks down. In a swing, it goes behind one end of the swing. A turn of the look stops it. It is in draft PR #124, on top of #123. In the game: hold Back (or F10), page "Bear and rope". Question: on, off, or only in a rappel? The same page has two more moves that are off: a slower pull over an edge (`heave`), and feet that meet a wall by themselves in a swing (`feet_first`: in 5 reckless trips, 1 tumble on the rope and not 7).
 
 Where: Mikey.
 

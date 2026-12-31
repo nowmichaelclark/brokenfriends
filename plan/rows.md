@@ -224,7 +224,7 @@ Where: Claude Code. Model: Opus 5.5, high.
 
 ## S-263
 
-**Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the cave mouths (`mouth_rocks`, in the code, off, no tests); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
+**Build: the second half of the nature wave.** The first half made the systems whole. Not started: new kinds of water, falls and cave rooms; rock portals at the mouths of the old halls (`portal::place`, in the code, not in use; the outcrops of `rocks/lintel.rs` took their place on 2026-12-30); landscapes in `highlands.rs` (each change moves every lake and river); alien forms in more worlds, if Mikey wants them. One kind at a time: a look tour kind, an audit rule, two new seeds. Start after Mikey's play of PR #74, with the notes of that play.
 
 **State (2026-12-24).** The first part is built, from a study of giant places in other games (`giant-places.md`): light that spreads from a hole, one star cavern in each world, giant pillars, rock ledges, wet rock beside the falls. **2026-12-25:** mineral worlds, with chimneys, blades, own water and crystals, terraces of hot springs, salt flats, impact craters, sand dunes, lava flows, slot canyons, round holes with lakes, hot lakes with rings of colour, petrified forests, stone towers, kelp forests and minerals that the seed invents (`mineral-worlds.md`, `living-worlds.md`); caves behind waterfalls and over lakes (`demo-2.md`, "Waterfalls"). Left: the rest of the list above.
 
@@ -262,3 +262,14 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
+## S-264
+
+**Build: the next part of the bear** (draft PR #121, `claude/bear-round-7` at 8cf9e8e). A tired bear pants on its rope until half its strength is back, a paw that finds no hold shows it, and the bear climbs up from a wedge. Built, and its GitHub checks pass. Left: the full check with long trips through many worlds, and Mikey's yes before it goes to `main`.
+
+Where: Claude Code. Model: Opus 5.5, high.
+
+## S-265
+
+**Build: a slower throw and yank.** Mikey, 2026-12-31, on the films of the throw and the yank: "that's still super fast. I was hoping for something that looks more realistic and slow". Make two versions, a slow one and a slower one, film both at game speed, and let Mikey pick. Files: `rope_throw.rs` (the times) and `throw_pose.rs` (the body). A slower throw costs reach in a fall: check that the ring (`rope_sign.rs`) still tells the truth.
+
+Where: Claude Code. Model: Opus 5.5, high.

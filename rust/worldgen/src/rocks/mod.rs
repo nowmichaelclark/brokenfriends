@@ -30,6 +30,7 @@
 
 pub mod columns;
 pub mod kinds;
+mod lintel;
 pub mod logs;
 pub mod mesh;
 pub mod portal;

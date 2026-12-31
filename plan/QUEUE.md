@@ -6,7 +6,7 @@ Updated: 2026-12-24 (a night of fixes: caves, falls, shores, the smoke wall.) Wr
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next: Mikey plays** S-137 and S-167 in one sitting (build 860ac76 or newer). Then Tune (S-174, S-109). Speed (S-258) needs the laptop and can run before the play.
 - **While the cycle waits, in the cloud:** Fix, S-262: only smaller faults stay.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-264. A worker numbers its new rows from the range in its brief.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-266. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -26,6 +26,8 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
 | S-263 | The second half of the nature wave: new kinds of water, falls, caves, landscapes | S-167 | Opus 5.5, high | waiting on Mikey (S-167) |
+| S-264 | The bear, next part: check draft PR #121 and ask Mikey | S-137 | Opus 5.5, high | **ready** |
+| S-265 | The bear: a slower, more real throw and yank, in two versions | S-137 | Opus 5.5, high | **ready** |
 | S-255 | Replay the next playtest of Mikey and write its drift (a tool check) | – | Sonnet 5.5, low | waiting on a playtest zip from S-137 or S-167 |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
 | S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | **ready** |

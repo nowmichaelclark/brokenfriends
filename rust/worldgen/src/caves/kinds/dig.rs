@@ -9,7 +9,7 @@
 use super::super::build::{dist2, Land, Rng};
 use super::super::duct::{AirForm, AirOwner, Duct, Skin, Stone, StoneShape};
 use super::super::field::grain_depth;
-use super::super::forms::{PoolPlan, Sponge};
+use super::super::forms::{PoolPlan, Sponge, DIP};
 use super::super::grain::{Grain, GrainWorld};
 use super::super::{
     CaveEdge, CaveExtra, CaveNode, CaveParams, EdgeKind, Mouth, MouthFront, MouthKind, NodeKind,
@@ -177,6 +177,112 @@ impl Sect {
 /// A point of a passage: the floor and the section there.
 pub(super) type Step = (V3, Sect);
 
+/// The form of a stretch of a passage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Form {
+    /// As its kind made it.
+    Pipe,
+    /// The old round way, and the deep trench of the last stream under it.
+    Keyhole,
+    /// A weak bed that opened: wide and low.
+    Bed,
+    /// A crack that opened: narrow and tall.
+    Crack,
+    /// The roof fell in: a gallery like a hall.
+    Gallery,
+    /// The floor sinks under still water.
+    Dip,
+}
+
+/// How often a rock has each form ([`Form::ALL`]).
+fn forms_of(rock: Rock) -> [f32; 6] {
+    match rock {
+        Rock::Limestone | Rock::Marble | Rock::Gypsum => [1.0, 2.0, 1.5, 1.0, 1.0, 1.1],
+        Rock::Salt | Rock::Ice => [1.0, 1.6, 0.4, 1.6, 0.8, 0.8],
+        Rock::Sandstone | Rock::Mudstone | Rock::Ironstone => [1.0, 0.4, 2.0, 0.7, 1.5, 0.5],
+        Rock::Granite | Rock::Quartzite | Rock::Basalt => [1.0, 0.2, 0.6, 2.0, 1.5, 0.5],
+    }
+}
+
+impl Form {
+    const ALL: [Self; 6] = [
+        Self::Pipe,
+        Self::Keyhole,
+        Self::Bed,
+        Self::Crack,
+        Self::Gallery,
+        Self::Dip,
+    ];
+
+    /// The section of a stretch, from the section of its kind. `k` (0 to 1) is
+    /// the same for the whole stretch.
+    fn at(self, (p, s): Step, k: f32) -> Step {
+        match self {
+            Self::Pipe => (p, s),
+            Self::Keyhole => {
+                let deep = 2.4 + 0.5 * s.high.min(8.0) + 3.0 * k;
+                let high = s.high.min(9.0) + deep;
+                // The upper third is the pipe, and the rest is the trench.
+                let half = s.half.max(2.2);
+                let slot = (1.15 / half).max(0.32);
+                (
+                    up(p, -deep),
+                    Sect {
+                        half,
+                        high,
+                        prof: [slot, slot, 1.0, 0.7],
+                        round: 0.6,
+                        ..s
+                    },
+                )
+            }
+            Self::Bed => (
+                p,
+                Sect {
+                    half: (s.half * (1.9 + 1.1 * k)).clamp(4.0, 13.0),
+                    high: 1.9 + 1.0 * k,
+                    prof: [1.0, 1.0, 0.96, 0.9],
+                    lean: [0.0; 2],
+                    round: 0.3,
+                },
+            ),
+            Self::Crack => (
+                p,
+                Sect {
+                    half: (s.half * 0.5).clamp(1.15, 1.8),
+                    high: (s.high * (1.6 + k) + 4.0).min(30.0),
+                    prof: [0.95, 1.0, 0.95, 0.75],
+                    round: 0.5,
+                    ..s
+                },
+            ),
+            Self::Gallery => (
+                p,
+                Sect {
+                    half: (s.half * (1.5 + 0.7 * k)).clamp(4.0, 14.0),
+                    high: (s.high * (1.2 + 0.6 * k)).clamp(6.0, 18.0),
+                    prof: [1.0, 1.0, 0.8, 0.45],
+                    lean: [0.0; 2],
+                    round: 1.0,
+                },
+            ),
+            Self::Dip => {
+                let deep = 2.2 + 2.2 * k;
+                (
+                    up(p, -deep),
+                    Sect {
+                        half: s.half.clamp(2.2, 5.0),
+                        high: deep + 1.5 + 0.8 * k,
+                        prof: [0.8, 1.0, 0.9, 0.6],
+                        lean: [0.0; 2],
+                        round: 0.7,
+                    },
+                )
+            }
+        }
+    }
+}
+
 /// The way in from the open air: the first place with a full roof.
 #[derive(Clone, Copy)]
 pub(super) struct Door {
@@ -302,6 +408,26 @@ impl<'a> Dig<'a> {
             };
         }
         k
+    }
+
+    /// How much is dug so far, for [`Dig::back_to`].
+    pub fn mark(&self) -> [usize; 5] {
+        [
+            self.nodes.len(),
+            self.edges.len(),
+            self.mouths.len(),
+            self.air.len(),
+            self.stones.len(),
+        ]
+    }
+
+    /// Takes away all that was dug since the mark.
+    pub fn back_to(&mut self, [nodes, edges, mouths, air, stones]: [usize; 5]) {
+        self.nodes.truncate(nodes);
+        self.edges.truncate(edges);
+        self.mouths.truncate(mouths);
+        self.air.truncate(air);
+        self.stones.truncate(stones);
     }
 
     // ---- the ground ----
@@ -502,13 +628,20 @@ impl<'a> Dig<'a> {
     /// A passage with squeezes, wide low rooms and tall slots along its way,
     /// with no two places the same for long. Its two ends stay as they are, and
     /// so does each part where the rock over it is thin.
-    fn varied(&self, steps: &[Step]) -> Vec<Step> {
-        let mut out = steps.to_vec();
+    ///
+    /// Also gives the dips that hold water: a place in each, and the level.
+    fn varied(&self, steps: &[Step]) -> (Vec<Step>, Vec<(V3, f32)>) {
+        let (steps, wet) = self.stretches(steps);
+        let mut out = steps.clone();
         let n = out.len();
         if self.vary <= 0.0 || n < 3 {
-            return out;
+            return (out, wet);
         }
         for i in 1..n - 1 {
+            // A dip keeps its shape: its water has a roof over it.
+            if wet.iter().any(|w| flat(w.0, steps[i].0) < 12.0) {
+                continue;
+            }
             let (p, s) = steps[i];
             let (a, b) = (steps[i - 1].0, steps[i + 1].0);
             if (a[1] - b[1]).abs() > 0.8 * flat(a, b) || self.cover(p, &s) < ROOF_M + 3.0 {
@@ -560,18 +693,97 @@ impl<'a> Dig<'a> {
                 out[i].1 = t;
             }
         }
-        out
+        (out, wet)
+    }
+
+    /// Cuts a passage into stretches of 14 to 36 m, each with a form of its own.
+    /// The rock says which forms are common. A pipe that water filled is only one
+    /// of them: a stream saws a deep trench under it (a keyhole), a weak bed opens
+    /// as a wide low slot, a crack as a tall narrow one, a thin roof falls and
+    /// leaves a gallery, and a floor that sinks holds water.
+    fn stretches(&self, steps: &[Step]) -> (Vec<Step>, Vec<(V3, f32)>) {
+        let mut out = steps.to_vec();
+        let mut wet = Vec::new();
+        let n = out.len();
+        if self.vary <= 0.0 || n < 4 {
+            return (out, wet);
+        }
+        let first = steps[0].0;
+        let place = |v: f32| (v * 4.0).round() as i32;
+        let key = hash2(place(first[0]), place(first[2]), self.seed ^ 0x57E7);
+        let mut rng = Rng::new(key, 21);
+        let mut last = Form::Pipe;
+        let mut i = 1;
+        while i < n - 1 {
+            // The steps of this stretch.
+            let long = rng.range(14.0, 36.0);
+            let mut far = 0.0;
+            let mut to = i;
+            while to < n - 1 && far < long {
+                far += flat(steps[to - 1].0, steps[to].0);
+                to += 1;
+            }
+            let (p, _) = steps[i];
+            let rock = if self.one_rock {
+                self.rock
+            } else {
+                self.on.geology.rock_at(p[0], p[2])
+            };
+            let mut w = forms_of(rock);
+            // Two stretches with one form are one long pipe again.
+            w[last as usize] = 0.0;
+            let form = Form::ALL[rng.pick(&w)];
+            let (a, b) = (steps[i - 1].0, steps[to.min(n - 1)].0);
+            let run: f32 = steps[i - 1..=to.min(n - 1)]
+                .windows(2)
+                .map(|v| flat(v[0].0, v[1].0))
+                .sum();
+            let steep = (a[1] - b[1]).abs() > 0.55 * run;
+            let k = rng.f();
+            if !steep && rng.f() < 0.6 + 0.4 * self.vary {
+                let made: Vec<Step> = (i..to).map(|j| form.at(steps[j], k)).collect();
+                let deep_enough = to - i >= 2 || form != Form::Dip;
+                if deep_enough
+                    && made
+                        .iter()
+                        .all(|(q, s)| self.fits_with(*q, s, ROOF_M + 2.0))
+                {
+                    for (j, step) in made.into_iter().enumerate() {
+                        out[i + j] = step;
+                    }
+                    if form == Form::Dip {
+                        // The water stands under the floor at both ends.
+                        let m = (i + to) / 2;
+                        wet.push((up(out[m].0, 0.4), a[1].min(b[1]) - 0.35));
+                    }
+                    last = form;
+                }
+            }
+            i = to;
+        }
+        (out, wet)
     }
 
     /// Digs a passage from node `a` to node `b` along the steps.
     pub fn way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
-        let steps = &self.varied(&self.finer(steps));
+        let (steps, wet) = self.varied(&self.finer(steps));
+        let steps = &if self.vary > 0.0 {
+            necked(&steps)
+        } else {
+            steps
+        };
         let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
         let radii = steps.iter().map(|(_, s)| s.r()).collect();
         let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
         self.along(e, steps);
         self.levels(e, steps);
         self.events(e, steps, (0.0, 1.0));
+        for (at, level) in wet {
+            self.pool(at, level);
+            if let Some(p) = self.extra.pools.last_mut() {
+                p.note = DIP;
+            }
+        }
         e
     }
 
@@ -1826,6 +2038,9 @@ impl<'a> Dig<'a> {
                 y += 1.5;
             }
         }
+        // Nor on a place where two ways meet.
+        let joints = self.nodes.iter().filter(|n| n.kind == NodeKind::Joint);
+        ways.extend(joints.map(|n| (n.pos, 1.0)));
         // No block fills the middle of a room.
         let rooms: Vec<V3> = self
             .nodes
@@ -1841,7 +2056,7 @@ impl<'a> Dig<'a> {
 }
 
 /// The middle lines of the tunnels: points, and how much room each needs.
-fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
+pub(super) fn tunnels(edges: &[CaveEdge]) -> Vec<(V3, f32)> {
     let mut ways: Vec<(V3, f32)> = Vec::new();
     for e in edges.iter().filter(|e| e.kind == EdgeKind::Tunnel) {
         for (w, r) in e.path.windows(2).zip(e.radii.windows(2)) {
@@ -2020,4 +2235,22 @@ pub(super) fn drop_the_loose(stones: &mut Vec<Stone>, air: &[Boxed], ground: imp
         k += 1;
         held[k - 1]
     });
+}
+/// Puts a neck between a tall narrow place and a low wide one. A straight mix of
+/// the two makes a fin of air, wide and tall and thinner than a hand.
+fn necked(steps: &[Step]) -> Vec<Step> {
+    const MUCH: f32 = 1.5;
+    let mut out = Vec::with_capacity(steps.len() + 4);
+    for (i, &(q, t)) in steps.iter().enumerate() {
+        if let Some(&(p, s)) = i.checked_sub(1).and_then(|j| steps.get(j)) {
+            let (wide, tall) = (t.half / s.half, t.high / s.high);
+            if (wide > MUCH && tall < 1.0 / MUCH) || (wide < 1.0 / MUCH && tall > MUCH) {
+                let mut n = if s.half < t.half { s } else { t };
+                n.high = s.high.min(t.high);
+                out.push(([0, 1, 2].map(|k| 0.5 * (p[k] + q[k])), n));
+            }
+        }
+        out.push((q, t));
+    }
+    out
 }

@@ -59,7 +59,7 @@ session sorts them.
 - Autoplay: compare the tour numbers of each night (stuck, climb loops, tasks reached) and show a change in the release notes.
 - Tumble: a rolling stone that hits the bear hard could start a tumble at once (now only the landing can).
 - Seams: a slow stuffing leak from a torn seam, and a part that gets thinner with less stuffing (re-mesh on a worker thread).
-- Sewing: a short stitch animation, and new thread in another colour (bear-animation.md, "Tearing").
+- Sewing: new thread in another colour (bear-animation.md, "Tearing").
 - Tumble: the bear could get up with a "pull at the chest" (Rain World) instead of a blend.
 - Tumble: recovery and seam damage could use the wetness (a wet bear is heavier).
 - Autoplay: in the fast headless tour (release library, `--fixed-fps 60`), Jolt printed once "job system exceeded the maximum number of jobs". Check if it repeats in the nightly log.

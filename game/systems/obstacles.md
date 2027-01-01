@@ -77,7 +77,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     bear that stays is pinned: one limb is under the rock, and the bear
     cannot walk. After 5 s the rock breaks, and the seam loses 0.2. If
     the player holds the stick for 1 s, the bear pulls free and the limb
-    comes off. The lost limb stays there; the bear can sew it on again.
+    comes off. The lost limb stays there; the bear can sew it on again (`sewing.md`).
   - **Which limb.** The obstacle selects a limb. If the bear does not
     have it, the next limb gets the damage (`BfBear::tear_limb`).
   - **Wet fur** dries in 40 s.

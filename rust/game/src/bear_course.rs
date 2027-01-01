@@ -166,6 +166,7 @@ struct Pad {
     throw: bool,
     x: bool,
     y: bool,
+    sew: bool,
 }
 
 /// Presses a key of the keyboard, or lets it go.
@@ -684,6 +685,13 @@ impl BfBearCourse {
                 _ => "",
             },
         );
+        if let Some(mut bear) = self.bear() {
+            for (id, off) in LIMBS.iter().zip(h.off) {
+                if off > 0.0 {
+                    bear.bind_mut().damage_seam(GString::from(id.name()), off);
+                }
+            }
+        }
         self.send_step(a, &step);
     }
 
@@ -759,6 +767,7 @@ impl BfBearCourse {
                 throw: h.throw,
                 x: h.x,
                 y: h.y,
+                sew: h.sew,
             },
         );
     }
@@ -793,6 +802,7 @@ impl BfBearCourse {
             (JoyButton::B, pad.drop, a.sent.drop),
             (JoyButton::X, pad.x, a.sent.x),
             (JoyButton::Y, pad.y, a.sent.y),
+            (JoyButton::LEFT_SHOULDER, pad.sew, a.sent.sew),
             (JoyButton::RIGHT_SHOULDER, pad.jog, a.sent.jog),
         ] {
             if down != old {
@@ -1250,10 +1260,14 @@ impl BfBearCourse {
                 (h.rope, " ROPE"),
                 (h.climb > 0.0, " up"),
                 (h.climb < 0.0, " down"),
+                (h.sew, " LB"),
             ] {
                 if on {
                     keys.push_str(name);
                 }
+            }
+            if let Some(way) = bear.bind().sew_way() {
+                keys = format!("{keys}  {way}");
             }
             let v = bear.get_velocity();
             label.set_text(&format!(

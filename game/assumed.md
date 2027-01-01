@@ -45,9 +45,8 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **The hit numbers are guesses** (`knock.rs`): the speeds of a bonk, a
   slam and a wreck, and how early a save counts. Reckless play costs about
   4 limbs in 7 minutes, careful play none. Mikey: too easy or too hard?
-- **Sewing is easy.** Stand still on your own lost limb for 1 s, and it
-  is on again. There is no sewing animation and no new thread colour
-  yet. Mikey: should it cost more (a button, an item, a friend)?
+- **Sewing** (LB or F) takes 2 to 3 s and costs nothing else. Moving stops it
+  and the limb falls. An item or a friend for it? Mikey decides.
 - **A restart gives back the limbs.** A death or a new zone makes a new
   bear with all limbs and new seams. The lost limbs go.
 - **Only a slam or a tumble tears seams.** A bonk does no damage. The head and the ears do not tear.

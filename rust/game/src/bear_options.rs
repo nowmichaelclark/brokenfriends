@@ -38,7 +38,7 @@ const fn off(key: &'static str, label: &'static str) -> Switch {
 }
 
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 12] = [
+pub const SWITCHES: [Switch; 13] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -81,6 +81,10 @@ pub const SWITCHES: [Switch; 12] = [
         "In a swing, the feet meet a wall by themselves",
     ),
     off("heave", "A slower pull over the edge of a wall"),
+    off(
+        "sew_auto",
+        "A limb goes back on by itself when the bear stands at it",
+    ),
 ];
 
 /// The values of all switches.

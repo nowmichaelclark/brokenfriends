@@ -500,6 +500,8 @@ pub struct Pad {
     pub rope: bool,
     /// Up (1) or down (-1) the rope.
     pub climb: f32,
+    /// LB: puts a limb back on.
+    pub sew: bool,
     /// Where the player wants to look: the yaw of the camera and its pitch, in
     /// radians.
     pub look: [f32; 2],

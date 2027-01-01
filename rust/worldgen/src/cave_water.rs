@@ -33,7 +33,7 @@
 //! `cos`, `exp` or `powf` from the standard library.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::cave_light::Lamps;
@@ -2515,6 +2515,9 @@ const FOOT_UNDER_M: f32 = 1.5;
 /// How far the lip of a fall follows the ledge up or down, in metres.
 const LIP_M: f32 = 0.9;
 
+/// The side of a tile of the surface of the cave water, in metres.
+const TILE_M: f32 = 48.0;
+
 /// The mesh of the water of one cave system. `bf-game` gives it to Godot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaveWaterMesh {
@@ -2552,6 +2555,46 @@ fn flags(foam: f32, glow: bool, sky: f32, base: f32) -> f32 {
 }
 
 impl CaveWaterMesh {
+    /// The same water in tiles. A river is hundreds of metres long, and only the
+    /// tiles at its mouths show from outside.
+    fn in_tiles(self, body: &CaveBody, cell_m: f32) -> Vec<Self> {
+        let tile = |x: f32, z: f32| ((x / TILE_M).floor() as i32, (z / TILE_M).floor() as i32);
+        let mut bright = HashSet::new();
+        for ((x, z), _) in body.cells.iter().filter(|c| c.1.sky > 0.01) {
+            let (x, z) = (*x as f32 * cell_m, *z as f32 * cell_m);
+            for (dx, dz) in [(-3.0, -3.0), (-3.0, 3.0), (3.0, -3.0), (3.0, 3.0)] {
+                bright.insert(tile(x + dx, z + dz));
+            }
+        }
+        let mut of: BTreeMap<(i32, i32), (Self, HashMap<u32, u32>)> = BTreeMap::new();
+        for t in self.indices.chunks_exact(3) {
+            let p = t.iter().map(|i| self.positions[*i as usize]);
+            let (x, z) = p.fold((0.0, 0.0), |a, p| (a.0 + p[0] / 3.0, a.1 + p[2] / 3.0));
+            let key = tile(x, z);
+            let (m, new) = of.entry(key).or_insert_with(|| {
+                let m = Self {
+                    system: self.system,
+                    in_day: bright.contains(&key),
+                    ..Default::default()
+                };
+                (m, HashMap::new())
+            });
+            for &i in t {
+                let k = *new.entry(i).or_insert_with(|| {
+                    let i = i as usize;
+                    m.positions.push(self.positions[i]);
+                    m.normals.push(self.normals[i]);
+                    m.colours.push(self.colours[i]);
+                    m.uv.push(self.uv[i]);
+                    m.uv2.push(self.uv2[i]);
+                    m.positions.len() as u32 - 1
+                });
+                m.indices.push(k);
+            }
+        }
+        of.into_values().map(|(m, _)| m).collect()
+    }
+
     fn vertex(
         &mut self,
         p: [f32; 3],
@@ -2860,9 +2903,8 @@ impl CaveWater {
         let mut out: Vec<CaveWaterMesh> = Vec::new();
         for (b, s) in self.bodies.iter().zip(self.surfaces(caves, ground)) {
             let mut m = new(b.system);
-            m.in_day = b.cells.iter().any(|(_, c)| c.sky > 0.01);
             m.add_body(b, &s);
-            out.push(m);
+            out.extend(m.in_tiles(b, self.cell_m));
         }
         let floor = |p: [f32; 3]| splash_floor(caves, ground, p);
         for falls in self.falls.chunk_by(|a, b| a.system == b.system) {

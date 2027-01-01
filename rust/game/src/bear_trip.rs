@@ -34,7 +34,7 @@ use godot::classes::{
     CanvasLayer, INode, Input, InputEventJoypadButton, InputEventJoypadMotion, Label, Node3D, Os,
     PhysicsRayQueryParameters3D, RenderingServer,
 };
-use godot::global::{JoyAxis, JoyButton};
+use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -992,16 +992,6 @@ impl BfBearTrip {
             (JoyAxis::LEFT_Y, stick[1], a.stick[1]),
             (JoyAxis::RIGHT_X, look.x, a.sent_look.x),
             (JoyAxis::RIGHT_Y, look.y, a.sent_look.y),
-            (
-                JoyAxis::TRIGGER_RIGHT,
-                pad.climb.max(0.0),
-                a.sent.climb.max(0.0),
-            ),
-            (
-                JoyAxis::TRIGGER_LEFT,
-                (-pad.climb).max(0.0),
-                (-a.sent.climb).max(0.0),
-            ),
         ] {
             if (value - old).abs() > 1e-4 {
                 let mut e = InputEventJoypadMotion::new_gd();
@@ -1014,7 +1004,6 @@ impl BfBearTrip {
         for (button, down, old) in [
             (JoyButton::A, pad.jump, a.sent.jump),
             (JoyButton::B, pad.drop, a.sent.drop),
-            (JoyButton::X, pad.rope, a.sent.rope),
             (JoyButton::RIGHT_SHOULDER, pad.jog, a.sent.jog),
         ] {
             if down != old {
@@ -1023,6 +1012,15 @@ impl BfBearTrip {
                 e.set_button_index(button);
                 e.set_pressed(down);
                 input.parse_input_event(&e);
+            }
+        }
+        for (key, down, old) in [
+            (Key::R, pad.rope, a.sent.rope),
+            (Key::E, pad.climb > 0.0, a.sent.climb > 0.0),
+            (Key::Q, pad.climb < 0.0, a.sent.climb < 0.0),
+        ] {
+            if down != old {
+                crate::bear_course::send_key(&mut input, key, down);
             }
         }
         a.stick = stick;

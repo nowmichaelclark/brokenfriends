@@ -38,7 +38,7 @@ const fn off(key: &'static str, label: &'static str) -> Switch {
 }
 
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 11] = [
+pub const SWITCHES: [Switch; 12] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -50,17 +50,23 @@ pub const SWITCHES: [Switch; 11] = [
         // Mikey, 2027-01-01: "Like a heavy rope".
         start: 2,
     },
+    Switch {
+        key: "release",
+        label: "Letting go of the throw trigger (RT)",
+        values: &["yanks the spike", "keeps it, press again to yank"],
+        start: 0,
+    },
     on("give", "The rope gives a little when it catches the bear"),
     on("slip", "The rope slips sideways over an edge"),
     on(
         "rappel",
-        "Rappel: feet on the wall (LT walks, LT + jog bounds)",
+        "Rappel: feet on the wall (X walks, X + jog bounds)",
     ),
     on(
         "hurry",
         "Jog on the rope: faster up (tires more), faster down",
     ),
-    on("edge", "LT at an edge, spike planted: over it backwards"),
+    on("edge", "X at an edge, spike planted: over it backwards"),
     on(
         "lift",
         "The bear pulls itself up over the ground in a swing",

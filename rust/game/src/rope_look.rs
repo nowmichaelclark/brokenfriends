@@ -266,15 +266,11 @@ pub struct BfRope {
     #[init(val = RopeParams::default().aim_help.to_degrees())]
     aim_help_degrees: f32,
 
-    /// A quick throw in the air goes this far up over the way of the bear, in degrees.
+    /// With no rock in reach, the sign in the air is this far up over the way of the
+    /// bear, in degrees.
     #[export]
     #[init(val = RopeParams::default().swing_aim.to_degrees())]
     swing_aim_degrees: f32,
-
-    /// The help for a quick throw in the air, in degrees.
-    #[export]
-    #[init(val = RopeParams::default().swing_aim_help.to_degrees())]
-    swing_aim_help_degrees: f32,
 
     /// The player holds the rope button this long to aim, in seconds.
     #[export]
@@ -437,7 +433,6 @@ impl BfRope {
             return_speed: self.return_speed,
             aim_help: self.aim_help_degrees.clamp(0.0, 60.0).to_radians(),
             swing_aim: self.swing_aim_degrees.clamp(0.0, 90.0).to_radians(),
-            swing_aim_help: self.swing_aim_help_degrees.clamp(0.0, 60.0).to_radians(),
             hold_to_aim: self.hold_to_aim_seconds.max(0.05),
             no_hold_grip: self.no_hold_grip,
             firm_hold_grip: self.firm_hold_grip.max(self.no_hold_grip + 0.01),

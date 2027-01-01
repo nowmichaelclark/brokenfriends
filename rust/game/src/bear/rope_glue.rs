@@ -6,10 +6,11 @@
 use super::*;
 use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
-    button, catch, find_target, ground_place, hold_of, needs_breath, quick_target, rest_until,
-    rope_profile, shore_target, stamina_on_rope, strain, swing_aim, takes_hit, throw_range, Act,
-    Hold, Place, Rope, RopeEvent, RopeParams, RopeProfile, NOTHING,
+    button, catch, find_target, ground_place, hold_of, needs_breath, rest_until, rope_profile,
+    shore_target, stamina_on_rope, strain, swing_aim, takes_hit, throw_range, Act, Hold, Place,
+    Rope, RopeEvent, RopeParams, RopeProfile, NOTHING,
 };
+use crate::rope_best::{best_target, From as Thrower};
 use crate::rope_cord::{blend, Cord};
 use crate::rope_lie::{Drawn, Laid};
 use crate::rope_look::{BfRope, RopeEnd, RopeShow, ROPE_GROUP};
@@ -21,9 +22,12 @@ use crate::rope_throw::{
     arc_height, clear_arc, on_arc, slow_part, spin_angle, Act::Wind as Winds, Hands, Now, Style,
     ThrowParams, ThrowView,
 };
+use crate::rope_trigger::{Does, Spike, Trigger};
 use crate::rope_view::Hang;
 use crate::rope_wall::{find_edge, find_wall, WallFeet, WallParams};
+use godot::classes::input::MouseMode;
 use godot::classes::Node3D as GdNode3D;
+use godot::global::MouseButton;
 
 /// A bear that moves more than this in one step was put at a new place (a
 /// restart). The rope does not go with it.
@@ -57,10 +61,26 @@ const HURRY_COSTS: f32 = 2.4;
 /// The rope buttons of one physics step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct RopeInput {
-    /// The rope button.
+    /// The rope button: R, or X with the spike on the bear. It plants the spike
+    /// by hand.
     pub(super) button: bool,
     pub(super) up: bool,
     pub(super) down: bool,
+    /// The left trigger aims, and the right trigger throws (`rope_trigger.rs`).
+    pub(super) aim: bool,
+    pub(super) throw: bool,
+}
+
+/// The buttons that do more than one thing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct RopePad {
+    /// X on the gamepad plants the spike, and goes down a planted rope. What it
+    /// does stays until the player lets it go.
+    x_down: Option<bool>,
+    /// The click that takes the mouse throws nothing.
+    mouse_free: bool,
+    aim: bool,
+    throw: bool,
 }
 
 /// The state of the rope on the bear.
@@ -70,6 +90,10 @@ pub(super) struct RopeKit {
     p: RopeParams,
     can_throw: bool,
     button_was_down: bool,
+    pad: RopePad,
+    /// The right trigger, and the left one in this step.
+    trigger: Trigger,
+    aims: bool,
     /// The press of the button did nothing yet: it can be a plant or an aim.
     pressed: bool,
     /// How long the player holds the button.
@@ -112,6 +136,8 @@ pub(super) struct RopeKit {
     low: bool,
     /// The bear threw the spike in the air: it takes the rope at once.
     from_air: bool,
+    /// It stood on the ground when it started to throw: it stays there.
+    stood: bool,
     /// What a throw does now: while the player aims, and in the air.
     sign: Option<Sign>,
     /// The sign as the player sees it.
@@ -231,15 +257,31 @@ fn knock_on_rope(v: Vec3, n: Vec3, feet: bool, p: &KnockParams) -> Knock {
 const ARMS_M: f32 = 0.25;
 
 impl BfBear {
-    /// The rope buttons of the keyboard and the gamepad: R or X for the
-    /// rope, E or the right trigger for up, Q or the left trigger for down.
-    pub(super) fn read_rope_input(input: &Gd<Input>) -> RopeInput {
+    /// The rope buttons of the keyboard, the mouse and the gamepad. The left
+    /// trigger or the right mouse button aims. The right trigger or the left mouse
+    /// button throws, and yanks at its release. X or R plants the spike by hand.
+    /// Up the rope is Y or E, and down is X or Q.
+    pub(super) fn read_rope_input(&mut self, input: &Gd<Input>) -> RopeInput {
         let key = |k: Key| input.is_physical_key_pressed(k);
-        let trigger = |a: JoyAxis| input.get_joy_axis(0, a) > 0.35;
+        let pad = |b: JoyButton| input.is_joy_button_pressed(0, b);
+        // A trigger half way does not go on and off.
+        let trigger =
+            |a: JoyAxis, was: bool| input.get_joy_axis(0, a) > if was { 0.2 } else { 0.35 };
+        let planted = matches!(self.rope.rope, Rope::Planted(_));
+        let keys = &mut self.rope.pad;
+        keys.x_down = pad(JoyButton::X).then(|| keys.x_down.unwrap_or(planted));
+        let held = input.get_mouse_mode() == MouseMode::CAPTURED;
+        let mouse = |b: MouseButton| held && input.is_mouse_button_pressed(b);
+        let left = mouse(MouseButton::LEFT);
+        keys.mouse_free = held && (keys.mouse_free || !left);
+        keys.aim = trigger(JoyAxis::TRIGGER_LEFT, keys.aim);
+        keys.throw = trigger(JoyAxis::TRIGGER_RIGHT, keys.throw);
         RopeInput {
-            button: key(Key::R) || input.is_joy_button_pressed(0, JoyButton::X),
-            up: key(Key::E) || trigger(JoyAxis::TRIGGER_RIGHT),
-            down: key(Key::Q) || trigger(JoyAxis::TRIGGER_LEFT),
+            button: key(Key::R) || keys.x_down == Some(false),
+            up: key(Key::E) || pad(JoyButton::Y),
+            down: key(Key::Q) || keys.x_down == Some(true),
+            aim: keys.aim || mouse(MouseButton::RIGHT),
+            throw: keys.throw || (left && keys.mouse_free),
         }
     }
 
@@ -467,6 +509,10 @@ impl BfBear {
             self.rope.shown.step(None, false, delta);
             self.rope.hands.stop();
             self.rope.yanks = None;
+            // A trigger that the player lets go of in a tumble counts after it.
+            self.rope
+                .trigger
+                .step(input.throw, Spike::OnItsWay, self.options.is_on("release"));
             self.rope.meets = self.met_wall(delta);
             return jump;
         }
@@ -535,12 +581,18 @@ impl BfBear {
                 aiming = false;
             }
         }
+        self.rope.aims = input.aim;
+        if input.aim && !aiming && self.rope.can_throw && can.can_plant {
+            aiming = true;
+            self.rope.sign = Some(self.sign_of_throw(place, true, &can));
+        }
         if !aiming {
             self.sign_in_the_air(delta, place, &can);
         }
         let waits = aiming || self.rope.hands.now().is_some();
         self.rope.shown.step(self.rope.sign, waits, delta);
 
+        self.trigger_step(input, place, &can);
         self.hands_step(delta, place, &can);
         if self.rope.replant && self.rope.rope == Rope::Coiled && self.rope.hands.now().is_none() {
             self.rope.replant = false;
@@ -565,6 +617,36 @@ impl BfBear {
             return false;
         }
         jump
+    }
+
+    /// What the right trigger does now.
+    fn trigger_step(&mut self, input: RopeInput, place: Place, can: &RopeProfile) {
+        let spike = match (&self.rope.rope, self.rope.hands.now()) {
+            (Rope::Flying { .. }, _) | (_, Some((Winds, ..))) => Spike::OnItsWay,
+            (Rope::Planted(_), _) if self.rope.yanks.is_none() => Spike::Holds,
+            (Rope::Coiled, None) => Spike::InPaw,
+            _ => Spike::Back,
+        };
+        let toggles = self.options.is_on("release");
+        match self.rope.trigger.step(input.throw, spike, toggles) {
+            Does::Nothing => {}
+            Does::Throw => {
+                let act = match button(&self.rope.rope, place, true, can) {
+                    Act::Throw => Act::Throw,
+                    _ => Act::Nothing,
+                };
+                self.rope_act(act, place, input.aim, can);
+            }
+            // On the ground, the bear winds up for a whole throw when it has the
+            // spike again.
+            Does::Waits => {
+                if let (Place::Air | Place::Water, Some(real)) = (place, &self.rope.real) {
+                    self.rope.hands.press(real);
+                }
+            }
+            Does::Forget => self.rope.hands.forget(),
+            Does::Yank => self.rope_act(Act::PullBack, place, false, can),
+        }
     }
 
     /// The bear takes the planted rope and hangs on it. From the ground, it
@@ -730,6 +812,7 @@ impl BfBear {
                     let slow = slow_part(self.limbs.arms());
                     let falls = place == Place::Air && self.falls_fast();
                     let lands = self.rope.lands;
+                    self.rope.stood = place == Place::Ground;
                     if self.rope.hands.throw(aimed, falls, lands, &real, slow) {
                         let wait = self.time_to_throw();
                         let at = self.rope_target(place, aimed, can, wait);
@@ -950,11 +1033,11 @@ impl BfBear {
                     rock: &mut surface,
                     flight,
                 };
-                self.find_rock(&mut rock, place, aimed, flight.from, range)
+                self.find_rock(&mut rock, place, aimed, flight.from, range, Some(flight))
             }
             None => {
                 let range = throw_range(place, can, &self.rope.p).min(reach * can.throw_part);
-                self.find_rock(&mut surface, place, aimed, self.middle(), range)
+                self.find_rock(&mut surface, place, aimed, self.middle(), range, None)
             }
         }
     }
@@ -994,26 +1077,43 @@ impl BfBear {
         aimed: bool,
         body: Vec3,
         range: f32,
+        flight: Option<Flight>,
     ) -> Option<Hit> {
         let p = self.rope.p;
         if range <= p.shortest {
             return None;
         }
         let look = self.look_way();
-        let seen = find_target(surface, body, look, range, &p);
-        // A player who looks well up means that place.
-        if aimed || (look.y > 0.35 && seen.is_some_and(|hit| hit.point.y > body.y + 1.0)) {
-            return seen;
+        if aimed {
+            return find_target(surface, body, look, range, &p);
         }
-        let way = self.throw_way(look);
-        quick_target(surface, body, way, range, &p)
+        let way = match self.mode {
+            // Along the wall that it holds, the rock is above it.
+            Mode::Climb(climb) => -Vec2::new(climb.normal.x, climb.normal.z),
+            _ => self.throw_way(look),
+        };
+        let from = Thrower {
+            body,
+            way,
+            look,
+            range,
+            flight,
+        };
+        best_target(surface, &from, &p)
             .or_else(|| {
                 // A bear that floats means the shore, not the ground below.
                 (place == Place::Water)
                     .then(|| shore_target(surface, body, way, range, &p))
                     .flatten()
             })
-            .or(seen)
+            .or_else(|| find_target(surface, body, look, range, &p))
+            // Nothing is over the bear: the ground some steps ahead.
+            .or_else(|| {
+                let ahead = Vec3::new(way.x, -0.06, way.y);
+                (place == Place::Ground)
+                    .then(|| find_target(surface, body, ahead, range, &p))
+                    .flatten()
+            })
     }
 
     /// What a throw does that the player starts now.
@@ -1687,8 +1787,10 @@ impl BfBear {
         if before != self.rope.hands.now().map(|n| n.0)
             && matches!(self.rope.hands.now(), Some((Winds, ..)))
         {
+            self.rope.stood = false;
+            self.rope.hands.aimed = self.rope.aims;
             let wait = self.time_to_throw();
-            let at = self.rope_target(place, false, can, wait);
+            let at = self.rope_target(place, self.rope.aims, can, wait);
             self.rope.throws_at = at.map(|hit| hit.point);
             self.choose_arm();
         }
@@ -1747,7 +1849,7 @@ impl BfBear {
             _ => 0.0,
         };
         self.rope.cord = None;
-        self.rope.from_air = place == Place::Air || landed;
+        self.rope.from_air = place == Place::Air || (landed && !self.rope.stood);
         self.event(&format!("rope_throw:{:.1}m", hit.point.distance(body)));
     }
 

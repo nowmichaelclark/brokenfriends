@@ -19,7 +19,7 @@
 //!   `right`, `swing` (the stick goes with the swing), `leap` (jump, a short
 //!   press), `off` (let go, a short press), `plant` (the rope button, a short
 //!   press), `aim` (hold the rope button; the next step lets it go), `up`,
-//!   `down`, `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
+//!   `down`, `lt` and `rt` (the triggers, held), `throw` and `toss` (a hard and a soft tumble), `flip` (turns the
 //!   way of the bear around), `again` (puts the bear back at the start, so
 //!   that one run can try many moves), `turn45` (turns the way by degrees),
 //!   `yank_seconds:0.2` (sets a value of `BfRope`), `throw:2` (sets a switch of
@@ -426,6 +426,7 @@ impl BfRopeFilm {
 fn push(f: &mut Film, step: &Step, bear: &mut Gd<BfBear>, v: Vector3) {
     let (mut wish, mut jog) = (Vector2::ZERO, false);
     let (mut dive, mut rope, mut climb) = (0.0, false, 0.0);
+    let (mut aims, mut throws) = (false, false);
     let tap = f.time < TAP_S;
     let side = Vector2::new(-f.way.y, f.way.x);
     for name in &step.names {
@@ -446,6 +447,9 @@ fn push(f: &mut Film, step: &Step, bear: &mut Gd<BfBear>, v: Vector3) {
             "off" if tap => dive = -1.0,
             "plant" => rope = tap,
             "aim" => rope = true,
+            // The triggers, held: aim, and throw.
+            "lt" => aims = true,
+            "rt" => throws = true,
             "up" => climb = 1.0,
             "down" => climb = -1.0,
             "flip" if f.time == 0.0 => f.way = -f.way,
@@ -468,6 +472,7 @@ fn push(f: &mut Film, step: &Step, bear: &mut Gd<BfBear>, v: Vector3) {
     b.set_test_input(wish.limit_length(Some(1.0)), jog);
     b.set_test_dive(dive);
     b.set_test_rope(rope, climb);
+    b.set_test_triggers(aims, throws);
 }
 
 /// Turns the follow camera: `f.camera` is relative to the way of the bear.

@@ -2029,7 +2029,15 @@ impl BfBear {
             button,
             up: climb > 0.0,
             down: climb < 0.0,
+            ..self.test_rope
         };
+    }
+
+    /// Holds the triggers for a test: the left one aims, the right one throws.
+    #[func]
+    pub fn set_test_triggers(&mut self, aim: bool, throw: bool) {
+        self.test_rope.aim = aim;
+        self.test_rope.throw = throw;
     }
 
     /// Tells if the bear is under water.
@@ -3834,7 +3842,7 @@ impl BfBear {
             jog,
             jump,
             let_go,
-            rope: Self::read_rope_input(&input),
+            rope: self.read_rope_input(&input),
         }
     }
 

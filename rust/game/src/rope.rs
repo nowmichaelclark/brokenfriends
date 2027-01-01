@@ -57,8 +57,6 @@ pub struct RopeParams {
     /// A throw in the air with no aim goes this far up over the way of the
     /// bear, in radians.
     pub swing_aim: f32,
-    /// The help for a throw with no aim, in radians.
-    pub swing_aim_help: f32,
     /// The player holds the button this long to aim.
     pub hold_to_aim: f32,
     /// On the water surface, a throw goes this part of the length.
@@ -150,7 +148,6 @@ impl Default for RopeParams {
             spare: f32::INFINITY,
             aim_help: 15f32.to_radians(),
             swing_aim: 50f32.to_radians(),
-            swing_aim_help: 35f32.to_radians(),
             hold_to_aim: 0.18,
             water_throw_part: 0.5,
             no_hold_grip: 0.2,
@@ -1222,30 +1219,6 @@ pub fn swing_aim(way: Vec2, p: &RopeParams) -> Vec3 {
     Vec3::new(way.x * ahead, up, way.y * ahead)
 }
 
-/// Finds the place for a quick throw of a bear in the air: over its way, or
-/// to a side, or behind it. The place is above the bear. Thus a bear that
-/// falls past a cliff can throw the spike back at the rock. This uses at
-/// most 102 ray casts, once.
-pub fn quick_target(
-    surface: &mut impl Surface,
-    from: Vec3,
-    way: Vec2,
-    range: f32,
-    p: &RopeParams,
-) -> Option<Hit> {
-    let wide = RopeParams {
-        aim_help: p.swing_aim_help,
-        ..*p
-    };
-    [0.0f32, 60.0, -60.0, 120.0, -120.0, 180.0]
-        .into_iter()
-        .find_map(|turn| {
-            let way = Vec2::from_angle(turn.to_radians()).rotate(way);
-            find_target(surface, from, swing_aim(way, p), range, &wide)
-                .filter(|hit| hit.point.y > from.y + 0.5 && hit.point.distance(from) > 1.5)
-        })
-}
-
 /// Finds a low place on the shore for a bear that floats: it is out of the
 /// water, ahead on the way of the bear.
 pub fn shore_target(
@@ -2222,16 +2195,6 @@ pub(crate) mod tests {
         let mut step = Rock::new(|v: Vec3| -0.8 - v.y);
         assert_eq!(planted.follow(&mut step, body, false, &p), None);
         assert!(!planted.hanging);
-    }
-
-    #[test]
-    fn a_quick_throw_finds_the_cliff_behind() {
-        // The bear falls away from a cliff: rock only behind it.
-        let mut rock = Rock::new(|at: Vec3| -at.x);
-        let p = RopeParams::default();
-        let from = Vec3::new(2.0, 0.0, 0.0);
-        let hit = quick_target(&mut rock, from, Vec2::X, p.length, &p).expect("a place");
-        assert!(hit.point.x.abs() < 0.05 && hit.point.y > 0.5, "{hit:?}");
     }
 
     #[test]

@@ -988,7 +988,11 @@ fn out_of_the_way(normal: glam::Vec3, yaw: f32, now: f32, goal: Option<f32>) -> 
     };
     let (a, b) = (to(1.0), to(-1.0));
     let from = goal.unwrap_or(now);
-    Some(if (a - from).abs() <= (b - from).abs() { a } else { b })
+    Some(if (a - from).abs() <= (b - from).abs() {
+        a
+    } else {
+        b
+    })
 }
 
 /// Finds the turn to the open side of a rock: the smallest one from `now`

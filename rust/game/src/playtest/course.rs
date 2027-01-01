@@ -10,7 +10,8 @@
 //!   `a45` (an angle in degrees, to the left), `half` (the stick half way),
 //!   `s90` (the stick turns 90 degrees each second), `jog`, `jump`, `drop`
 //!   (the let-go button, that also dives), `rope` (the button of the rope),
-//!   `up` and `down` (along the rope). All buttons are held.
+//!   `up` and `down` (along the rope): the keys R, E and Q. `lt`, `rt`, `x` and
+//!   `y` are the gamepad: aim, throw, plant and down, up. All buttons are held.
 //! - **Until**: a time in seconds, or `@what/limit` with a time limit.
 //!   `what` is `air`, `land` (on the floor after the air), `climb`, `top`
 //!   (on the feet after a climb), `tumble`, `up` (after a tumble), `swim`,
@@ -316,6 +317,12 @@ pub struct Hold {
     /// The button of the rope, and the push along it (1 is up).
     pub rope: bool,
     pub climb: f32,
+    /// The left trigger aims, and the right trigger throws. `x` and `y` are
+    /// these buttons of the gamepad.
+    pub aim: bool,
+    pub throw: bool,
+    pub x: bool,
+    pub y: bool,
     /// The camera looks from this height, in degrees (below 0: up). `None`: as
     /// always. An aimed throw goes where it looks.
     pub look: Option<f32>,
@@ -394,6 +401,22 @@ fn parse_hold(text: &str) -> Option<Hold> {
             }
             "rope" => {
                 h.rope = true;
+                None
+            }
+            "lt" => {
+                h.aim = true;
+                None
+            }
+            "rt" => {
+                h.throw = true;
+                None
+            }
+            "x" => {
+                h.x = true;
+                None
+            }
+            "y" => {
+                h.y = true;
                 None
             }
             "up" | "down" => {
@@ -613,6 +636,12 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_yank", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+rope+look-22 .5 #aim; 0+look-22 1.8 #throw; 0 .4; 0+rope .1 #yank; 0 2.2"),
     // The run button on the rope: slow and fast, up and down.
     ("rope_hurry", "rope_two", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rope @rope/3 #throw; 0 2; 0+up .6 #up; 0+up+jog .4 #up_fast; 0 .5; 0+down .5 #down; 0+down+jog .4 #down_fast; 0 1"),
+    // The gamepad (Mikey, 2027-01-01): RT throws and yanks at its release, LT
+    // aims, X plants and goes down, and Y goes up.
+    ("rope_pad_swing", "rope_two", "", "f+jog @z1.6/3; f+jog+jump .15; f+jog+rt @rope/2 #throw; f+rt @rise/3 #swing; f+rt .1; f+jog .3 #yank; f+jog+rt @rope/2.5 #throw_again; f+rt @rise/3 #swing; f+jog @land/3 #yank; f+jog 1; 0 .6"),
+    ("rope_pad_aim", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+lt+look-22 .6 #aim; 0+lt+rt+look-22 2 #throw; 0+rt .6; 0 2.2 #yank"),
+    ("rope_pad_short", "rope_wall", "", "f @z1.8/3; 0+rt .1 #throw; 0 3.5 #yank"),
+    ("rope_pad_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+x .1 #plant; 0 .4; 0+x @rope/3 #over_edge; 0 .6 #hang; 0+x 1.2 #down; 0 .5; 0+y @top/8 #up; b .8 #walk_on; 0+rt .1; 0 1.5 #yank"),
     // The rappel (`rope_wall.rs`).
     ("rappel_walk", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2.6 #walk_down; 0 .7 #stop; r 1 #to_the_side; 0 .4; 0+up 2 #up; 0+down @floor/9 #down; 0 .8"),
     ("rappel_bound", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down .6; 0+down+jog 2 #bounds; 0 .8 #brake; 0+down+jog @floor/6 #bounds_on; 0 .8"),
@@ -761,7 +790,7 @@ mod tests {
         assert_eq!((s[1].hold.angle, s[1].hold.far), (30.0, 0.5));
         assert_eq!(s[2].hold.spin, 90.0);
         assert_eq!(parse_script("f @z2.5").unwrap()[0].wait, Wait::Along(2.5));
-        assert!(parse_script("x 1").is_err());
+        assert!(parse_script("q 1").is_err());
         assert!(parse_script("f").is_err());
     }
 

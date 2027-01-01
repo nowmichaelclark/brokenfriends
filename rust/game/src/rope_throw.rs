@@ -280,6 +280,11 @@ impl Hands {
         self.waits = p.keep_press;
     }
 
+    /// The press that waits does not count any more.
+    pub fn forget(&mut self) {
+        self.waits = 0.0;
+    }
+
     /// The spike is back in the paw.
     pub fn caught(&mut self, p: &ThrowParams, slow: f32) {
         let time = p.catch * slow;
@@ -457,7 +462,9 @@ mod tests {
         let mut hands = Hands::default();
         hands.press(&p);
         hands.caught(&p, 1.0);
-        let got: Vec<Now> = (0..10).map(|_| hands.step(DT, false, None, &p, 1.0)).collect();
+        let got: Vec<Now> = (0..10)
+            .map(|_| hands.step(DT, false, None, &p, 1.0))
+            .collect();
         assert_eq!(got.iter().filter(|n| **n == Now::Press).count(), 1);
         assert_eq!(hands.now(), None);
     }

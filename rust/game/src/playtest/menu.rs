@@ -599,8 +599,11 @@ mod tests {
         assert_eq!(m.adjust(1), Action::SetSwitch("throw", 1));
         assert_eq!(m.adjust(-1), Action::SetSwitch("throw", 0));
         m.down();
+        assert_eq!(m.activate(), Action::SetSwitch("release", 1));
+        m.down();
         assert_eq!(m.activate(), Action::SetSwitch("give", 0));
-        assert!(m.lines().0[1].ends_with(": off"));
+        assert!(m.lines().0[2].ends_with(": off"));
+        m.up();
         m.up();
         m.up();
         assert_eq!(m.activate(), Action::None);

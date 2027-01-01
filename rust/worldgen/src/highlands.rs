@@ -501,6 +501,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, rivers.as_ref(), bench);
         // A bare dome stands because its rock has no cracks: it stays round.
         if l.kind != crate::landform::Kind::Domes {
+            crate::landform::facets::cut(&mut eroded, g, rivers.as_ref());
             crate::landform::cliffs::joints(&mut eroded, g);
         }
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);

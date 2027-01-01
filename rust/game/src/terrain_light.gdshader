@@ -94,6 +94,9 @@ uniform float grain_gain = 1.2;
 // The mean of the tile (linear), how strong the tile is, and its pixels for
 // each metre.
 uniform float grain_flat = 0.72;
+// How much of the light on the ground follows the flat faces of the mesh (1) and
+// not the smooth normal (0).
+uniform float face_part : hint_range(0.0, 1.0) = 0.7;
 // How strong the small grit is that shows near the eye.
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
@@ -307,6 +310,10 @@ void fragment() {
 	LIGHT_VERTEX = VERTEX + face * lift_m + mat3(VIEW_MATRIX) * v_back;
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
+	// Rock has flat faces with edges between them. The smooth normal alone
+	// makes each step and each ridge look like soft clay.
+	n = normalize(mix(n, face, face_part * (1.0 - sand)));
+	NORMAL = n;
 	if (ripple_wind != vec2(0.0)) {
 		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);
 		vec2 at = vec2(dot(v_vertex.xz, ripple_wind), dot(v_vertex.xz, across));

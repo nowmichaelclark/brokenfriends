@@ -892,6 +892,22 @@ impl Gen<'_> {
         })
     }
 
+    /// True if the floor at `at` ends beside a drop within `r`.
+    fn at_an_edge(&self, at: [f32; 3], r: f32) -> bool {
+        if self.caves.grain.is_none() {
+            return false;
+        }
+        let air = |q: [f32; 3]| self.caves.cave_value(q) < -0.3;
+        (0..16).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let far = if k < 8 { r + 0.5 } else { 0.5 * r };
+            let (x, z) = (at[0] + far * a.cos(), at[2] + far * a.sin());
+            [0.4, -0.6, -1.4, -2.2]
+                .iter()
+                .all(|up| air([x, at[1] + up, z]))
+        })
+    }
+
     fn kept_out(&self, x: f32, z: f32, y: f32) -> bool {
         self.keep.iter().any(|k| {
             let (dx, dz) = (x - k.x, z - k.z);
@@ -2115,6 +2131,12 @@ fn make_stream(
             _ => true,
         }
     };
+    // A shelf over a hall: the water would end in the open at its edge.
+    let edge: Vec<bool> = pts
+        .iter()
+        .zip(&floor)
+        .map(|((p, r), f)| f.is_some_and(|f| gen.at_an_edge([p[0], f, p[2]], *r)))
+        .collect();
     // The longest gentle run with a floor and no landing or mouth.
     let mut best = (0usize, 0usize);
     let mut run_start = None;
@@ -2122,6 +2144,7 @@ fn make_stream(
         let ok = i < pts.len()
             && floor[i].is_some()
             && !steep(i)
+            && !edge[i]
             && !gen.keep.iter().any(|k| {
                 let (dx, dz) = (pts[i].0[0] - k.x, pts[i].0[2] - k.z);
                 // The water beside the line stays out too.
@@ -2289,6 +2312,27 @@ fn make_stream(
     if cells.len() < 8 {
         gen.note("stream: too few wet cells");
         return None;
+    }
+    if gen.caves.grain.is_some() {
+        let air = |q: (i32, i32), y: f32| {
+            let (x, z) = gen.world(q);
+            [0.3, 1.0, 2.0]
+                .iter()
+                .all(|d| gen.caves.cave_value([x, y - d, z]) < -0.3)
+        };
+        let open = cells
+            .iter()
+            .filter(|(c, w)| {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| {
+                    let q = (c.0 + d.0, c.1 + d.1);
+                    !cells.contains_key(&q) && air(q, w.level)
+                })
+            })
+            .count();
+        if 12 * open > cells.len() {
+            gen.note("stream: hangs over an edge");
+            return None;
+        }
     }
     let max_depth = cells.values().fold(0.0f32, |m, w| m.max(w.level - w.floor));
     let top = level[0];

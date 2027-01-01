@@ -87,6 +87,16 @@ forms put on a slope looked like a wall that somebody had built.)
 - `--example relief` shows the shape of a land from above. `--example fallen` lists
   the fallen rooms and draws cuts through them.
 
+## River caves (2027-01-01)
+
+- `caves/kinds/river.rs`: a river takes the short way through a hill, from a wall
+  on one side to a wall on the other. One cave has the water from mouth to mouth,
+  halls where it was slow, and dry ledges over it. A world has one or two.
+- No cave mesh comes nearer to open air than 1.8 m, but for the mouths
+  (`keep_the_crust` in `cave_mesh.rs`).
+- A great canyon has one river with one bed from side to side (`open_way` in
+  `landform/valleys.rs`). Its walls have ledges and side canyons.
+
 ## Scale
 
 - Each landform has a range of sizes (`Kind::sizes` in `landform/mod.rs`), and

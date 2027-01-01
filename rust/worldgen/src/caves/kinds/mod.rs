@@ -571,12 +571,12 @@ pub(super) fn build(
         .collect();
     ways.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut dug = 0;
-    for &(_, i, line) in ways.iter().take(120) {
+    for &(_, i, line) in ways.iter().take(160) {
         if dug == rivers {
             break;
         }
         let q = &all[i];
-        if !made.iter().all(|s| far_from(s, q, 90.0)) {
+        if !made.iter().all(|s| far_from(s, q, 60.0)) {
             continue;
         }
         let key = hash2(q.key as i32, 0x51EF, zone.seed);

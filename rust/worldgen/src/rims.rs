@@ -656,6 +656,148 @@ fn take_out(
     (gone, samples)
 }
 
+/// Fills the small arms of a lake that reach in beside a river high over it: only
+/// a thin rib of rock stood between the two waters, with a wall on each side. A
+/// natural bank takes their place.
+pub(crate) fn bank_up_lakes(water: &mut Water, heights: &mut HeightMap) {
+    /// The river is this much higher than the lake, in metres.
+    const OVER_LAKE_M: f32 = 8.0;
+    /// The bank starts this far out from the river, and ends this far out.
+    const LEVEL_M: f32 = 3.0;
+    const REACH_M: f32 = 15.0;
+    /// The slope of the bank.
+    const SLOPE: f32 = 1.15;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let lake = |i: usize| -> Option<f32> {
+        let b = &water.bodies[(water.owner[i] as usize).checked_sub(1)?];
+        (b.kind != WaterKind::River).then_some(b.level)
+    };
+    let r = (REACH_M / water.spacing) as isize;
+    let on = |v: isize| (1..n as isize - 1).contains(&v);
+    // Below the brink of a fall, and round its foot, the water is open.
+    let falls = |x: f32, z: f32, low: f32| {
+        water.falls.iter().any(|f| {
+            let t = f.top();
+            let near = f.width_m + f.length_m + 2.0 * REACH_M;
+            if (x - t[0]).abs() > near || (z - t[2]).abs() > near {
+                return false;
+            }
+            let foot = f.bottom();
+            if (x - foot[0]).hypot(z - foot[2]) < 0.5 * f.width_m + 0.3 * REACH_M {
+                return true;
+            }
+            let c = &f.course;
+            !c.pts.is_empty()
+                && c.project(x, z).is_some_and(|(s, a)| {
+                    let p = c.at(c.sigma(s, a));
+                    p.water < low + OVER_LAKE_M && a.abs() < p.half + p.pool + REACH_M
+                })
+        })
+    };
+    let mut bank: std::collections::BTreeMap<usize, f32> = BTreeMap::new();
+    for (&s, &l) in water.river_samples.iter().zip(&water.river_sample_level) {
+        let (x, z) = ((s as usize % n) as isize, (s as usize / n) as isize);
+        let low = |dx: isize, dz: isize| {
+            let (x, z) = (x + dx, z + dz);
+            (on(x) && on(z))
+                .then(|| lake(z as usize * n + x as usize))
+                .flatten()
+                .is_some_and(|b| b < l - OVER_LAKE_M)
+        };
+        let a = r * 7 / 10;
+        let all = [
+            (r, 0),
+            (-r, 0),
+            (0, r),
+            (0, -r),
+            (a, a),
+            (a, -a),
+            (-a, a),
+            (-a, -a),
+        ];
+        if !all.iter().any(|&(x, z)| low(x, z) || low(x / 2, z / 2)) {
+            continue;
+        }
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let far = ((dx * dx + dz * dz) as f32).sqrt() * water.spacing;
+                if far > REACH_M || !on(x + dx) || !on(z + dz) {
+                    continue;
+                }
+                let top = l - 0.2 - SLOPE * (far - LEVEL_M).max(0.0);
+                let e = bank.entry((z + dz) as usize * n + (x + dx) as usize);
+                let e = e.or_insert(top);
+                *e = e.max(top);
+            }
+        }
+    }
+    let at = |i: usize| [i % n, i / n].map(|v| (v as f32 - half) * water.spacing);
+    let put: Vec<(usize, f32)> = bank
+        .into_iter()
+        .filter(|&(i, top)| {
+            let [x, z] = at(i);
+            match lake(i) {
+                Some(l) => top > l && !falls(x, z, l),
+                None => water.owner[i] == 0 && top > heights.data[i],
+            }
+        })
+        .collect();
+    // Dry ground gets the bank only beside a filled arm.
+    let arm: std::collections::BTreeSet<usize> = put
+        .iter()
+        .map(|p| p.0)
+        .filter(|i| water.owner[*i] != 0)
+        .collect();
+    // How far each place of an arm is from the water that stays: the bank goes
+    // down to it, or it ended as a straight wall.
+    let steps = (1.5 * REACH_M / water.spacing) as u32;
+    let mut out: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut edge: Vec<usize> = arm
+        .iter()
+        .copied()
+        .filter(|&i| {
+            around(i, n)
+                .iter()
+                .any(|j| !arm.contains(j) && lake(*j).is_some())
+        })
+        .collect();
+    for k in 1..steps {
+        for &i in &edge {
+            out.entry(i).or_insert(k);
+        }
+        let next: std::collections::BTreeSet<usize> = edge
+            .iter()
+            .flat_map(|&i| around(i, n))
+            .filter(|j| arm.contains(j) && !out.contains_key(j))
+            .collect();
+        edge = next.into_iter().collect();
+    }
+    let banks: Vec<(usize, f32, Option<f32>)> = put
+        .into_iter()
+        .filter_map(|(i, top)| {
+            if let Some(l) = lake(i) {
+                let far = out.get(&i).copied().unwrap_or(steps) as f32 * water.spacing;
+                return Some((i, top.min(l - 1.5 + 1.5 * far), Some(l)));
+            }
+            let m = 4isize;
+            let beside = (-m..=m).any(|dz| {
+                (-m..=m).any(|dx| arm.contains(&((i as isize + dz * n as isize + dx) as usize)))
+            });
+            beside.then_some((i, top, None))
+        })
+        .collect();
+    for (i, top, level) in banks {
+        heights.data[i] = heights.data[i].max(top);
+        if level.is_some_and(|l| heights.data[i] > l) {
+            water.owner[i] = 0;
+        }
+    }
+}
+
 /// Takes away the head of a small stream that runs on a wall: the beds and the
 /// pools beside it were dug deeper than its own, and it stood over both sides.
 /// The stream starts below that place.
@@ -802,6 +944,66 @@ pub(crate) fn drop_undercut_falls(water: &mut Water, heights: &mut HeightMap) {
         }
     }
     crate::fall_site::drop_river_samples(water, &samples);
+}
+
+/// Takes the twist out of the squares of a cliff beside a lake. A wall that
+/// follows the steps of the grid had a rib in the light at each step.
+pub(crate) fn ease_ribs(water: &Water, heights: &mut HeightMap) {
+    /// So far from a lake, in samples.
+    const NEAR: usize = 4;
+    /// A square keeps this much of its twist, in metres.
+    const KEEP_M: f32 = 1.2;
+    const ROUNDS: usize = 5;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let lake = |i: usize| {
+        let o = water.owner[i] as usize;
+        (o != 0 && water.bodies[o - 1].kind != WaterKind::River).then(|| water.bodies[o - 1].level)
+    };
+    // The level that the ground near a shore stays over.
+    let mut floor: BTreeMap<usize, f32> = BTreeMap::new();
+    for z in NEAR..n - NEAR {
+        for i in z * n + NEAR..(z + 1) * n - NEAR {
+            let Some(level) = lake(i) else {
+                continue;
+            };
+            if [i - 1, i + 1, i - n, i + n]
+                .iter()
+                .all(|&j| water.owner[j] != 0)
+            {
+                continue;
+            }
+            for row in 0..=2 * NEAR {
+                let first = i + row * n - NEAR * n - NEAR;
+                for j in first..=first + 2 * NEAR {
+                    if water.owner[j] == 0 {
+                        let f = floor.entry(j).or_insert(level);
+                        *f = f.max(level);
+                    }
+                }
+            }
+        }
+    }
+    for _ in 0..ROUNDS {
+        for &i in floor.keys() {
+            let four = [i, i + 1, i + n, i + n + 1];
+            if four[1..].iter().any(|j| !floor.contains_key(j)) {
+                continue;
+            }
+            let [a, b, c, d] = four.map(|j| heights.data[j]);
+            let twist = a - b - c + d;
+            let over = (twist.abs() - KEEP_M).max(0.0) * twist.signum() * 0.25;
+            if over == 0.0 {
+                continue;
+            }
+            for (j, by) in four.into_iter().zip([-over, over, over, -over]) {
+                let low = (floor[&j] + 0.1).min(heights.data[j]);
+                heights.data[j] = (heights.data[j] + by).max(low);
+            }
+        }
+    }
 }
 
 /// Cuts a notch for a thin fall that runs beside a wall: its bed is less than

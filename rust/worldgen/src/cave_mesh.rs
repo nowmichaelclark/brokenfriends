@@ -580,7 +580,7 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
 /// The rock over a cave is at least this thick in the mesh, in metres, from a
 /// few metres beside a mouth. A cave that ended less than a voxel behind a
 /// cliff had a hole there, and the back of the cliff shows nothing.
-const MESH_CRUST_M: f32 = 1.3;
+const MESH_CRUST_M: f32 = 1.8;
 
 /// Fills the air that comes nearer to the ground than [`MESH_CRUST_M`] away
 /// from the mouths.
@@ -592,20 +592,29 @@ fn keep_the_crust(input: &ChunkInput, start: [f32; 3], m: usize, field: &mut [f3
     if !input.made_by_a_planet() {
         return;
     }
+    // Two samples more on each side, for the ground beside a column.
+    let w = m + 4;
     let g = input.ground;
-    let w = m + 2;
-    let at = |i: usize, axis: usize| start[axis] + (i as f32 - 1.0) * VOXEL_M;
+    let at = |i: usize, axis: usize| start[axis] + (i as f32 - 2.0) * VOXEL_M;
     let high: Vec<f32> = (0..w * w)
         .map(|i| g.sample_world(at(i % w, 0), at(i / w, 2)))
+        .collect();
+    let beside: Vec<(isize, f32)> = (-2..=2isize)
+        .flat_map(|z| (-2..=2isize).map(move |x| (x, z)))
+        .filter(|&(x, z)| (x, z) != (0, 0))
+        .map(|(x, z)| {
+            let far = ((x * x + z * z) as f32).sqrt() * VOXEL_M;
+            (z * w as isize + x, far)
+        })
         .collect();
     let top = start[1] + (m - 1) as f32 * VOXEL_M;
     for z in 0..m {
         for x in 0..m {
-            let k = (z + 1) * w + x + 1;
+            let k = (z + 2) * w + x + 2;
             if high[k] - top > MESH_CRUST_M * STEEP || high[k] < start[1] {
                 continue;
             }
-            let d = input.rim.at(at(x + 1, 0), at(z + 1, 2));
+            let d = input.rim.at(at(x + 2, 0), at(z + 2, 2));
             if d <= input.rim.ring() {
                 continue;
             }
@@ -615,12 +624,25 @@ fn keep_the_crust(input: &ChunkInput, start: [f32; 3], m: usize, field: &mut [f3
             let b = (high[k + w] - high[k - w]) * 0.5 / VOXEL_M;
             let lean = (1.0 + a * a + b * b).sqrt().min(STEEP);
             for y in 0..m {
-                let deep = high[k] - (start[1] + y as f32 * VOXEL_M);
+                let y_m = start[1] + y as f32 * VOXEL_M;
+                let deep = high[k] - y_m;
                 if deep <= 0.0 {
                     break;
                 }
                 let v = &mut field[x + m * (y + m * z)];
-                *v = v.min(deep / lean - crust);
+                if *v <= -crust {
+                    continue;
+                }
+                // The way to the face of a cliff beside this column.
+                let out = beside.iter().fold(deep / lean, |out, &(o, far)| {
+                    let h = high[(k as isize + o) as usize];
+                    if h < y_m {
+                        out.min(far * deep / (high[k] - h))
+                    } else {
+                        out
+                    }
+                });
+                *v = v.min(out - crust);
             }
         }
     }

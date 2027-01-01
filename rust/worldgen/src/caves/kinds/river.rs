@@ -114,7 +114,9 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
         1 => Sect::slot(r.range(2.6, 4.2), r.range(8.0, 14.0)).prof([1.0, 1.05, 0.95, 0.55]),
         _ => Sect::oval(r.range(3.0, 5.0), r.range(5.5, 9.0)),
     };
-    let start = d.door(p, door, 0.0)?;
+    // A smaller one on a side with little room.
+    let small = Sect::oval(r.range(2.2, 2.8), r.range(4.2, 5.5));
+    let start = d.door(p, door, 0.0).or_else(|| d.door(p, small, 0.0))?;
     let from = start.at;
     // The bends of the river on its way.
     let n = ((line.long - flat([p.x, 0.0, p.z], [from[0], 0.0, from[2]]) - 14.0) / STEP_M) as usize;
@@ -144,7 +146,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
     let mut halls = 0;
     let mut stops: Vec<(usize, V3)> = Vec::new();
     let mut run: Option<(usize, Vec<Step>)> = None;
-    while at < n {
+    'way: while at < n {
         let long = (5 + r.below(4) as usize).min(n - at);
         let long = if n - at - long < 4 { n - at } else { long };
         let first = at == 0;
@@ -173,6 +175,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
                 break c;
             }
         };
+        let last_wet = last != Part::Dive;
         last = part;
         let k = [r.f(), r.f(), r.f()];
         let tube = Sect::oval(2.0, 3.8);
@@ -205,7 +208,13 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
                 }
                 d.fits(q, &s).then_some((q, s))
             });
-            steps.push(found?);
+            match found {
+                Some(s) => steps.push(s),
+                // The hill ends sooner here: the river sank into it at the end
+                // of the last part.
+                None if stops.len() >= 3 && last_wet => break 'way,
+                None => return None,
+            }
         }
         if let Some(l) = stops.last() {
             // The parts meet at one place.
@@ -249,12 +258,24 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
         node = next;
         stops.push((next, q));
     }
+    if let Some((e, all)) = run.take() {
+        d.extra.beds.push(bed(e, &all));
+    }
     // Out to the day, where the river sinks into the hill.
-    let end = stops.last()?.1;
     let s = Sect::slot(r.range(2.4, 4.5), r.range(4.5, 9.0)).prof([1.0, 1.05, 0.95, 0.7]);
     let w = line.way;
-    if !d.exit(node, end, &[w, w + 0.4, w - 0.4, w + 0.9, w - 0.9], s, 70.0) {
-        return None;
+    let ways = [w, w + 0.4, w - 0.4, w + 0.9, w - 0.9];
+    let small = Sect::oval(r.range(2.1, 2.7), r.range(4.0, 5.5));
+    let ends = || stops.iter().rev().take(3);
+    let out = |d: &mut Dig, s: Sect| ends().any(|&(n, q)| d.exit(n, q, &ways, s, 70.0));
+    if !out(d, s) && !out(d, small) {
+        // Or the river falls in from above, down a shaft.
+        let hole = Sect::slot(r.range(2.4, 5.0), 10.0).prof([1.1, 1.0, 0.9, 1.0]);
+        const SHAFT_M: f32 = 60.0;
+        let shaft = ends().any(|&(n, q)| d.ground(q) - q[1] < SHAFT_M && d.pit(n, q, hole));
+        if !shaft {
+            return None;
+        }
     }
     // Old dry ways, higher up.
     let sides = size.of([1, 2, 4]);

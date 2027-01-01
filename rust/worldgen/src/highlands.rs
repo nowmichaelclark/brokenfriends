@@ -1154,6 +1154,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     if params.land.is_some() {
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
+        crate::rims::bank_up_lakes(&mut water, &mut heights);
         crate::rims::drop_streams_on_walls(&mut water, &mut heights);
         crate::rims::settle_hanging(&mut water, &mut heights);
         crate::rims::drop_thin_arms(&mut water, &mut heights);
@@ -1193,6 +1194,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
+            crate::rims::ease_ribs(&water, &mut heights);
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);
             crate::rims::clear_lost_falls(&mut water);

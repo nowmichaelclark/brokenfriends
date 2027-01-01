@@ -148,6 +148,8 @@ impl INode for BfTestRunner {
                     || name == "bear-sight"
                     || name == "swim-film"
                     || name == "rope"
+                    || name == "bear-course"
+                    || name == "bear-trip"
                 {
                     continue;
                 }

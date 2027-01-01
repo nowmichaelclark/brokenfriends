@@ -11,8 +11,8 @@ their code or their rules.
 
 ## Start of every session
 
-1. Read `plan/QUEUE.md`. "Run S-NNN" means that row of the agenda. The full
-   text of the row is in `plan/rows.md`.
+1. Read `plan/QUEUE.md` (for the bear, `plan/BEAR-QUEUE.md`). "Run S-NNN"
+   means that row. Its full text is in `plan/rows.md`.
 2. Use the skill of the session type (the list below). Mikey starts it
    with `/<type>`. For "Run S-NNN", read the skill of the table that has
    the row (for a Builder row, `.claude/skills/build/worker.md`).

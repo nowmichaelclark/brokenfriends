@@ -10,6 +10,7 @@ pub mod autoplay_places;
 pub mod bench;
 pub mod camera;
 pub mod cave_tour;
+pub mod course;
 pub mod detect;
 pub mod frame_parts;
 pub mod leak;
@@ -21,6 +22,7 @@ pub mod physics_check;
 pub mod report;
 pub mod stats;
 pub mod tape;
+pub mod trip;
 
 use serde::{Deserialize, Serialize};
 use stats::FrameSummary;

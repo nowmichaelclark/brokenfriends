@@ -143,8 +143,8 @@ pub struct MoveView {
     pub hit_normal: Vec3,
     /// The bear gallops up a steep slope on all fours.
     pub scramble: bool,
-    /// The bear pushes on, but the climb can't: an overhang or an edge with no
-    /// room stops it. True after 0.35 s, for a sign to the player.
+    /// The bear pushes on, but it can't: a wedge, an overhang or an edge with no
+    /// room stops it. True after about 0.4 s, for a sign to the player.
     pub blocked: bool,
     /// The hops up a wall in rhythm so far. 0 is a plain hop.
     pub hop_row: u32,
@@ -670,6 +670,8 @@ pub fn slide_ends(speed: f32, slope: f32, walk_angle: f32, tuck: bool, run: f32)
 /// again after each `CORNER_TRY_S`, in seconds.
 const CORNER_S: f32 = 0.1;
 const CORNER_TRY_S: f32 = 0.5;
+/// After this time, the bear shows that there is no way on, in seconds.
+const CORNER_SHUT_S: f32 = 0.45;
 
 /// This far from the corner, in metres, the bear is out of it.
 const CORNER_M: f32 = 0.25;
@@ -702,6 +704,11 @@ impl Corner {
     /// The bear pushes here for a while.
     pub fn pushes(&self, place: Vec3) -> bool {
         self.time > CORNER_S && place.distance(self.place) < CORNER_M
+    }
+
+    /// The bear pushes here for so long that nothing will help.
+    pub fn is_shut(&self) -> bool {
+        self.time > CORNER_SHUT_S
     }
 
     /// The bear stands still and does not shake. It tries again when the
@@ -1279,6 +1286,11 @@ mod tests {
         assert!(push(&mut corner, top, 8));
         corner.push(Vec2::Y, top, false, DT);
         assert!(!corner.stands(Vec2::Y, top));
+        // A long push shows that there is no way on, and a short one does not.
+        push(&mut corner, top, 12);
+        assert!(!corner.is_shut());
+        push(&mut corner, top, 30);
+        assert!(corner.is_shut());
     }
 
     #[test]

@@ -1124,6 +1124,27 @@ fn a_bear_that_cannot_go_on_looks_up_and_shakes_its_head() {
 }
 
 #[test]
+fn a_paw_feels_for_a_hold_and_slips_back() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..60 {
+        c.step(0.0);
+    }
+    let rest = c.tip(1).y;
+    c.view.blocked = true;
+    let (mut top, mut low) = (rest, rest);
+    for step in 0..70 {
+        c.step(0.0);
+        let paw = c.tip(1).y;
+        top = top.max(paw);
+        if step > 50 {
+            low = low.min(paw);
+        }
+    }
+    assert!(top > rest + 0.05, "up from {rest} to {top}");
+    assert!(low < top - 0.09, "from {top} down to {low}");
+}
+
+#[test]
 fn a_roll_goes_on_into_the_water_with_no_flip() {
     // Into the water at each part of a roll, with all limbs and as a ball.
     for limbs in [LimbSet::ALL, without(&[0, 1, 2, 3])] {

@@ -280,6 +280,11 @@ impl BfDevMenu {
             self.state.smog_distance_m = view.call("smog_distance_m", &[]).to::<f32>();
         }
         self.state.test_running = self.any_test_running();
+        if let Some(bear) = self.node(BEAR_GROUP) {
+            if let Ok(bear) = bear.try_cast::<crate::bear::BfBear>() {
+                self.state.options = bear.bind().options();
+            }
+        }
         if let Some(mut bear) = self.node(BEAR_GROUP) {
             for (i, name) in LIMB_NAMES.iter().enumerate() {
                 self.state.limbs[i] = bear.call("has_limb", &[name.to_variant()]).booleanize();
@@ -414,6 +419,13 @@ impl BfDevMenu {
             Action::SetLimb(name, present) => {
                 if let Some(mut bear) = self.node(BEAR_GROUP) {
                     bear.call("set_limb", &[name.to_variant(), present.to_variant()]);
+                }
+                self.read_game_state();
+            }
+            Action::SetSwitch(key, value) => {
+                if let Some(mut bear) = self.node(BEAR_GROUP) {
+                    let value = i32::from(value).to_variant();
+                    bear.call("set_option", &[key.to_variant(), value]);
                 }
                 self.read_game_state();
             }

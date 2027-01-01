@@ -20,6 +20,9 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+/// The middle of the bear over its feet, in meters.
+const MIDDLE_M: f32 = 0.2;
+
 /// The fur shader. The vertex colour tells the look of each place:
 /// red is fur, green is the pale felt, blue is the dark thread, alpha
 /// is the gloss. Object space triplanar mapping keeps the fur texture
@@ -1094,6 +1097,28 @@ impl BfBearModel {
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         let air = input.view.state == crate::flow::MoveState::Air;
+        for (arm, hold) in self.rope.holds().into_iter().enumerate() {
+            let free = hold.map_or(1.0, |(from, to)| {
+                let (from, to) = (
+                    input.model.transform_point3(from),
+                    input.model.transform_point3(to),
+                );
+                let long = to.distance(from).max(0.01);
+                // A paw is round: its middle stays a little away from the rock.
+                let past = (to - from) * (1.0 + 0.02 / long);
+                // Also where the bear is in a moment: the arm needs some time.
+                [glam::Vec3::ZERO, input.view.velocity * 0.06]
+                    .into_iter()
+                    .filter_map(|soon| {
+                        ground
+                            .cast(from + soon, from + soon + past)
+                            .map(|hit| (soon, hit))
+                    })
+                    .map(|(soon, hit)| (hit.point.distance(from + soon) - 0.02) / long)
+                    .fold(1.0, f32::min)
+            });
+            self.rope.keep_out(arm, free, input.dt);
+        }
         self.rope
             .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
         self.throw
@@ -1103,6 +1128,10 @@ impl BfBearModel {
             .stake_in_paw()
             .map(|(_, way)| to_vector(input.model.transform_vector3(way)));
         self.apply_pose(&pose);
+        if self.blend.is_some() {
+            let middle = input.model.transform_point3(glam::Vec3::Y * MIDDLE_M);
+            self.lift_limbs(&rig, middle, ground);
+        }
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;
     }
@@ -1110,6 +1139,34 @@ impl BfBearModel {
     /// How far the body tips forward in the water now, in radians.
     pub fn swim_pitch(&self) -> f32 {
         self.anim.swim_pitch()
+    }
+
+    /// The mix of a tumble and the animation can point a limb into the rock.
+    /// Such a limb lies on the rock instead. `middle` is in the open.
+    fn lift_limbs(&mut self, rig: &Rig, middle: glam::Vec3, ground: &mut dyn Ground) {
+        for (i, &id) in LIMBS.iter().enumerate() {
+            if matches!(self.limb_looks[i], LimbLook::Dangling | LimbLook::Gone) {
+                continue;
+            }
+            let Some(mut node) = self.part(id) else {
+                continue;
+            };
+            let limb = to_affine(&node.get_global_transform());
+            let tip = limb.transform_point3(rig.limb_tip[i]);
+            let joint = glam::Vec3::from(limb.translation);
+            let Some(hit) = ground.cast(middle, tip + (tip - joint).normalize_or_zero() * 0.03)
+            else {
+                continue;
+            };
+            let deep = 0.03 - (tip - hit.point).dot(hit.normal);
+            if deep > 0.0 {
+                node.set_global_transform(to_transform(&point_limb(
+                    limb,
+                    rig.limb_tip[i],
+                    tip + hit.normal * deep,
+                )));
+            }
+        }
     }
 
     /// Gives the pose to the nodes of the parts. While the bear gets up,
@@ -1863,6 +1920,22 @@ struct Blend {
     total: f32,
 }
 
+/// Turns a limb around its joint so that its tip is at `to`. It gets shorter
+/// for that, but not much longer.
+fn point_limb(limb: glam::Affine3A, tip: glam::Vec3, to: glam::Vec3) -> glam::Affine3A {
+    let joint = glam::Vec3::from(limb.translation);
+    let (was, goal) = (limb.transform_vector3(tip), to - joint);
+    let along = goal.normalize_or(was.normalize_or(-glam::Vec3::Y));
+    let turn = glam::Quat::from_rotation_arc(was.normalize_or(along), along);
+    let part = (goal.length() / was.length().max(1e-3)).clamp(0.5, 1.1);
+    let out = glam::Mat3::from_cols(along * along.x, along * along.y, along * along.z);
+    let stretch = glam::Mat3::IDENTITY + out * (part - 1.0);
+    glam::Affine3A::from_mat3_translation(
+        stretch * glam::Mat3::from_quat(turn) * glam::Mat3::from(limb.matrix3),
+        joint,
+    )
+}
+
 impl Blend {
     /// The part of the animation in the mix (0 to 1), with an ease.
     fn weight(&self) -> f32 {
@@ -2131,6 +2204,19 @@ fn array_mesh(mesh: &bear_shape::PartMesh, fur: Option<&FurLayers>) -> Gd<ArrayM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limb_in_the_rock_turns_onto_it() {
+        let tip = glam::Vec3::new(0.0, -0.2, 0.05);
+        let limb = glam::Affine3A::from_rotation_translation(
+            glam::Quat::from_rotation_x(0.4),
+            glam::Vec3::new(0.1, 0.15, 0.0),
+        );
+        let to = limb.transform_point3(tip) + glam::Vec3::Y * 0.08;
+        let new = point_limb(limb, tip, to);
+        assert!(new.transform_point3(tip).distance(to) < 1e-4);
+        assert_eq!(new.translation, limb.translation);
+    }
 
     #[test]
     fn a_limb_bends_softly_up_to_the_limit() {

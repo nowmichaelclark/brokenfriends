@@ -21,6 +21,13 @@ const FADE_OUT_S: f32 = 0.28;
 const COCKED: f32 = 2.45;
 /// The part of the wind-up where the arm is up and back.
 const READY_AT: f32 = 0.6;
+/// A bear that swings the spike around has its arm up for this part of the
+/// wind-up. Then it throws.
+const SWINGS_UNTIL: f32 = 0.78;
+/// Each paw takes a new hold after this much rope, in metres.
+const HAUL_M: f32 = 0.55;
+/// The bear stops to haul and holds a paw out at this part of the way back.
+const REACHES_AT: f32 = 0.86;
 /// How far the body turns away from the target, and then into the throw.
 const TURN_AWAY: f32 = 1.0;
 const TURN_INTO: f32 = 0.75;
@@ -120,6 +127,33 @@ fn beside_the_body(dir: Vec3, side: f32) -> Vec3 {
     let out = 0.24 - 0.85 * smooth(dir.z / 0.7);
     let x = (dir.x * side).max(out) * side;
     Vec3::new(x, dir.y, dir.z).normalize_or(Vec3::X * side)
+}
+
+/// The part of the wind-up where the arm goes into the throw.
+fn ready_at(m: &ThrowView) -> f32 {
+    if m.heavy {
+        SWINGS_UNTIL
+    } else {
+        READY_AT
+    }
+}
+
+/// Where a paw is that hauls the rope in, relative to the chest. `d` is the way
+/// to the spike. The paws take turns: one pulls down past the hip while the
+/// other one goes up for the next hold.
+fn haul(d: Vec3, hauled: f32, arm: usize) -> Vec3 {
+    let s = [1.0, -1.0][arm];
+    let u = (hauled / (2.0 * HAUL_M) + 0.5 * arm as f32).rem_euclid(1.0);
+    let high = d * 0.16 + Vec3::new(0.02 * s, 0.0, 0.0);
+    let low = Vec3::new(0.09 * s, -0.10, 0.03);
+    if u < 0.5 {
+        high.lerp(low, smooth(2.0 * u))
+    } else {
+        // The empty paw goes up a little farther out.
+        let t = smooth(2.0 * u - 1.0);
+        let out = Vec3::new(0.06 * s, 0.0, 0.03) * (t * std::f32::consts::PI).sin();
+        low.lerp(high, t) + out
+    }
 }
 
 impl ThrowPose {
@@ -305,7 +339,11 @@ impl ThrowPose {
             // On the circle the stake goes with the arm. Then it points at
             // the target, as a spear does.
             let aims = if m.act == Act::Wind {
-                smooth((m.part - 0.4) / 0.35)
+                if m.heavy {
+                    0.0
+                } else {
+                    smooth((m.part - 0.4) / 0.35)
+                }
             } else {
                 0.0
             };
@@ -330,7 +368,32 @@ impl ThrowPose {
             (Vec3::ZERO, Vec3::ZERO, 3.0, 0.8)
         } else {
             match m.act {
-                Act::Wind if p < READY_AT - 0.08 => (
+                // The body goes round a little with the spike.
+                Act::Wind if m.heavy && p < SWINGS_UNTIL - 0.08 => (
+                    Vec3::new(
+                        -0.12 - 0.15 * up.max(0.0) + 0.09 * m.spin.cos(),
+                        turn * 0.8 + side * (0.45 + 0.10 * m.spin.sin()),
+                        side * (0.12 + 0.05 * m.spin.sin()),
+                    ) * Vec3::new(big, 1.0, big),
+                    Vec3::new(0.0, -0.016 + 0.008 * m.spin.sin(), -0.012) * big,
+                    4.5,
+                    0.8,
+                ),
+                // Hand over hand: the body leans back and rocks with each pull.
+                Act::Back if m.heavy && p < REACHES_AT => {
+                    let pull = (m.hauled / HAUL_M * std::f32::consts::TAU).sin();
+                    (
+                        Vec3::new(
+                            (-0.26 - 0.10 * self.stands) * big + 0.08 * pull,
+                            turn * 0.8 + 0.16 * (m.hauled / HAUL_M * std::f32::consts::PI).sin(),
+                            0.0,
+                        ),
+                        Vec3::new(0.0, -0.014 - 0.008 * pull, -0.02) * big,
+                        5.0,
+                        0.75,
+                    )
+                }
+                Act::Wind if p < ready_at(m) - 0.08 => (
                     Vec3::new(
                         -0.22 - 0.2 * up.max(0.0),
                         turn * 0.7 + side * TURN_AWAY,
@@ -407,7 +470,7 @@ impl ThrowPose {
         // It gets short before a move, and long in it.
         let swell = match m.act {
             _ if !on => 0.0,
-            Act::Wind if p < READY_AT - 0.08 => -0.08,
+            Act::Wind if p < ready_at(m) - 0.08 => -0.08,
             Act::Wind => 0.16,
             Act::Fly if self.age < 0.06 => 0.10,
             Act::Fly if self.age < GOES_ON_S => -0.07,
@@ -451,7 +514,8 @@ impl ThrowPose {
         let other = 1 - arm;
         let p = m.part;
         let u = circle(d, side);
-        let on_circle = on && matches!(m.act, Act::Wind | Act::Fly);
+        let spins = on && m.heavy && m.act == Act::Wind;
+        let on_circle = on && !spins && matches!(m.act, Act::Wind | Act::Fly);
         if on_circle && fresh && m.act == Act::Wind {
             let a = self.ends[arm].value().normalize_or(-Vec3::Y);
             let v = self.ends[arm].speed();
@@ -479,6 +543,14 @@ impl ThrowPose {
                 };
                 self.round.follow(dt, goal, 60.0);
                 goal
+            } else if m.heavy && fresh {
+                // The arm comes out of the swing: it is on the way to the target.
+                let a = self.ends[arm].value().normalize_or(d);
+                let at = a.dot(u).atan2(a.dot(d)).clamp(-0.5, 1.2);
+                self.beside = a - d * at.cos() - u * at.sin();
+                self.round.reset(at);
+                self.round.kick(-9.0);
+                at
             } else if self.age < GOES_ON_S {
                 self.round.tune(3.4, 0.7, 0.0);
                 self.round.update(dt, -1.75)
@@ -538,6 +610,30 @@ impl ThrowPose {
             return;
         }
         match m.act {
+            Act::Wind if m.heavy => {
+                if p < SWINGS_UNTIL {
+                    // The arm is up beside the head, and the paw goes round
+                    // ahead of the spike.
+                    let lead = m.spin - 0.9;
+                    let round = d * lead.cos() + u * lead.sin();
+                    let hub = Vec3::new(0.62 * side, 0.62, 0.30) + d * 0.15;
+                    go(arm, hub + round * 0.26, 9.0, 0.8);
+                    // The other paw holds the rest of the rope in front.
+                    let hold = CHEST + Vec3::new(0.05 * out, -0.03, 0.03);
+                    let aim = at_the_place(other, hold).lerp(d * 1.05, smooth(p / 0.6 - 0.4));
+                    go(other, aim, 4.0, 0.8);
+                } else {
+                    // Over the shoulder and out along the way of the spike.
+                    go(arm, d * 1.18, 10.0, 0.75);
+                    go(other, Vec3::new(0.75 * out, -0.5, -0.35), 5.0, 0.7);
+                }
+            }
+            Act::Back if m.heavy && p < REACHES_AT => {
+                for arm in 0..2 {
+                    let place = CHEST + haul(d, m.hauled, arm);
+                    go(arm, at_the_place(arm, place), 8.0, 0.8);
+                }
+            }
             Act::Wind if p < READY_AT => {
                 // The other arm points at the target.
                 let aim = d + Vec3::new(0.25 * out, 0.1, 0.0);
@@ -631,7 +727,12 @@ impl ThrowPose {
                 (old.limbs[i].transform_vector3(rest) / long, 4.0)
             } else {
                 match m.act {
-                    Act::Wind if m.part < READY_AT => (
+                    // The legs hang and kick against the pull.
+                    Act::Back if m.heavy => {
+                        let kick = 0.25 * (m.hauled / HAUL_M * std::f32::consts::PI).sin();
+                        (ahead(0.45 + out * kick + falls, 0.2 + falls, 0.95), 4.0)
+                    }
+                    Act::Wind if m.part < ready_at(m) => (
                         if same {
                             ahead(-0.75 * big, 0.2, 0.95)
                         } else {
@@ -781,6 +882,9 @@ mod tests {
             air,
             wall: false,
             chain: false,
+            heavy: false,
+            spin: 0.0,
+            hauled: 0.0,
             // Far back on the left side, the left arm throws.
             arm: usize::from(arms[1] && !(arms[0] && target.z < -1.0)),
             arms,
@@ -796,11 +900,14 @@ mod tests {
         let mut run = |stage: Option<Act>, again: bool, seconds: f32| {
             let steps = (seconds / DT).round() as usize;
             for i in 1..=steps {
+                let part = i as f32 / steps as f32;
                 let now = stage.map(|stage| ThrowView {
                     act: stage,
-                    part: i as f32 / steps as f32,
+                    part,
                     seconds,
                     chain: again,
+                    spin: crate::rope_throw::spin_angle(part, seconds),
+                    hauled: 7.0 * part,
                     ..first
                 });
                 let mut pose = rest(&rig);
@@ -811,13 +918,15 @@ mod tests {
             }
         };
         run(None, false, 0.1);
+        // The heavy throw takes its time.
+        let slow = if first.heavy { 2.4 } else { 1.0 };
         for again in [false, true] {
-            run(Some(Act::Wind), again, 0.25);
-            run(Some(Act::Fly), again, 0.15);
+            run(Some(Act::Wind), again, 0.25 * slow);
+            run(Some(Act::Fly), again, 0.15 * slow);
             run(None, again, 0.4);
-            run(Some(Act::Yank), again, 0.18);
-            run(Some(Act::Back), again, 0.2);
-            run(Some(Act::Catch), again, 0.06);
+            run(Some(Act::Yank), again, 0.18 * slow);
+            run(Some(Act::Back), again, 0.2 * slow);
+            run(Some(Act::Catch), again, 0.06 * slow);
         }
         run(None, false, 0.6);
         out
@@ -898,6 +1007,52 @@ mod tests {
                     assert!(far < 0.01, "limb {limb} is {far} m from its rest");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_heavy_throw_is_smooth_and_points_at_its_target() {
+        let rig = rig();
+        for target in targets() {
+            for air in [true, false] {
+                let first = ThrowView {
+                    heavy: true,
+                    ..throws(target, [true, true], air)
+                };
+                let all = two_throws(first);
+                for (i, w) in all.windows(2).enumerate() {
+                    for limb in 0..4 {
+                        let way = end(&rig, &w[1].1, limb) - end(&rig, &w[0].1, limb);
+                        let far = way.length();
+                        assert!(far < 0.15, "{target}, step {i}, limb {limb}: {far} m");
+                    }
+                    let act = |k: usize| w[k].0.map(|m: ThrowView| m.act);
+                    if (act(0), act(1)) == (Some(Act::Wind), Some(Act::Fly)) {
+                        let (_, pose, s) = &w[0];
+                        let joint = Vec3::from((pose.body * pose.limbs[s.arm()]).translation);
+                        let way = end(&rig, pose, s.arm()) - joint;
+                        let off = way.angle_between(target - joint).to_degrees();
+                        assert!(off < 45.0, "{target}: {off} degrees");
+                    }
+                }
+                assert_eq!(all.last().unwrap().2.weight(), 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_paws_take_turns_on_the_rope() {
+        let d = Vec3::new(0.0, 0.8, 0.6);
+        let along = |hauled: f32, arm: usize| haul(d, hauled, arm).dot(d);
+        // While one paw pulls, the other one goes up.
+        let e = 0.01;
+        for i in 0..20 {
+            let at = i as f32 * 0.137;
+            let (a, b) = (
+                along(at + e, 0) - along(at, 0),
+                along(at + e, 1) - along(at, 1),
+            );
+            assert!(a * b < 1e-4, "both paws go the same way at {at} m");
         }
     }
 

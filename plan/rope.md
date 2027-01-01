@@ -88,13 +88,37 @@ stays as a setting, because we may go back to it.
   around the same corners as the rope. One arm takes 1.5 times as long. A bear
   with no arms does not throw. The plant by hand on the ground is as before.
 
+### Throw like a real rope
+
+Mikey on Dec 31: the throw and the yank feel "too much like web slinging". So
+the bear now works for each throw. The dev menu has three throws, page "Bear
+and rope".
+
+| | Like a rope (start) | Like a heavy rope | Fast, as before |
+|---|---|---|---|
+| The bear swings the spike around | 0.55 s | 0.95 s | no, 0.15 s of wind-up |
+| The spike flies | 17 m/s, in an arc | 12.5 m/s, in an arc | 40 m/s, straight |
+| Reach | 13 m | 11 m | 15 m |
+| The bear leans back and pulls | 0.42 s | 0.65 s | 0.1 s |
+| It hauls the rope in | 15 m/s | 10 m/s | 50 m/s |
+
+- **The rope has weight.** The drawn rope trails behind the spike, hangs down,
+  lies on the ground, and whips when the bear pulls. This is only the look. It
+  never moves the bear.
+- **A falling bear hurries.** It throws after a shorter swing.
+- **A pull on the rope lifts the bear.** A bear that hangs and pulls the spike
+  out goes up a little first, and then it flies on with its speed.
+- **It lands before the throw.** The spike still goes to the place that it had
+  in view, if that is in reach.
+
 ## Plant
 
 - **By hand.** The spike goes in at the place that the paws reach: 0.35 m.
   It works on the ground, on a wall during a climb, and on the bed of a
   lake.
-- **By a throw.** The spike flies in a straight line at 40 m/s, as far as
-  the rope is long. The aim is the direction of the camera. If the spike
+- **By a throw.** The spike flies up in an arc at 17 m/s and reaches 13 m
+  ("Throw like a real rope", below). With the fast throw it goes in a straight
+  line at 40 m/s, as far as the rope is long. The aim is the direction of the camera. If the spike
   holds at the middle of the screen, it goes there. If not, the game looks
   up to 15 degrees around the aim. It takes the best place: a firm one first,
   then a high one. *Flinthook* helps the player in the same way (hub wiki,
@@ -134,8 +158,14 @@ goes away or breaks, a spike in it comes out too.
 - **Bends.** Where the rope meets rock, it gets a bend. The bend goes when the
   way is free again. The rope then takes in the slack, so the bear does not
   drop.
+- **It gives.** A rope that stops a fall gets longer for a moment and pulls back
+  softly. After a fall of 2.5 m, that is about 0.3 m. A calm swing stays as it
+  was.
+- **It slides.** A bend slips along the edge of the rock after a bear that goes
+  to the side. The rock holds it a little, so it stays behind.
 - **Climb.** Up is 1.1 m/s, a little faster than on a wall. Down is 1.6 m/s. A shorter
-  rope makes a swing wider and faster.
+  rope makes a swing wider and faster. With the run button, up is 1.6 times as
+  fast and costs more strength, and down in the free air is 3.4 m/s.
 - **The top.** At the top of the rope, the bear looks for a place to stand
   behind the edge or beside the spike. It moves there as it does from a wall
   today.
@@ -144,12 +174,26 @@ goes away or breaks, a spike in it comes out too.
 - **Rest at a wall.** A bear that lets go near its spike hangs at once, also on
   steep rock. It takes the wall again after a new push of the stick. If it
   fell off, it rests to about 60% of its strength and then goes on by itself.
+- **Down a wall (rappel).** With LT at a wall, the feet stand on the rock and
+  the body leans back. One paw holds the rope over the head, and one brakes at
+  the hip. The stick to the side steps to the side. With the run button too, the bear
+  goes down in bounds: it pushes off, the rope runs, and the feet land again.
+  Without LT, it stops. A kicks off the wall, as before.
 - **At the end of the rope at a wall.** With up, the bear takes the wall again
   and climbs on, with no stick or the stick to any side. Only a stick that
   points away from the wall keeps it on the rope.
-- **Take the spike along.** On a wall 2 m or more above its spike, one press
-  yanks the spike, and the bear plants it where it is then. It has no rope for
-  that moment. Nearer to the spike, a press only pulls it back.
+- **Take the spike along.** On rock 2 m or more from its spike, below it or to
+  the side, one press yanks the spike, and the bear plants it where it is then.
+  It has no rope for that moment. Nearer to the spike, or well below it, a
+  press only pulls it back.
+- **A tired bear pants.** A bear that comes off the rock with about a third of
+  its strength or less hangs on its rope and pants until it has half of it. Its
+  head hangs, its body goes with each breath, and the ring of its strength is
+  red. It can swing, go down and let go, but not go up or take the rock. The
+  fall before stays as it is.
+- **One push up is one way up.** The push that took the bear from its rope onto
+  the rock or the top does not take the rope again. The player lets go of the
+  button first.
 - **The spike is far below.** A climber with less than half of its strength and
   its spike 4 m or more below sees an orange ring at the spike, or at the edge
   of the screen on that side: a rest can be a long fall now, about two times as
@@ -166,9 +210,10 @@ goes away or breaks, a spike in it comes out too.
 
 ## What a spike in the floor gives
 
-- **A way down.** Plant the spike at the top of a cliff or a shaft, walk over
-  the edge, and go down with LT. The bear falls 0.3 m before the rope holds
-  it. At the end of the rope, the bear grabs the wall, pulls the spike out
+- **A way down.** Plant the spike at the top of a cliff or a shaft, at most
+  1 m from the edge, and press LT. The bear turns around, goes over the edge
+  backwards and hangs with its feet on the wall. It can also walk over the edge.
+  Then it falls 0.3 m before the rope holds it. At the end of the rope, the bear grabs the wall, pulls the spike out
   from below, and plants it again.
 - **A way back.** The same rope is the way up, if the spike stays.
 - **A safe try.** The bear can climb down or walk on a narrow edge, and a
@@ -245,8 +290,6 @@ velocity, so a different thing can be there. Three ideas to start from:
   stays inside that.
 - The cost: 3 to 7 rays in a normal step and about 12 for a new bend. The cost
   in the game is not measured.
-- A bend does not slide along the rock. A rope that goes sideways over a face
-  makes a zigzag.
 - A rope that starts behind a rock can go through it. A throw always starts
   with a free line, so this needs a push from outside.
 

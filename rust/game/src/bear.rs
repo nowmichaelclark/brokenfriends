@@ -2,10 +2,11 @@
 
 use crate::anim::{AnimInput, AnimMode, Ground, LIMBS};
 use crate::bear_model::{BfBearModel, LimbLook};
+use crate::bear_options::Options;
 use crate::bear_puffs::BfBearPuffs;
 use crate::climb::{
     find_grab, hang, hang_cost, scramble_share, slope_angle, stamina_drain, wall_axes, wall_input,
-    Climb, ClimbParams, Hit, Rhythm, Step, Surface,
+    Climb, ClimbParams, Hit, Rhythm, Stall, Step, Surface,
 };
 use crate::flow::{Balance, Corner, FlowParams, MoveView, Path, Presses, Roll};
 use crate::follow_camera::FOLLOW_CAMERA_GROUP;
@@ -35,6 +36,8 @@ use godot::prelude::*;
 const RADIUS: f32 = 0.11;
 /// The distance from the feet to the centre of the bear in metres.
 const HALF_HEIGHT: f32 = 0.20;
+/// After a jump in a corner under a roof, the paws reach for this time.
+const ROOF_REACH_S: f32 = 0.25;
 /// Ground this far above the bear is not the ground under it: the bear is in
 /// the rock of a cave wall (`open_ground`), in metres.
 const ROCK_OVER_M: f32 = 1.0;
@@ -49,9 +52,15 @@ pub(crate) fn in_the_air(t: &crate::terrain::BfTerrain, at: Vector3) -> bool {
     at.y > t.height_at(at.x, at.z) || t.in_cave(at.x, at.y, at.z)
 }
 
+/// A press of jump that is shorter than this is a tap, in seconds.
+const TAP_S: f32 = 0.11;
+
 /// The collider metadata that gives the grip of an object (0 to 1).
 /// Without it, the terrain gives the grip.
 pub const GRIP_META: &str = "bf_grip";
+/// After a slide off a slippery wall, the bear on the ground leaves such walls
+/// alone for this time, in seconds.
+const SLIPPED_S: f32 = 3.0;
 /// The collider metadata that gives the softness of an object (0 to 1).
 /// Without it, the terrain gives the softness: only sand is soft.
 pub const SOFT_META: &str = "bf_soft";
@@ -240,6 +249,11 @@ pub struct BfBear {
     #[export]
     #[init(val = 0.55)]
     jump_height: f32,
+
+    /// A tap of jump keeps this part of the height that is left.
+    #[export]
+    #[init(val = 0.35)]
+    tap_jump_part: f32,
 
     /// The gravity on the bear in m/s each second.
     #[export]
@@ -1102,6 +1116,11 @@ pub struct BfBear {
     duck: duck_glue::Duck,
     /// The hops up a wall, one after the other.
     rhythm: Rhythm,
+    /// The bear pushes on at one place of a wall.
+    stall: Stall,
+    /// A jump under a low roof: the paws reach for the roof for this time, in
+    /// seconds.
+    roof_reach: f32,
     /// The velocity before the move of this step, that a touch then changes.
     speed_before: Vec3,
     /// The bonk that goes on.
@@ -1463,6 +1482,8 @@ pub struct BfBear {
     /// The bear is in the curtain of this fall now (for the events).
     in_fall: Option<u32>,
 
+    /// The switches of the dev menu (`bear_options.rs`).
+    options: Options,
     /// The rope with the spike (`bear/rope_glue.rs`).
     rope: rope_glue::RopeKit,
     /// The bear floats now, or it is under water.
@@ -1524,6 +1545,9 @@ pub struct BfBear {
     wet_shown: [f32; PARTS],
 
     timers: JumpTimers,
+    /// How long the player holds the button of this jump. `None`: the height is
+    /// set, or the bear did not jump.
+    jump_held: Option<f32>,
     jump_was_down: bool,
     let_go_was_down: bool,
     mode: Mode,
@@ -1534,6 +1558,9 @@ pub struct BfBear {
     exhausted: bool,
     /// The time that is left until the bear can grab a wall again.
     regrab_left: f32,
+    /// The bear slid off a slippery wall a moment ago. From the ground, it does
+    /// not try such a wall again in this time.
+    slipped_left: f32,
     /// How long the bear on the ground pushes into a wall.
     push_time: f32,
     /// The direction that the body looks at, as an angle around Y.
@@ -1568,6 +1595,7 @@ impl ICharacterBody3D for BfBear {
         self.base_mut().add_to_group(BEAR_GROUP);
         self.build_body();
         self.flow_from_command_line();
+        self.options_from_command_line();
 
         // When a new zone shows, go to its start point.
         let tree = self.base().get_tree();
@@ -1609,6 +1637,8 @@ impl ICharacterBody3D for BfBear {
         self.stick_rest = if pushes { 0.0 } else { self.stick_rest + delta };
         self.read_water();
         self.regrab_left = (self.regrab_left - delta).max(0.0);
+        self.slipped_left = (self.slipped_left - delta).max(0.0);
+        self.roof_reach = (self.roof_reach - delta).max(0.0);
         self.leap_left = (self.leap_left - delta).max(0.0);
 
         let jump_pressed = self.rope_buttons(delta, rope, jump_pressed);
@@ -1762,6 +1792,27 @@ impl BfBear {
     #[func]
     pub fn seam_health(&self, part: GString) -> f32 {
         limb_index(&part).map_or(0.0, |i| self.seams.health(i))
+    }
+
+    /// The switches of the bear now (the dev menu shows them).
+    pub fn options(&self) -> Options {
+        self.options
+    }
+
+    /// Sets a switch of the bear (`bear_options.rs`), for example "throw". Gives
+    /// false if there is no such switch or value.
+    #[func]
+    pub fn set_option(&mut self, key: GString, value: i32) -> bool {
+        let key = key.to_string();
+        let done = u8::try_from(value).is_ok_and(|value| self.options.set(&key, value));
+        if done {
+            self.tape_action(tape::Action::Switch {
+                key: key.clone(),
+                value: value as u8,
+            });
+            self.event(&format!("switch:{key}:{value}"));
+        }
+        done
     }
 
     /// Tells if the bear tumbles now (it is a ragdoll).
@@ -2012,7 +2063,7 @@ impl BfBear {
     /// Tells if the stamina was gone and the bear cannot climb yet.
     #[func]
     pub fn is_exhausted(&self) -> bool {
-        self.exhausted
+        self.exhausted || self.pants_on_rope()
     }
 
     /// Sets how much of the bear shows (0 to 1). The follow camera fades
@@ -2362,6 +2413,19 @@ impl BfBear {
             velocity.z = vz;
         }
 
+        // A short press of jump is a low jump.
+        if let Some(held) = self.jump_held {
+            if self.jump_was_down && held < TAP_S && self.options.is_on("low_jump") {
+                self.jump_held = Some(held + delta);
+            } else {
+                self.jump_held = None;
+                if !self.jump_was_down && velocity.y > 0.0 && self.options.is_on("low_jump") {
+                    velocity.y *= self.tap_jump_part.clamp(0.1, 1.0).sqrt();
+                    self.event("low_jump");
+                }
+            }
+        }
+
         // Gravity and the jump.
         if on_floor {
             velocity.y = velocity.y.max(0.0);
@@ -2371,8 +2435,10 @@ impl BfBear {
             } else {
                 1.0
             };
-            velocity.y =
-                (velocity.y - self.fall_acceleration * factor * delta).max(-self.max_fall_speed);
+            let gravity = self
+                .throw_gravity()
+                .unwrap_or(self.fall_acceleration * factor);
+            velocity.y = (velocity.y - gravity * delta).max(-self.max_fall_speed);
             // Warm air lifts the bear, up to the speed that the air gives.
             if self.lift.y > 0.0 && self.lift.x > velocity.y {
                 velocity.y = (velocity.y + self.lift.y * delta).min(self.lift.x);
@@ -2389,7 +2455,13 @@ impl BfBear {
             let height = self.jump_height * gait.jump_scale * (1.0 - self.ground_slow * 0.8);
             velocity.y = jump_speed(height, self.fall_acceleration);
             self.presses.forget_jump();
+            self.jump_held = Some(0.0);
             self.event("jump");
+            // In a corner under a roof there is no room for a jump.
+            let place = to_glam(self.base().get_global_position());
+            if self.corner.pushes(place) {
+                self.roof_reach = ROOF_REACH_S;
+            }
         }
 
         velocity = self.rope_tether(velocity, delta);
@@ -2536,15 +2608,27 @@ impl BfBear {
         let centre = to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT;
         let push = Vec3::new(wish.x, 0.0, wish.y).normalize_or_zero();
         // On the ground, a roof is no wall. A leap gets hold of it.
-        let most = if self.base().is_on_floor() {
+        let leaps = self.roof_reach > 0.0;
+        let most = if self.base().is_on_floor() && !leaps {
             p.grab_angle
         } else {
             p.max_angle
         };
-        let Some(hit) = find_grab(&mut surface, centre, push, most, &p) else {
+        let found = find_grab(&mut surface, centre, push, most, &p).or_else(|| {
+            // The roof over the head of a bear in a wedge.
+            let up = (push + Vec3::Y * 0.7).normalize();
+            let hit = surface.cast(centre, centre + up * (p.radius + p.reach))?;
+            (leaps && slope_angle(hit.normal) <= most && push.dot(hit.normal) < -0.2).then_some(hit)
+        });
+        let Some(hit) = found else {
             self.push_time = 0.0;
             return;
         };
+        let slippery = self.base().is_on_floor() && self.too_slippery(surface.grip(&hit));
+        if slippery && self.slipped_left > 0.0 {
+            self.push_time = 0.0;
+            return;
+        }
         // In the air, the bear grabs at once.
         self.push_time += delta;
         let runs = self.flow_climb
@@ -2555,10 +2639,13 @@ impl BfBear {
         } else {
             self.grab_delay
         };
-        if self.base().is_on_floor() && self.push_time < delay {
+        if self.base().is_on_floor() && self.push_time < delay && !leaps {
             return;
         }
         self.push_time = 0.0;
+        if slippery {
+            self.slipped_left = SLIPPED_S;
+        }
         // The wall took the speed away in this step, so the speed of the step
         // before counts.
         let speed = if self.flow_climb && self.view.velocity.length() > velocity.length() {
@@ -2685,7 +2772,9 @@ impl BfBear {
         }
 
         // A push at a place where the climb can't go on costs nothing.
-        let moving = input.length() > 0.05 && climb.blocked == 0.0;
+        let pushes = input.length() > 0.3 && !climb.is_hopping();
+        self.stall.update(climb.centre, pushes, delta);
+        let moving = input.length() > 0.05 && climb.blocked == 0.0 && !self.stall.is_stuck();
         let sliding = climb.slide_speed > 0.01;
         let share = if self.flow_climb && self.jog_down && moving && input.y > -0.3 {
             let limbs = match self.limbs.count() {
@@ -2759,10 +2848,18 @@ impl BfBear {
         }
     }
 
+    /// The bear slides off a wall with this grip.
+    fn too_slippery(&self, grip: f32) -> bool {
+        grip <= self.loose_grip + 0.05
+    }
+
     /// Stops the climb. The bear falls with this velocity.
     fn let_go(&mut self, velocity: Vector3) {
         if let Mode::Climb(climb) = self.mode {
             self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
+            if self.too_slippery(climb.grip) {
+                self.slipped_left = SLIPPED_S;
+            }
         }
         self.mode = Mode::Walk;
         self.timers = JumpTimers::default();

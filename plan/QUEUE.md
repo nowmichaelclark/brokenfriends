@@ -1,12 +1,12 @@
 # The queue
-Updated: 2026-12-24 (a night of fixes: caves, falls, shores, the smoke wall.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files.
+Updated: 2026-12-24 (a night of fixes: caves, falls, shores, the smoke wall.) Write this file again each time. Do not add to the end (90 lines at most). One line for each row. The full text of each row is in `rows.md`. `tools/check-plan.py` checks both files. **The bear has a queue of its own: `BEAR-QUEUE.md`.**
 ## Phase
 **Demo 1** (`demo-1.md`) is built: walk, jump, climb, obstacles, tumble, seams and the smoke edge in one biome. It waits for Mikey's feel notes (S-137). **Demo 2** (`demo-2.md`, R24, R25) is in work: lakes, rivers, waterfalls, walkable caves and the cave light are on `main` (build 2e2d5f8). Swimming and wet fur (S-163) are on `main`; Mikey's first look (S-167) is ready. PRs 39 to 73 (to 2026-12-20) added falls of all sizes, caverns, water in caves, streams from springs, rock forms, seeded worlds (`variety.md`), and live music. **The nature wave** (PR 74, on `main` since 2026-12-23) made the water, the falls, the mouths, the caves and the rocks again. Its open faults are S-253, S-261 and S-262 (the big ones are fixed, 2026-12-24). Its second half is S-263. **Speed**: the numbers in `play-notes.md` are from 2026-11-15, before all of this (S-258). **Recipe** (`recipe.md`): Mikey has four questions to answer in it. PR 64 filled some knob tables; the rows say what is left.
 ## Next session (`/cycle`, R27, R28)
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next: Mikey plays** S-137 and S-167 in one sitting (build 860ac76 or newer). Then Tune (S-174, S-109). Speed (S-258) needs the laptop and can run before the play.
 - **While the cycle waits, in the cloud:** Fix, S-262: only smaller faults stay.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-266. A worker numbers its new rows from the range in its brief.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-275. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |
@@ -22,12 +22,9 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 |---|---|---|---|---|
 | S-172 | Obstacles with water and caves | S-173 | Sonnet 5.5, high | **ready** |
 | S-201 | Look at the falls and tune them | S-173 | Sonnet 5.5, medium | **ready** |
-| S-203 | The bear in a fall | S-173 | Sonnet 5.5, medium | waiting on S-167 |
 | S-191 | Longer rivers, if Mikey wants them | S-173 | Sonnet 5.5, medium | waiting on Mikey (S-167) |
 | S-202 | True cliffs for the feature falls, if Mikey wants them | S-173 | Opus 5.5, high | waiting on Mikey (S-167) |
 | S-263 | The second half of the nature wave: new kinds of water, falls, caves, landscapes | S-167 | Opus 5.5, high | waiting on Mikey (S-167) |
-| S-264 | The bear, next part: check draft PR #121 and ask Mikey | S-137 | Opus 5.5, high | **ready** |
-| S-265 | The bear: a slower, more real throw and yank, in two versions | S-137 | Opus 5.5, high | **ready** |
 | S-255 | Replay the next playtest of Mikey and write its drift (a tool check) | – | Sonnet 5.5, low | waiting on a playtest zip from S-137 or S-167 |
 | S-220 | Recipe: water | S-229 | Sonnet 5.5, medium | waiting on question 4 of `recipe.md` |
 | S-221 | Recipe: terrain and ground colours | S-229 | Sonnet 5.5, high | **ready** |
@@ -44,8 +41,6 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | S-183 | Why a lake view without water costs 14.5 ms | Sonnet 5.5, medium | waiting on S-258 |
 | S-181 | Cut the water to 1.0 ms or less | Sonnet 5.5, medium | waiting on S-258 |
 | S-205 | A Cave tour without caves, for the base cost | Sonnet 5.5, medium | **ready** |
-| S-252 | The cost of the swim splash and the wet fur | Sonnet 5.5, low | **ready** |
-| S-256 | The cost of the follow camera after S-247 | Sonnet 5.5, low | **ready** |
 | S-228 | Recipe: cost numbers and the corner test | Sonnet 5.5, medium | waiting on S-220 |
 
 ## Fix (`/fix`)
@@ -58,12 +53,9 @@ Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One
 | # | Row | Model, effort | Status |
 |---|---|---|---|
 | S-109 | With Mikey: the full demo 1, decide what to fix | Opus 5.5, medium | waiting on S-137 |
-| S-126 | Tune the walk animation | Sonnet 5.5, medium | waiting on S-137 |
-| S-130 | Tune the climbing hands and the gaits | Sonnet 5.5, medium | waiting on S-137 |
 | S-131 | Tune the smoke edge | Sonnet 5.5, medium | waiting on S-137 |
 | S-141 | Tune the scatter; find the hitches and the slow first run | Sonnet 5.5, medium | waiting on S-137 |
 | S-150 | Tune the obstacles again | Sonnet 5.5, medium | waiting on S-137 |
-| S-155 | Check the tear and tumble values | Sonnet 5.5, medium | waiting on the next playtest |
 | S-174 | With Mikey: tune demo 2 from S-167, add the tuning rows | Opus 5.5, medium | waiting on S-167 |
 | S-192 | Tune the river look | Sonnet 5.5, medium | waiting on S-167 |
 

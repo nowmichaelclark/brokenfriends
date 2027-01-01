@@ -1,8 +1,8 @@
 # Agenda rows: the full text
 
-`QUEUE.md` has one short line for each row. This file has the full text
-of each row. A session reads its row here. At the end, it deletes the
-row here and in `QUEUE.md`.
+`QUEUE.md` and `BEAR-QUEUE.md` have one short line for each row. This file
+has the full text of each row. A session reads its row here. At the end, it
+deletes the row here and in its queue.
 
 ## S-126
 
@@ -264,12 +264,30 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-264
 
-**Build: the next part of the bear** (draft PR #121, `claude/bear-round-7` at 8cf9e8e). A tired bear pants on its rope until half its strength is back, a paw that finds no hold shows it, and the bear climbs up from a wedge. Built, and its GitHub checks pass. Left: the full check with long trips through many worlds, and Mikey's yes before it goes to `main`.
+**Mikey: put the bear work of December on `main`?** Draft PR #123 has it all: the round before (PR #121: a tired bear pants on its rope, a paw with no hold shows it, a way up out of a wedge) and the new rope (the throw, the give, the rappel, the way over an edge, the switches). The checks that ran and their results are in the PR. A yes to #123 closes #121 and #106 too.
+
+Where: Mikey.
+
+## S-271
+
+**Build: small moves.** The low jump after a short press is in. Take more small moves from `inbox.md`. Each one gets a switch (`bear_options.rs`).
+
+Where: Claude Code. Model: Opus 5.5, medium.
+
+## S-272
+
+**Build: the camera on the rope** (`rope.md`, "What is left"). It must show the way that the bear swings, and in a rappel the ground below. The look belongs to the player (`game/systems/bear.md`), so ask Mikey with a film before it turns by itself.
 
 Where: Claude Code. Model: Opus 5.5, high.
 
-## S-265
+## S-273
 
-**Build: a slower throw and yank.** Mikey, 2026-12-31, on the films of the throw and the yank: "that's still super fast. I was hoping for something that looks more realistic and slow". Make two versions, a slow one and a slower one, film both at game speed, and let Mikey pick. Files: `rope_throw.rs` (the times) and `throw_pose.rs` (the body). A slower throw costs reach in a fall: check that the ring (`rope_sign.rs`) still tells the truth.
+**Fix: open faults of climbing and swimming.** From S-262: the bear climbs down into the edge of a rock deep in a cave and is put back (plain seed 42 at (27.3, -204.3, 335.5)); a small put-back at the stepping stones (seed 7 near (-256, 201)). From `inbox.md`: 32 swims in 23 s in a shallow stream (plain seed 7 at (-478.6, 224.5, -147.9); on 2027-01-01, walks over it in four directions gave 3 swims in 20 s at most, so look at the way of the bot); a fast river holds the bear 6 to 9 cm too low.
 
 Where: Claude Code. Model: Opus 5.5, high.
+
+## S-274
+
+**Mikey watches and picks.** The films show the throw in its three versions, the yank, the rappel and the step over the edge. Two questions about feel: which throw, and is the way down fast enough? In the game: hold Back (or F10), page "Bear and rope".
+
+Where: Mikey.

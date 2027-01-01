@@ -86,6 +86,20 @@ impl BfBear {
         }
     }
 
+    /// Reads `--bf-bear=throw:2,rappel:0` on the command line.
+    pub(super) fn options_from_command_line(&mut self) {
+        for arg in godot::classes::Os::singleton()
+            .get_cmdline_user_args()
+            .as_slice()
+        {
+            if let Some(text) = arg.to_string().strip_prefix("--bf-bear=") {
+                for unknown in self.options.read(text) {
+                    godot_warn!("BfBear: no such switch: {unknown}");
+                }
+            }
+        }
+    }
+
     /// The path of the tape that the bear records now.
     pub fn tape_path(&self) -> Option<PathBuf> {
         self.recording.as_ref().map(|r| r.path.clone())
@@ -119,6 +133,12 @@ impl BfBear {
         };
         if let Some(rec) = &mut self.recording {
             rec.writer.zone(seed, seeded);
+            // The switches that are not at their start, so that a replay of this
+            // zone alone is true.
+            for (key, value) in self.options.changed() {
+                let key = key.to_string();
+                rec.writer.action(&Action::Switch { key, value });
+            }
         }
         if let Some(pb) = &mut self.playback {
             if let Some(p) = pb.playing.take() {
@@ -150,6 +170,9 @@ impl BfBear {
                 ),
                 Action::Seam { limb, health } => self.set_seam(limb as usize, health),
                 Action::Tumble { hard } => self.tumble_now(hard),
+                Action::Switch { key, value } => {
+                    self.set_option(GString::from(&key), i32::from(value));
+                }
             }
         }
     }

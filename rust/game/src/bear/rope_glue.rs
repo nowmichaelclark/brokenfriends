@@ -116,6 +116,9 @@ pub(super) struct RopeKit {
     sign: Option<Sign>,
     /// The sign as the player sees it.
     shown: Shown,
+    /// The wall that the rope takes the bear to: its normal, and the time until
+    /// the bear is there.
+    meets: Option<(Vec3, f32)>,
     /// The time until a bear in the air is on the ground, if that is soon.
     lands: Option<f32>,
     /// The time to the next look for the sign in the air.
@@ -337,6 +340,12 @@ impl BfBear {
         self.rope.off_for.is_some_and(|t| t < NEXT_SWING_S)
     }
 
+    /// The wall that the rope takes the bear to (its normal), and the time until
+    /// the bear is there.
+    pub fn rope_meets(&self) -> Option<(Vec3, f32)> {
+        self.rope.meets
+    }
+
     /// What the camera needs of a bear that hangs, if its switch is on.
     pub fn rope_hang(&self) -> Option<Hang> {
         (self.options.is_on("camera") && self.hangs_on_rope()).then(|| Hang {
@@ -458,6 +467,7 @@ impl BfBear {
             self.rope.shown.step(None, false, delta);
             self.rope.hands.stop();
             self.rope.yanks = None;
+            self.rope.meets = self.met_wall(delta);
             return jump;
         }
 
@@ -480,6 +490,7 @@ impl BfBear {
 
         let place = self.rope_place();
         self.rope.lands = self.time_to_land(place);
+        self.rope.meets = self.wall_to_meet(delta);
         let mut aiming = false;
         if input.button && !was_down {
             self.rope.held = 0.0;
@@ -814,6 +825,46 @@ impl BfBear {
                 let falls = self.rope_place() == Place::Air && self.falls_fast();
                 real.winds_up(false, falls, self.rope.lands, slow)
             }
+        }
+    }
+
+    /// The wall that the bear met, for a moment after that.
+    fn met_wall(&self, delta: f32) -> Option<(Vec3, f32)> {
+        self.rope
+            .meets
+            .map(|(n, t)| (n, t - delta))
+            .filter(|(_, t)| *t > -0.5)
+    }
+
+    /// The wall that a swing ends at, for the camera. It knows the wall when the
+    /// spike flies there, and then from the way of the bear.
+    fn wall_to_meet(&mut self, delta: f32) -> Option<(Vec3, f32)> {
+        const STEEP_Y: f32 = 0.6;
+        const AHEAD_S: f32 = 0.7;
+        // After the catch, a bear is at the rock of its spike in about this time.
+        const PULLS_IN_S: f32 = 0.35;
+        let old = self.met_wall(delta);
+        let body = self.middle();
+        match &self.rope.rope {
+            Rope::Flying { to, left, .. } if self.rope.from_air => {
+                let n = to.normal;
+                (to.id != 0 && n.y.abs() < STEEP_Y).then_some((n, left + PULLS_IN_S))
+            }
+            rope if rope.hangs() && self.rope.wall.is_none() => {
+                let v = to_glam(self.base().get_velocity());
+                if v.x.hypot(v.z) < 2.0 {
+                    return old;
+                }
+                let hit = self.surface()?.cast(body, body + v * AHEAD_S);
+                match hit {
+                    Some(hit) if hit.normal.y.abs() < STEEP_Y => {
+                        Some((hit.normal, hit.point.distance(body) / v.length()))
+                    }
+                    _ => old,
+                }
+            }
+            Rope::Planted(_) => old,
+            _ => None,
         }
     }
 

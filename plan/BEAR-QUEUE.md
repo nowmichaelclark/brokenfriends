@@ -1,5 +1,5 @@
 # The queue of the bear
-Updated: 2026-12-31. Mikey asked for a queue of its own for the bear (2026-12-31). It has the rows for its movement, its rope, its climbing, its swimming and its look. The other rows are in `QUEUE.md`. One line for each row. The full text is in `rows.md`. `tools/check-plan.py` checks this file too: 60 lines at most, and the row numbers come from `QUEUE.md`.
+Updated: 2027-01-01. Mikey asked for a queue of its own for the bear (2026-12-31). It has the rows for its movement, its rope, its climbing, its swimming and its look. The other rows are in `QUEUE.md`. One line for each row. The full text is in `rows.md`. `tools/check-plan.py` checks this file too: 60 lines at most, and the row numbers come from `QUEUE.md`.
 
 Take the first **ready** row of "Build", unless Mikey names one. Specs: `bear.md` (the look and the animation) and `rope.md`. What the build does now: `game/systems/bear.md`, `game/systems/rope.md`.
 
@@ -8,7 +8,7 @@ Take the first **ready** row of "Build", unless Mikey names one. Specs: `bear.md
 |---|---|---|
 | S-274 | Is the way down a wall fast enough? (The throw is picked: the heavy rope) | **ready** |
 | S-272 | Try the camera on the rope and two more moves, all off now: keep which? | **ready** |
-| S-264 | Put the bear work (draft PR #123, with #121 and #106 in it) on `main`? | **ready** |
+| S-275 | Put a lost limb back on with LB or F: are the time and the button right? | **ready** |
 
 ## Build
 | # | Row | Play | Model, effort | Status |

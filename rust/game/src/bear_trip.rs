@@ -336,7 +336,12 @@ impl BfBearTrip {
                 let state = view.1;
                 let mut view = view.0;
                 view.state = &state;
-                let pad = a.pilot.step(&view);
+                let mut pad = a.pilot.step(&view);
+                // The player is back at the limb: a press each second.
+                let fetches = a.fetch.is_some_and(|f| f.since.is_some());
+                let at = bear.get_global_position();
+                let near = fetches && self.lost_limb(at).is_some_and(|l| l.1 < 0.9);
+                pad.sew = near && a.t.fract() < 0.2;
                 self.send(a, pad);
                 a.t += dt;
                 a.leg_t += dt;
@@ -1005,6 +1010,7 @@ impl BfBearTrip {
             (JoyButton::A, pad.jump, a.sent.jump),
             (JoyButton::B, pad.drop, a.sent.drop),
             (JoyButton::RIGHT_SHOULDER, pad.jog, a.sent.jog),
+            (JoyButton::LEFT_SHOULDER, pad.sew, a.sent.sew),
         ] {
             if down != old {
                 let mut e = InputEventJoypadButton::new_gd();

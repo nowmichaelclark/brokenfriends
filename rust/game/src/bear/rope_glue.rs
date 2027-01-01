@@ -75,6 +75,13 @@ pub(super) struct RopeInput {
     pub(super) throw: bool,
 }
 
+impl RopeInput {
+    /// The player holds one of them.
+    pub(super) fn any(&self) -> bool {
+        self.button || self.up || self.down || self.aim || self.throw
+    }
+}
+
 /// The buttons that do more than one thing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct RopePad {

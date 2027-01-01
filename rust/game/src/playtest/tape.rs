@@ -59,6 +59,7 @@ pub struct TapeInput {
     /// The two triggers: aim, and throw.
     pub aim: bool,
     pub throw: bool,
+    pub sew: bool,
 }
 
 impl TapeInput {
@@ -73,6 +74,7 @@ impl TapeInput {
             (self.rope_down, 'd'),
             (self.aim, 'a'),
             (self.throw, 't'),
+            (self.sew, 's'),
         ] {
             if on {
                 s.push(c);
@@ -351,6 +353,7 @@ pub fn parse(text: &str) -> Result<Tape, String> {
                     rope_down: flags.contains('d'),
                     aim: flags.contains('a'),
                     throw: flags.contains('t'),
+                    sew: flags.contains('s'),
                 };
                 let segment = &mut tape.segments[s];
                 segment.ticks = segment.ticks.max(t + 1);

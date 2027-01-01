@@ -262,8 +262,10 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
             Part::Dive | Part::Hall if deep > 0.0 => {
                 dives += usize::from(part == Part::Dive);
                 let low = steps[long / 2].0;
-                d.pool(up(low, 0.5), steps[0].0[1].min(q[1]) + 0.4);
-                if let Some(p) = d.extra.pools.last_mut() {
+                // A hall is open at both ends: its lake stays in the channel.
+                let over = if part == Part::Hall { -0.25 } else { 0.4 };
+                d.pool(up(low, 0.5), steps[0].0[1].min(q[1]) + over);
+                if let (Part::Dive, Some(p)) = (part, d.extra.pools.last_mut()) {
                     p.note = DIP;
                 }
             }

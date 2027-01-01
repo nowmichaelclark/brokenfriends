@@ -20,6 +20,8 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+/// How fast the elbows turn down when the bear takes a wall: whole ways in a second.
+const ELBOW_RATE: f32 = 7.0;
 /// A sole goes this far into the ground at most, in metres.
 const SOLE_PRESS_M: f32 = 0.025;
 /// The middle of the bear over its feet, in meters.
@@ -774,7 +776,7 @@ pub struct BfBearModel {
 
     /// On a wall, a hand reaches up this part of the arm length (0 to 1).
     #[export]
-    #[init(val = 0.7)]
+    #[init(val = 0.42)]
     hand_reach: f32,
 
     /// On a wall, a hand or a foot steps when it is this far from its place, in metres.
@@ -919,6 +921,8 @@ pub struct BfBearModel {
     anim: BearAnim,
     /// The materials of the limbs hold a bend.
     bent: bool,
+    /// How much the elbows point down and out, as on a wall (0 to 1).
+    elbows: f32,
     /// The sun, for `shadow_out_m`.
     sun: Option<Gd<DirectionalLight3D>>,
     /// The last hump offset that the body material got.
@@ -1129,6 +1133,9 @@ impl BfBearModel {
             .throw
             .stake_in_paw()
             .map(|(_, way)| to_vector(input.model.transform_vector3(way)));
+        let climbs = matches!(input.mode, crate::anim::AnimMode::Climb { .. });
+        let to = f32::from(climbs);
+        self.elbows += (to - self.elbows).clamp(-ELBOW_RATE * input.dt, ELBOW_RATE * input.dt);
         self.apply_pose(&pose);
         let here = self.base().get_global_position();
         let sink =
@@ -1242,7 +1249,7 @@ impl BfBearModel {
                         let mut to = pose.limbs[l];
                         if let (true, Some(rig)) = (bends, self.rig) {
                             let end = glam::Quat::IDENTITY.slerp(pose.ends[l], stands);
-                            to = bend_limb(material, &rig, l, (to, end), bend, crawls);
+                            to = bend_limb(material, &rig, l, (to, end), bend, crawls, self.elbows);
                         }
                         node.set_transform(mix(i, to));
                     }
@@ -2011,6 +2018,7 @@ fn bend_limb(
     (pose, end): (glam::Affine3A, glam::Quat),
     most: f32,
     crawls: bool,
+    elbows: f32,
 ) -> glam::Affine3A {
     let length = rig.limb_tip[limb].length().max(1e-3);
     let along = rig.limb_tip[limb] / length;
@@ -2025,7 +2033,11 @@ fn bend_limb(
         // The elbow of a bear that lies must not go into the ground.
         glam::Vec3::new(out, 0.0, 0.25)
     } else if limb < 2 {
-        glam::Vec3::new(0.35 * out, 0.0, -1.0)
+        // On a wall, it points down and out (Mikey, 2027-01-01). Up and back,
+        // the arm seems to come from behind the bear.
+        let on_wall = glam::Vec3::new(0.6 * out, -1.0, -0.5);
+        let on_wall = pose.matrix3.inverse() * on_wall;
+        glam::Vec3::new(0.35 * out, 0.0, -1.0).lerp(on_wall.normalize_or(glam::Vec3::NEG_Z), elbows)
     } else {
         glam::Vec3::new(0.12 * out, 0.0, 1.0)
     };

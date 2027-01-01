@@ -122,9 +122,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     still does, and the bear makes its full shadow on the ground.
   - **Limbs that bend.** The pose gives a stiff limb that becomes shorter
     to reach its target. The model turns that into an arc at the knee
-    or the elbow, up to `limb_bend_deg` (50; 0 is a stiff limb). The end
-    of the limb stays at the target. A vertex shader does it: there is no
-    skeleton. A limb on a thread, in the ragdoll or lost is straight.
+    or the elbow, up to `limb_bend_deg` (50; 0 is a stiff limb). On a wall, the elbow
+    points down. A vertex shader does it: there is no skeleton. A limb on a thread, in the ragdoll or lost is straight.
   - **Things on the bear.** `skin(part)` gives the surface of a part:
     the nearest point, a ray from inside, or a loop around the part. The
     rope uses it to lie on the chest.

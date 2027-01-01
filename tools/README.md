@@ -26,7 +26,7 @@ something without Mikey (R29).
 | Tool | Use it to | Run | Limits |
 |---|---|---|---|
 | Full check | Check a row | `tools/check.sh` (`--quick`: no Godot) | About 5 min. |
-| Plan check | Check `QUEUE.md` against `rows.md` | `tools/check-plan.py` | Table format only. |
+| Plan check | Check both queues against `rows.md` | `tools/check-plan.py` | Table format only. |
 | Doc check | Check the size of each doc and the head of each skill | `tools/check-docs.py` (`--list`: all sizes) | Counts bytes, not meaning. |
 | Style scan | List long sentences and wordy words in `.md` files | `python3 .claude/skills/plain-style/scan.py FILE.md` | A guide. |
 | Workflow cost | See the docs-only commits and the agenda size of each week | `tools/workflow-cost.py` (`--weeks N`, default 8) | Counts commits, not time. |
@@ -44,7 +44,7 @@ something without Mikey (R29).
 | Water view | See and time water and falls | `-- --bf-test=water-view`, options `--bf-water=off`, `--bf-water-<name>=<value>`, `--bf-waterfalls=off`; many settings in one table: `tools/water-sweep.sh` | One view of each kind. |
 | Cave tour | See and time the caves | `-- --bf-test=cave-tour`, option `--bf-cave-cut=off` | With `--bf-caves=off` it finds no path (S-205). |
 | Swim check | Bear in water: float, wet, exit, dry, dive | `godot --headless --path game --fixed-fps 60 -- --bf-test=swim-check --bf-swim-seeds=1,7,42` (`--bf-swim-kinds=`, `--bf-swim-trace=1`) | ~3 min. No fall within 16 m of a river place. Exit 1 on a fault. |
-| Swim, rope | Clips | `tools/swim-film.sh`, `rope-film.sh` | |
+| Moves | Film | `{swim,rope}-film.sh`, `bear-{course,trip}.sh` | |
 | Mouth, drop, camera | Mouth; shaft drops; close camera | `--bf-test=mouth-check`, `=drop-check`, `=cave-camera`, `=hill-camera` | 1;3;1;1 min |
 | Autoplay | Bot: `tour` (fixed tasks) or `wander` (random input). Finds stuck places, falls, NaN, speed spikes, bodies under the floor | `tools/bot-run.sh` (`--tasks swim`, `--menu`; more at its top); each night on GitHub (`autoplay-nightly.md` on `game-latest`) | Headless: no GPU time. |
 | Replay | Play a playtest zip or bot tape back; see the drift | `tools/replay.sh FILE` (options at its top) | |

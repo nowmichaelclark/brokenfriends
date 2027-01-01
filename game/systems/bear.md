@@ -9,7 +9,8 @@ This file is part of what the build is now (`game/README.md`). It tells how this
 - **Flow** (`rust/game/src/flow.rs`, `bear/flow_glue.rs`). Speed goes from
   each movement into the next.
   - **Turns and air.** A turn at a run takes the speed around. The air
-    keeps the speed of the jump. The stick bends it, and can brake it.
+    keeps the speed of the jump. The stick bends it. A short press
+    jumps low.
   - **Landings.** From about 0.9 m, a running bear rolls and runs on. A
     bear that stands loses a part of its speed.
   - **Hits** (`knock.rs`, `knock_*` on `Bear`). A wall costs a fast bear: a
@@ -21,7 +22,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     of a fall of up to 4.3 m. Jump 0.25 s before a wall catches it at up to
     12 m/s; the stick alone holds 5.
   - **Roll.** The let-go button (C or B) on the ground, in a run, rolls the
-    bear. It uses 3% of the stamina.
+    bear. It uses 3% stamina.
   - **Seat slide.** Over a steep edge, or after a fast landing on a slope,
     the bear sits down and slides. The stick to the side carves. The stick up
     the hill brakes, and on a steep face the paws then hold. Without a brake,
@@ -60,9 +61,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     the edge of a ledge, the bear moves onto the top in 0.2 s and goes on.
   - **Overhang.** With two arms, the bear goes on hand over hand under rock of
     up to 150 degrees (`hang_max_degrees`), slower, for up to 3 times the
-    strength, also when it holds still. A leap grabs a roof too. Up its rope,
-    it takes the rock at the spike. Where it can't go on, the paws feel for a
-    way on both sides.
+    strength, also when it holds still. A leap grabs a roof, and so does a jump
+    in the wedge under it. Up its rope, it takes the rock at the spike. With
+    no way on, a paw feels for a hold and slips back (`blocked.rs`).
   - **Hop up (R20).** Jump makes a hop 0.35 m up the wall in 0.25 s, for
     4% of the stamina. A press just as it ends makes the next one go higher
     for half (`hop_rhythm`).
@@ -151,8 +152,7 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     back in a stop. The head leads. The paws, the ears and the hump stay
     behind and swing back (`spring.rs`).
   - **Jump and landing** (`arms.rs`). One leg pushes. The legs reach for
-    the ground, and the paws for a wall. A landing takes the body 4 to
-    8 cm down.
+    the ground, and the paws for a wall. A landing sinks 4 to 8 cm.
   - **Hit** (`bonk.rs`). The side that hits is flat for a moment, and the
     head and the arms go on.
   - **Dive** (`anim_swim.rs`). A fast bear that comes down into deep
@@ -228,13 +228,12 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     one static body and one draw call. A dangling thread is one line
     mesh.
 - **`BfFollowCamera`** is the third-person camera. It reads the heightmap and
-  comes nearer when the ground is in the way. It stops above
-  each triangle of the ground mesh. If the look point is in the
-  ground on a steep wall, the camera moves it out (`look_clearance_m`).
+  comes nearer when the ground is in the way. If the look point is in
+  the ground, the camera moves it out (`look_clearance_m`).
   - **The look belongs to the player** (Mikey, 2026-12-23). The camera
     never turns the look away because a hill, a wall, a rock or a roof is
-    in the way. Two exceptions wait for his word: `slide_camera` and
-    `open_camera`.
+    in the way. Three exceptions wait for his word: `slide_camera`,
+    `open_camera`, and the one on the rope (off).
   - **The way to the bear** (`motion::Boom`). From 1.8 m to 0.9 m, the
     camera is on a line from the look point. Nearer than that, the way
     bends up to a point over the head (`close_rise_m`). The camera takes
@@ -244,14 +243,14 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     degrees at most) and tilts up, to 70 degrees.
   - **The fade.** The bear fades from 0.38 m to 0.2 m
     (`BfBear::set_shown`). Its shadow stays.
-  - **Speed.** It comes nearer in some frames on open ground, else at
-    once. It goes back at 4 m/s.
-  - **A long slide.** Behind a bear that slides down a steep face is only
-    the face. There the camera goes up and looks down the way
+  - **Speed.** It comes nearer fast and goes back at 4 m/s.
+  - **A long slide.** The camera goes up and looks down the way
     (`slide_camera`), until the player turns the look.
   - **Below an edge.** If a bear that hangs or climbs has rock behind it,
     the camera goes over the edge to the open side (`open_camera`), until
     the player turns the look. A held stick keeps its way in the world.
+  - **On the rope** (switch `camera`, off; `rope_view.rs`): beside the wall
+    and down in a rappel, behind one end of a swing.
   - **No free place at all** (between stepping stones): only then it goes
     up or turns around the bear (S-247).
   - **Check:** `--bf-test=hill-camera` (`check-tools.md`).

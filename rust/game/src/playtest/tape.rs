@@ -24,6 +24,7 @@
 //! a <tick> go_to <x> <y> <z> <look x> <look z>
 //! a <tick> seam <limb 0-3> <health>
 //! a <tick> tumble <0|1>
+//! a <tick> switch <name> <value>       a switch of the bear (`bear_options.rs`)
 //! p <tick> <x> <y> <z> <state>         the bear after the tick (each second)
 //! t <tick>                             the ticks so far (each flush)
 //! ```
@@ -55,6 +56,9 @@ pub struct TapeInput {
     pub rope: bool,
     pub rope_up: bool,
     pub rope_down: bool,
+    /// The two triggers: aim, and throw.
+    pub aim: bool,
+    pub throw: bool,
 }
 
 impl TapeInput {
@@ -67,6 +71,8 @@ impl TapeInput {
             (self.rope, 'r'),
             (self.rope_up, 'u'),
             (self.rope_down, 'd'),
+            (self.aim, 'a'),
+            (self.throw, 't'),
         ] {
             if on {
                 s.push(c);
@@ -93,6 +99,8 @@ pub enum Action {
     Seam { limb: u8, health: f32 },
     /// The dev throw (`tumble_now`).
     Tumble { hard: bool },
+    /// A switch of the bear and its rope (`crate::bear_options`).
+    Switch { key: String, value: u8 },
 }
 
 /// One zone of a tape.
@@ -208,6 +216,7 @@ impl TapeWriter {
             ),
             Action::Seam { limb, health } => writeln!(self.out, "a {t} seam {limb} {health:?}"),
             Action::Tumble { hard } => writeln!(self.out, "a {t} tumble {}", u8::from(*hard)),
+            Action::Switch { key, value } => writeln!(self.out, "a {t} switch {key} {value}"),
         };
     }
 
@@ -340,6 +349,8 @@ pub fn parse(text: &str) -> Result<Tape, String> {
                     rope: flags.contains('r'),
                     rope_up: flags.contains('u'),
                     rope_down: flags.contains('d'),
+                    aim: flags.contains('a'),
+                    throw: flags.contains('t'),
                 };
                 let segment = &mut tape.segments[s];
                 segment.ticks = segment.ticks.max(t + 1);
@@ -359,6 +370,10 @@ pub fn parse(text: &str) -> Result<Tape, String> {
                     },
                     Some(&"tumble") => Action::Tumble {
                         hard: num(3)? > 0.5,
+                    },
+                    Some(&"switch") => Action::Switch {
+                        key: words.get(3).ok_or_else(|| bad("no switch"))?.to_string(),
+                        value: num(4)?.clamp(0.0, 255.0) as u8,
                     },
                     _ => return Err(bad("unknown action")),
                 };
@@ -729,6 +744,10 @@ mod tests {
         }
         w.zone(42, true);
         w.action(&Action::Tumble { hard: true });
+        w.action(&Action::Switch {
+            key: "throw".into(),
+            value: 2,
+        });
         for _ in 0..10 {
             w.input(TapeInput::default());
             w.end_tick([0.0; 3], "tumble");
@@ -768,7 +787,14 @@ mod tests {
         assert_eq!(s.checks[0].1, [5.9, 1.0, 2.0]);
         let s2 = &tape.segments[1];
         assert_eq!((s2.seed, s2.seeded, s2.ticks), (42, true, 10));
-        assert_eq!(s2.actions, vec![(0, Action::Tumble { hard: true })]);
+        let throw = Action::Switch {
+            key: "throw".into(),
+            value: 2,
+        };
+        assert_eq!(
+            s2.actions,
+            vec![(0, Action::Tumble { hard: true }), (0, throw)]
+        );
         assert!(!s2.is_empty());
     }
 

@@ -3,6 +3,7 @@
 //! `crate::dev_menu::BfDevMenu` shows it and carries out the actions.
 
 use super::bench::TestKind;
+use crate::bear_options::{Options, SWITCHES};
 
 /// The view distances that the menu can force, in metres. `None` is the
 /// normal value: the distance of the smog.
@@ -13,6 +14,8 @@ pub enum Page {
     Main,
     Tests,
     Limbs,
+    /// The switches of the bear and its rope (S-270).
+    Bear,
 }
 
 /// The names of the limbs, in the order of the "Limbs" page. They are
@@ -63,6 +66,8 @@ pub enum Action {
     /// Throw the bear, so it tumbles. `true` is a hard throw that can
     /// tear limbs.
     Tumble(bool),
+    /// Set a switch of the bear (`bear_options.rs`).
+    SetSwitch(&'static str, u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,8 @@ enum Kind {
     Save,
     TestsPage,
     LimbsPage,
+    BearPage,
+    Switch(usize),
     NextObstacle,
     Scatter,
     Rocks,
@@ -125,6 +132,8 @@ pub struct MenuState {
     pub test_running: bool,
     /// The limbs that the bear has: left arm, right arm, left leg, right leg.
     pub limbs: [bool; 4],
+    /// The switches of the bear.
+    pub options: Options,
 }
 
 impl Default for MenuState {
@@ -147,6 +156,7 @@ impl Default for MenuState {
             smog_distance_m: 0.0,
             test_running: false,
             limbs: [true; 4],
+            options: Options::default(),
         }
     }
 }
@@ -167,6 +177,7 @@ impl MenuState {
                 Kind::NewZone,
                 Kind::Seed,
                 Kind::View,
+                Kind::BearPage,
                 Kind::LimbsPage,
                 Kind::Save,
                 Kind::TestsPage,
@@ -179,6 +190,10 @@ impl MenuState {
                 Kind::NearestMouth,
                 Kind::Recipe,
             ],
+            Page::Bear => (0..SWITCHES.len())
+                .map(Kind::Switch)
+                .chain([Kind::Back])
+                .collect(),
             Page::Limbs => vec![
                 Kind::Limb(0),
                 Kind::Limb(1),
@@ -268,6 +283,8 @@ impl MenuState {
             Kind::Save => "Save playtest".into(),
             Kind::TestsPage => "Tests ...".into(),
             Kind::LimbsPage => "Limbs ...".into(),
+            Kind::BearPage => "Bear and rope ...   (the new moves, on and off)".into(),
+            Kind::Switch(i) => self.options.line(i),
             Kind::Limb(i) => {
                 let name = ["Left arm", "Right arm", "Left leg", "Right leg"][i];
                 format!("{name}: {}", if self.limbs[i] { "there" } else { "gone" })
@@ -321,6 +338,7 @@ impl MenuState {
             Page::Main => "Dev menu",
             Page::Tests => "Dev menu: tests",
             Page::Limbs => "Dev menu: limbs",
+            Page::Bear => "Dev menu: bear and rope",
         }
     }
 
@@ -360,6 +378,12 @@ impl MenuState {
                 self.view = (self.view as i32 + direction).rem_euclid(n) as usize;
                 Action::SetViewDistance(self.view_distance())
             }
+            Kind::Switch(i) => {
+                let key = SWITCHES[i].key;
+                let value = self.options.next(key, direction);
+                self.options.set(key, value);
+                Action::SetSwitch(key, value)
+            }
             _ => Action::None,
         }
     }
@@ -383,7 +407,12 @@ impl MenuState {
                 Action::SetRecipe(self.recipe_seeded)
             }
             Kind::Seed => Action::MakeZone(self.seed),
-            Kind::View => self.adjust(1),
+            Kind::View | Kind::Switch(_) => self.adjust(1),
+            Kind::BearPage => {
+                self.page = Page::Bear;
+                self.cursor = 0;
+                Action::None
+            }
             Kind::Save => Action::SavePlaytest,
             Kind::TestsPage => {
                 self.page = Page::Tests;
@@ -516,13 +545,14 @@ mod tests {
         assert_eq!(m.seed, 6);
         m.down();
         m.down();
+        m.down();
         // The "Limbs" page opens, and B goes back.
         assert_eq!(m.activate(), Action::None);
         assert_eq!(m.page, Page::Limbs);
         assert_eq!(m.back(), Action::None);
         assert_eq!(m.page, Page::Main);
         // B puts the cursor at the top again.
-        for _ in 0..7 {
+        for _ in 0..8 {
             m.down();
         }
         assert_eq!(m.activate(), Action::SavePlaytest);
@@ -531,7 +561,7 @@ mod tests {
     #[test]
     fn limbs_page() {
         let mut m = MenuState::default();
-        for _ in 0..6 {
+        for _ in 0..7 {
             m.down();
         }
         m.activate();
@@ -551,6 +581,31 @@ mod tests {
         m.down();
         assert_eq!(m.activate(), Action::Tumble(true));
         m.down();
+        assert_eq!(m.activate(), Action::None);
+        assert_eq!(m.page, Page::Main);
+    }
+
+    #[test]
+    fn the_bear_page_changes_the_switches() {
+        let mut m = MenuState::default();
+        for _ in 0..6 {
+            m.down();
+        }
+        assert_eq!(m.activate(), Action::None);
+        assert_eq!(m.page, Page::Bear);
+        assert_eq!(m.lines().0.len(), SWITCHES.len() + 1);
+        // Left and right go through the values, and A goes to the next one.
+        assert_eq!(m.adjust(1), Action::SetSwitch("throw", 0));
+        assert_eq!(m.adjust(1), Action::SetSwitch("throw", 1));
+        assert_eq!(m.adjust(-1), Action::SetSwitch("throw", 0));
+        m.down();
+        assert_eq!(m.activate(), Action::SetSwitch("release", 1));
+        m.down();
+        assert_eq!(m.activate(), Action::SetSwitch("give", 0));
+        assert!(m.lines().0[2].ends_with(": off"));
+        m.up();
+        m.up();
+        m.up();
         assert_eq!(m.activate(), Action::None);
         assert_eq!(m.page, Page::Main);
     }
@@ -601,7 +656,7 @@ mod tests {
     #[test]
     fn tests_page() {
         let mut m = MenuState::default();
-        for _ in 0..8 {
+        for _ in 0..9 {
             m.down();
         }
         assert_eq!(m.activate(), Action::None);

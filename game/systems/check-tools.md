@@ -124,3 +124,57 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
 - **Limits.** The numbers see only the outline, not the light and dark sides
   that make the bear easy to find, so look at the pictures too. It needs a
   window. About 2 min for each seed in a cloud container.
+
+## Bear course (Mikey, 2026-12-30)
+
+- **Start.** `tools/bear-course.sh OUT` (scores), `--compare OLD_OUT` (two
+  builds side by side), `--film` (clips). `BfBearCourse`
+  (`rust/game/src/bear_course.rs`) is the node. The cases, the stage and the
+  script language are in `rust/game/src/playtest/course.rs`.
+- **Cases.** 80 short runs. The ten `rope_...` cases need a build with the
+  rope; other builds skip them. A built stage over the zone has a flat floor,
+  drops, a gap, steps, slopes, a wall and a face with little grip. The water
+  cases use the largest lake with a built jetty, and `real_...` cases use
+  the ground of seeds 1, 7 and 42. Some bears have lost limbs, and the
+  `chain_...` cases join many moves.
+- **Input.** Events of a gamepad, with a fixed camera look. A step of a
+  script ends when the bear is there (`@climb`, `@land`), so a faster bear
+  still gets the same course. Try your own: `--script "wall|r|f+jog @climb; f 1"`.
+- **Numbers.** The head of `tools/bear_course_table.py` explains each one:
+  sudden moves of a part, sliding soles, limbs in the ground, the answer to
+  the input, the speed before and after, time without control.
+- **Limits.** It reads the nodes by their names (`Body`, `LeftLeg`). The
+  places of the real cases move when the zones change, so compare those only
+  between builds with the same zones. The numbers do not say that a move
+  feels good.
+
+## Bear trips (Mikey, 2026-12-30)
+
+- **Start.** `tools/bear-trip.sh OUT --seeds 7,22` (two trips for each zone, one
+  careful and one reckless), `--cave 7` (through a cave), `--list` (what a zone
+  has), `--film`, `--cost`. `BfBearTrip` (`rust/game/src/bear_trip.rs`) is the
+  node, and `rust/game/src/playtest/trip.rs` has the player.
+- **The player.** A bot goes from one thing in view to the next: a top, a
+  waterfall, a lake, a rock form, an edge. It finds its way over the land with
+  the taste of its style. The careful one plants the spike before an edge and
+  rests. The reckless one runs, slides, leaps and throws the rope in the fall.
+  It uses the events of a gamepad and the play camera, also the right stick.
+- **Numbers.** The head of `tools/bear_trip_table.py` explains them: how much
+  the bear moves, dead stops, stuck and dull times, throws that find nothing,
+  lost limbs with what came before, and the time in which the camera does not see
+  the bear.
+- **Limits.** The bot is not a person. It keeps away from the obstacles. It can
+  try a bad way for some seconds, so look at the film before you call a place
+  bad. The numbers do not say that a trip is fun.
+
+## Touch check (Mikey, 2027-01-01)
+
+- **Start.** The bear course and the bear trips always write `touch.tsv` in the
+  folder of a run (`--bf-touch=FILE`, node `BfTouchCheck`, `touch_check.rs`).
+  `tools/touch-table.py FILE...` adds them up.
+- **What it finds.** In each step, a part of the drawn bear that is more than
+  2 cm in the rock, the drawn rope in the ground or in a body, and a rope
+  through the head: how long, how deep, where, and in what.
+- **Limits.** It reads the meshes with straight legs, but the shader bends the
+  knees, so a leg on a slope reads up to 13 cm where the film shows none. Some
+  cm of an ear or a paw in a roll are normal for a soft bear.

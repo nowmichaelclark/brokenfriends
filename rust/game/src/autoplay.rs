@@ -87,6 +87,8 @@ struct Active {
     camera: CameraProbe,
     /// The game time of this seed, in seconds.
     seed_t: f64,
+    /// The times of the last ends of a swim (a leap out of the water is none).
+    swims_at: Vec<f64>,
     /// The time after a teleport, in which a bear below the ground
     /// does not fail the build.
     grace_left: f32,
@@ -549,6 +551,7 @@ impl BfAutoplay {
                 ..Default::default()
             }),
             seed_t: 0.0,
+            swims_at: Vec::new(),
             grace_left: 0.0,
             sent: Pad::default(),
             sent_stick: [0.0, 0.0],
@@ -611,6 +614,7 @@ impl BfAutoplay {
         a.physics = PhysicsChecks::new(physics);
         a.body_check_left = 0.0;
         a.seed_t = 0.0;
+        a.swims_at.clear();
         a.phase = Phase::Zone {
             requested: false,
             waited: 0.0,
@@ -805,6 +809,22 @@ impl BfAutoplay {
                     a.run.as_ref().map_or("?", |r| r.name()),
                     a.run.as_ref().map_or("", |r| r.leg_name())
                 );
+            }
+            if e.starts_with("swim_end") {
+                a.swims_at.retain(|t| a.seed_t - t < 6.0);
+                a.swims_at.push(a.seed_t);
+                if a.swims_at.len() >= 4 {
+                    a.swims_at.clear();
+                    a.seed.counts.swim_loops += 1;
+                    godot_print!(
+                        "BfAutoplay: seed {} swim loop at ({:.1}, {:.1}, {:.1}), task {}",
+                        a.seed.seed,
+                        pos.x,
+                        pos.y,
+                        pos.z,
+                        a.run.as_ref().map_or("?", |r| r.name())
+                    );
+                }
             }
             if e == "grab" {
                 if let Some(Found::ClimbLoop { .. }) =

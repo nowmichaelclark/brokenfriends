@@ -1603,6 +1603,8 @@ pub struct Counts {
     /// The swims, the ways out of the water by a pull-up, the ways into a
     /// cave and the falls that the bear went into (S-171, S-204).
     pub swims: u32,
+    /// The places where the bear went in and out of the swim 4 times in 6 s.
+    pub swim_loops: u32,
     pub bank_exits: u32,
     pub caves: u32,
     pub falls: u32,
@@ -1834,8 +1836,8 @@ impl AutoReport {
             }
             let c = &r.counts;
             s.push_str(&format!(
-                "- water and caves: {} swims, {} bank pull-ups, {} times into a cave, {} times into a fall\n",
-                c.swims, c.bank_exits, c.caves, c.falls
+                "- water and caves: {} swims, {} bank pull-ups, {} times into a cave, {} times into a fall, {} swim loops\n",
+                c.swims, c.bank_exits, c.caves, c.falls, c.swim_loops
             ));
             s.push('\n');
         }

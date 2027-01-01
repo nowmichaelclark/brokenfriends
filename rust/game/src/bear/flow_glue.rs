@@ -1133,6 +1133,10 @@ impl BfBear {
         let position = path.at(time) + Vec3::Y * lift;
         self.base_mut().set_global_position(to_godot(position));
         self.base_mut().set_velocity(Vector3::ZERO);
+        if let Some(wall) = self.goes_over_edge() {
+            // It turns around on the way, with its face to the wall.
+            self.turn_to((-wall.x).atan2(-wall.z), delta);
+        }
         if part < 1.0 {
             self.mode = Mode::Mantle { time };
             return;
@@ -1140,6 +1144,12 @@ impl BfBear {
         self.mode = Mode::Walk;
         self.after_change();
         self.base_mut().set_velocity(to_godot(path.end));
+        // The way ends a little over the ground. The feet go onto it at once, so
+        // the walk goes on with no moment in the air.
+        if path.end.y >= 0.0 {
+            self.base_mut().apply_floor_snap();
+        }
+        self.hangs_over_edge();
     }
 
     /// Writes what the animation reads about this step.
@@ -1276,7 +1286,11 @@ impl BfBear {
         };
         view.hang += (hangs - view.hang).clamp(-5.0 * delta, 5.0 * delta);
         view.hop_row = self.rhythm.row;
-        view.blocked = matches!(mode, Mode::Climb(c) if c.blocked > 0.35);
+        view.blocked = match mode {
+            Mode::Climb(c) => c.blocked > 0.35 || self.stall.is_stuck(),
+            Mode::Walk => on_floor && self.corner.is_shut(),
+            _ => false,
+        };
         view.balance = balance.level;
         view.tip = balance.tip;
         view.stumble = balance.stumble > 0.0;

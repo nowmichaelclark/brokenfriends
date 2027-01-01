@@ -33,7 +33,6 @@ session sorts them.
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
 - Climb: let the climb movement use the holds of the hands (for example, no move up when no hand finds a hold), so the look and the rule agree.
-- Climb: at a mantle, put the paws on the top of the ledge and pull the body up over them.
 - Limbs: a lower collision capsule for a bear that lies (no legs), so it can crawl under low things.
 - Limbs: a "pull, rest" rhythm in the speed of the one-arm drag, not only in the look.
 - Smoke edge: the bear sees nothing in the smoke, so it cannot find the way out. Idea: a lighter patch (the sun) or a wind sound on the side of the zone centre.
@@ -104,14 +103,11 @@ session sorts them.
 - Zone load: the Terrain3D import runs on the main thread for 150 to 290 ms at each zone change (PR 72).
 - Decisions: `cutscene.rs` and `assumed.md` name R33 (music and scenes in the game), but `decisions.md` has no R33.
 - Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
-- Climbing: a bear that pushes into a very slippery wall (grip 0.10, seed 1 plain near (369, 163)) grabs it and slides off again about two times a second, at the foot of the wall. Ask Mikey if a short "cannot hold" pose is better.
 - CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
 - Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap. Try `buffer_seconds` 0.6.
-- Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
-- Swimming: on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9), 32 swims in 23 s. The bed is 0.7 m deep with an edge of 0.5 m.
 - Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.
 - Swimming: obstacles under water (Mikey, 2026-12-20: "at some point").
-- Swimming: a fast river holds the bear 6 to 9 cm too low (swim check, seeds 1 and 42).
 - Swimming: time the view under water on the laptop.
 - Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.
 - Bear: a short press of jump gives a low jump.
+- Rope: behind a bear that swims away from a steep bank, the drawn rope cuts up to 17 cm through the edge of the bank (touch check, seeded seed 9, 2027-01-01). Around a built edge it is 2 cm.

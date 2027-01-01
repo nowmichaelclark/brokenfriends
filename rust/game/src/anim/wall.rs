@@ -357,6 +357,14 @@ impl BearAnim {
             self.holds[i] = hold;
             on.targets[i] = Some(to_model * (hold.pos - origin));
         }
+        // No way on: one paw feels for a hold and slips back. The other one
+        // holds the bear.
+        if let Some((arm, at)) = self.feeling_paw().filter(|_| now.limbs.arms() == 2) {
+            if let Some(target) = &mut on.targets[arm] {
+                *target += Vec3::new(SIDE[arm] * 0.25 * at.x, at.x, -at.y);
+                on.back = on.back.max(8.0 * at.x.max(0.0));
+            }
+        }
 
         if self.gallops {
             // The back bends when the feet come up below the belly, and it is
@@ -603,7 +611,10 @@ impl BearAnim {
     pub(super) fn vaults(now: &Now) -> bool {
         let v = &now.view;
         let feet = now.limbs.has(2) && now.limbs.has(3);
-        v.state == MoveState::Mantle && v.rise > 0.0 && v.rise < VAULT_RISE_M && feet
+        // The last bit of a climb is low too, but the bear hangs on its paws there.
+        let climbed = v.before == MoveState::Climb;
+        let low = v.rise > 0.0 && v.rise < VAULT_RISE_M;
+        v.state == MoveState::Mantle && low && feet && !climbed
     }
 
     /// The bear pulls itself over an edge: the hands stay on it and push

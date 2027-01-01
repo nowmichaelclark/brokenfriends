@@ -287,6 +287,34 @@ impl Rhythm {
     }
 }
 
+/// Notices a bear that pushes on and does not come on. Under far leaning rock
+/// it moves a little to and fro, so one step says nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stall {
+    at: Vec3,
+    /// How long the bear pushes at one place, in seconds.
+    pub time: f32,
+}
+
+/// A bear that goes this far comes on, in meters, and one that does not do it
+/// in this time is stuck, in seconds.
+const STALL_M: f32 = 0.12;
+const STALL_S: f32 = 0.7;
+
+impl Stall {
+    pub fn update(&mut self, at: Vec3, pushes: bool, dt: f32) {
+        if pushes && at.distance(self.at) < STALL_M {
+            self.time += dt;
+        } else {
+            *self = Self { at, time: 0.0 };
+        }
+    }
+
+    pub fn is_stuck(&self) -> bool {
+        self.time > STALL_S
+    }
+}
+
 /// Gives the stamina that the climb uses each second. A bear that
 /// holds still on firm ground uses none, but under a roof its arms get tired.
 /// A steep surface uses more.
@@ -935,6 +963,24 @@ mod tests {
             let went = c.centre - top.centre;
             assert!(went.length() > 1.0 && went.y <= 0.0, "{input} {went}");
         }
+    }
+
+    #[test]
+    fn a_bear_that_jitters_at_one_place_is_stuck_and_a_slow_climb_is_not() {
+        let play = |speed: f32, jitter: f32| {
+            let mut s = Stall::default();
+            for i in 0..180 {
+                let y = speed * i as f32 * DT + jitter * (i % 2) as f32;
+                s.update(Vec3::Y * y, true, DT);
+            }
+            s
+        };
+        assert!(play(0.0, 0.03).is_stuck());
+        assert!(!play(0.25, 0.01).is_stuck());
+        // The stick lets go: it rests.
+        let mut s = play(0.0, 0.0);
+        s.update(Vec3::ZERO, false, DT);
+        assert!(!s.is_stuck());
     }
 
     #[test]

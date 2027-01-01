@@ -32,6 +32,7 @@ KB = 1024
 LIMITS = {
     "CLAUDE.md": 5,
     "plan/QUEUE.md": 9,  # and 90 lines (tools/check-plan.py)
+    "plan/BEAR-QUEUE.md": 6,
     "plan/rows.md": 36,
     "plan/decisions.md": 10,
     "plan/inbox.md": 15,

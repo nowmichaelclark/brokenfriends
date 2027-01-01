@@ -378,3 +378,4 @@ Each line is a choice that a session made because the plans did not answer it. M
 - **Mineral worlds** (`mineral-worlds.md`): share (1 in 4), colours, sizes. Mikey: too bright? Should lava and hot lakes burn? Planets? Living plants? Valleys too clear?
 - **Giant places** (2026-12-24, `giant-places.md`): all guesses. Mikey: too striped? Stars too bright?
 - **Flow of the bear** (2026-12-30, `systems/bear.md`): all numbers are guesses. In play: too slippery, too kind, or right? Should the camera rise in a long slide, and turn below an edge? Are the ball and the climb under roofs fun?
+- **The rope** (`systems/rope.md`): times, reach and the best place are guesses. Mikey: is letting go of RT right as the yank? X for down, Y for up?

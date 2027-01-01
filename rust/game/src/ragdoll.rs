@@ -205,6 +205,14 @@ impl Ragdoll {
         self.bodies.iter().find(|b| b.id == id)
     }
 
+    /// The parts as they are drawn now, each with its mesh.
+    pub fn seen(&self) -> Vec<(PartId, Gd<MeshInstance3D>)> {
+        self.bodies
+            .iter()
+            .filter_map(|b| b.shapes.first().map(|s| (b.id, s.mesh.clone())))
+            .collect()
+    }
+
     /// The body of the bear, if it is there.
     pub fn torso(&self) -> Option<Gd<RigidBody3D>> {
         self.body(PartId::Body).map(|b| b.node.clone())

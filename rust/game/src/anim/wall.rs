@@ -72,6 +72,12 @@ const GALLOP_DUTY: f32 = 0.40;
 /// The most speed of a paw in a gallop as it reaches, in m/s to the body.
 const GALLOP_REACH: f32 = 2.0;
 
+/// A paw comes off the rock by this much on its way to the next hold, in metres.
+/// More looks as if the bear reaches from behind itself.
+const PAW_LIFT_M: f32 = 0.012;
+/// A paw stays this part of the arm length away from its shoulder.
+const PAST_SHOULDER: f32 = 0.55;
+
 /// The bear steps onto an edge up to this height, in metres. A higher one
 /// needs the hands.
 const VAULT_RISE_M: f32 = 0.24;
@@ -104,6 +110,20 @@ fn around(from: Vec3, to: Vec3, u: f32, past: Vec3) -> Vec3 {
     let way = (a.lerp(b, u) + bow).normalize_or(past);
     let length = from.length() + (to.length() - from.length()) * u;
     straight.lerp(way * length, turned)
+}
+
+/// The way of a paw to its next hold (Mikey, 2027-01-01): straight there, in front
+/// of the shoulder. Only a paw that comes from beside or behind the body (the
+/// first grab) goes around the shoulder, and not through it.
+fn arm_way(from: Vec3, to: Vec3, u: f32, joint: Vec3, turn: Quat, side: f32) -> Vec3 {
+    let in_front = (from - joint).dot(turn * Vec3::Z);
+    let bent = 1.0 - smooth((in_front - 0.02) / 0.04);
+    let straight = from.lerp(to, u);
+    if bent == 0.0 {
+        return straight;
+    }
+    let past = turn * Vec3::new(side * 0.6, 0.0, 0.8);
+    straight.lerp(around(from - joint, to - joint, u, past) + joint, bent)
 }
 
 impl BearAnim {
@@ -226,14 +246,21 @@ impl BearAnim {
                         u: if i % 2 == 0 { 0.0 } else { -0.3 },
                     },
                     None => HoldState::Free {
-                        retry: HOLD_RETRY_S,
+                        // Not all limbs in the same step.
+                        retry: HOLD_RETRY_S * (1.0 + 0.12 * i as f32),
                     },
                 },
                 HoldState::Held => {
                     let at = to_model * (hold.pos - origin);
                     let offset = Vec2::new(at.x - home.x, at.y - home.y);
                     // A limb that is much too far away does not wait.
-                    let far = offset.length() > 2.6 * p.hold_step;
+                    // On the way down, a paw lets go before its arm is straight up.
+                    let hold_step = if i < 2 && along.y < 0.0 && offset.y > 0.0 {
+                        0.6 * p.hold_step
+                    } else {
+                        p.hold_step
+                    };
+                    let far = offset.length() > 2.6 * hold_step;
                     // A foot steps with the hand of the other side.
                     let pair = 3 - i.min(3);
                     let with_hand = i < 2
@@ -241,7 +268,7 @@ impl BearAnim {
                         || matches!(self.holds[pair].state, HoldState::Reach { .. })
                         || offset.length() > 1.5 * p.hold_step;
                     let steps = with_hand && !partner_moves || far;
-                    if offset.length() > p.hold_step && steps {
+                    if offset.length() > hold_step && steps {
                         // Reach ahead in the climb direction, so the hold is
                         // near the home when the step ends.
                         let lead = along * step_time + dir * (0.3 * p.hold_step);
@@ -312,7 +339,7 @@ impl BearAnim {
                     hold.pos += now.step + hold.speed * dt;
                 }
                 HoldState::Reach { from, to, u } => {
-                    let lift = p.hold_lift * if i < 2 { 1.3 } else { 1.0 };
+                    let lift = if i < 2 { PAW_LIFT_M } else { p.hold_lift };
                     let from = if u < 0.0 {
                         // The limb swings on while it waits.
                         let on = from + hold.speed * dt;
@@ -325,14 +352,8 @@ impl BearAnim {
                     let swing = hold.speed * (step_time * t * (1.0 - t) * (1.0 - t));
                     let mut way = (home_world + from).lerp(to, smooth(u));
                     if i < 2 {
-                        // An arm goes around its shoulder, not through it.
                         let joint = origin + turn * (rig.body_joint + rig.limb_joint[i]);
-                        way = around(
-                            home_world + from - joint,
-                            to - joint,
-                            smooth(u),
-                            turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8),
-                        ) + joint;
+                        way = arm_way(home_world + from, to, smooth(u), joint, turn, SIDE[i]);
                     }
                     hold.pos = way + swing + out * lift * (PI * t).sin().powi(2);
                     hold.speed *= if u < 0.0 { (-9.0 * dt).exp() } else { 1.0 };
@@ -346,11 +367,11 @@ impl BearAnim {
                 // Never through the shoulder: a paw near it goes past it.
                 let joint = origin + turn * (rig.body_joint + rig.limb_joint[i]);
                 let off = hold.pos - joint;
-                let near = 1.0 - off.length() / (0.75 * rig.limb_tip[i].length());
+                let near = 1.0 - off.length() / (PAST_SHOULDER * rig.limb_tip[i].length());
                 if near > 0.0 {
                     let past = turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8);
                     let out = (off + past * 0.05).normalize_or(past);
-                    let push = 0.75 * rig.limb_tip[i].length() - off.length();
+                    let push = PAST_SHOULDER * rig.limb_tip[i].length() - off.length();
                     hold.pos += out * push * smooth(near / 0.3);
                 }
             }
@@ -508,18 +529,13 @@ impl BearAnim {
         match hold.state {
             HoldState::Reach { from, to, u } => {
                 let out = turn * -Vec3::Z;
-                let lift = if i < 2 { 0.050 } else { 0.042 };
+                let lift = if i < 2 { 1.6 * PAW_LIFT_M } else { 0.042 };
                 // A limb that is in the air already goes no further out.
                 let is_out = (home_world + from - to).dot(out).max(0.0);
                 let lift = (lift - is_out).max(0.0);
                 let mut way = (home_world + from).lerp(to, smooth(u));
                 if i < 2 {
-                    way = around(
-                        home_world + from - joint,
-                        to - joint,
-                        smooth(u),
-                        turn * Vec3::new(SIDE[i] * 0.6, 0.0, 0.8),
-                    ) + joint;
+                    way = arm_way(home_world + from, to, smooth(u), joint, turn, SIDE[i]);
                 }
                 hold.pos = way + out * lift * (PI * u).sin();
             }

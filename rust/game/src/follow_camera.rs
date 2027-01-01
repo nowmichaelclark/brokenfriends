@@ -891,6 +891,17 @@ impl ICamera3D for BfFollowCamera {
             .y
             .max(water_at(position.x, position.z) + near_radius);
         drop(terrain);
+        // In a tight place, the end of the way can be at the bear: the camera
+        // goes up off it, if there is room.
+        let feet = bear.get_global_position();
+        if let Some(up) = off_the_bear(to_array(position), to_array(feet)) {
+            let free = bodies
+                .as_ref()
+                .and_then(|b| b.sweep(position, Vector3::UP, up));
+            if free.is_some_and(|d| d >= up - 1e-3) {
+                position.y += up;
+            }
+        }
         // A hit shakes the place of the camera, never the look.
         if let Ok(b) = bear.clone().try_cast::<BfBear>() {
             position += to_vector(b.bind().hit_shake().to_array()) * self.hit_shake_m;
@@ -954,6 +965,20 @@ impl Eased {
         self.at = goal + (off + push * dt) * fade;
         self.speed = (self.speed - rate * push * dt) * fade;
     }
+}
+
+/// The camera stays this far from the middle of the bear, in metres.
+const OFF_THE_BEAR_M: f32 = 0.33;
+
+/// How far a camera that is at the bear goes up to be off it. `None`: it is off
+/// it, or it is below the middle of the bear.
+fn off_the_bear(camera: [f32; 3], feet: [f32; 3]) -> Option<f32> {
+    let side = (camera[0] - feet[0]).hypot(camera[2] - feet[2]);
+    let over = camera[1] - feet[1] - BEAR_MIDDLE_M;
+    let least = (OFF_THE_BEAR_M * OFF_THE_BEAR_M - side * side)
+        .max(0.0)
+        .sqrt();
+    (over >= 0.0 && over < least).then_some(least - over)
 }
 
 /// The camera stands at most this far to the side of a wall that the bear swings
@@ -1355,6 +1380,18 @@ fn terrain_collision_rid(terrain: &Gd<BfTerrain>) -> Option<Rid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_at_the_bear_goes_up_off_it() {
+        let feet = [5.0, 2.0, -3.0];
+        // The places of the tour of 2027-01-01 (seeds 1 and 42).
+        for (x, y) in [(0.18, 0.22), (0.25, 0.1), (0.3, 0.0)] {
+            let up = off_the_bear([5.0 + x, 2.2 + y, -3.0], feet).unwrap();
+            assert!((x.hypot(y + up) - OFF_THE_BEAR_M).abs() < 1e-4);
+        }
+        assert_eq!(off_the_bear([5.4, 2.2, -3.0], feet), None);
+        assert_eq!(off_the_bear([5.1, 2.0, -3.0], feet), None);
+    }
 
     #[test]
     fn the_camera_gets_out_of_the_way_of_a_swing() {

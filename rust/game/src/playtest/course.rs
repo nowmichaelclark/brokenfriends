@@ -11,7 +11,9 @@
 //!   `s90` (the stick turns 90 degrees each second), `jog`, `jump`, `drop`
 //!   (the let-go button, that also dives), `rope` (the button of the rope),
 //!   `up` and `down` (along the rope): the keys R, E and Q. `lt`, `rt`, `x` and
-//!   `y` are the gamepad: aim, throw, plant and down, up. All buttons are held.
+//!   `y` are the gamepad: aim, throw, plant and down, up. `lb` puts a limb back
+//!   on, and `off-Lr` takes limbs off at the start of the step (the letters of
+//!   `Case::lost`; `torn-Lr` leaves them on a thread). All buttons are held.
 //! - **Until**: a time in seconds, or `@what/limit` with a time limit.
 //!   `what` is `air`, `land` (on the floor after the air), `climb`, `top`
 //!   (on the feet after a climb), `tumble`, `up` (after a tumble), `swim`,
@@ -323,6 +325,10 @@ pub struct Hold {
     pub throw: bool,
     pub x: bool,
     pub y: bool,
+    /// The button that puts a limb back on.
+    pub sew: bool,
+    /// The health that the seam of each limb loses at the start of the step.
+    pub off: [f32; 4],
     /// The camera looks from this height, in degrees (below 0: up). `None`: as
     /// always. An aimed throw goes where it looks.
     pub look: Option<f32>,
@@ -409,6 +415,17 @@ fn parse_hold(text: &str) -> Option<Hold> {
             }
             "rt" => {
                 h.throw = true;
+                None
+            }
+            "lb" => {
+                h.sew = true;
+                None
+            }
+            t if t.starts_with("off-") || t.starts_with("torn-") => {
+                let (how, limbs) = t.split_once('-')?;
+                for c in limbs.chars() {
+                    h.off["LRlr".find(c)?] = if how == "off" { 1.0 } else { 0.95 };
+                }
                 None
             }
             "x" => {
@@ -642,6 +659,24 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_pad_aim", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+lt+look-22 .6 #aim; 0+lt+rt+look-22 2 #throw; 0+rt .6; 0 2.2 #yank"),
     ("rope_pad_short", "rope_wall", "", "f @z1.8/3; 0+rt .1 #throw; 0 3.5 #yank"),
     ("rope_pad_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+x .1 #plant; 0 .4; 0+x @rope/3 #over_edge; 0 .6 #hang; 0+x 1.2 #down; 0 .5; 0+y @top/8 #up; b .8 #walk_on; 0+rt .1; 0 1.5 #yank"),
+    // The button that puts a limb back on (`sew.rs`): one case for each way.
+    ("sew_arm_on_two_legs", "flat", "", "0+off-L 1.6; 0+lb .1 #sew; 0 3.2"),
+    ("sew_arm_on_one_leg", "flat", "l", "0+off-L 1.6; 0+lb .1 #sew; 0 3.2"),
+    ("sew_arm_no_legs", "flat", "lr", "0+off-L 1.6; 0+lb .1 #sew; 0 4"),
+    ("sew_arm_no_arms", "flat", "R", "0+off-L 1.6; 0+lb .1 #sew; 0 3.8"),
+    ("sew_arm_no_limbs", "flat", "Rlr", "0+off-L 1.6; 0+lb .1 #sew; 0 4.2"),
+    ("sew_leg_two_arms", "flat", "", "0+off-l 1.6; 0+lb .1 #sew; 0 3.2"),
+    ("sew_leg_no_legs", "flat", "", "0+off-lr 1.6; 0+lb .1 #sew; 0 3.2"),
+    ("sew_leg_one_arm", "flat", "R", "0+off-l 1.6; 0+lb .1 #sew; 0 3.4"),
+    ("sew_leg_arm_only", "flat", "Rl", "0+off-r 1.6; 0+lb .1 #sew; 0 3.8"),
+    ("sew_leg_no_arms", "flat", "LR", "0+off-r 1.6; 0+lb .1 #sew; 0 4.2"),
+    ("sew_leg_no_limbs", "flat", "LRl", "0+off-r 1.6; 0+lb .1 #sew; 0 4.2"),
+    ("sew_all", "flat", "", "0+off-LRlr 1.6; 0+lb 13 #sew; f 1 #walk_on; 0 .6"),
+    ("sew_water", "jetty", "", "f+jog @swim/6; f 1; 0 .8; 0+off-Lr 1.6; 0+lb 6.5 #sew; 0 1"),
+    ("sew_wall", "wall", "", "f @climb/4; f .5; 0 .5; 0+torn-l .8; 0+lb .1 #sew; 0 3.4; 0+torn-L .5; 0+lb .1 #sew_arm; 0 3.4; f 1 #climb_on"),
+    ("sew_rope", "rope_edge", "", "f @z1.55/3; 0 .4; 0+rope .1 #plant; 0 .4; f @rope/3 #over_edge; 0 1.2; 0+torn-Lr .6; 0+lb 7.5 #sew; 0 .6"),
+    ("sew_stops", "flat", "", "0+off-L 1.6; 0+lb .1 #sew; 0 .9; f 1 #walk_off; b 1; 0 .8; 0+lb .1 #sew_again; 0 3.2"),
+    ("sew_in_a_run", "flat", "", "0+off-L 1.4; b .6; f+jog .5; f+jog+lb .1 #sew; f+jog 2.8; f+jog 1 #runs_on"),
     // The rappel (`rope_wall.rs`).
     ("rappel_walk", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down 2.6 #walk_down; 0 .7 #stop; r 1 #to_the_side; 0 .4; 0+up 2 #up; 0+down @floor/9 #down; 0 .8"),
     ("rappel_bound", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+rope .1 #plant; 0 .4; 0+down @rope/3 #over_edge; 0+down .6; 0+down+jog 2 #bounds; 0 .8 #brake; 0+down+jog @floor/6 #bounds_on; 0 .8"),

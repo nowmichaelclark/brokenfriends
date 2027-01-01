@@ -206,6 +206,7 @@ impl BfBear {
                 rope_down: controls.rope.down,
                 aim: controls.rope.aim,
                 throw: controls.rope.throw,
+                sew: controls.sew,
             });
         }
         controls
@@ -239,6 +240,7 @@ impl BfBear {
                 aim: step.input.aim,
                 throw: step.input.throw,
             },
+            sew: step.input.sew,
         }
     }
 

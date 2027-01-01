@@ -260,12 +260,6 @@ Where: Claude Code (local, Mikey's laptop). Model: Sonnet 5.5, medium.
 
 Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
-## S-264
-
-**Mikey: put the bear work of December on `main`?** Draft PR #123 has it all: the round before (PR #121: a tired bear pants on its rope, a paw with no hold shows it, a way up out of a wedge) and the new rope (the throw, the give, the rappel, the way over an edge, the switches). The checks that ran and their results are in the PR. A yes to #123 closes #121 and #106 too.
-
-Where: Mikey.
-
 ## S-271
 
 **Build: small moves.** The low jump after a short press is in. Take more small moves from `inbox.md`. Each one gets a switch (`bear_options.rs`).
@@ -281,5 +275,11 @@ Where: Mikey.
 ## S-274
 
 **Mikey tries the way down.** The throw is picked (2027-01-01): "Like a heavy rope", now the start value. Two questions about feel are left: is the way down a wall fast enough, and are X for down and Y for up the right buttons, now that LT aims and RT throws and yanks? The other throws stay in the game: hold Back (or F10), page "Bear and rope".
+
+Where: Mikey.
+
+## S-275
+
+**Mikey tries the button that puts a limb back on** (LB or F, `game/systems/sewing.md`). He asked for it on 2027-01-01, with other moves for a bear that crawls, hops or has one arm. In the game: keys 1 to 4 (or the dev menu, Limbs page) take a limb off. Questions: are 2 to 3 s right, is LB the right button, and should the old way (stand still on it) stay off?
 
 Where: Mikey.

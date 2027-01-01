@@ -937,6 +937,10 @@ pub struct BfBearModel {
     /// The pose of a throw and a yank, over both.
     throw: crate::throw_pose::ThrowPose,
     throw_view: Option<crate::rope_throw::ThrowView>,
+    /// The pose of a bear that puts a limb back on, over all others.
+    sew: crate::sew_pose::SewPose,
+    sew_view: Option<crate::sew_pose::SewView>,
+    sew_thread: Option<Gd<ImmediateMesh>>,
     /// The way that the spike in the paw points, in the world.
     spike_way: Option<Vector3>,
     /// The wet value of each part, in the order of `PartId::ALL`.
@@ -1056,6 +1060,17 @@ impl BfBearModel {
         self.throw_view = throw;
     }
 
+    /// Tells the pose what the bear does to put a limb back on.
+    pub fn set_sew(&mut self, sew: Option<crate::sew_pose::SewView>) {
+        self.sew_view = sew;
+    }
+
+    /// Where the loose limb is that the bear puts on, in the world.
+    pub fn loose_limb(&self) -> Option<Transform3D> {
+        let loose = self.sew.loose()?;
+        Some(self.base().get_global_transform() * to_transform(&loose))
+    }
+
     /// The way that the spike in the paw points, in the world.
     pub fn spike_way(&self) -> Option<Vector3> {
         self.spike_way
@@ -1129,6 +1144,8 @@ impl BfBearModel {
             .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
         self.throw
             .step(self.throw_view, &input.model, &mut pose, &rig, input.dt);
+        self.sew
+            .step(self.sew_view, &input.model, &mut pose, &rig, input.dt);
         self.spike_way = self
             .throw
             .stake_in_paw()
@@ -1500,6 +1517,7 @@ impl BfBearModel {
             }
         }
         self.draw_threads(any_thread);
+        self.draw_sew_thread();
     }
 
     /// The tip velocity of a dangling limb, in m/s.
@@ -1546,6 +1564,46 @@ impl BfBearModel {
             mesh.surface_begin(godot::classes::mesh::PrimitiveType::LINE_STRIP);
             for p in &thread.points[..=LIMB_JOINT] {
                 mesh.surface_add_vertex(to_vector(*p));
+            }
+            mesh.surface_end();
+        }
+    }
+
+    /// Draws the thread that the bear sews with: two thin bands across each
+    /// other, so it has a width from each side.
+    fn draw_sew_thread(&mut self) {
+        const HALF_M: f32 = 0.0011;
+        let thread = self.sew.thread();
+        if thread.is_none() && self.sew_thread.is_none() {
+            return;
+        }
+        let mut mesh = match self.sew_thread.clone() {
+            Some(mesh) => mesh,
+            None => {
+                let mesh = ImmediateMesh::new_gd();
+                let mut node = MeshInstance3D::new_alloc();
+                node.set_name("SewThread");
+                node.set_mesh(&mesh);
+                let mut material = StandardMaterial3D::new_gd();
+                material.set_cull_mode(godot::classes::base_material_3d::CullMode::DISABLED);
+                material.set_shading_mode(ShadingMode::UNSHADED);
+                material.set_albedo(self.stitch_colour);
+                node.set_material_override(&material.upcast::<Material>());
+                self.base_mut().add_child(&node);
+                self.sew_thread = Some(mesh.clone());
+                mesh
+            }
+        };
+        mesh.clear_surfaces();
+        let Some([from, to]) = thread else {
+            return;
+        };
+        let along = (to - from).normalize_or(glam::Vec3::Y);
+        let side = along.any_orthonormal_vector();
+        for side in [side * HALF_M, along.cross(side) * HALF_M] {
+            mesh.surface_begin(godot::classes::mesh::PrimitiveType::TRIANGLE_STRIP);
+            for p in [from - side, from + side, to - side, to + side] {
+                mesh.surface_add_vertex(to_vector(p));
             }
             mesh.surface_end();
         }
@@ -1899,7 +1957,7 @@ fn to_glam(v: Vector3) -> glam::Vec3 {
     glam::Vec3::new(v.x, v.y, v.z)
 }
 
-fn to_affine(t: &Transform3D) -> glam::Affine3A {
+pub fn to_affine(t: &Transform3D) -> glam::Affine3A {
     let b = t.basis;
     glam::Affine3A::from_cols(
         to_glam(b.col_a()).into(),

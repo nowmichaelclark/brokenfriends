@@ -42,7 +42,7 @@ The bear still has no skeleton: code turns each stiff limb at its joint.
 ## Tumbles and lost limbs in water
 
 - **Tumble.** Each part of the ragdoll gets lift and drag by how much of it is in the water (`part_push`). After 1.4 s in the water (`tumble_float_seconds`) the bear swims.
-- **Lost limbs** float. A limb that is at rest for 2 s on the water freezes there. The bear sews it on when it floats beside it for 1 s.
+- **Lost limbs** float. A limb that is at rest for 2 s on the water freezes there. The bear puts it back on while it floats on its back (`sewing.md`).
 
 ## Wet fur, drops, bubbles and rings
 

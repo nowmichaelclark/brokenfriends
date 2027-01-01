@@ -210,10 +210,9 @@ This file is part of what the build is now (`game/README.md`). It tells how this
     rolls a little. At rest, it freezes and becomes static, so it
     costs almost nothing. At most 12 lost limbs stay in the world.
     One that falls through the ground far from the camera goes back on it.
-  - **Sew a limb on.** Be still for 1 s, 0.45 m or less from a lost limb.
-    From 1.1 m, it hops to the bear (`limb_hop_m`). Holding a wall or a rope,
-    the seat or a slow swim counts. The seam is new again. A restart (a death or a new zone) gives back all limbs
-    and removes the lost limbs.
+  - **Sew a limb on** with LB or F (`sewing.md`). The seam is new again. A
+    restart (a death or a new zone) gives back all limbs and removes the lost
+    limbs.
   - **Dev tools.** Key 5 (or the dev menu, Limbs page) throws the bear a
     little, and key 6 hard. Code calls `damage_seam("LeftArm", 0.5)`.
   - **Recorder.** The events are `tumble:<cause>:<speed>`, `get_up`,

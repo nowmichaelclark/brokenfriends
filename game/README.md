@@ -19,6 +19,7 @@ Read only the files that your row touches.
 | Water | `systems/water.md` | `BfWater`: lakes, ponds, rivers and falls |
 | Water look | `systems/water-look.md` | The look of lakes, ponds and rivers: depth colour, shore wash, plumes, foam where falls land, one look from a lake down its river |
 | Swimming and diving | `systems/swimming.md` | The bear in water: controls, strokes, floating limbs, `BfUnderWater` (the view under water) |
+| Lost limbs | `systems/sewing.md` | The button that puts a limb back on, and the moves for it |
 | The bear | `systems/bear.md` | `BfBear`, climbing, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | When the bear fails | `systems/bear-fails.md` | Dust, stuffing, open seams and stitches: `BfBearPuffs`, `show_wounds` |
 | Obstacles | `systems/obstacles.md` | Obstacles as data |
@@ -92,7 +93,7 @@ makes the zip of the crashed session.
 | Dev menu | F10 | hold Back/Select for 0.6 s |
 | Remove or give back a limb | 1 to 4, 0 | dev menu, Limbs page |
 | Tumble: a small throw, a hard throw (dev) | 5, 6 | dev menu, Limbs page |
-| Sew on a lost limb | stand still on it for 1 s | stand still on it for 1 s |
+| Put a lost limb back on, near it (hold: all of them) | F | left shoulder button (LB) |
 | Fly camera | F2 | dev menu, then the sticks and triggers |
 | Debug overlay | F3 | dev menu |
 | New zone | F4 | dev menu |

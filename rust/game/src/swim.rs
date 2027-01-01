@@ -212,6 +212,10 @@ pub fn classify(
     }
 }
 
+/// A cascade falls away under a bear that swims. With nothing under its feet, it
+/// still swims up to this far over the water, in metres.
+pub const OUT_OF_WATER_M: f32 = 0.35;
+
 /// Gives the part of the walk speed in this state. Thick water slows the
 /// bear on its feet too.
 pub fn walk_scale(state: WaterState, viscosity: f32, p: &SwimParams) -> f32 {
@@ -287,6 +291,9 @@ pub struct SwimInput {
     pub feet_y: f32,
     /// The water level at the bear.
     pub level: f32,
+    /// How fast the surface at the bear goes up, in m/s: less than 0 on the way
+    /// down a cascade.
+    pub level_speed: f32,
     pub density: f32,
     pub viscosity: f32,
     /// The flow of the water (x, z), in m/s. Zero in a lake.
@@ -424,7 +431,9 @@ pub fn swim_step(i: &SwimInput, p: &SwimParams) -> SwimOutput {
         let line = float_line(i.wet, i.density, p);
         let damping = p.float_damping * (1.0 + p.float_thick_damping * visc);
         (i.velocity[1]
-            + (p.float_spring * (i.level - line - i.feet_y) - damping * i.velocity[1]) * i.dt)
+            + (p.float_spring * (i.level - line - i.feet_y)
+                - damping * (i.velocity[1] - i.level_speed))
+                * i.dt)
             .min(p.float_max_rise_speed.max(0.1))
     };
 
@@ -631,6 +640,7 @@ mod tests {
             velocity: [0.0; 3],
             feet_y: 9.82,
             level: 10.0,
+            level_speed: 0.0,
             density: 1.0,
             viscosity: 0.0,
             flow: [0.0; 2],
@@ -721,6 +731,24 @@ mod tests {
         let (end, _) = run(i, 240);
         assert!((end.feet_y - (10.0 - 0.18)).abs() < 0.01, "{}", end.feet_y);
         assert!(end.velocity[1].abs() < 0.01);
+    }
+
+    #[test]
+    fn the_bear_goes_down_a_cascade_with_the_water() {
+        // The surface falls at 4 m/s under a bear that floats.
+        let mut i = input();
+        i.feet_y = i.level - 0.18;
+        i.level_speed = -4.0;
+        for _ in 0..90 {
+            let out = swim_step(&i, &P);
+            i.velocity = out.velocity;
+            i.feet_y += out.velocity[1] * i.dt;
+            i.level -= 4.0 * i.dt;
+            let below = i.level - i.feet_y;
+            // At the start it is over the water for less than the slack.
+            assert!(below > -OUT_OF_WATER_M, "{below}");
+        }
+        assert!((i.level - i.feet_y - 0.18).abs() < 0.03);
     }
 
     #[test]

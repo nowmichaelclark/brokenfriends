@@ -38,27 +38,29 @@ that is out, and it comes back with the rope.
 
 | Button | Does |
 |---|---|
-| X, short press | Plants the spike by hand: in the ground at the feet, or in the wall that the bear holds. In the air, it throws. |
-| X, hold and release | Shows a mark on the place that the spike goes to. The release throws it (question 1). |
-| X, spike is planted | Pulls the spike out. It comes back in a quarter of a second at most. |
-| RT, on the rope | Climbs up the rope. |
-| LT, on the rope | Goes down the rope, faster than up. |
+| RT, press and hold | Throws the spike at the best place ("The best place", below) and holds on. |
+| RT, let go | Yanks the spike out (Mikey, 2027-01-01). Before the spike is in the rock, the yank waits for it. The menu has "keeps it, press again to yank". |
+| LT, hold | Aims: a mark shows where the spike goes. RT then throws it there. |
+| X | Plants the spike by hand: in the ground at the feet, or in the wall that the bear holds. In the air, it throws. |
+| X, spike is planted | Goes down the rope, faster than up, and over an edge. |
+| Y, on the rope | Climbs up the rope. |
 | Left stick, on the rope | Pushes the swing. Push with each swing to go wider. |
 | A, on the rope | With a wall at the feet: kicks off the wall and stays on the rope. In free air: leaps off with the speed of the swing and takes the spike along. |
 | A, in the air | With the spike planted above: takes the rope. |
 | B, on a wall | Lets go of the wall, as today (R21). With a planted spike, the rope catches the bear. |
 | B, on the rope | Lets go of the rope. The spike and the rope stay, and the bear can take the rope again. |
 
-On the keyboard, the rope button is R, up is E and down is Q.
+Keyboard and mouse: the left button throws and yanks as RT, and the right
+button aims. R plants, throws and pulls back as the old X. Up is E, down is Q.
 
-X always does one of two things. It sends the spike out, or it brings the
-spike back. A bear that presses X in a swing falls with its speed and has
-the spike again. Then a second press throws it at the next place. This makes
-a chain of swings.
+A bear that lets go of RT in a swing falls with its speed and has the spike
+again. Then the next press throws it at the next place. This chains swings.
 
-**Into a swing at once.** X in the air throws the spike up over the way of
-the bear, or back at the rock that it falls past. When the spike holds, the
-bear is in the swing.
+**The best place.** RT with no LT looks at about 60 lines up and around the
+bear. Best is rock that holds, ahead on its way and near the look,
+well up, at half of the reach. In the air, a soft catch counts more, and a
+swing that stays over the ground and out of walls. With none, the
+spike goes where the player looks.
 
 ## Throw and yank
 
@@ -67,8 +69,7 @@ and swings it up again. The player cannot spam the button, and the bear falls
 a bit between two swings. The first way (the spike goes and comes at once)
 stays as a setting, because we may go back to it.
 
-- **Two presses, as before.** One lets go and yanks. One throws. The second
-  press can come early: the bear throws as soon as the spike is in its paw.
+- **The next press** can come early: the bear throws as soon as the spike is in its paw.
 - **The sign.** A bear in the air that can throw, and a player who aims, always
   see what a press does now. A whole ring with a dot is on the rock where the
   spike will hold. An orange ring means that it will not save the bear for
@@ -92,9 +93,9 @@ stays as a setting, because we may go back to it.
 
 Mikey on Dec 31: the throw and the yank feel "too much like web slinging". So
 the bear now works for each throw. The dev menu has three throws, page "Bear
-and rope".
+and rope". Mikey picked "Like a heavy rope" (2027-01-01).
 
-| | Like a rope (start) | Like a heavy rope | Fast, as before |
+| | Like a rope | Like a heavy rope (start) | Fast, as before |
 |---|---|---|---|
 | The bear swings the spike around | 0.55 s | 0.95 s | no, 0.15 s of wind-up |
 | The spike flies | 17 m/s, in an arc | 12.5 m/s, in an arc | 40 m/s, straight |
@@ -105,7 +106,9 @@ and rope".
 - **The rope has weight.** The drawn rope trails behind the spike, hangs down,
   lies on the ground, and whips when the bear pulls. This is only the look. It
   never moves the bear.
-- **A falling bear hurries.** It throws after a shorter swing.
+- **A falling bear hurries.** It throws after a shorter swing. The swing also
+  gets faster when the fall starts after the press, so an early press is never
+  the later throw.
 - **A pull on the rope lifts the bear.** A bear that hangs and pulls the spike
   out goes up a little first, and then it flies on with its speed.
 - **It lands before the throw.** The spike still goes to the place that it had
@@ -149,7 +152,7 @@ goes away or breaks, a spike in it comes out too.
   bear, the rope stops at the top of the jump, so a run goes into a swing.
 - **Over the ground.** In a swing, the bear pulls itself up at 5 m/s, so that
   the lowest place of the swing is 0.6 m over the ground. On a slope, it does
-  this for a third of its rope and then lands. LT turns it off.
+  this for a third of its rope and then lands. Down (X) turns it off.
 - **Swing.** The rope is one distance to its last bend. The height of the
   swing sets its speed. A small drag makes a swing of 60 degrees lose about
   30% of its height in 10 s. The lab compared this with chains of points
@@ -174,11 +177,11 @@ goes away or breaks, a spike in it comes out too.
 - **Rest at a wall.** A bear that lets go near its spike hangs at once, also on
   steep rock. It takes the wall again after a new push of the stick. If it
   fell off, it rests to about 60% of its strength and then goes on by itself.
-- **Down a wall (rappel).** With LT at a wall, the feet stand on the rock and
+- **Down a wall (rappel).** With X at a wall, the feet stand on the rock and
   the body leans back. One paw holds the rope over the head, and one brakes at
   the hip. The stick to the side steps to the side. With the run button too, the bear
   goes down in bounds: it pushes off, the rope runs, and the feet land again.
-  Without LT, it stops. A kicks off the wall, as before.
+  Without X, it stops. A kicks off the wall, as before.
 - **At the end of the rope at a wall.** With up, the bear takes the wall again
   and climbs on, with no stick or the stick to any side. Only a stick that
   points away from the wall keeps it on the rope.
@@ -211,7 +214,7 @@ goes away or breaks, a spike in it comes out too.
 ## What a spike in the floor gives
 
 - **A way down.** Plant the spike at the top of a cliff or a shaft, at most
-  1 m from the edge, and press LT. The bear turns around, goes over the edge
+  1 m from the edge, and press X again. The bear turns around, goes over the edge
   backwards and hangs with its feet on the wall. It can also walk over the edge.
   Then it falls 0.3 m before the rope holds it. At the end of the rope, the bear grabs the wall, pulls the spike out
   from below, and plants it again.
@@ -258,7 +261,7 @@ to its belly. It can go down, pull the spike back and let go.
 ## Water
 
 - **On the surface**, the bear can throw the spike at a bank or a rock, half
-  as far as on land. The rope then holds it against the current, and RT pulls
+  as far as on land. The rope then holds it against the current, and Y pulls
   it to the bank.
 - **Under water**, the bear can plant by hand but not throw. The rope is a
   line back to the place where it went in.

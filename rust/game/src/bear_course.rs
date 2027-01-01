@@ -42,11 +42,11 @@ use godot::classes::mesh::ArrayType;
 use godot::classes::sub_viewport::UpdateMode;
 use godot::classes::{
     BoxMesh, BoxShape3D, Camera3D, CanvasLayer, CollisionShape3D, DirectionalLight3D, INode, Image,
-    ImageTexture, Input, InputEventJoypadButton, InputEventJoypadMotion, Label, MeshInstance3D,
-    Node3D, Os, PhysicsRayQueryParameters3D, RenderingServer, ShaderMaterial, StandardMaterial3D,
-    StaticBody3D, SubViewport, Texture2D,
+    ImageTexture, Input, InputEventJoypadButton, InputEventJoypadMotion, InputEventKey, Label,
+    MeshInstance3D, Node3D, Os, PhysicsRayQueryParameters3D, RenderingServer, ShaderMaterial,
+    StandardMaterial3D, StaticBody3D, SubViewport, Texture2D,
 };
-use godot::global::{JoyAxis, JoyButton};
+use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -162,6 +162,19 @@ struct Pad {
     drop: bool,
     rope: bool,
     climb: f32,
+    aim: bool,
+    throw: bool,
+    x: bool,
+    y: bool,
+}
+
+/// Presses a key of the keyboard, or lets it go.
+pub fn send_key(input: &mut Gd<Input>, key: Key, down: bool) {
+    let mut e = InputEventKey::new_gd();
+    e.set_physical_keycode(key);
+    e.set_keycode(key);
+    e.set_pressed(down);
+    input.parse_input_event(&e);
 }
 
 /// The bear course test.
@@ -368,6 +381,8 @@ impl BfBearCourse {
                     let _ = bear.bind_mut().take_events();
                     self.look_at_limbs(a, &bear);
                     let c = &a.cases[a.index];
+                    // The touch check writes it beside its finds.
+                    bear.set_meta("case", &c.name.to_variant());
                     let _ = writeln!(
                         a.file,
                         "case\t{}\t{:?}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.5}\t{:.5}",
@@ -740,6 +755,10 @@ impl BfBearCourse {
                 drop: h.drop,
                 rope: h.rope,
                 climb: h.climb,
+                aim: h.aim,
+                throw: h.throw,
+                x: h.x,
+                y: h.y,
             },
         );
     }
@@ -752,13 +771,13 @@ impl BfBearCourse {
             (JoyAxis::LEFT_Y, pad.stick[1], a.sent.stick[1]),
             (
                 JoyAxis::TRIGGER_RIGHT,
-                pad.climb.max(0.0),
-                a.sent.climb.max(0.0),
+                f32::from(pad.throw),
+                f32::from(a.sent.throw),
             ),
             (
                 JoyAxis::TRIGGER_LEFT,
-                (-pad.climb).max(0.0),
-                (-a.sent.climb).max(0.0),
+                f32::from(pad.aim),
+                f32::from(a.sent.aim),
             ),
         ] {
             if (value - old).abs() > 1e-4 {
@@ -772,7 +791,8 @@ impl BfBearCourse {
         for (button, down, old) in [
             (JoyButton::A, pad.jump, a.sent.jump),
             (JoyButton::B, pad.drop, a.sent.drop),
-            (JoyButton::X, pad.rope, a.sent.rope),
+            (JoyButton::X, pad.x, a.sent.x),
+            (JoyButton::Y, pad.y, a.sent.y),
             (JoyButton::RIGHT_SHOULDER, pad.jog, a.sent.jog),
         ] {
             if down != old {
@@ -781,6 +801,15 @@ impl BfBearCourse {
                 e.set_button_index(button);
                 e.set_pressed(down);
                 input.parse_input_event(&e);
+            }
+        }
+        for (key, down, old) in [
+            (Key::R, pad.rope, a.sent.rope),
+            (Key::E, pad.climb > 0.0, a.sent.climb > 0.0),
+            (Key::Q, pad.climb < 0.0, a.sent.climb < 0.0),
+        ] {
+            if down != old {
+                send_key(&mut input, key, down);
             }
         }
         a.sent = pad;

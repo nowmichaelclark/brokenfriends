@@ -204,6 +204,8 @@ impl BfBear {
                 rope: controls.rope.button,
                 rope_up: controls.rope.up,
                 rope_down: controls.rope.down,
+                aim: controls.rope.aim,
+                throw: controls.rope.throw,
             });
         }
         controls
@@ -234,6 +236,8 @@ impl BfBear {
                 button: step.input.rope,
                 up: step.input.rope_up,
                 down: step.input.rope_down,
+                aim: step.input.aim,
+                throw: step.input.throw,
             },
         }
     }
@@ -267,7 +271,7 @@ impl BfBear {
     }
 
     /// The mode in one word, for the positions on the tape.
-    fn tape_state(&self) -> &'static str {
+    pub fn tape_state(&self) -> &'static str {
         match self.mode {
             Mode::Walk if self.swimming => "swim",
             Mode::Walk if self.hangs_on_rope() => "rope",

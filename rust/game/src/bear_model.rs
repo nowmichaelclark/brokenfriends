@@ -20,6 +20,8 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+/// A sole goes this far into the ground at most, in metres.
+const SOLE_PRESS_M: f32 = 0.025;
 /// The middle of the bear over its feet, in meters.
 const MIDDLE_M: f32 = 0.2;
 
@@ -1128,9 +1130,27 @@ impl BfBearModel {
             .stake_in_paw()
             .map(|(_, way)| to_vector(input.model.transform_vector3(way)));
         self.apply_pose(&pose);
+        let here = self.base().get_global_position();
+        let sink =
+            glam::Vec3::new(here.x, here.y, here.z) - glam::Vec3::from(input.model.translation);
         if self.blend.is_some() {
             let middle = input.model.transform_point3(glam::Vec3::Y * MIDDLE_M);
-            self.lift_limbs(&rig, middle, ground);
+            self.lift_limbs(&rig, 0..4, middle, 0.03, sink, ground);
+        } else if self.rope_move.is_none() {
+            // An arm that swings or reaches beside a wall stays out of it, and the
+            // legs of a climber stay out of the ground and of a second wall.
+            let middle = input.model.transform_point3(glam::Vec3::Y * MIDDLE_M);
+            let climbs = matches!(
+                input.mode,
+                crate::anim::AnimMode::Climb { .. } | crate::anim::AnimMode::Mantle
+            );
+            let limbs = if climbs { 0..4 } else { 0..2 };
+            self.lift_limbs(&rig, limbs, middle, 0.012, sink, ground);
+            if !climbs {
+                // The soles press into the ground a little. In a crease, the leg
+                // on the other side would go far into it.
+                self.lift_limbs(&rig, 2..4, middle, -SOLE_PRESS_M, sink, ground);
+            }
         }
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;
@@ -1143,28 +1163,39 @@ impl BfBearModel {
 
     /// The mix of a tumble and the animation can point a limb into the rock.
     /// Such a limb lies on the rock instead. `middle` is in the open.
-    fn lift_limbs(&mut self, rig: &Rig, middle: glam::Vec3, ground: &mut dyn Ground) {
-        for (i, &id) in LIMBS.iter().enumerate() {
+    /// The end of the limb stays `clear` over the rock.
+    fn lift_limbs(
+        &mut self,
+        rig: &Rig,
+        limbs: std::ops::Range<usize>,
+        middle: glam::Vec3,
+        clear: f32,
+        sink: glam::Vec3,
+        ground: &mut dyn Ground,
+    ) {
+        // The drawn bear is a little lower, in the cups of the drawn ground. For
+        // the rock of the collision, it counts where it is without that.
+        for i in limbs {
+            let id = LIMBS[i];
             if matches!(self.limb_looks[i], LimbLook::Dangling | LimbLook::Gone) {
                 continue;
             }
             let Some(mut node) = self.part(id) else {
                 continue;
             };
-            let limb = to_affine(&node.get_global_transform());
+            let mut limb = to_affine(&node.get_global_transform());
+            limb.translation -= glam::Vec3A::from(sink);
             let tip = limb.transform_point3(rig.limb_tip[i]);
             let joint = glam::Vec3::from(limb.translation);
-            let Some(hit) = ground.cast(middle, tip + (tip - joint).normalize_or_zero() * 0.03)
+            let Some(hit) = ground.cast(middle, tip + (tip - joint).normalize_or_zero() * clear)
             else {
                 continue;
             };
-            let deep = 0.03 - (tip - hit.point).dot(hit.normal);
+            let deep = clear - (tip - hit.point).dot(hit.normal);
             if deep > 0.0 {
-                node.set_global_transform(to_transform(&point_limb(
-                    limb,
-                    rig.limb_tip[i],
-                    tip + hit.normal * deep,
-                )));
+                let mut up = point_limb(limb, rig.limb_tip[i], tip + hit.normal * deep);
+                up.translation += glam::Vec3A::from(sink);
+                node.set_global_transform(to_transform(&up));
             }
         }
     }

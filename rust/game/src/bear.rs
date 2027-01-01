@@ -1145,6 +1145,8 @@ pub struct BfBear {
     last_relief: f32,
     /// How fast a swimming bear turns now, in rad/s.
     swim_spin: f32,
+    /// The number and the level of the water in the last step of a swim.
+    swim_level: Option<(u32, f32)>,
     /// How much the paws hold on to the rock beside a stream (0 to 1).
     stream_held: f32,
     /// The balance of the bear on its feet.
@@ -2027,7 +2029,15 @@ impl BfBear {
             button,
             up: climb > 0.0,
             down: climb < 0.0,
+            ..self.test_rope
         };
+    }
+
+    /// Holds the triggers for a test: the left one aims, the right one throws.
+    #[func]
+    pub fn set_test_triggers(&mut self, aim: bool, throw: bool) {
+        self.test_rope.aim = aim;
+        self.test_rope.throw = throw;
     }
 
     /// Tells if the bear is under water.
@@ -2822,12 +2832,24 @@ impl BfBear {
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
                 let to = to_godot(feet) + Vector3::new(0.0, 0.008, 0.0);
+                let way = to - self.base().get_global_position();
+                if way.y < 0.06 && way.length() < 0.07 {
+                    // It slid back to the ground: it stands there already, with
+                    // no edge to pull itself over.
+                    self.base_mut().set_global_position(to);
+                    self.base_mut().set_velocity(Vector3::ZERO);
+                    self.mode = Mode::Walk;
+                    self.after_change();
+                    self.base_mut().apply_floor_snap();
+                    return;
+                }
                 let slower = if self.options.is_on("heave") {
                     HEAVE_SLOWER
                 } else {
                     1.0
                 };
                 self.start_mantle(to, climb.velocity(), self.mantle_time * slower);
+                self.mantle_path = self.mantle_path.around(0.5);
             }
             Step::LetGo { velocity } => {
                 self.event("let_go:slide_or_edge");
@@ -3832,7 +3854,7 @@ impl BfBear {
             jog,
             jump,
             let_go,
-            rope: Self::read_rope_input(&input),
+            rope: self.read_rope_input(&input),
         }
     }
 
@@ -3864,7 +3886,13 @@ impl BfBear {
         let slack = self.floor_slack(position);
         if position.y < ground - slack - 0.25 {
             self.event(&format!("back_on_ground:{:.2}m", ground - position.y));
-            position.y = ground + 0.05;
+            let stands = self
+                .base()
+                .get_tree()
+                .get_first_node_in_group(TERRAIN_GROUP)
+                .and_then(|t| t.try_cast::<crate::terrain::BfTerrain>().ok())
+                .map(|t| t.bind().stand_again_at(position.x, position.y, position.z));
+            position.y = stands.map_or(ground, |s| s.max(ground)) + 0.05;
             self.base_mut().set_global_position(position);
             let mut velocity = self.base().get_velocity();
             velocity.y = 0.0;

@@ -166,3 +166,15 @@ This file is part of what the build is now (`game/README.md`). It tells how thes
 - **Limits.** The bot is not a person. It keeps away from the obstacles. It can
   try a bad way for some seconds, so look at the film before you call a place
   bad. The numbers do not say that a trip is fun.
+
+## Touch check (Mikey, 2027-01-01)
+
+- **Start.** The bear course and the bear trips always write `touch.tsv` in the
+  folder of a run (`--bf-touch=FILE`, node `BfTouchCheck`, `touch_check.rs`).
+  `tools/touch-table.py FILE...` adds them up.
+- **What it finds.** In each step, a part of the drawn bear that is more than
+  2 cm in the rock, the drawn rope in the ground or in a body, and a rope
+  through the head: how long, how deep, where, and in what.
+- **Limits.** It reads the meshes with straight legs, but the shader bends the
+  knees, so a leg on a slope reads up to 13 cm where the film shows none. Some
+  cm of an ear or a paw in a roll are normal for a soft bear.

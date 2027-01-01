@@ -939,6 +939,9 @@ pub struct Path {
     pub start: Vec3,
     pub end: Vec3,
     pub seconds: f32,
+    /// A way around the corner of an edge. Over 0: first up, and then over it.
+    /// Below 0: first out, and then down. 0: straight, through the corner.
+    pub lead: f32,
 }
 
 impl Path {
@@ -953,17 +956,42 @@ impl Path {
             start: start.clamp_length_max(most),
             end: end.clamp_length_max(most),
             seconds,
+            lead: 0.0,
         }
+    }
+
+    /// The same way around the corner.
+    pub fn around(self, lead: f32) -> Path {
+        Path { lead, ..self }
     }
 
     /// The place at the time `t` in seconds.
     pub fn at(&self, t: f32) -> Vec3 {
         let s = (t / self.seconds).clamp(0.0, 1.0);
+        if self.lead == 0.0 {
+            return self.along(s, 1.0, 1.0);
+        }
+        // One part of the way is early, and the other is late. The early one
+        // keeps its speed at the start, and the late one that at the end.
+        let k = 1.0 + self.lead.abs();
+        let early = self.along(1.0 - (1.0 - s).powf(k), 1.0 / k, 1.0);
+        let late = self.along(s.powf(k), 1.0, 1.0 / k);
+        let (height, level) = if self.lead > 0.0 {
+            (early, late)
+        } else {
+            (late, early)
+        };
+        Vec3::new(level.x, height.y, level.z)
+    }
+
+    /// The place at the part `s` of the way. The speeds at its ends count with
+    /// these factors.
+    fn along(&self, s: f32, start: f32, end: f32) -> Vec3 {
         let (s2, s3) = (s * s, s * s * s);
         self.from * (2.0 * s3 - 3.0 * s2 + 1.0)
-            + self.start * (self.seconds * (s3 - 2.0 * s2 + s))
+            + self.start * (start * self.seconds * (s3 - 2.0 * s2 + s))
             + self.to * (3.0 * s2 - 2.0 * s3)
-            + self.end * (self.seconds * (s3 - s2))
+            + self.end * (end * self.seconds * (s3 - s2))
     }
 }
 
@@ -1053,6 +1081,30 @@ mod tests {
             t += DT;
         }
         (t, least)
+    }
+
+    #[test]
+    fn a_way_around_a_corner_goes_up_first_or_out_first() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.4, 0.5, 0.0));
+        let start = Vec3::new(0.3, 0.2, 0.0);
+        let end = Vec3::new(1.0, 0.0, 0.0);
+        let way = Path::new(from, to, start, end, 0.5);
+        let up = way.around(1.6);
+        assert!(up.at(0.25).y > way.at(0.25).y + 0.05);
+        assert!(up.at(0.25).x < way.at(0.25).x - 0.05);
+        let out = Path::new(to, from, Vec3::ZERO, Vec3::ZERO, 0.5).around(-1.6);
+        assert!(
+            out.at(0.25).y > 0.3 && out.at(0.25).x < 0.1,
+            "{:?}",
+            out.at(0.25)
+        );
+        // The ends stay, and the speed up at the start and ahead at the end.
+        for path in [way, up] {
+            assert!(path.at(0.0).distance(from) < 1e-5);
+            assert!(path.at(0.5).distance(to) < 1e-5);
+            assert!((path.at(0.001).y / 0.001 - start.y).abs() < 0.06);
+            assert!(((to - path.at(0.499)).x / 0.001 - end.x).abs() < 0.06);
+        }
     }
 
     #[test]

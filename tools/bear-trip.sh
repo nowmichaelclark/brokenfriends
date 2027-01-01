@@ -49,7 +49,7 @@ run_one() {
   fi
   "${start[@]}" --path "$here/game" "${window[@]}" --fixed-fps 60 -- --bf-test=bear-trip \
     --bf-recipe=seeded "--bf-first-seed=$seed" "--bf-trip-seed=$seed" \
-    "--bf-trip-style=$style" "--bf-trip-out=$dir" "${args[@]}" >"$dir/log.txt" 2>&1 || true
+    "--bf-trip-style=$style" "--bf-trip-out=$dir" "--bf-touch=$dir/touch.tsv" "${args[@]}" >"$dir/log.txt" 2>&1 || true
   if ! grep -q "BfBearTrip: done" "$dir/log.txt"; then
     echo "$dir failed:" >&2; tail -5 "$dir/log.txt" >&2; return 1
   fi

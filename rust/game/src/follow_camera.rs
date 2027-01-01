@@ -701,7 +701,14 @@ impl ICamera3D for BfFollowCamera {
         // Under an edge, the rock is behind the camera of a bear that hangs or
         // climbs. The camera turns to the open side and stays there. It stops
         // for the rest of the hold when the player turns the look.
-        if !holds {
+        // A swing that ends at the wall behind the camera: it is out of the way
+        // before the bear is there. If not, it goes through the bear.
+        let meets = bear
+            .clone()
+            .try_cast::<BfBear>()
+            .ok()
+            .and_then(|b| b.bind().rope_meets());
+        if !holds && meets.is_none() {
             self.open_hands_off = false;
             self.open_goal = None;
             self.open_wait = 0.0;
@@ -716,9 +723,20 @@ impl ICamera3D for BfFollowCamera {
                 self.open_wait = 0.0;
             }
         }
+        let mut rate = self.open_rate.max(0.5);
+        if let Some((normal, time)) =
+            meets.filter(|_| self.open_camera && self.look_idle > LOOK_REST_S)
+        {
+            let now = self.open.at;
+            let yaw = self.yaw + self.rope_view.turn;
+            if let Some(goal) = out_of_the_way(normal, yaw, now, self.open_goal) {
+                self.open_goal = Some(goal);
+                rate = rate.max(OUT_IN_TIME / time.max(0.12)).min(MOST_RATE);
+            }
+        }
         let before = self.open.at;
         let goal = self.open_goal.unwrap_or(before);
-        self.open.step(goal, self.open_rate.max(0.5), delta);
+        self.open.step(goal, rate, delta);
         self.alone += self.open.at - before;
         let base = self.yaw + self.open.at + self.rope_view.turn;
 
@@ -936,6 +954,45 @@ impl Eased {
         self.at = goal + (off + push * dt) * fade;
         self.speed = (self.speed - rate * push * dt) * fade;
     }
+}
+
+/// The camera stands at most this far to the side of a wall that the bear swings
+/// to, in radians from straight out of it.
+const BESIDE_WALL: f32 = 1.05;
+/// The turn is nearly done after this many parts of its rate.
+const OUT_IN_TIME: f32 = 4.0;
+const MOST_RATE: f32 = 12.0;
+
+/// The turn that takes the camera from between the bear and a wall with this
+/// normal to the side. `yaw + now` is the way from the bear to the camera, and
+/// `goal` is the turn that it makes already: it does not change its side.
+/// `None`: it is not in the way.
+fn out_of_the_way(normal: glam::Vec3, yaw: f32, now: f32, goal: Option<f32>) -> Option<f32> {
+    if normal.x.hypot(normal.z) < 0.3 {
+        return None;
+    }
+    let wrapped = |a: f32| {
+        use std::f32::consts::{PI, TAU};
+        (a + PI).rem_euclid(TAU) - PI
+    };
+    let out = normal.x.atan2(normal.z);
+    let off = wrapped(yaw + now - out);
+    if off.abs() <= BESIDE_WALL {
+        return None;
+    }
+    // Both sides, as turns from `now`.
+    let to = |side: f32| {
+        let turn = wrapped(side * BESIDE_WALL - off);
+        // The short way around, never through the wall.
+        now + turn
+    };
+    let (a, b) = (to(1.0), to(-1.0));
+    let from = goal.unwrap_or(now);
+    Some(if (a - from).abs() <= (b - from).abs() {
+        a
+    } else {
+        b
+    })
 }
 
 /// Finds the turn to the open side of a rock: the smallest one from `now`
@@ -1298,6 +1355,23 @@ fn terrain_collision_rid(terrain: &Gd<BfTerrain>) -> Option<Rid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_gets_out_of_the_way_of_a_swing() {
+        let wall = glam::Vec3::X;
+        // The camera in front of the wall stays.
+        assert_eq!(out_of_the_way(wall, 1.5, 0.0, None), None);
+        for yaw in [-3.0f32, -2.0, 2.9, 3.1, 4.5] {
+            let to = out_of_the_way(wall, yaw, 0.2, None).unwrap();
+            let way = (yaw + to).sin();
+            assert!((way - BESIDE_WALL.cos()).abs() < 1e-3, "{yaw}: {way}");
+            // On its way, it keeps its side.
+            let half = 0.2 + (to - 0.2) * 0.5;
+            let again = out_of_the_way(wall, yaw, half, Some(to)).unwrap();
+            assert!((again - to).abs() < 1e-3);
+        }
+        assert_eq!(out_of_the_way(glam::Vec3::Y, 3.0, 0.0, None), None);
+    }
 
     #[test]
     fn the_turn_to_the_open_side_is_soft_and_ends_there() {

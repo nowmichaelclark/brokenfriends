@@ -105,10 +105,9 @@ session sorts them.
 - Obstacles: `place_obstacles` fills the full square, also far past the smoke wall, where nobody can go. Fewer obstacles there save time at zone load.
 - CPU time of the nodes (cloud, headless, seeded seed 1, wander, 2026-12-22): caves 96 µs a frame, bear 90, follow camera 54, water 48, smoke edge 37, obstacles 34. Only a slow laptop number is a reason to work on one.
 - Music: a new zone holds the main thread for 270 to 340 ms, and `BfMusic` has 0.37 s of sound waiting. A slower laptop can get a gap. Try `buffer_seconds` 0.6.
-- Caves (for S-262): on seeded seed 9, the bear walks in a cave near (19, 214, -144) and (29, 214, -150) and is put back up by 0.25 to 0.30 m, 6 times in 40 s. The mesh is that much below the cave field. The same with and without PR 74.
-- Swimming: on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9), 32 swims in 23 s. The bed is 0.7 m deep with an edge of 0.5 m.
 - Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.
 - Swimming: obstacles under water (Mikey, 2026-12-20: "at some point").
 - Swimming: time the view under water on the laptop.
 - Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.
 - Bear: a short press of jump gives a low jump.
+- Rope: behind a bear that swims away from a steep bank, the drawn rope cuts up to 17 cm through the edge of the bank (touch check, seeded seed 9, 2027-01-01). Around a built edge it is 2 cm.

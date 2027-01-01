@@ -38,7 +38,7 @@ const fn off(key: &'static str, label: &'static str) -> Switch {
 }
 
 /// All switches, in the order of the menu.
-pub const SWITCHES: [Switch; 11] = [
+pub const SWITCHES: [Switch; 12] = [
     Switch {
         key: "throw",
         label: "Throw and yank",
@@ -47,19 +47,26 @@ pub const SWITCHES: [Switch; 11] = [
             "like a rope",
             "like a heavy rope (slower)",
         ],
-        start: 1,
+        // Mikey, 2027-01-01: "Like a heavy rope".
+        start: 2,
+    },
+    Switch {
+        key: "release",
+        label: "Letting go of the throw trigger (RT)",
+        values: &["yanks the spike", "keeps it, press again to yank"],
+        start: 0,
     },
     on("give", "The rope gives a little when it catches the bear"),
     on("slip", "The rope slips sideways over an edge"),
     on(
         "rappel",
-        "Rappel: feet on the wall (LT walks, LT + jog bounds)",
+        "Rappel: feet on the wall (X walks, X + jog bounds)",
     ),
     on(
         "hurry",
         "Jog on the rope: faster up (tires more), faster down",
     ),
-    on("edge", "LT at an edge, spike planted: over it backwards"),
+    on("edge", "X at an edge, spike planted: over it backwards"),
     on(
         "lift",
         "The bear pulls itself up over the ground in a swing",
@@ -178,11 +185,12 @@ mod tests {
     fn a_change_goes_round_and_shows() {
         let mut o = Options::default();
         assert_eq!(o.changed().count(), 0);
-        assert!(o.set("throw", o.next("throw", 1)));
         assert_eq!(o.get("throw"), 2);
-        assert_eq!(o.next("throw", 1), 0);
-        assert_eq!(o.next("throw", -1), 1);
-        assert_eq!(o.changed().collect::<Vec<_>>(), [("throw", 2)]);
+        assert!(o.set("throw", o.next("throw", 1)));
+        assert_eq!(o.get("throw"), 0);
+        assert_eq!(o.next("throw", 1), 1);
+        assert_eq!(o.next("throw", -1), 2);
+        assert_eq!(o.changed().collect::<Vec<_>>(), [("throw", 0)]);
         assert!(!o.set("throw", 3) && !o.set("wings", 1));
         assert!(!o.is_on("wings"));
     }

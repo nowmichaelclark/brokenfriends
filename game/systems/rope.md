@@ -13,6 +13,8 @@ materials are guesses.
 | `bear/rope_glue.rs` | The buttons, the rays, the moves of the body, the events. |
 | `rope_look.rs` | `BfRope`: tuning values, the drawn rope, spike and sign. |
 | `rope_sign.rs` | The sign of the aim: in reach or too far, its place on the screen and its two rings. |
+| `rope_trigger.rs` | The right trigger: a press throws, letting go yanks (switch `release`: the next press yanks). |
+| `rope_best.rs` | The best place for a throw with no aim: points for 60 lines around the bear. |
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
 | `rope_lie.rs` | How the drawn rope lies on rock and ground. |
 | `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
@@ -39,7 +41,11 @@ materials are guesses.
 - **Switches** (dev menu, page "Bear and rope"; `tools/bear-course.sh --bear
   throw:2,rappel:0`): `throw`, `give`, `slip`, `rappel`, `hurry`, `edge`,
   `lift`, `low_jump` are on. `camera` (`rope_view.rs`), `heave` and
-  `feet_first` are off. The tape of a playtest records a change.
+  `feet_first` are off. `release` is 0 (yanks). The tape of a playtest records a change.
+- **Near the ground** a throw from a jump winds up only as long as the bear is
+  in the air (`time_to_land`, `quick`), so the spike leaves the paw in time.
+- **Around an edge:** `Path::around` goes up before over it, or out before down.
+  `rope_past_head` bends the drawn rope around the head.
 - **Give and slip:** `Line::relax` is a damped spring on the length (`stiffness`,
   `stretch_damping`). `Line::slip` moves close bends together along the edge
   (`bend_friction`).

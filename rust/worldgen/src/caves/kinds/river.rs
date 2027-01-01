@@ -7,7 +7,7 @@
 //! thread: the bear hears it, loses it, and finds it again.
 
 use super::super::build::Rng;
-use super::super::forms::{Trench, DIP};
+use super::super::forms::{Trench, DIP, RIVER_LAKE};
 use super::dig::{flat, go, heading, up, Dig, Ground, Sect, Step, V3};
 use super::{Place, Size};
 use crate::detmath::sin_cos;
@@ -90,6 +90,22 @@ pub(super) fn through(g: &Ground, r: &mut Rng, p: &Place) -> Option<Line> {
         }
     }
     best.map(|b| b.1)
+}
+
+/// True if two rivers with these lines and starts never come near each other.
+pub(super) fn apart(a: (&Place, &Line), b: (&Place, &Line)) -> bool {
+    const NEAR_M: f32 = 90.0;
+    const LEVELS_M: f32 = 60.0;
+    let at = |(p, l): (&Place, &Line), t: f32| {
+        go([p.x, p.y + l.rise * l.long * t, p.z], l.way, l.long * t)
+    };
+    (0..=24).all(|i| {
+        let q = at(a, i as f32 / 24.0);
+        (0..=24).all(|k| {
+            let o = at(b, k as f32 / 24.0);
+            flat(q, o) > NEAR_M || (q[1] - o[1]).abs() > LEVELS_M
+        })
+    })
 }
 
 impl Part {
@@ -265,8 +281,8 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
                 // A hall is open at both ends: its lake stays in the channel.
                 let over = if part == Part::Hall { -0.25 } else { 0.4 };
                 d.pool(up(low, 0.5), steps[0].0[1].min(q[1]) + over);
-                if let (Part::Dive, Some(p)) = (part, d.extra.pools.last_mut()) {
-                    p.note = DIP;
+                if let Some(p) = d.extra.pools.last_mut() {
+                    p.note = if part == Part::Dive { DIP } else { RIVER_LAKE };
                 }
             }
             _ => {
@@ -289,7 +305,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
             let level = steps.iter().map(|s| s.0[1]).fold(f32::MIN, f32::max);
             let mut q = steps[steps.len() / 2].0;
             q[1] = level.min(q[1] + deep);
-            if let Some((room, half, high)) = hall(d, r, (next, node), q, &steps) {
+            if let Some((room, half, high)) = hall(d, r, (next, node), q, &steps, lake) {
                 halls.push(Big {
                     room,
                     at: q,
@@ -373,6 +389,7 @@ fn hall(
     (to, from): (usize, usize),
     q: V3,
     steps: &[Step],
+    lake: bool,
 ) -> Option<(usize, f32, f32)> {
     for f in [1.0f32, 0.75, 0.55] {
         let (half, high) = (r.range(12.0, 24.0) * f, r.range(16.0, 38.0) * f);
@@ -390,11 +407,13 @@ fn hall(
         let (a, b) = (steps[0].0, steps[steps.len() - 1].0);
         let along = heading([b[0] - a[0], b[2] - a[2]]);
         let side = along + if r.f() < 0.5 { 0.5 * PI } else { -0.5 * PI };
-        let c = go(q, side, 0.5 * half);
+        // Beside a lake it leaves the water free.
+        let (off, wide) = if lake { (0.7, 0.27) } else { (0.5, 0.42) };
+        let c = go(q, side, off * half);
         d.rubble(
             r,
             c,
-            0.42 * half,
+            wide * half,
             14 + (half * 1.4) as usize,
             (1.4, 4.2),
             0.32 * high,

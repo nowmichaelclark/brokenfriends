@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::cave_light::Lamps;
 use crate::cave_shore::{self, Surface};
-use crate::caves::forms::{Gours, PoolPlan, DIP};
+use crate::caves::forms::{Gours, PoolPlan, DIP, RIVER_LAKE};
 use crate::caves::{Caves, EdgeKind, HookKind, MouthKind, VoidKind};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
@@ -1138,7 +1138,7 @@ impl Gen<'_> {
             return (wet.len() >= 4).then_some((wet, plan.level));
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
-        if under_rock_look(plan.note).is_some() {
+        if under_rock_look(plan.note).is_some() || self.under.contains_key(&id) {
             return self.under.remove(&id);
         }
         // A basin whose rim is lower than planned gets less water.
@@ -1157,6 +1157,29 @@ impl Gen<'_> {
                 self.note("lake: leaks");
                 continue;
             };
+            if plan.note == RIVER_LAKE && std::env::var("ZL").is_ok() {
+                let open: Vec<_> = wet
+                    .keys()
+                    .filter(|&&(x, z)| {
+                        [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| {
+                            let q = (x + d.0, z + d.1);
+                            let (wx, wz) = self.world(q);
+                            !wet.contains_key(&q) && self.caves.cave_value([wx, level, wz]) < -0.45
+                        })
+                    })
+                    .map(|c| self.world(*c))
+                    .collect();
+                eprintln!(
+                    "ZL {:?} k {k} level {level} wet {} open {} {:?} taken {}",
+                    plan.at,
+                    wet.len(),
+                    open.len(),
+                    &open[..open.len().min(6)],
+                    wet.iter()
+                        .filter(|(c, f)| self.is_taken(**c, **f, level))
+                        .count()
+                );
+            }
             if self.open_ends(&wet, level) {
                 self.note("lake: goes on under a ledge");
                 continue;
@@ -1408,6 +1431,20 @@ impl CaveWater {
                 }
                 let start = gen.cell_of(plan.at[0], plan.at[2]);
                 if let Some((wet, level)) = gen.under_rock(start, plan.level) {
+                    for (&c, &f) in &wet {
+                        gen.take(c, f, level);
+                    }
+                    gen.under.insert((si, pi), (wet, level));
+                }
+            }
+        }
+        // So do the lakes of a river: its parts end in them.
+        for (si, sys) in caves.systems.iter().enumerate() {
+            for (pi, plan) in sys.extra.pools.iter().enumerate() {
+                if plan.note != RIVER_LAKE {
+                    continue;
+                }
+                if let Some((wet, level)) = gen.planned((si, pi), plan) {
                     for (&c, &f) in &wet {
                         gen.take(c, f, level);
                     }

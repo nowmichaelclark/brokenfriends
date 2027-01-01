@@ -12,6 +12,7 @@
 
 use crate::climb::{Hit, Surface};
 use crate::limbs::LimbSet;
+use crate::rope_left::LeftRope;
 use glam::{Vec2, Vec3};
 
 /// The most bends in one rope.
@@ -937,6 +938,9 @@ pub struct Planted {
     pub hanging: bool,
     /// The part that hangs down after the bear let go: its top and its end.
     pub loose: Option<(Vec3, Vec3)>,
+    /// The rope stays in the world (`rope_left.rs`). With `on_bear`, the bear holds
+    /// it only with its paws.
+    pub left: Option<LeftRope>,
     /// The height of the bear when it last stood or held a wall.
     last_step_y: f32,
     /// The height of the bear in the last step.
@@ -992,6 +996,7 @@ impl Rope {
             on_bear: true,
             hanging: false,
             loose: None,
+            left: None,
             last_step_y: body.y,
             last_y: body.y,
         });
@@ -1049,9 +1054,10 @@ impl Rope {
                 Some(RopeEvent::Back)
             }
             // A bear that went too far away gets its loose rope back.
-            // The rope is never lost.
+            // The rope is never lost. One that the bear left on purpose stays.
             Rope::Planted(planted) => {
-                if !planted.on_bear && planted.hit.point.distance(body) > 1.5 * p.length {
+                let stays = planted.left.is_some();
+                if !stays && !planted.on_bear && planted.hit.point.distance(body) > 1.5 * p.length {
                     self.pull_back(p);
                 }
                 None
@@ -1154,6 +1160,52 @@ impl Planted {
         self.loose = None;
         self.last_step_y = body.y;
         true
+    }
+
+    /// The bear unties the rope, and it stays here with its spike.
+    pub fn leave(&mut self, rope: LeftRope) {
+        self.left = Some(rope);
+        self.on_bear = false;
+        self.hanging = false;
+        self.loose = None;
+    }
+
+    /// The bear takes a rope that stays into its paws, if it is at most `reach`
+    /// away. `hangs`: only if the rope comes from above it.
+    pub fn take_left(
+        &mut self,
+        surface: &mut impl Surface,
+        body: Vec3,
+        reach: f32,
+        hangs: bool,
+        p: &RopeParams,
+    ) -> bool {
+        let Some(left) = self.left.as_ref().filter(|_| !self.on_bear) else {
+            return false;
+        };
+        let Some(near) = left.hold_at(body, reach) else {
+            return false;
+        };
+        let mut left = left.clone();
+        let line = left.take(surface, &self.hit, near, body, p);
+        if hangs && line.pin().y <= body.y + 0.3 {
+            return false;
+        }
+        self.line = line;
+        self.left = Some(left);
+        self.on_bear = true;
+        self.last_step_y = body.y;
+        self.last_y = body.y;
+        true
+    }
+
+    /// The bear lets go of a rope that stays. `way` goes from the spike to it.
+    pub fn drop_left(&mut self, way: &[Vec3], p: &RopeParams) {
+        self.on_bear = false;
+        self.hanging = false;
+        if let Some(left) = &mut self.left {
+            left.let_go(way, p);
+        }
     }
 
     /// The load on the spike in this step. In a soft or a slippery

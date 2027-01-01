@@ -1518,6 +1518,7 @@ pub struct BfBear {
     /// The test push up (1) or down (-1) in the water (`set_test_dive`).
     test_dive: f32,
     /// The test buttons of the rope (`set_test_rope`).
+    test_paws: bool,
     test_rope: rope_glue::RopeInput,
     /// The replay tape that the bear records now (S-124, `tape_glue.rs`).
     recording: Option<tape_glue::Recording>,
@@ -2038,6 +2039,12 @@ impl BfBear {
         };
     }
 
+    /// Holds the button for the paws for a test.
+    #[func]
+    pub fn set_test_paws(&mut self, down: bool) {
+        self.test_paws = down;
+    }
+
     /// Holds the triggers for a test: the left one aims, the right one throws.
     #[func]
     pub fn set_test_triggers(&mut self, aim: bool, throw: bool) {
@@ -2194,7 +2201,8 @@ impl BfBear {
             .map(|i| format!("{:.0}", self.seams.health(i) * 100.0))
             .collect();
         let text = format!(
-            "{mode}   gait {}   limbs {}   seams {}%{}",
+            "{mode}{}   gait {}   limbs {}   seams {}%{}",
+            self.left_text(),
             self.gait_profile().gait.name(),
             self.limbs.label(),
             seams.join("/"),
@@ -3662,7 +3670,7 @@ impl BfBear {
                 jump: self.test_dive > 0.0,
                 let_go: self.test_dive < 0.0,
                 rope: self.test_rope,
-                sew: false,
+                sew: self.test_paws,
             };
         }
         let tree = self.base().get_tree();

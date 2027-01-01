@@ -1,6 +1,6 @@
 //! The bear puts a limb back on in the world: the button, the limbs in reach,
 //! and the limb that it holds. The rules are in `sew.rs`, the poses in
-//! `sew_pose.rs`, and the hint on the screen in `sew_hint.rs`.
+//! `sew_pose.rs`, and the hint on the screen in `button_hint.rs`.
 
 use super::*;
 use crate::bear_model::to_affine;
@@ -92,6 +92,13 @@ impl BfBear {
             return wish;
         }
         Vector2::ZERO
+    }
+
+    /// The button for the paws: if the player holds it, and if it is for a limb now.
+    /// If not, it is for the knot of the rope (`rope_glue/left.rs`).
+    pub(super) fn paw_button(&self) -> (bool, bool) {
+        let sews = self.sew.act.is_some() || !self.sew.near.is_empty();
+        (self.sew.button_was_down, sews)
     }
 
     /// Where the bear could sew now. `None`: it runs, falls or dives.

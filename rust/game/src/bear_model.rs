@@ -941,6 +941,10 @@ pub struct BfBearModel {
     sew: crate::sew_pose::SewPose,
     sew_view: Option<crate::sew_pose::SewView>,
     sew_thread: Option<Gd<ImmediateMesh>>,
+    /// The paws at the knot of the rope, over all others: if they work there, and
+    /// the arms that the bear has.
+    knot: crate::knot_pose::KnotPose,
+    at_knot: (bool, [bool; 2]),
     /// The way that the spike in the paw points, in the world.
     spike_way: Option<Vector3>,
     /// The wet value of each part, in the order of `PartId::ALL`.
@@ -1065,6 +1069,11 @@ impl BfBearModel {
         self.sew_view = sew;
     }
 
+    /// Tells the pose if the bear ties its rope on or unties it now.
+    pub fn set_knot(&mut self, busy: bool, arms: [bool; 2]) {
+        self.at_knot = (busy, arms);
+    }
+
     /// Where the loose limb is that the bear puts on, in the world.
     pub fn loose_limb(&self) -> Option<Transform3D> {
         let loose = self.sew.loose()?;
@@ -1146,6 +1155,8 @@ impl BfBearModel {
             .step(self.throw_view, &input.model, &mut pose, &rig, input.dt);
         self.sew
             .step(self.sew_view, &input.model, &mut pose, &rig, input.dt);
+        let (ties, arms) = self.at_knot;
+        self.knot.step(ties, arms, &mut pose, &rig, input.dt);
         self.spike_way = self
             .throw
             .stake_in_paw()

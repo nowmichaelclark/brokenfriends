@@ -21,6 +21,7 @@ use crate::rope_throw::{
     arc_height, clear_arc, on_arc, slow_part, spin_angle, Act::Wind as Winds, Hands, Now, Style,
     ThrowParams, ThrowView,
 };
+use crate::rope_view::Hang;
 use crate::rope_wall::{find_edge, find_wall, WallFeet, WallParams};
 use godot::classes::Node3D as GdNode3D;
 
@@ -332,6 +333,14 @@ impl BfBear {
     /// next one. The camera stays at its distance all this time.
     pub fn on_its_rope(&self) -> bool {
         self.rope.off_for.is_some_and(|t| t < NEXT_SWING_S)
+    }
+
+    /// What the camera needs of a bear that hangs, if its switch is on.
+    pub fn rope_hang(&self) -> Option<Hang> {
+        (self.options.is_on("camera") && self.hangs_on_rope()).then(|| Hang {
+            wall: self.rope.wall,
+            velocity: to_glam(self.base().get_velocity()),
+        })
     }
 
     /// What the pose of a bear on the rope needs. `None` off the rope.
@@ -1233,7 +1242,13 @@ impl BfBear {
             let n = to_glam(c.get_normal());
             let into = -after.dot(n);
             if into > 0.0 {
-                let most = takes_hit(n, stick, self.limbs.legs(), &p);
+                // With the switch, the feet find the wall without the stick.
+                let to_wall = if self.options.is_on("feet_first") {
+                    -Vec2::new(n.x, n.z).normalize_or_zero()
+                } else {
+                    stick
+                };
+                let most = takes_hit(n, to_wall, self.limbs.legs(), &p);
                 hurts |= into >= most;
                 let k = knock_on_rope(v, n, into < most && most > p.slack_speed, &knocks);
                 if k.power() > worst.map_or(0.0, |(w, _)| w.power()) {

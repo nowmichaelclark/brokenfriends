@@ -33,7 +33,6 @@ session sorts them.
 - Animation: run the pose in the render frame with interpolation, if a screen with more than 60 Hz shows a stutter.
 - Animation: a debug view of the feet targets and the stride wheel in the F3 overlay or the dev menu.
 - Climb: let the climb movement use the holds of the hands (for example, no move up when no hand finds a hold), so the look and the rule agree.
-- Climb: at a mantle, put the paws on the top of the ledge and pull the body up over them.
 - Limbs: a lower collision capsule for a bear that lies (no legs), so it can crawl under low things.
 - Limbs: a "pull, rest" rhythm in the speed of the one-arm drag, not only in the look.
 - Smoke edge: the bear sees nothing in the smoke, so it cannot find the way out. Idea: a lighter patch (the sun) or a wind sound on the side of the zone centre.
@@ -110,7 +109,6 @@ session sorts them.
 - Swimming: on plain seed 7, the bot goes in and out of a shallow cave stream at (-478.6, 224.5, -147.9), 32 swims in 23 s. The bed is 0.7 m deep with an edge of 0.5 m.
 - Caves, speed: try a noise texture for `noise3` in `cave.gdshader` on the laptop.
 - Swimming: obstacles under water (Mikey, 2026-12-20: "at some point").
-- Swimming: a fast river holds the bear 6 to 9 cm too low (swim check, seeds 1 and 42).
 - Swimming: time the view under water on the laptop.
 - Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.
 - Bear: a short press of jump gives a low jump.

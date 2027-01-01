@@ -19,6 +19,8 @@ use godot::classes::{Curve, Gradient, Image, ImageTexture, PlaneMesh};
 /// its paws reach this far from the middle of the body, in meters.
 const STREAM_SPEED: f32 = 0.2;
 const STREAM_REACH_M: f32 = 0.38;
+/// Falling water steeper than this (the down part of its way) dunks a bear.
+const PLUNGE: f32 = 0.7;
 
 impl BfBear {
     /// Gives the tuning values of the swim from the exported fields.
@@ -229,7 +231,13 @@ impl BfBear {
         let p = self.swim_params();
         let feet = self.base().get_global_position();
         let mut velocity = self.base().get_velocity();
-        velocity += self.fall_push(delta, velocity);
+        let mut push = self.fall_push(delta, velocity);
+        // Rapids push along their surface, and the float follows that. Only
+        // water that falls from above pushes a bear that floats down.
+        if !self.diving && push.y > -PLUNGE * push.length() {
+            push.y = push.y.max(0.0);
+        }
+        velocity += push;
         let vertical = f32::from(self.rise_down) - f32::from(self.dive_down);
         let flow = self.flow_at_paws(delta, wish, &w);
         let out = swim_step(

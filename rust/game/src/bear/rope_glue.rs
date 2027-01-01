@@ -4,6 +4,7 @@
 //! (`rope_look.rs`) what to show.
 
 use super::*;
+use crate::bear_shape::PartId;
 use crate::knock::{self, Knock, KnockParams, Reach, Stagger};
 use crate::rope::{
     button, catch, find_target, ground_place, hold_of, needs_breath, rest_until, rope_profile,
@@ -26,7 +27,7 @@ use crate::rope_trigger::{Does, Spike, Trigger};
 use crate::rope_view::Hang;
 use crate::rope_wall::{find_edge, find_wall, WallFeet, WallParams};
 use godot::classes::input::MouseMode;
-use godot::classes::Node3D as GdNode3D;
+use godot::classes::{MeshInstance3D, Node3D as GdNode3D};
 use godot::global::MouseButton;
 
 /// A bear that moves more than this in one step was put at a new place (a
@@ -39,6 +40,9 @@ const TUMBLE_ON_ROPE_S: f32 = 0.9;
 /// With a real throw, both paws go to the rope this long before the spike
 /// holds.
 const PAWS_BEFORE_S: f32 = 0.12;
+/// A bear on its rope goes this much around the corner of an edge, and not
+/// through it (`flow::Path`).
+const AROUND_THE_EDGE: f32 = 1.6;
 /// A bear in the air can take the rope again in this time after a swing.
 const NEXT_SWING_S: f32 = 1.5;
 /// A bear that pulls at the end of its rope for this long pulls the spike
@@ -256,6 +260,43 @@ fn knock_on_rope(v: Vec3, n: Vec3, feet: bool, p: &KnockParams) -> Knock {
 /// spike, in meters.
 const ARMS_M: f32 = 0.25;
 
+/// The box of the head has its snout and its fur in it. This part of it is solid.
+const HEAD_PART: f32 = 0.92;
+
+/// Lays a rope around the head and not through it. `head` takes a ball with the
+/// radius 1 to the head. A point on the ball comes into each piece that is in it.
+fn around_the_head(way: &[Vector3], head: Transform3D) -> Vec<Vector3> {
+    // In front, on the right side of the snout, as the paws hold it.
+    let past_face = Vector3::new(-0.35, 0.0, 0.45);
+    let back = head.affine_inverse();
+    let mut out = Vec::new();
+    // Points of the rope in the head go first: one around it takes their place.
+    let ends = way.len().saturating_sub(1);
+    let way: Vec<Vector3> = way
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| *i == 0 || *i == ends || (back * **p).length() > 1.0)
+        .map(|(_, p)| *p)
+        .collect();
+    for pair in way.windows(2) {
+        out.push(pair[0]);
+        let (a, b) = (back * pair[0], back * pair[1]);
+        let along = b - a;
+        let t = (-a.dot(along) / along.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        let near = a + along * t;
+        if near.length() < 1.0 && (0.02..0.98).contains(&t) {
+            let side = near + past_face * (1.0 - near.length());
+            // Square to the rope, so the point does not go up or down on it.
+            let side = side - along * (side.dot(along) / along.length_squared().max(1e-9));
+            if let Some(side) = side.try_normalized() {
+                out.push(head * side);
+            }
+        }
+    }
+    out.extend(way.last());
+    out
+}
+
 impl BfBear {
     /// The rope buttons of the keyboard, the mouse and the gamepad. The left
     /// trigger or the right mouse button aims. The right trigger or the left mouse
@@ -304,6 +345,39 @@ impl BfBear {
         to_glam(self.base().get_global_position()) + Vec3::Y * HALF_HEIGHT
     }
 
+    /// The middle of the bear in this step, also in a tumble.
+    pub fn middle_now(&self) -> Vector3 {
+        match self.ragdoll.as_ref().and_then(|r| r.torso()) {
+            Some(torso) => torso.get_global_position(),
+            None => to_godot(self.middle()),
+        }
+    }
+
+    /// How far the drawn bear is down in the cups of the drawn ground.
+    pub fn sinks_by(&self) -> Vector3 {
+        if self.ragdoll.is_some() {
+            Vector3::ZERO
+        } else {
+            self.sink
+        }
+    }
+
+    /// The drawn parts of the bear in this step, each with its mesh.
+    pub fn seen_parts(&self) -> Vec<(PartId, Gd<MeshInstance3D>)> {
+        if let Some(ragdoll) = &self.ragdoll {
+            return ragdoll.seen();
+        }
+        let Some(model) = &self.model else {
+            return Vec::new();
+        };
+        let model = model.bind();
+        PartId::ALL
+            .into_iter()
+            .filter_map(|id| Some((id, model.part(id)?)))
+            .filter(|(_, part)| part.is_visible_in_tree())
+            .collect()
+    }
+
     /// The body of the visible bear in this frame: the part of the model, or
     /// the body of the ragdoll.
     pub fn visible_body(&self) -> Transform3D {
@@ -341,6 +415,21 @@ impl BfBear {
         }
         way.push(belly);
         way
+    }
+
+    /// The same line of the rope, around the head of the visible bear.
+    pub fn rope_past_head(&self, line: Vec<Vector3>) -> Vec<Vector3> {
+        let parts = self.seen_parts();
+        let Some((_, mut head)) = parts.into_iter().find(|(id, _)| *id == PartId::Head) else {
+            return line;
+        };
+        let shape = head.get_aabb();
+        let place = head.get_global_transform_interpolated()
+            * Transform3D::new(
+                Basis::from_scale(shape.size * (0.5 * HEAD_PART)),
+                shape.center(),
+            );
+        around_the_head(&line, place)
     }
 
     /// The body part of the visible bear, and the rope that it wears on it.
@@ -719,6 +808,7 @@ impl BfBear {
         let start = over.out * (1.1 * far / seconds) + Vec3::Y * (0.25 / seconds);
         self.start_mantle(to_godot(to), start, seconds);
         self.mantle_path.end = Vec3::NEG_Y * self.rope.p.down_speed * 0.6;
+        self.mantle_path = self.mantle_path.around(-AROUND_THE_EDGE);
         self.rope.used_up = false;
         true
     }
@@ -1626,6 +1716,7 @@ impl BfBear {
         let to = to_godot(feet) + Vector3::new(0.0, 0.02, 0.0);
         let speed = to_glam(self.base().get_velocity());
         self.start_mantle(to, speed, self.mantle_time * 1.4);
+        self.mantle_path = self.mantle_path.around(AROUND_THE_EDGE);
         self.set_hanging(false);
         true
     }
@@ -2433,6 +2524,34 @@ impl BfBear {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rope_goes_around_the_head() {
+        let at = Vector3::new(1.0, 2.0, 3.0);
+        let head = Transform3D::new(Basis::from_scale(Vector3::splat(0.1)), at);
+        let (top, belly) = (at + Vector3::UP * 2.0, at + Vector3::DOWN * 0.3);
+        let near = |way: &[Vector3]| {
+            way.windows(2)
+                .map(|w| {
+                    let along = w[1] - w[0];
+                    let t = ((at - w[0]).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                    (w[0] + along * t).distance_to(at)
+                })
+                .fold(f32::MAX, f32::min)
+        };
+        // Straight through the middle, and with a point of the rope in the head.
+        for way in [
+            vec![top, belly],
+            vec![top, at + Vector3::RIGHT * 0.03, belly],
+        ] {
+            let past = around_the_head(&way, head);
+            assert!(near(&past) > 0.08, "{past:?}");
+            assert_eq!((past[0], past[past.len() - 1]), (top, belly));
+        }
+        // A rope beside the head stays as it is.
+        let beside = vec![top + Vector3::RIGHT * 0.2, belly + Vector3::RIGHT * 0.2];
+        assert_eq!(around_the_head(&beside, head), beside);
+    }
 
     #[test]
     fn a_swing_into_rock_is_a_step_on_the_ladder() {

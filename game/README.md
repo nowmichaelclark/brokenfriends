@@ -82,6 +82,11 @@ makes the zip of the crashed session.
 | Roll in a run; slide on a slope | C | B |
 | Dive, go down in water | hold C | hold B |
 | Come up in water | hold Space | hold the bottom button (A) |
+| Throw the rope and hold on; let go to yank | left mouse button | hold the right trigger |
+| Aim the rope | right mouse button | hold the left trigger |
+| Plant the spike by hand | R | left button (X) |
+| Go down the rope, over an edge | Q | X, with the spike planted |
+| Go up the rope | E | top button (Y) |
 | Turn the camera | mouse | right stick |
 | Release the mouse | Esc (click the window to hold it again) | |
 | Dev menu | F10 | hold Back/Select for 0.6 s |

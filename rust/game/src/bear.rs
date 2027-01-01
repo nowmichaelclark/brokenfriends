@@ -2832,12 +2832,24 @@ impl BfBear {
                 self.yaw = (-climb.normal.x).atan2(-climb.normal.z);
                 self.event("mantle");
                 let to = to_godot(feet) + Vector3::new(0.0, 0.008, 0.0);
+                let way = to - self.base().get_global_position();
+                if way.y < 0.06 && way.length() < 0.07 {
+                    // It slid back to the ground: it stands there already, with
+                    // no edge to pull itself over.
+                    self.base_mut().set_global_position(to);
+                    self.base_mut().set_velocity(Vector3::ZERO);
+                    self.mode = Mode::Walk;
+                    self.after_change();
+                    self.base_mut().apply_floor_snap();
+                    return;
+                }
                 let slower = if self.options.is_on("heave") {
                     HEAVE_SLOWER
                 } else {
                     1.0
                 };
                 self.start_mantle(to, climb.velocity(), self.mantle_time * slower);
+                self.mantle_path = self.mantle_path.around(0.5);
             }
             Step::LetGo { velocity } => {
                 self.event("let_go:slide_or_edge");

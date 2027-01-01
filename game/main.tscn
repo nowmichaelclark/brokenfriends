@@ -69,6 +69,8 @@ mouse_filter = 2
 
 [node name="MouthCheck" type="BfMouthCheck" parent="."]
 
+[node name="TouchCheck" type="BfTouchCheck" parent="."]
+
 [node name="DropCheck" type="BfDropCheck" parent="."]
 
 [node name="CaveCameraCheck" type="BfCaveCameraCheck" parent="."]

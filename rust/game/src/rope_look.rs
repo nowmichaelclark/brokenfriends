@@ -370,6 +370,8 @@ pub struct BfRope {
     /// How strongly the rope shakes after a catch or a plant, in metres.
     shake: f32,
     shake_time: f32,
+    /// The line of the drawn rope, for the touch check.
+    kept: Option<Vec<Vector3>>,
     tube: Option<Gd<MeshInstance3D>>,
     tube_material: Option<Gd<ShaderMaterial>>,
     spike: Option<Gd<MeshInstance3D>>,
@@ -479,6 +481,15 @@ impl BfRope {
             spare: self.spare_rope_m.max(0.1),
             ..ThrowParams::of(Style::Fast)
         })
+    }
+
+    /// The touch check reads the line that the rope is drawn on.
+    pub fn keep_line(&mut self) {
+        self.kept.get_or_insert_default();
+    }
+
+    pub fn line(&self) -> Vec<Vector3> {
+        self.kept.clone().unwrap_or_default()
     }
 
     /// Tells if the bear can throw the spike.
@@ -662,6 +673,9 @@ impl BfRope {
             spike.set_visible(out);
         }
         if !out {
+            if let Some(kept) = &mut self.kept {
+                kept.clear();
+            }
             return;
         }
         let top = pins[0];
@@ -677,6 +691,19 @@ impl BfRope {
             self.shake_time,
             self.show.whip,
         );
+        // The rope goes past the head of the bear and not through it.
+        let line = match self.bear().filter(|_| self.show.end == RopeEnd::Bear) {
+            Some(bear) => {
+                let line = line.iter().map(|p| Vector3::new(p.x, p.y, p.z)).collect();
+                let line = bear.bind().rope_past_head(line);
+                line.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect()
+            }
+            None => line,
+        };
+        if let Some(kept) = &mut self.kept {
+            kept.clear();
+            kept.extend(line.iter().map(|p| Vector3::new(p.x, p.y, p.z)));
+        }
         let mesh = array_mesh(WornMesh::plain(&line, 0.5 * self.thickness_m.max(0.002)));
         if let Some(tube) = &mut self.tube {
             tube.set_mesh(&mesh);

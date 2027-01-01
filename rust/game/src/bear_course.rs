@@ -381,6 +381,8 @@ impl BfBearCourse {
                     let _ = bear.bind_mut().take_events();
                     self.look_at_limbs(a, &bear);
                     let c = &a.cases[a.index];
+                    // The touch check writes it beside its finds.
+                    bear.set_meta("case", &c.name.to_variant());
                     let _ = writeln!(
                         a.file,
                         "case\t{}\t{:?}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{:.5}\t{:.5}",

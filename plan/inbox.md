@@ -110,5 +110,4 @@ session sorts them.
 - Swimming: time the view under water on the laptop.
 - Quit: one swim film hung at the end (2026-12-30): the sound thread ran in a loop.
 - Bear: a short press of jump gives a low jump.
-- Bear: a heavy throw from a jump on flat ground leaves the paw 0.1 to 0.3 s after the landing (films of 2027-01-01). Ask Mikey before it gets quicker.
-- Camera: when the rope catches a bear that fell beside a cliff, the camera goes through the bear for about 0.2 s as it swings into the wall (seeded seed 9, 2027-01-01).
+- Rope: behind a bear that swims away from a steep bank, the drawn rope cuts up to 17 cm through the edge of the bank (touch check, seeded seed 9, 2027-01-01). Around a built edge it is 2 cm.

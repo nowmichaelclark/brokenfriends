@@ -280,6 +280,6 @@ Where: Mikey.
 
 ## S-274
 
-**Mikey tries the way down.** The throw is picked (2027-01-01): "Like a heavy rope", now the start value. One question about feel is left: is the way down a wall fast enough? The other throws stay in the game: hold Back (or F10), page "Bear and rope".
+**Mikey tries the way down.** The throw is picked (2027-01-01): "Like a heavy rope", now the start value. Two questions about feel are left: is the way down a wall fast enough, and are X for down and Y for up the right buttons, now that LT aims and RT throws and yanks? The other throws stay in the game: hold Back (or F10), page "Bear and rope".
 
 Where: Mikey.

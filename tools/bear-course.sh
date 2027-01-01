@@ -76,7 +76,7 @@ run_part() {
   local dir="$out/$name" args=() window=(--headless)
   rm -rf -- "${dir:?}/play" "${dir:?}/side"
   mkdir -p "$dir"
-  args=("--bf-test=bear-course" "--bf-course-out=$dir" "--bf-course-seeds=$seed" "${extra[@]}")
+  args=("--bf-test=bear-course" "--bf-touch=$dir/touch.tsv" "--bf-course-out=$dir" "--bf-course-seeds=$seed" "${extra[@]}")
   [ "$list" = - ] || args+=("--bf-course-cases=$list")
   [ -z "$script" ] || args+=("--bf-course-script=$script")
   local start=("$godot")

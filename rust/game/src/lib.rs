@@ -84,6 +84,7 @@ mod tear;
 mod terrain;
 mod test_runner;
 mod throw_pose;
+mod touch_check;
 mod tumble;
 mod under_water;
 mod verlet;

@@ -9,7 +9,8 @@
 //! - The spike holds there, and does not work loose.
 //! - In a fall, the catch is soft: a place that tears the rope out of the paws
 //!   is the last one that it takes.
-//! - In the air, the lowest part of the swing is over the ground.
+//! - In the air, the lowest part of the swing is over the ground, and the swing
+//!   does not run into a wall.
 
 use crate::climb::{Hit, Surface};
 use crate::rope::{hold_of, Hold, RopeParams};
@@ -36,6 +37,9 @@ const SIDES: [f32; 13] = [
 const UPS: [f32; 4] = [25.0, 42.0, 58.0, 72.0];
 const STEEP_UPS: [f32; 2] = [80.0, 86.0];
 
+/// A swing that runs into rock slower than this is no fault, in m/s.
+const SOFT_HIT_MS: f32 = 3.5;
+
 /// The best rock that is well over the bear, or `None`.
 pub fn best_target(surface: &mut impl Surface, from: &From, p: &RopeParams) -> Option<Hit> {
     let way = from.way.normalize_or(Vec2::X);
@@ -47,9 +51,15 @@ pub fn best_target(surface: &mut impl Surface, from: &From, p: &RopeParams) -> O
         let Some(hit) = surface.cast(from.body, from.body + dir * from.range) else {
             return;
         };
-        let Some(points) = points(surface, from, &hit, dir, p) else {
+        let Some(mut points) = points(surface, from, &hit, dir, p) else {
             return;
         };
+        if best.is_some_and(|(most, _)| points <= most) {
+            return;
+        }
+        if let Some(flight) = &from.flight {
+            points -= 0.35 * (hits_rock_at(surface, flight, &hit) - SOFT_HIT_MS).clamp(0.0, 8.0);
+        }
         if best.is_none_or(|(most, _)| points > most) {
             best = Some((points, hit));
         }
@@ -65,6 +75,33 @@ pub fn best_target(surface: &mut impl Surface, from: &From, p: &RopeParams) -> O
         }
     }
     best.map(|(_, hit)| hit)
+}
+
+/// The speed into the rock that the swing from this place runs into, in m/s.
+/// 0: nothing is in its way for the first second and a half.
+fn hits_rock_at(surface: &mut impl Surface, flight: &Flight, hit: &Hit) -> f32 {
+    const STEP_S: f32 = 0.1;
+    let pin = hit.point + hit.normal * 0.1;
+    let (mut at, mut speed) = flight.arrives(hit.point);
+    let long = at.distance(pin);
+    for _ in 0..15 {
+        speed.y -= flight.gravity * STEP_S;
+        let out = (at - pin).normalize_or(-Vec3::Y);
+        let next = at + speed * STEP_S;
+        // The rope takes the speed that goes away from the spike.
+        let next = if next.distance(pin) > long {
+            speed -= out * speed.dot(out).max(0.0);
+            pin + (at + speed * STEP_S - pin).normalize_or(-Vec3::Y) * long
+        } else {
+            next
+        };
+        // Not the rock that it comes from.
+        if let Some(rock) = surface.cast(at, next + (next - at).normalize_or_zero() * 0.2) {
+            return -speed.dot(rock.normal).min(0.0);
+        }
+        at = next;
+    }
+    0.0
 }
 
 /// The points of a place. `None`: the spike does not hold there, or it is not
@@ -242,5 +279,31 @@ mod tests {
             .cast(from.body, from.body + Vec3::new(3.1, 10.0, 0.0))
             .unwrap();
         assert!(flight.pull(hit.point) <= flight.pull(steep.point) + 1e-3);
+    }
+
+    #[test]
+    fn a_swing_that_ends_in_a_wall_gets_fewer_points() {
+        let body = Vec3::new(0.0, 8.0, 0.0);
+        let flight = Flight {
+            from: body,
+            velocity: Vec3::new(8.0, -2.0, 0.0),
+            gravity: 9.8,
+            fastest: 25.0,
+            length: 17.0,
+            speed: 12.5,
+        };
+        let mut hall = Room {
+            roof: 14.0,
+            wall: 9.0,
+            grip: 1.0,
+        };
+        let roof = |x: f32| Hit {
+            point: Vec3::new(x, 14.0, 0.0),
+            normal: -Vec3::Y,
+            id: 1,
+        };
+        assert!(hits_rock_at(&mut hall, &flight, &roof(6.0)) > SOFT_HIT_MS);
+        hall.wall = 90.0;
+        assert_eq!(hits_rock_at(&mut hall, &flight, &roof(6.0)), 0.0);
     }
 }

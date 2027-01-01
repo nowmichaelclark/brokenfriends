@@ -4,19 +4,19 @@
 
 use super::*;
 use crate::bear_model::to_affine;
-use crate::sew::{self, Way};
+use crate::sew::{self, Stance, Way};
 use crate::sew_pose::SewView;
 
 /// A press waits so long for the bear to stand still, in seconds.
 const WAITS_S: f32 = 0.8;
 /// The bear looks for limbs in reach every so many steps.
 const EVERY: u32 = 6;
+/// The height of its eyes over its feet, in metres.
+const EYES_M: f32 = 0.34;
 /// The bear comes off its place: after this time it stops, in seconds.
 const OFF_S: f32 = 0.25;
-/// The bear turns to the player this fast, in rad/s, and stops this far from
-/// it, in radians.
+/// The bear turns to the player this fast, in rad/s.
 const TURNS: f32 = 7.0;
-const ASIDE: f32 = 0.6;
 /// Something pushes the bear: faster than this it stops, in m/s.
 const PUSHED_MS: f32 = 1.5;
 
@@ -206,10 +206,14 @@ impl BfBear {
                 continue;
             }
             let at = limb.get_global_position();
+            // From its eyes too: a small bump in the ground hides nothing.
+            let eyes = centre + Vector3::new(0.0, EYES_M - up, 0.0);
             let sees = |bear: &mut BfBear| {
                 bear.surface().is_some_and(|mut rock| {
-                    let hit = rock.cast(to_glam(centre), to_glam(at));
-                    hit.is_none_or(|h| to_godot(h.point).distance_to(at) < 0.15)
+                    [centre, eyes].into_iter().any(|from| {
+                        let hit = rock.cast(to_glam(from), to_glam(at));
+                        hit.is_none_or(|h| to_godot(h.point).distance_to(at) < 0.15)
+                    })
                 })
             };
             if far <= self.sew_reach() || sees(self) {
@@ -266,7 +270,7 @@ impl BfBear {
             sewn: false,
             stick_free: !self.sew.pushes,
             off: 0.0,
-            yaw: self.yaw_to_player(way.limb),
+            yaw: self.yaw_to_player(&way),
         });
         self.show_sew();
     }
@@ -274,12 +278,22 @@ impl BfBear {
     /// Where the bear looks while it sews: to the camera, with the side of the
     /// limb a little nearer. `None`: it stays as it is on a wall, on a rope and on
     /// a slope.
-    fn yaw_to_player(&self, limb: usize) -> Option<f32> {
+    fn yaw_to_player(&self, way: &Way) -> Option<f32> {
         let turns = self.mode == Mode::Walk && !self.hangs_on_rope();
         let camera = self.base().get_viewport()?.get_camera_3d()?;
-        let way = camera.get_global_position() - self.base().get_global_position();
-        let side = if limb.is_multiple_of(2) { 1.0 } else { -1.0 };
-        turns.then(|| way.x.atan2(way.z) - side * ASIDE)
+        let to = camera.get_global_position() - self.base().get_global_position();
+        let side = if way.limb.is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
+        // A bear that lies shows its side. On its back, left is right.
+        let aside = match way.stance {
+            Stance::OnItsBack => -1.15,
+            Stance::Rolls => 1.0,
+            _ => 0.6,
+        };
+        turns.then(|| to.x.atan2(to.z) - side * aside)
     }
 
     /// One step of the sewing.

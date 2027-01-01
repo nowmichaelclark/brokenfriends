@@ -29,27 +29,86 @@ fn clear(rock: Rock) -> f32 {
     }
 }
 
-/// One slab: its middle, the height there and how it leans.
-#[derive(Clone, Copy, Default)]
-struct Slab {
-    at: [f32; 2],
-    h: f32,
-    g: [f32; 2],
+/// Which slab is where: a net of their middles, along and across the cracks.
+struct Net {
+    along: [f32; 2],
+    across: [f32; 2],
+    long: f32,
+    wide: f32,
+    reach: f32,
+    n: (i32, i32),
+    at: Vec<[f32; 2]>,
 }
 
-/// Cuts the slopes into slabs that are `long` by `wide` metres.
-fn slabs(
-    map: &mut HeightMap,
-    geo: &Geology,
-    rivers: Option<&Rivers>,
-    part: f32,
-    (long, wide): (f32, f32),
-    key: u32,
-) {
+impl Net {
+    fn new(geo: &Geology, half_m: f32, (long, wide): (f32, f32), seed: u32) -> Self {
+        // The two directions of the cracks do not have to be square to each other.
+        let along = geo.joints[0];
+        let reach = half_m * 1.45;
+        let n = (
+            (2.0 * reach / long).ceil() as i32 + 2,
+            (2.0 * reach / wide).ceil() as i32 + 2,
+        );
+        let at = (0..n.0 * n.1)
+            .map(|i| {
+                let u = |s: i32| 0.15 + 0.7 * hash01(i, s, seed);
+                [
+                    ((i % n.0) as f32 + u(0)) * long - reach,
+                    ((i / n.0) as f32 + u(1)) * wide - reach,
+                ]
+            })
+            .collect();
+        Self {
+            along,
+            across: [-along[1], along[0]],
+            long,
+            wide,
+            reach,
+            n,
+            at,
+        }
+    }
+
+    /// The place on the plan of a point that is so far along and across.
+    fn place(&self, a: f32, b: f32) -> (f32, f32) {
+        (
+            self.along[0] * a + self.across[0] * b,
+            self.along[1] * a + self.across[1] * b,
+        )
+    }
+
+    /// The slab at a place, and how far the place is from its middle, along and
+    /// across.
+    fn slab(&self, x: f32, z: f32) -> Option<(usize, [f32; 2])> {
+        let (a, b) = (
+            x * self.along[0] + z * self.along[1],
+            x * self.across[0] + z * self.across[1],
+        );
+        let (ia, ib) = (
+            ((a + self.reach) / self.long).floor() as i32,
+            ((b + self.reach) / self.wide).floor() as i32,
+        );
+        let mut best = (f32::INFINITY, None);
+        for kb in (ib - 1).max(0)..=(ib + 1).min(self.n.1 - 1) {
+            for ka in (ia - 1).max(0)..=(ia + 1).min(self.n.0 - 1) {
+                let i = (kb * self.n.0 + ka) as usize;
+                let (da, db) = (a - self.at[i][0], b - self.at[i][1]);
+                let d = (da / self.long).powi(2) + (db / self.wide).powi(2);
+                if d < best.0 {
+                    best = (d, Some((i, [da, db])));
+                }
+            }
+        }
+        best.1
+    }
+}
+
+/// Cuts the slopes into the slabs of a net.
+fn slabs(map: &mut HeightMap, net: &Net, rivers: Option<&Rivers>, part: f32, seed: u32) {
     let (n, m) = (map.size, map.spacing);
     let half = n as f32 / 2.0;
     let old = map.data.clone();
-    let at = |x: f32, z: f32| {
+    let at = |(x, z): (f32, f32)| {
         let most = (n - 2) as f32;
         let (fx, fz) = (
             (x / m + half).clamp(0.0, most),
@@ -62,36 +121,27 @@ fn slabs(
         let low = old[i + n] + (old[i + n + 1] - old[i + n]) * tx;
         top + (low - top) * tz
     };
-    // The two directions of the cracks do not have to be square to each other.
-    let j = geo.joints[0];
-    let (ca, cb) = (j, [-j[1], j[0]]);
-    let seed = geo.seed ^ key;
-    let reach = half * m * 1.45;
-    let (na, nb) = (
-        (2.0 * reach / long).ceil() as i32 + 2,
-        (2.0 * reach / wide).ceil() as i32 + 2,
-    );
-    let (ga, gb) = (0.36 * long, 0.36 * wide);
-    let all: Vec<Slab> = (0..na * nb)
-        .into_par_iter()
-        .map(|i| {
-            let (ia, ib) = (i % na, i / na);
-            let u = |s: i32| hash01(i, s, seed);
-            let a = (ia as f32 + 0.15 + 0.7 * u(0)) * long - reach;
-            let b = (ib as f32 + 0.15 + 0.7 * u(1)) * wide - reach;
-            let q = |a: f32, b: f32| at(ca[0] * a + cb[0] * b, ca[1] * a + cb[1] * b);
+    let (ga, gb) = (0.36 * net.long, 0.36 * net.wide);
+    // The height of each slab in its middle, and how it leans along and across.
+    let all: Vec<[f32; 3]> = net
+        .at
+        .par_iter()
+        .enumerate()
+        .map(|(i, &[a, b])| {
+            let q = |a: f32, b: f32| at(net.place(a, b));
             let (a0, a1) = (q(a - ga, b), q(a + ga, b));
             let (b0, b1) = (q(a, b - gb), q(a, b + gb));
-            Slab {
-                at: [a, b],
-                h: 0.2 * (q(a, b) + a0 + a1 + b0 + b1) + 0.09 * wide * (u(2) - 0.5),
-                g: [(a1 - a0) / (2.0 * ga), (b1 - b0) / (2.0 * gb)],
-            }
+            let out = 0.09 * net.wide * (hash01(i as i32, 2, seed) - 0.5);
+            [
+                0.2 * (q(a, b) + a0 + a1 + b0 + b1) + out,
+                (a1 - a0) / (2.0 * ga),
+                (b1 - b0) / (2.0 * gb),
+            ]
         })
         .collect();
     let r = (REACH_M / m).round().max(1.0) as usize;
     // A slab moves the ground at most this far.
-    let most = 0.3 * wide;
+    let most = 0.3 * net.wide;
     map.data.par_chunks_mut(n).enumerate().for_each(|(z, row)| {
         let wz = (z as f32 - half) * m;
         let (za, zb) = (z.saturating_sub(r), (z + r).min(n - 1));
@@ -105,30 +155,23 @@ fn slabs(
             }
             let wx = (x as f32 - half) * m;
             let on = on * part * (1.0 - rivers.map_or(0.0, |r| r.near(wx, wz)));
-            let (a, b) = (wx * ca[0] + wz * ca[1], wx * cb[0] + wz * cb[1]);
-            let (ia, ib) = (
-                ((a + reach) / long).floor() as i32,
-                ((b + reach) / wide).floor() as i32,
-            );
-            let mut best = (f32::INFINITY, 0.0);
-            for kb in ib - 1..=ib + 1 {
-                for ka in ia - 1..=ia + 1 {
-                    if ka < 0 || kb < 0 || ka >= na || kb >= nb {
-                        continue;
-                    }
-                    let s = &all[(kb * na + ka) as usize];
-                    let (da, db) = (a - s.at[0], b - s.at[1]);
-                    let d = (da / long).powi(2) + (db / wide).powi(2);
-                    if d < best.0 {
-                        best = (d, s.h + s.g[0] * da + s.g[1] * db);
-                    }
-                }
-            }
-            if best.0.is_finite() {
-                *h += on * (best.1 - *h).clamp(-most, most);
+            if let Some((i, [a, b])) = net.slab(wx, wz) {
+                let [mid, along, across] = all[i];
+                *h += on * (mid + along * a + across * b - *h).clamp(-most, most);
             }
         }
     });
+}
+
+/// The key of the large slabs and of the small ones.
+const KEYS: (u32, u32) = (0xFACE1, 0xFACE2);
+
+/// The net of the large slabs of a rock.
+fn large(geo: &Geology, half_m: f32) -> Net {
+    let u = |s: i32| hash01(s, 0xFACE, geo.seed);
+    let wide = 17.0 + 15.0 * u(1);
+    let long = wide * (1.5 + 0.9 * u(2));
+    Net::new(geo, half_m, (long, wide), geo.seed ^ KEYS.0)
 }
 
 /// Breaks the slopes of hard rock into flat slabs with hard edges.
@@ -137,11 +180,22 @@ pub fn cut(map: &mut HeightMap, geo: &Geology, rivers: Option<&Rivers>) {
     if part <= 0.0 {
         return;
     }
-    let u = |s: i32| hash01(s, 0xFACE, geo.seed);
-    let wide = 17.0 + 15.0 * u(1);
-    let long = wide * (1.5 + 0.9 * u(2));
-    slabs(map, geo, rivers, part, (long, wide), 0xFACE1);
-    slabs(map, geo, rivers, 0.9 * part, (9.0, 5.0), 0xFACE2);
+    let half_m = map.size as f32 * 0.5 * map.spacing;
+    slabs(map, &large(geo, half_m), rivers, part, geo.seed ^ KEYS.0);
+    let small = Net::new(geo, half_m, (9.0, 5.0), geo.seed ^ KEYS.1);
+    slabs(map, &small, rivers, 0.9 * part, geo.seed ^ KEYS.1);
+}
+
+/// How light or dark the face of each slab is, -1 to 1: some are fresh, and dust
+/// and lichen lie on others. `None` for a rock with no slabs.
+pub fn tones(geo: &Geology, half_m: f32) -> Option<impl Fn(f32, f32) -> f32 + Sync> {
+    (clear(geo.rock) > 0.5).then(|| {
+        let (net, seed) = (large(geo, half_m), geo.seed ^ 0x70E5);
+        move |x: f32, z: f32| {
+            net.slab(x, z)
+                .map_or(0.0, |(i, _)| 2.0 * hash01(i as i32, 0, seed) - 1.0)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -162,7 +216,8 @@ mod tests {
         let old = map.clone();
         cut(&mut map, &geo, None);
         // How much the ground bends at a place.
-        let bend = |m: &HeightMap, i: usize| (m.data[i - 1] + m.data[i + 1] - 2.0 * m.data[i]).abs();
+        let bend =
+            |m: &HeightMap, i: usize| (m.data[i - 1] + m.data[i + 1] - 2.0 * m.data[i]).abs();
         let inner: Vec<usize> = (40..216)
             .flat_map(|z| (40..100).map(move |x| z * 256 + x))
             .collect();

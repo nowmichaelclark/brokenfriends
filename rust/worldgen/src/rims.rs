@@ -891,7 +891,8 @@ pub(crate) fn sink_bumps(water: &Water, heights: &mut HeightMap) {
 }
 
 /// A fall that went away leaves its samples: the mesh of the river has holes
-/// there, because the sheet of the fall was to draw them.
+/// there, because the sheet of the fall was to draw them. A sample at the side
+/// of a fall that its sheet does not reach leaves one too.
 pub(crate) fn clear_lost_falls(water: &mut Water) {
     let n = water.size;
     let half = n as f32 * 0.5;
@@ -905,12 +906,7 @@ pub(crate) fn clear_lost_falls(water: &mut Water) {
     for (s, f) in river_samples.iter().zip(river_sample_fall.iter_mut()) {
         let at = |v: usize| (v as f32 - half) * *spacing;
         let (x, z) = (at(*s as usize % n), at(*s as usize / n));
-        let near = |f: &crate::waterfalls::Waterfall| {
-            let reach = f.width_m + f.length_m + 10.0;
-            let t = f.path[0];
-            (x - t[0]).hypot(z - t[2]) < reach
-        };
-        *f = *f && falls.iter().any(near);
+        *f = *f && falls.iter().any(|w| w.covers(x, z, 1.0));
     }
 }
 

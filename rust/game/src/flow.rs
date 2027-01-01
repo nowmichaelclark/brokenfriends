@@ -143,8 +143,8 @@ pub struct MoveView {
     pub hit_normal: Vec3,
     /// The bear gallops up a steep slope on all fours.
     pub scramble: bool,
-    /// The bear pushes on, but the climb can't: an overhang or an edge with no
-    /// room stops it. True after 0.35 s, for a sign to the player.
+    /// The bear pushes on, but it can't: a wedge, an overhang or an edge with no
+    /// room stops it. True after about 0.4 s, for a sign to the player.
     pub blocked: bool,
     /// The hops up a wall in rhythm so far. 0 is a plain hop.
     pub hop_row: u32,
@@ -670,6 +670,8 @@ pub fn slide_ends(speed: f32, slope: f32, walk_angle: f32, tuck: bool, run: f32)
 /// again after each `CORNER_TRY_S`, in seconds.
 const CORNER_S: f32 = 0.1;
 const CORNER_TRY_S: f32 = 0.5;
+/// After this time, the bear shows that there is no way on, in seconds.
+const CORNER_SHUT_S: f32 = 0.45;
 
 /// This far from the corner, in metres, the bear is out of it.
 const CORNER_M: f32 = 0.25;
@@ -702,6 +704,11 @@ impl Corner {
     /// The bear pushes here for a while.
     pub fn pushes(&self, place: Vec3) -> bool {
         self.time > CORNER_S && place.distance(self.place) < CORNER_M
+    }
+
+    /// The bear pushes here for so long that nothing will help.
+    pub fn is_shut(&self) -> bool {
+        self.time > CORNER_SHUT_S
     }
 
     /// The bear stands still and does not shake. It tries again when the
@@ -932,6 +939,9 @@ pub struct Path {
     pub start: Vec3,
     pub end: Vec3,
     pub seconds: f32,
+    /// A way around the corner of an edge. Over 0: first up, and then over it.
+    /// Below 0: first out, and then down. 0: straight, through the corner.
+    pub lead: f32,
 }
 
 impl Path {
@@ -946,17 +956,42 @@ impl Path {
             start: start.clamp_length_max(most),
             end: end.clamp_length_max(most),
             seconds,
+            lead: 0.0,
         }
+    }
+
+    /// The same way around the corner.
+    pub fn around(self, lead: f32) -> Path {
+        Path { lead, ..self }
     }
 
     /// The place at the time `t` in seconds.
     pub fn at(&self, t: f32) -> Vec3 {
         let s = (t / self.seconds).clamp(0.0, 1.0);
+        if self.lead == 0.0 {
+            return self.along(s, 1.0, 1.0);
+        }
+        // One part of the way is early, and the other is late. The early one
+        // keeps its speed at the start, and the late one that at the end.
+        let k = 1.0 + self.lead.abs();
+        let early = self.along(1.0 - (1.0 - s).powf(k), 1.0 / k, 1.0);
+        let late = self.along(s.powf(k), 1.0, 1.0 / k);
+        let (height, level) = if self.lead > 0.0 {
+            (early, late)
+        } else {
+            (late, early)
+        };
+        Vec3::new(level.x, height.y, level.z)
+    }
+
+    /// The place at the part `s` of the way. The speeds at its ends count with
+    /// these factors.
+    fn along(&self, s: f32, start: f32, end: f32) -> Vec3 {
         let (s2, s3) = (s * s, s * s * s);
         self.from * (2.0 * s3 - 3.0 * s2 + 1.0)
-            + self.start * (self.seconds * (s3 - 2.0 * s2 + s))
+            + self.start * (start * self.seconds * (s3 - 2.0 * s2 + s))
             + self.to * (3.0 * s2 - 2.0 * s3)
-            + self.end * (self.seconds * (s3 - s2))
+            + self.end * (end * self.seconds * (s3 - s2))
     }
 }
 
@@ -1046,6 +1081,30 @@ mod tests {
             t += DT;
         }
         (t, least)
+    }
+
+    #[test]
+    fn a_way_around_a_corner_goes_up_first_or_out_first() {
+        let (from, to) = (Vec3::ZERO, Vec3::new(0.4, 0.5, 0.0));
+        let start = Vec3::new(0.3, 0.2, 0.0);
+        let end = Vec3::new(1.0, 0.0, 0.0);
+        let way = Path::new(from, to, start, end, 0.5);
+        let up = way.around(1.6);
+        assert!(up.at(0.25).y > way.at(0.25).y + 0.05);
+        assert!(up.at(0.25).x < way.at(0.25).x - 0.05);
+        let out = Path::new(to, from, Vec3::ZERO, Vec3::ZERO, 0.5).around(-1.6);
+        assert!(
+            out.at(0.25).y > 0.3 && out.at(0.25).x < 0.1,
+            "{:?}",
+            out.at(0.25)
+        );
+        // The ends stay, and the speed up at the start and ahead at the end.
+        for path in [way, up] {
+            assert!(path.at(0.0).distance(from) < 1e-5);
+            assert!(path.at(0.5).distance(to) < 1e-5);
+            assert!((path.at(0.001).y / 0.001 - start.y).abs() < 0.06);
+            assert!(((to - path.at(0.499)).x / 0.001 - end.x).abs() < 0.06);
+        }
     }
 
     #[test]
@@ -1279,6 +1338,11 @@ mod tests {
         assert!(push(&mut corner, top, 8));
         corner.push(Vec2::Y, top, false, DT);
         assert!(!corner.stands(Vec2::Y, top));
+        // A long push shows that there is no way on, and a short one does not.
+        push(&mut corner, top, 12);
+        assert!(!corner.is_shut());
+        push(&mut corner, top, 30);
+        assert!(corner.is_shut());
     }
 
     #[test]

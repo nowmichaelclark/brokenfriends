@@ -19,6 +19,12 @@ use godot::classes::{Curve, Gradient, Image, ImageTexture, PlaneMesh};
 /// its paws reach this far from the middle of the body, in meters.
 const STREAM_SPEED: f32 = 0.2;
 const STREAM_REACH_M: f32 = 0.38;
+/// A stream this fast takes the bear off its feet, in m/s.
+const FAST_STREAM: f32 = 2.0;
+/// The bear follows a surface that goes down or up at most this fast, in m/s.
+const LEVEL_FALLS: (f32, f32) = (8.0, 2.0);
+/// Falling water steeper than this (the down part of its way) dunks a bear.
+const PLUNGE: f32 = 0.7;
 
 impl BfBear {
     /// Gives the tuning values of the swim from the exported fields.
@@ -110,7 +116,14 @@ impl BfBear {
     /// Finds the water state of the feet. Starts or ends the swim.
     /// Gives true if the bear floats now.
     pub(super) fn update_water(&mut self) -> bool {
-        let p = self.swim_params();
+        let mut p = self.swim_params();
+        // In a fast stream, a bear that swims finds no hold for its feet.
+        if self
+            .water
+            .is_some_and(|w| w.flow[0].hypot(w.flow[1]) > FAST_STREAM)
+        {
+            p.swim_out_m *= 0.55;
+        }
         let feet_y = self.base().get_global_position().y;
         let (depth, below, density) = match self.water {
             Some(w) => (Some(w.depth), w.level - feet_y, w.density),
@@ -123,11 +136,20 @@ impl BfBear {
             self.water_state = WaterState::Dry;
             return false;
         }
-        let state = swim::classify(depth, below, self.swimming, line, &p);
+        let falls_away = self.swimming
+            && !self.base().is_on_floor()
+            && self.water.is_some_and(|w| w.flow != [0.0; 2]);
+        let slack = if falls_away {
+            swim::OUT_OF_WATER_M
+        } else {
+            0.0
+        };
+        let state = swim::classify(depth, below + slack, self.swimming, line, &p);
         match (self.swimming, state == WaterState::Swim, self.water) {
             (false, true, Some(w)) => {
                 // Wade in, or fall in from above.
                 self.swimming = true;
+                self.swim_level = None;
                 self.swim_spin = 0.0;
                 let mut velocity = self.base().get_velocity();
                 let fastest = if self.flow_water {
@@ -143,6 +165,7 @@ impl BfBear {
             }
             (true, false, w) => {
                 self.swimming = false;
+                self.swim_level = None;
                 self.event(if w.is_some() {
                     "swim_end:shallow"
                 } else {
@@ -229,14 +252,28 @@ impl BfBear {
         let p = self.swim_params();
         let feet = self.base().get_global_position();
         let mut velocity = self.base().get_velocity();
-        velocity += self.fall_push(delta, velocity);
+        let mut push = self.fall_push(delta, velocity);
+        // Rapids push along their surface, and the float follows that. Only
+        // water that falls from above pushes a bear that floats down.
+        if !self.diving && push.y > -PLUNGE * push.length() {
+            push.y = push.y.max(0.0);
+        }
+        velocity += push;
         let vertical = f32::from(self.rise_down) - f32::from(self.dive_down);
         let flow = self.flow_at_paws(delta, wish, &w);
+        // The surface of a cascade goes down with the bear. A step to another
+        // water is no way down.
+        let last = self.swim_level.replace((w.number, w.level));
+        let level_speed = last
+            .filter(|(number, _)| *number == w.number && w.flow != [0.0; 2])
+            .map_or(0.0, |(_, level)| (w.level - level) / delta.max(1e-4))
+            .clamp(-LEVEL_FALLS.0, LEVEL_FALLS.1);
         let out = swim_step(
             &SwimInput {
                 velocity: [velocity.x, velocity.y, velocity.z],
                 feet_y: feet.y,
                 level: w.level,
+                level_speed,
                 density: w.density,
                 viscosity: w.viscosity,
                 flow,

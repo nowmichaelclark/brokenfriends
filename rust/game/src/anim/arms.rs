@@ -42,7 +42,13 @@ impl BearAnim {
     /// Looks along the way of the bear for a wall. One ray in each step of a
     /// bear that moves fast enough to need one.
     pub(super) fn look_ahead(&mut self, rig: &Rig, now: &Now, ground: &mut dyn Ground) {
-        let way = flat(now.velocity);
+        // A bear in a corner pushes against the rock and does not move.
+        let shut = now.mode_ground && now.view.blocked;
+        let way = if shut {
+            Vec3::new(now.view.wish.x, 0.0, now.view.wish.y)
+        } else {
+            flat(now.velocity)
+        };
         let speed = way.length();
         let mut near = 0.0;
         let looks = now.mode_ground
@@ -52,7 +58,9 @@ impl BearAnim {
             && !self.gait.lies();
         if looks && (speed > 0.5 || (self.wall.near > 0.3 && speed > 0.05)) {
             let chest = now.origin + Vec3::Y * (rig.body_joint.y + rig.limb_joint[0].y);
-            let dir = way / speed;
+            // In a wedge, the rock is over the bear.
+            let up = if shut { 0.6 } else { 0.0 };
+            let dir = (way / speed + Vec3::Y * up).normalize();
             // The paws need this time to come up.
             let reach = BODY_RADIUS + 0.06 + speed * self.flow.reach_time;
             if let Some(hit) = ground.cast(chest, chest + dir * reach) {
@@ -61,6 +69,9 @@ impl BearAnim {
                 if steep && facing > 0.35 {
                     let left = ((hit.point - chest).length() - BODY_RADIUS).max(0.0);
                     near = 1.0 - smooth(left / (reach - BODY_RADIUS));
+                    if shut {
+                        near = 1.0;
+                    }
                     self.wall.point = hit.point;
                     self.wall.normal = hit.normal;
                 }
@@ -177,10 +188,13 @@ impl BearAnim {
             let right = self.wall.normal.cross(Vec3::Y).normalize_or_zero();
             let spread = now.turn * Vec3::X * side * 0.055;
             let high = 0.055 + 0.03 * noise(0.9, 5.0) + 0.05 * self.air.weight;
+            // A paw that feels for a way on.
+            let feels = self.feeling_paw().filter(|f| f.0 == arm);
+            let feels = feels.map_or(Vec2::ZERO, |f| f.1);
             let at = self.wall.point
                 + right * right.dot(spread)
-                + Vec3::Y * high
-                + self.wall.normal * 0.012;
+                + Vec3::Y * (high + feels.x)
+                + self.wall.normal * (0.012 + feels.y);
             let to = body.to_local * (now.to_model * (at - now.origin) - joint);
             let reach = angles_near(side, to.normalize_or(Vec3::Z), Vec2::new(1.4, 0.2));
             a = a.lerp(reach, near);

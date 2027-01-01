@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check that plan/QUEUE.md and plan/rows.md agree (R27, R28, R31).
+"""Check that plan/QUEUE.md, plan/BEAR-QUEUE.md and plan/rows.md agree (R27,
+R28, R31).
 
 tools/check.sh runs it first. It needs no packages. It exits with an
 error and one line for each problem.
@@ -9,13 +10,17 @@ import sys
 from pathlib import Path
 
 MAX_LINES = 90
+MAX_BEAR_LINES = 60
 plan = Path(__file__).resolve().parent.parent / "plan"
 state = (plan / "QUEUE.md").read_text().splitlines()
+bear = (plan / "BEAR-QUEUE.md").read_text().splitlines()
 rows_text = (plan / "rows.md").read_text()
 problems = []
 
 if len(state) > MAX_LINES:
     problems.append(f"QUEUE.md has {len(state)} lines (limit {MAX_LINES})")
+if len(bear) > MAX_BEAR_LINES:
+    problems.append(f"BEAR-QUEUE.md has {len(bear)} lines (limit {MAX_BEAR_LINES})")
 
 # The shape that Ballad Falls' docs/QUEUE.md shares (R31). ~/dev/tools/status.py
 # and /cycle read these headings.
@@ -25,7 +30,7 @@ for heading in ("Phase", "Next session", "Waits on Mikey"):
 
 # The rows of each table, with the heading of the table.
 ids, status, ready_play, section = [], {}, 0, ""
-for line in state:
+for line in state + bear:
     if line.startswith("## "):
         section = line[3:]
     m = re.match(r"\| (S-\d+) \|.*\| ([^|]*) \|$", line)
@@ -36,20 +41,20 @@ for line in state:
     status[row] = stat
     if section.startswith("Waits on Mikey") and "**ready**" in stat:
         ready_play += 1
-    if section.startswith("Builder") and len(line.split("|")) != 7:
+    if section.startswith("Build") and len(line.split("|")) != 7:
         problems.append(f"{row}: a Builder row needs the Play column")
 
 for row in sorted(set(ids)):
     if ids.count(row) > 1:
-        problems.append(f"{row} is in QUEUE.md {ids.count(row)} times")
+        problems.append(f"{row} is in the queues {ids.count(row)} times")
 
 detail = re.findall(r"^## (S-\d+)$", rows_text, re.M)
 for row in ids:
     if row not in detail:
-        problems.append(f"{row} is in QUEUE.md but not in rows.md")
+        problems.append(f"{row} is in a queue but not in rows.md")
 for row in detail:
     if row not in ids:
-        problems.append(f"{row} is in rows.md but not in QUEUE.md")
+        problems.append(f"{row} is in rows.md but in no queue")
     if detail.count(row) > 1:
         problems.append(f"{row} is in rows.md {detail.count(row)} times")
 

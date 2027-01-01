@@ -20,6 +20,13 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
+/// How fast the elbows turn down when the bear takes a wall: whole ways in a second.
+const ELBOW_RATE: f32 = 7.0;
+/// A sole goes this far into the ground at most, in metres.
+const SOLE_PRESS_M: f32 = 0.025;
+/// The middle of the bear over its feet, in meters.
+const MIDDLE_M: f32 = 0.2;
+
 /// The fur shader. The vertex colour tells the look of each place:
 /// red is fur, green is the pale felt, blue is the dark thread, alpha
 /// is the gloss. Object space triplanar mapping keeps the fur texture
@@ -769,7 +776,7 @@ pub struct BfBearModel {
 
     /// On a wall, a hand reaches up this part of the arm length (0 to 1).
     #[export]
-    #[init(val = 0.7)]
+    #[init(val = 0.42)]
     hand_reach: f32,
 
     /// On a wall, a hand or a foot steps when it is this far from its place, in metres.
@@ -914,6 +921,8 @@ pub struct BfBearModel {
     anim: BearAnim,
     /// The materials of the limbs hold a bend.
     bent: bool,
+    /// How much the elbows point down and out, as on a wall (0 to 1).
+    elbows: f32,
     /// The sun, for `shadow_out_m`.
     sun: Option<Gd<DirectionalLight3D>>,
     /// The last hump offset that the body material got.
@@ -1094,6 +1103,28 @@ impl BfBearModel {
         let mut pose = self.anim.update(&rig, &params, input, ground);
         let turn = glam::Quat::from_mat3a(&input.model.matrix3).normalize();
         let air = input.view.state == crate::flow::MoveState::Air;
+        for (arm, hold) in self.rope.holds().into_iter().enumerate() {
+            let free = hold.map_or(1.0, |(from, to)| {
+                let (from, to) = (
+                    input.model.transform_point3(from),
+                    input.model.transform_point3(to),
+                );
+                let long = to.distance(from).max(0.01);
+                // A paw is round: its middle stays a little away from the rock.
+                let past = (to - from) * (1.0 + 0.02 / long);
+                // Also where the bear is in a moment: the arm needs some time.
+                [glam::Vec3::ZERO, input.view.velocity * 0.06]
+                    .into_iter()
+                    .filter_map(|soon| {
+                        ground
+                            .cast(from + soon, from + soon + past)
+                            .map(|hit| (soon, hit))
+                    })
+                    .map(|(soon, hit)| (hit.point.distance(from + soon) - 0.02) / long)
+                    .fold(1.0, f32::min)
+            });
+            self.rope.keep_out(arm, free, input.dt);
+        }
         self.rope
             .step(self.rope_move, air, turn, &mut pose, &rig, input.dt);
         self.throw
@@ -1102,7 +1133,32 @@ impl BfBearModel {
             .throw
             .stake_in_paw()
             .map(|(_, way)| to_vector(input.model.transform_vector3(way)));
+        let climbs = matches!(input.mode, crate::anim::AnimMode::Climb { .. });
+        let to = f32::from(climbs);
+        self.elbows += (to - self.elbows).clamp(-ELBOW_RATE * input.dt, ELBOW_RATE * input.dt);
         self.apply_pose(&pose);
+        let here = self.base().get_global_position();
+        let sink =
+            glam::Vec3::new(here.x, here.y, here.z) - glam::Vec3::from(input.model.translation);
+        if self.blend.is_some() {
+            let middle = input.model.transform_point3(glam::Vec3::Y * MIDDLE_M);
+            self.lift_limbs(&rig, 0..4, middle, 0.03, sink, ground);
+        } else if self.rope_move.is_none() {
+            // An arm that swings or reaches beside a wall stays out of it, and the
+            // legs of a climber stay out of the ground and of a second wall.
+            let middle = input.model.transform_point3(glam::Vec3::Y * MIDDLE_M);
+            let climbs = matches!(
+                input.mode,
+                crate::anim::AnimMode::Climb { .. } | crate::anim::AnimMode::Mantle
+            );
+            let limbs = if climbs { 0..4 } else { 0..2 };
+            self.lift_limbs(&rig, limbs, middle, 0.012, sink, ground);
+            if !climbs {
+                // The soles press into the ground a little. In a crease, the leg
+                // on the other side would go far into it.
+                self.lift_limbs(&rig, 2..4, middle, -SOLE_PRESS_M, sink, ground);
+            }
+        }
         let us = start.elapsed().as_secs_f32() * 1e6;
         self.anim_us += (us - self.anim_us) * 0.05;
     }
@@ -1110,6 +1166,45 @@ impl BfBearModel {
     /// How far the body tips forward in the water now, in radians.
     pub fn swim_pitch(&self) -> f32 {
         self.anim.swim_pitch()
+    }
+
+    /// The mix of a tumble and the animation can point a limb into the rock.
+    /// Such a limb lies on the rock instead. `middle` is in the open.
+    /// The end of the limb stays `clear` over the rock.
+    fn lift_limbs(
+        &mut self,
+        rig: &Rig,
+        limbs: std::ops::Range<usize>,
+        middle: glam::Vec3,
+        clear: f32,
+        sink: glam::Vec3,
+        ground: &mut dyn Ground,
+    ) {
+        // The drawn bear is a little lower, in the cups of the drawn ground. For
+        // the rock of the collision, it counts where it is without that.
+        for i in limbs {
+            let id = LIMBS[i];
+            if matches!(self.limb_looks[i], LimbLook::Dangling | LimbLook::Gone) {
+                continue;
+            }
+            let Some(mut node) = self.part(id) else {
+                continue;
+            };
+            let mut limb = to_affine(&node.get_global_transform());
+            limb.translation -= glam::Vec3A::from(sink);
+            let tip = limb.transform_point3(rig.limb_tip[i]);
+            let joint = glam::Vec3::from(limb.translation);
+            let Some(hit) = ground.cast(middle, tip + (tip - joint).normalize_or_zero() * clear)
+            else {
+                continue;
+            };
+            let deep = clear - (tip - hit.point).dot(hit.normal);
+            if deep > 0.0 {
+                let mut up = point_limb(limb, rig.limb_tip[i], tip + hit.normal * deep);
+                up.translation += glam::Vec3A::from(sink);
+                node.set_global_transform(to_transform(&up));
+            }
+        }
     }
 
     /// Gives the pose to the nodes of the parts. While the bear gets up,
@@ -1154,7 +1249,7 @@ impl BfBearModel {
                         let mut to = pose.limbs[l];
                         if let (true, Some(rig)) = (bends, self.rig) {
                             let end = glam::Quat::IDENTITY.slerp(pose.ends[l], stands);
-                            to = bend_limb(material, &rig, l, (to, end), bend, crawls);
+                            to = bend_limb(material, &rig, l, (to, end), bend, crawls, self.elbows);
                         }
                         node.set_transform(mix(i, to));
                     }
@@ -1863,6 +1958,22 @@ struct Blend {
     total: f32,
 }
 
+/// Turns a limb around its joint so that its tip is at `to`. It gets shorter
+/// for that, but not much longer.
+fn point_limb(limb: glam::Affine3A, tip: glam::Vec3, to: glam::Vec3) -> glam::Affine3A {
+    let joint = glam::Vec3::from(limb.translation);
+    let (was, goal) = (limb.transform_vector3(tip), to - joint);
+    let along = goal.normalize_or(was.normalize_or(-glam::Vec3::Y));
+    let turn = glam::Quat::from_rotation_arc(was.normalize_or(along), along);
+    let part = (goal.length() / was.length().max(1e-3)).clamp(0.5, 1.1);
+    let out = glam::Mat3::from_cols(along * along.x, along * along.y, along * along.z);
+    let stretch = glam::Mat3::IDENTITY + out * (part - 1.0);
+    glam::Affine3A::from_mat3_translation(
+        stretch * glam::Mat3::from_quat(turn) * glam::Mat3::from(limb.matrix3),
+        joint,
+    )
+}
+
 impl Blend {
     /// The part of the animation in the mix (0 to 1), with an ease.
     fn weight(&self) -> f32 {
@@ -1907,6 +2018,7 @@ fn bend_limb(
     (pose, end): (glam::Affine3A, glam::Quat),
     most: f32,
     crawls: bool,
+    elbows: f32,
 ) -> glam::Affine3A {
     let length = rig.limb_tip[limb].length().max(1e-3);
     let along = rig.limb_tip[limb] / length;
@@ -1921,7 +2033,11 @@ fn bend_limb(
         // The elbow of a bear that lies must not go into the ground.
         glam::Vec3::new(out, 0.0, 0.25)
     } else if limb < 2 {
-        glam::Vec3::new(0.35 * out, 0.0, -1.0)
+        // On a wall, it points down and out (Mikey, 2027-01-01). Up and back,
+        // the arm seems to come from behind the bear.
+        let on_wall = glam::Vec3::new(0.6 * out, -1.0, -0.5);
+        let on_wall = pose.matrix3.inverse() * on_wall;
+        glam::Vec3::new(0.35 * out, 0.0, -1.0).lerp(on_wall.normalize_or(glam::Vec3::NEG_Z), elbows)
     } else {
         glam::Vec3::new(0.12 * out, 0.0, 1.0)
     };
@@ -2131,6 +2247,19 @@ fn array_mesh(mesh: &bear_shape::PartMesh, fur: Option<&FurLayers>) -> Gd<ArrayM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limb_in_the_rock_turns_onto_it() {
+        let tip = glam::Vec3::new(0.0, -0.2, 0.05);
+        let limb = glam::Affine3A::from_rotation_translation(
+            glam::Quat::from_rotation_x(0.4),
+            glam::Vec3::new(0.1, 0.15, 0.0),
+        );
+        let to = limb.transform_point3(tip) + glam::Vec3::Y * 0.08;
+        let new = point_limb(limb, tip, to);
+        assert!(new.transform_point3(tip).distance(to) < 1e-4);
+        assert_eq!(new.translation, limb.translation);
+    }
 
     #[test]
     fn a_limb_bends_softly_up_to_the_limit() {

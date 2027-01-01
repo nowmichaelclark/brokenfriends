@@ -368,7 +368,7 @@ impl Default for AnimParams {
             drag_roll: 9f32.to_radians(),
             wriggle_yaw: 14f32.to_radians(),
             wriggle_roll: 11f32.to_radians(),
-            hand_reach: 0.7,
+            hand_reach: 0.42,
             hold_step: 0.055,
             hand_step_time: 0.16,
             foot_step_time: 0.14,

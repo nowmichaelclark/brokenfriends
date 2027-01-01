@@ -1,8 +1,8 @@
 # Agenda rows: the full text
 
-`QUEUE.md` has one short line for each row. This file has the full text
-of each row. A session reads its row here. At the end, it deletes the
-row here and in `QUEUE.md`.
+`QUEUE.md` and `BEAR-QUEUE.md` have one short line for each row. This file
+has the full text of each row. A session reads its row here. At the end, it
+deletes the row here and in its queue.
 
 ## S-126
 
@@ -216,9 +216,7 @@ Where: Mikey's laptop.
 - Shadows: done on 2026-12-24 (`sun_map.rs`): soft hill shadows at any distance, no teeth. Left: the small plants and the obstacles past 100 m do not read the map.
 - Rocks: shelves look like a loose slab (seeds 25, 38); `rock_foot_light` on 9 of 50 plain seeds and `rock_far_step` on 3; no test that the bear can climb the ways up. A change of the ground can still move a boulder field to another place (plain seed 3).
 - Caves: the shadow of the terrain edge on the wall of a mouth has small teeth, the texels of the shadow map (the steps of 1 m are gone); crystals at the side of the room seem to hang in the air, and a pillar is smeared (seed 21, `cave_crystals`); `mouth_ring_gap` (12 px); a mouth more than 300 m away down a straight tunnel does not show.
-- The bear: it climbs down into the edge of a rock deep in a cave, falls 0.74 m through it and is put back (plain seed 42, wander, at (27.3, -204.3, 335.5)); do it with the climbing.
-- The bear: a small put-back at the stepping stones on seed 7 near (-256, 201) (from S-212; the collision and the heightmap do not agree there; not looked at again).
-- Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. Three river spots (plain seeds 1, 42; seeded 7) are in the pool at the foot of a fall: the bear floats 6 to 20 cm low, probably because the fall pushes it down [unverified]. Pick a river spot away from a fall, or measure after the push. The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
+- Swim check (`--bf-test=swim-check`, plain and seeded): 5 faults, no wrong water level found. The river spots are right since 2027-01-01 (rapids pushed the bear down). The fur is not dry in 75 s at two lakes (plain (-341, -376), seeded (-247, -161)).
 
 Where: Claude Code. Model: Opus 5.5, high.
 
@@ -264,12 +262,24 @@ Where: Claude Code (local). Model: Sonnet 5.5, medium.
 
 ## S-264
 
-**Build: the next part of the bear** (draft PR #121, `claude/bear-round-7` at 8cf9e8e). A tired bear pants on its rope until half its strength is back, a paw that finds no hold shows it, and the bear climbs up from a wedge. Built, and its GitHub checks pass. Left: the full check with long trips through many worlds, and Mikey's yes before it goes to `main`.
+**Mikey: put the bear work of December on `main`?** Draft PR #123 has it all: the round before (PR #121: a tired bear pants on its rope, a paw with no hold shows it, a way up out of a wedge) and the new rope (the throw, the give, the rappel, the way over an edge, the switches). The checks that ran and their results are in the PR. A yes to #123 closes #121 and #106 too.
 
-Where: Claude Code. Model: Opus 5.5, high.
+Where: Mikey.
 
-## S-265
+## S-271
 
-**Build: a slower throw and yank.** Mikey, 2026-12-31, on the films of the throw and the yank: "that's still super fast. I was hoping for something that looks more realistic and slow". Make two versions, a slow one and a slower one, film both at game speed, and let Mikey pick. Files: `rope_throw.rs` (the times) and `throw_pose.rs` (the body). A slower throw costs reach in a fall: check that the ring (`rope_sign.rs`) still tells the truth.
+**Build: small moves.** The low jump after a short press is in. Take more small moves from `inbox.md`. Each one gets a switch (`bear_options.rs`).
 
-Where: Claude Code. Model: Opus 5.5, high.
+Where: Claude Code. Model: Opus 5.5, medium.
+
+## S-272
+
+**Mikey tries the camera on the rope.** It is built as a switch, and it is off, because the look belongs to the player. In a rappel, it goes beside the wall and looks down. In a swing, it goes behind one end of the swing. A turn of the look stops it. It is in draft PR #124, on top of #123. In the game: hold Back (or F10), page "Bear and rope". Question: on, off, or only in a rappel? The same page has two more moves that are off: a slower pull over an edge (`heave`), and feet that meet a wall by themselves in a swing (`feet_first`: in 5 reckless trips, 1 tumble on the rope and not 7).
+
+Where: Mikey.
+
+## S-274
+
+**Mikey tries the way down.** The throw is picked (2027-01-01): "Like a heavy rope", now the start value. Two questions about feel are left: is the way down a wall fast enough, and are X for down and Y for up the right buttons, now that LT aims and RT throws and yanks? The other throws stay in the game: hold Back (or F10), page "Bear and rope".
+
+Where: Mikey.

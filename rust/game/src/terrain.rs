@@ -876,6 +876,25 @@ impl BfTerrain {
         (bilinear - zone.heights.cell_low_world(x, z)).max(0.0)
     }
 
+    /// The height at which a bear below the floor of a cave stands again: the
+    /// floor, or the wall mesh over it. The mesh can be up to 1 m over the field in
+    /// a narrow place, and it is open from below: a bear that is put on the field
+    /// there falls again at once.
+    pub fn stand_again_at(&self, x: f32, y: f32, z: f32) -> f32 {
+        let floor = self.floor_at(x, y, z);
+        match (&self.cave_world, &self.zone) {
+            (Some(w), Some(zone)) if (floor - zone.heights.sample_world(x, z)).abs() > 0.01 => {
+                let mesh = mesh_floor(&w.caves, &w.ground, [x, floor - 0.02, z]);
+                if mesh > floor && mesh < floor + 1.5 {
+                    mesh
+                } else {
+                    floor
+                }
+            }
+            _ => floor,
+        }
+    }
+
     /// How far the drawn ground is under the collision at the feet of the bear, in
     /// metres (`ground_relief.rs`): the way from the one to the other. Zero where
     /// the bear is not on the ground of the terrain.

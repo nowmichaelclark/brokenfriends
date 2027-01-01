@@ -616,6 +616,7 @@ struct Climber {
     anim: BearAnim,
     wall: Wall,
     limbs: LimbSet,
+    x: f32,
     y: f32,
     travel: f32,
     pose: Pose,
@@ -634,6 +635,7 @@ impl Climber {
                 casts: 0,
             },
             limbs,
+            x: 0.0,
             y: 0.0,
             travel: 0.0,
             view: MoveView::default(),
@@ -651,13 +653,19 @@ impl Climber {
     }
 
     fn model(&self) -> Affine3A {
-        Affine3A::from_translation(Vec3::new(0.0, self.y, self.wall.at - WALL_Z))
+        Affine3A::from_translation(Vec3::new(self.x, self.y, self.wall.at - WALL_Z))
     }
 
     /// One step up the wall at a speed.
     fn step(&mut self, speed: f32) {
+        self.step_to(speed, 0.0);
+    }
+
+    /// One step up and to the side.
+    fn step_to(&mut self, speed: f32, side: f32) {
+        self.x += side * DT;
         self.y += speed * DT;
-        self.travel += speed.abs() * DT;
+        self.travel += speed.hypot(side) * DT;
         let input = AnimInput {
             dt: DT,
             model: self.model(),
@@ -731,6 +739,51 @@ fn the_hands_hold_the_wall_and_step_in_turn() {
     }
     // 2.1 m in 3 s with long reaches: each limb steps many times.
     assert!(steps.iter().all(|&n| n >= 5), "steps {steps:?}");
+}
+
+/// Mikey, 2027-01-01: the paw goes straight to the next hold. It does not swing up
+/// over the head, and it does not come from behind.
+#[test]
+fn a_paw_goes_straight_to_its_next_hold_in_front_of_the_shoulder() {
+    for (speed, side) in [(0.4, 0.0), (0.7, 0.0), (1.0, 0.0), (-0.6, 0.0), (0.1, 0.6)] {
+        let mut c = Climber::new(LimbSet::ALL);
+        for _ in 0..40 {
+            c.step(0.0);
+        }
+        let mut ways: [Vec<Vec3>; 2] = [Vec::new(), Vec::new()];
+        let mut steps = 0;
+        for _ in 0..240 {
+            c.step_to(speed, side);
+            for (arm, way) in ways.iter_mut().enumerate() {
+                let joint = (c.model() * c.pose.body).transform_point3(c.rig.limb_joint[arm]);
+                let paw = c.tip(arm);
+                let off = paw - joint;
+                // In front of the shoulder, and never straight up.
+                assert!(off.z > 0.045, "{speed}: the paw is {off} from its shoulder");
+                assert!(
+                    off.y < 2.2 * off.z,
+                    "{speed}: the paw is {off} over the head"
+                );
+                let (hold, held) = c.anim.hold(arm);
+                way.push(hold);
+                if !held {
+                    continue;
+                }
+                let (from, to) = (way[0], hold);
+                if from.distance(to) > 0.04 {
+                    steps += 1;
+                    let along = (to - from).normalize();
+                    for at in &way[..] {
+                        let w = *at - from;
+                        let out = (w - along * w.dot(along)).length();
+                        assert!(out < 0.02, "{speed}: {out} m off the line");
+                    }
+                }
+                *way = vec![hold];
+            }
+        }
+        assert!(steps >= 4, "{speed}: {steps} steps");
+    }
 }
 
 #[test]
@@ -1121,6 +1174,27 @@ fn a_bear_that_cannot_go_on_looks_up_and_shakes_its_head() {
         c.step(0.7);
     }
     assert!((c.pose.head * Vec3::Z).x.abs() < 0.5);
+}
+
+#[test]
+fn a_paw_feels_for_a_hold_and_slips_back() {
+    let mut c = Climber::new(LimbSet::ALL);
+    for _ in 0..60 {
+        c.step(0.0);
+    }
+    let rest = c.tip(1).y;
+    c.view.blocked = true;
+    let (mut top, mut low) = (rest, rest);
+    for step in 0..70 {
+        c.step(0.0);
+        let paw = c.tip(1).y;
+        top = top.max(paw);
+        if step > 50 {
+            low = low.min(paw);
+        }
+    }
+    assert!(top > rest + 0.05, "up from {rest} to {top}");
+    assert!(low < top - 0.09, "from {top} down to {low}");
 }
 
 #[test]

@@ -1194,6 +1194,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
+            crate::rims::shoulder_rivers(&water, &mut heights);
             crate::rims::ease_ribs(&water, &mut heights);
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);

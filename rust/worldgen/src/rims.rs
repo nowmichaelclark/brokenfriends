@@ -946,6 +946,65 @@ pub(crate) fn drop_undercut_falls(water: &mut Water, heights: &mut HeightMap) {
     crate::fall_site::drop_river_samples(water, &samples);
 }
 
+/// Puts a shoulder of rock beside a river at the edge of a drop, where the
+/// ground fell away on both sides of it. The higher side gets it.
+pub(crate) fn shoulder_rivers(water: &Water, heights: &mut HeightMap) {
+    /// The ground is looked at this far past the shores, in metres.
+    const SIDE_M: f32 = 12.0;
+    /// Less than this over both sides is a river on a bank.
+    const MOST_M: f32 = 5.0;
+    const SLOPE: f32 = 0.5;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let in_fall: std::collections::HashSet<u32> = water
+        .falls
+        .iter()
+        .flat_map(|f| f.cells.iter().copied())
+        .collect();
+    for (k, c) in water.river_cells.iter().enumerate() {
+        let Some(to) = water.river_cells.get(c.next as usize) else {
+            continue;
+        };
+        let (dx, dz) = (to.at[0] - c.at[0], to.at[1] - c.at[1]);
+        let l = dx.hypot(dz);
+        if l < 0.1 || in_fall.contains(&(k as u32)) {
+            continue;
+        }
+        let edge = c.width_m * 0.5;
+        let out = [-dz / l, dx / l];
+        let at = |m: f32| [c.at[0] + out[0] * m, c.at[1] + out[1] * m];
+        let ground = |m: f32| heights.sample_world(at(m)[0], at(m)[1]);
+        let (a, b) = (ground(edge + SIDE_M), ground(-edge - SIDE_M));
+        if c.level - a.max(b) < MOST_M {
+            continue;
+        }
+        let side = if a >= b { 1.0 } else { -1.0 };
+        let reach = edge + SIDE_M + 6.0;
+        let [cx, cz] = c.at.map(|v| v / water.spacing + half);
+        let r = reach / water.spacing;
+        let on = |v: f32| (v.max(1.0) as usize).min(n - 2);
+        for z in on(cz - r)..=on(cz + r) {
+            for x in on(cx - r)..=on(cx + r) {
+                let i = z * n + x;
+                let (px, pz) = (
+                    (x as f32 - cx) * water.spacing,
+                    (z as f32 - cz) * water.spacing,
+                );
+                let across = (px * out[0] + pz * out[1]) * side;
+                let along = (px * out[1] - pz * out[0]).abs();
+                if water.owner[i] != 0 || across < edge - 1.0 {
+                    continue;
+                }
+                let top = c.level + 0.3 - SLOPE * (across - edge - 2.0).max(0.0) - 1.2 * along;
+                heights.data[i] = heights.data[i].max(top);
+            }
+        }
+    }
+}
+
 /// Takes the twist out of the squares of a cliff beside a lake. A wall that
 /// follows the steps of the grid had a rib in the light at each step.
 pub(crate) fn ease_ribs(water: &Water, heights: &mut HeightMap) {

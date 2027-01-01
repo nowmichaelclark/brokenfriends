@@ -12,6 +12,8 @@
 //! - **Tumuli** (basalt): the crust of a lava flow, pushed up in low domes
 //!   with a crack along the top.
 //! - **Whalebacks** (granite, marble): long smooth humps, steep at one end.
+//! - **Blocks** (granite, marble): flat stones between two sets of
+//!   upright cracks, some higher than others, as a stair with gaps.
 //! - **Plates** (salt, mudstone, ice): ground that dried or froze in
 //!   polygons, with their edges pushed up.
 //!
@@ -85,6 +87,23 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
                 0.0
             };
             high * (e * (2.0 - e)).sqrt() - open - 0.35 * (1.0 - smoothstep(0.0, 0.14, p.edge))
+        }
+        // Two sets of upright cracks cut the rock into blocks. Some sank, and some
+        // stand as a step, so the top is a stair of flat stones with gaps.
+        Rock::Granite | Rock::Marble if u(10) > 0.35 => {
+            let (long, wide) = (8.0 + 7.0 * u(7), 4.6 + 3.4 * u(8));
+            let p = poly(
+                (a + bend * 5.0) / long,
+                (b + bend * 4.0) / wide,
+                0.5,
+                seed ^ 7,
+            );
+            let v = |s: u32| hash01(p.id.0, p.id.1, seed ^ s);
+            let stand = (0.62 * v(8) + 0.38 * (0.5 + 1.4 * bend)).clamp(0.0, 0.999);
+            let step = (stand * 4.0).floor() * (0.42 + 0.2 * u(11));
+            let lean = (p.from[0] * (v(12) - 0.5) + p.from[1] * (v(13) - 0.5)) * 0.7;
+            let gap = 0.55 * (1.0 - smoothstep(0.1, 0.9, p.edge * wide));
+            step + lean - gap + 0.1
         }
         Rock::Granite | Rock::Marble => {
             let (long, wide) = (30.0 + 22.0 * u(7), 10.0 + 7.0 * u(8));
@@ -163,7 +182,7 @@ pub fn show(map: &mut HeightMap, water: &Water, geo: &Geology) -> Vec<u8> {
             let wx = (x as f32 - half) * m;
             let rock = geo.rock_at(wx, wz);
             let patch = fbm(wx / 74.0, wz / 74.0, seed ^ 0x51, 3, 2.0, 0.5).value + more;
-            let part = smoothstep(-0.06, 0.07, patch);
+            let part = smoothstep(-0.12, 0.01, patch);
             let soil = 0.8 * fbm(wx / 11.0, wz / 11.0, seed ^ 0x52, 2, 2.0, 0.5).value;
             let mut add = soil * (1.0 - part);
             if part > 0.0 {

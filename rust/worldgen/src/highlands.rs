@@ -1505,6 +1505,10 @@ impl Zone {
         let half = size as f32 * 0.5;
         let seed = self.seed;
         let light = shape_light(&self.heights);
+        let faces = self
+            .land
+            .is_some()
+            .then(|| crate::crags::face_light(&self.heights));
         // The tone of the thin rock layers, from low to high.
         let mut sums = vec![0.0f64];
         for i in 0..LAYERS {
@@ -1543,7 +1547,11 @@ impl Zone {
         let lies = slow(&|x, z| gradient_noise(x / 95.0, z / 95.0, seed ^ 0x51ED_6E03).value);
         let mut out = vec![[0u8; 3]; size * size];
         out.par_chunks_mut(size).enumerate().for_each(|(z, row)| {
-            let light = light(z);
+            let mut light = light(z);
+            if let Some(faces) = &faces {
+                let own = faces(z);
+                light.iter_mut().zip(own).for_each(|(l, f)| *l *= f);
+            }
             let patches = read_row(&patches, n, SLOW, z, size);
             let lies = read_row(&lies, n, SLOW, z, size);
             for (x, px) in row.iter_mut().enumerate() {

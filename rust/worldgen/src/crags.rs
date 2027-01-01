@@ -454,6 +454,36 @@ pub fn shape_light(heights: &HeightMap) -> impl Fn(usize) -> Vec<f32> + Sync + '
     }
 }
 
+/// The light on the small faces, edges and cracks of the rock, for each sample of
+/// a row: 1 on level ground. Far away the ground is drawn with large triangles, and
+/// each step and each edge is gone from them. In the colours they stay.
+pub fn face_light(heights: &HeightMap) -> impl Fn(usize) -> Vec<f32> + Sync + '_ {
+    /// One side of the sky is a little brighter. The height is that of level ground.
+    const SKY: [f32; 3] = [-0.5, 0.62, -0.42];
+    let (size, m) = (heights.size, heights.spacing);
+    let r = (2.0 / m).round().max(1.0) as usize;
+    move |z| {
+        let d = &heights.data;
+        let (za, zb) = (z.saturating_sub(r), (z + r).min(size - 1));
+        (0..size)
+            .map(|x| {
+                let (xa, xb) = (x.saturating_sub(r), (x + r).min(size - 1));
+                let (h, w, e) = (d[z * size + x], d[z * size + xa], d[z * size + xb]);
+                let (n, s) = (d[za * size + x], d[zb * size + x]);
+                let gx = (e - w) / ((xb - xa) as f32 * m);
+                let gz = (s - n) / ((zb - za) as f32 * m);
+                let long = (1.0 + gx * gx + gz * gz).sqrt();
+                let sky = (SKY[1] - gx * SKY[0] - gz * SKY[2]) / long;
+                let face = 0.3 * (sky / SKY[1] - 1.0).clamp(-1.0, 1.0);
+                // How far the ground stands out of the plane round it.
+                let out = (h - 0.25 * (w + e + n + s)) / (r as f32 * m * long);
+                let edge = (out * 1.1).clamp(-0.34, 0.24);
+                1.0 + face + edge
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

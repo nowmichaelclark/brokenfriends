@@ -312,7 +312,9 @@ void fragment() {
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
 	// Rock has flat faces with edges between them. The smooth normal alone
 	// makes each step and each ridge look like soft clay.
-	n = normalize(mix(n, face, face_part * (1.0 - sand)));
+	// Soil on level ground stays soft.
+	float steep_part = 1.0 - smoothstep(0.72, 0.92, dot(n, VIEW_MATRIX[1].xyz));
+	n = normalize(mix(n, face, face_part * steep_part * (1.0 - sand)));
 	NORMAL = n;
 	if (ripple_wind != vec2(0.0)) {
 		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);

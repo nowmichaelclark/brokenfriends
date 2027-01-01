@@ -116,6 +116,8 @@ pub(super) struct RopeKit {
     sign: Option<Sign>,
     /// The sign as the player sees it.
     shown: Shown,
+    /// The time until a bear in the air is on the ground, if that is soon.
+    lands: Option<f32>,
     /// The time to the next look for the sign in the air.
     look_in: f32,
     /// The bear flew off a swing, and the time since then.
@@ -477,6 +479,7 @@ impl BfBear {
         }
 
         let place = self.rope_place();
+        self.rope.lands = self.time_to_land(place);
         let mut aiming = false;
         if input.button && !was_down {
             self.rope.held = 0.0;
@@ -715,7 +718,8 @@ impl BfBear {
                 if let Some(real) = self.rope.real {
                     let slow = slow_part(self.limbs.arms());
                     let falls = place == Place::Air && self.falls_fast();
-                    if self.rope.hands.throw(aimed, falls, &real, slow) {
+                    let lands = self.rope.lands;
+                    if self.rope.hands.throw(aimed, falls, lands, &real, slow) {
                         let wait = self.time_to_throw();
                         let at = self.rope_target(place, aimed, can, wait);
                         self.rope.throws_at = at.map(|hit| hit.point);
@@ -801,19 +805,43 @@ impl BfBear {
                 self.rope.yanks.unwrap_or(0.0) + back + real.catch * slow + chain
             }
             (_, Some((Winds, part, time, _))) => {
-                let hurry = if self.rope_place() == Place::Air && self.falls_fast() {
-                    self.rope.hands.hurry(real, slow)
-                } else {
-                    1.0
-                };
+                let falls = self.rope_place() == Place::Air && self.falls_fast();
+                let hurry = self.rope.hands.hurry(falls, self.rope.lands, real, slow);
                 (1.0 - part) * time / hurry
             }
             (_, Some((_, part, time, _))) => (1.0 - part) * time + chain,
-            _ if self.rope_place() == Place::Air && self.falls_fast() => {
-                real.fall_wind_up.min(real.wind_up) * slow
+            _ => {
+                let falls = self.rope_place() == Place::Air && self.falls_fast();
+                real.winds_up(false, falls, self.rope.lands, slow)
             }
-            _ => real.wind_up * slow,
         }
+    }
+
+    /// The time until the feet of a bear in the air are on the ground, if that is
+    /// sooner than a whole wind-up. It looks along the way of the fall.
+    fn time_to_land(&mut self, place: Place) -> Option<f32> {
+        const PIECE_S: f32 = 0.15;
+        let real = self.rope.real?;
+        let winds = !matches!(self.rope.rope, Rope::Planted(_)) || self.rope.yanks.is_some();
+        if !winds || !self.rope.can_throw {
+            return None;
+        }
+        let flight = self.throw_flight(place, 0.0)?;
+        let most = real.wind_up * slow_part(self.limbs.arms()) + PIECE_S;
+        let feet = |t: f32| flight.later(t).from - Vec3::Y * HALF_HEIGHT;
+        let mut surface = self.surface()?;
+        let mut t = 0.0;
+        let mut from = feet(0.0) + Vec3::Y * 0.05;
+        while t < most {
+            let to = feet(t + PIECE_S);
+            if let Some(hit) = surface.cast(from, to) {
+                let part = hit.point.distance(from) / to.distance(from).max(1e-3);
+                return Some(t + PIECE_S * part.min(1.0));
+            }
+            from = to;
+            t += PIECE_S;
+        }
+        None
     }
 
     /// The way of a bear in the air from the moment that the spike leaves its
@@ -1597,12 +1625,13 @@ impl BfBear {
         let before = self.rope.hands.now().map(|n| n.0);
         let slow = slow_part(self.limbs.arms());
         // A bear that starts to fall during the wind-up hurries too.
-        let hurry = if place == Place::Air && self.falls_fast() {
-            self.rope.hands.hurry(&real, slow)
-        } else {
-            1.0
-        };
-        let now = self.rope.hands.step(delta * hurry, ready, &real, slow);
+        let falls = place == Place::Air && self.falls_fast();
+        let lands = self.rope.lands;
+        let hurry = self.rope.hands.hurry(falls, lands, &real, slow);
+        let now = self
+            .rope
+            .hands
+            .step(delta * hurry, ready, lands, &real, slow);
         let aimed = self.rope.hands.aimed;
         if before != self.rope.hands.now().map(|n| n.0)
             && matches!(self.rope.hands.now(), Some((Winds, ..)))

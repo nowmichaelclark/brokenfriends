@@ -27,6 +27,8 @@ pub struct ThrowParams {
     pub spare: f32,
     /// A wind-up in a fast fall takes this long: no time for a whole swing.
     pub fall_wind_up: f32,
+    /// The shortest wind-up of a bear that lands soon, in seconds.
+    pub quick: f32,
     /// The bear swings the spike around on this much rope before it throws, in
     /// metres. 0: it throws from the paw.
     pub spin: f32,
@@ -77,6 +79,7 @@ impl ThrowParams {
                 catch: 0.08,
                 keep_press: 1.3,
                 fall_wind_up: 0.3,
+                quick: 0.22,
                 spin: 0.22,
                 heave: 2.5,
                 gravity: 9.8,
@@ -92,6 +95,7 @@ impl ThrowParams {
                 catch: 0.1,
                 keep_press: 1.8,
                 fall_wind_up: 0.42,
+                quick: 0.3,
                 spin: 0.25,
                 heave: 3.0,
                 gravity: 9.8,
@@ -114,6 +118,7 @@ impl Default for ThrowParams {
             keep_press: 0.45,
             spare: 4.0,
             fall_wind_up: 0.16,
+            quick: 0.1,
             spin: 0.0,
             heave: 0.0,
             gravity: 0.0,
@@ -247,15 +252,18 @@ impl Hands {
     /// 1 for a bear with one arm. Gives false if the hands are not free: then
     /// the press waits.
     /// `falls`: the bear falls fast, so it takes less time for the wind-up.
-    pub fn throw(&mut self, aimed: bool, falls: bool, p: &ThrowParams, slow: f32) -> bool {
+    /// `lands`: the time until it is on the ground.
+    pub fn throw(
+        &mut self,
+        aimed: bool,
+        falls: bool,
+        lands: Option<f32>,
+        p: &ThrowParams,
+        slow: f32,
+    ) -> bool {
         match self.act {
             None => {
-                let time = if falls {
-                    p.fall_wind_up.min(p.wind_up)
-                } else {
-                    p.wind_up
-                };
-                self.wind(time * slow, false, aimed);
+                self.wind(p.winds_up(false, falls, lands, slow), false, aimed);
                 true
             }
             Some((Act::Catch, ..)) => {
@@ -283,17 +291,37 @@ impl Hands {
         *self = Hands::default();
     }
 
-    /// How many times as fast a wind-up goes in a fast fall. Without this, a
+    /// How many times as fast a wind-up goes. In a fast fall: without this, a
     /// press just before the fall would throw later than a press in the fall.
-    pub fn hurry(&self, p: &ThrowParams, slow: f32) -> f32 {
-        match self.act {
-            Some((Act::Wind, _, time)) => (time / (p.fall_wind_up * slow).max(1e-3)).max(1.0),
-            _ => 1.0,
+    /// Just over the ground: the spike leaves the paw before the feet land.
+    pub fn hurry(&self, falls: bool, lands: Option<f32>, p: &ThrowParams, slow: f32) -> f32 {
+        let Some((Act::Wind, left, time)) = self.act else {
+            return 1.0;
+        };
+        let fall = if falls {
+            (time / (p.fall_wind_up * slow).max(1e-3)).max(1.0)
+        } else {
+            1.0
+        };
+        let needs = lands.map_or(1.0, |t| left / (t - LANDS_AFTER_S).max(1e-3));
+        // More than this is no swing of the arm any more: it throws from the ground.
+        if (1.0..=MOST_HURRY).contains(&needs) {
+            fall.max(needs)
+        } else {
+            fall
         }
     }
 
-    /// One step. `ready`: the spike is with the bear, and it can throw.
-    pub fn step(&mut self, dt: f32, ready: bool, p: &ThrowParams, slow: f32) -> Now {
+    /// One step. `ready`: the spike is with the bear, and it can throw. `lands`:
+    /// the time until a bear in the air is on the ground.
+    pub fn step(
+        &mut self,
+        dt: f32,
+        ready: bool,
+        lands: Option<f32>,
+        p: &ThrowParams,
+        slow: f32,
+    ) -> Now {
         let waited = self.waits;
         self.waits = (self.waits - dt).max(0.0);
         let Some((act, left, _)) = &mut self.act else {
@@ -315,7 +343,7 @@ impl Hands {
                 if !ready {
                     return Now::Press;
                 }
-                self.wind(p.chain_wind_up * slow, true, false);
+                self.wind(p.winds_up(true, false, lands, slow), true, false);
                 Now::Nothing
             }
         }
@@ -341,6 +369,32 @@ pub fn slow_part(arms: usize) -> f32 {
         1.0
     } else {
         1.5
+    }
+}
+
+/// The spike leaves the paw this long before the feet are on the ground, in
+/// seconds.
+const LANDS_AFTER_S: f32 = 0.05;
+/// A wind-up gets at most this many times as fast for the ground.
+const MOST_HURRY: f32 = 1.6;
+
+impl ThrowParams {
+    /// The time of a wind-up that starts now. A bear that lands soon swings the
+    /// spike around less often, if that gets it out of the paw in time. High
+    /// over the ground, each throw has its full weight.
+    pub fn winds_up(&self, chain: bool, falls: bool, lands: Option<f32>, slow: f32) -> f32 {
+        let full = if chain {
+            self.chain_wind_up
+        } else if falls {
+            self.fall_wind_up.min(self.wind_up)
+        } else {
+            self.wind_up
+        };
+        let (full, quick) = (full * slow, self.quick * slow);
+        match lands.map(|t| t - LANDS_AFTER_S) {
+            Some(room) if (quick..full).contains(&room) => room,
+            _ => full,
+        }
     }
 }
 
@@ -370,10 +424,10 @@ mod tests {
                 if back.is_some() {
                     hands.press(&p);
                 } else {
-                    hands.throw(false, false, &p, 1.0);
+                    hands.throw(false, false, None, &p, 1.0);
                 }
             }
-            if hands.step(DT, back.is_none(), &p, 1.0) == Now::Release {
+            if hands.step(DT, back.is_none(), None, &p, 1.0) == Now::Release {
                 return Some((i + 1) as f32 * DT);
             }
             if let Some(left) = &mut back {
@@ -403,7 +457,7 @@ mod tests {
         let mut hands = Hands::default();
         hands.press(&p);
         hands.caught(&p, 1.0);
-        let got: Vec<Now> = (0..10).map(|_| hands.step(DT, false, &p, 1.0)).collect();
+        let got: Vec<Now> = (0..10).map(|_| hands.step(DT, false, None, &p, 1.0)).collect();
         assert_eq!(got.iter().filter(|n| **n == Now::Press).count(), 1);
         assert_eq!(hands.now(), None);
     }
@@ -421,10 +475,10 @@ mod tests {
     fn a_first_throw_has_its_wind_up_and_presses_do_not_restart_it() {
         let p = ThrowParams::default();
         let mut hands = Hands::default();
-        assert!(hands.throw(true, false, &p, 1.0));
+        assert!(hands.throw(true, false, None, &p, 1.0));
         let mut steps = 1;
-        while hands.step(DT, true, &p, 1.0) != Now::Release {
-            assert!(!hands.throw(false, false, &p, 1.0));
+        while hands.step(DT, true, None, &p, 1.0) != Now::Release {
+            assert!(!hands.throw(false, false, None, &p, 1.0));
             steps += 1;
             assert!(steps < 60);
         }
@@ -441,11 +495,11 @@ mod tests {
             let leaves = |press: f32| {
                 let mut hands = Hands::default();
                 let mut t = press;
-                hands.throw(false, t >= 0.5, &p, 1.0);
+                hands.throw(false, t >= 0.5, None, &p, 1.0);
                 loop {
-                    let hurry = if t >= 0.5 { hands.hurry(&p, 1.0) } else { 1.0 };
+                    let hurry = hands.hurry(t >= 0.5, None, &p, 1.0);
                     t += DT;
-                    if hands.step(DT * hurry, true, &p, 1.0) == Now::Release {
+                    if hands.step(DT * hurry, true, None, &p, 1.0) == Now::Release {
                         return t;
                     }
                 }
@@ -454,6 +508,33 @@ mod tests {
                 let (soon, late) = (leaves(early), leaves(0.5));
                 assert!(soon <= late + DT, "style {n}, {early} s: {soon}, {late}");
             }
+        }
+    }
+
+    #[test]
+    fn a_throw_from_a_jump_leaves_the_paw_before_the_bear_lands() {
+        for n in [0, 1, 2] {
+            let p = ThrowParams::of(Style::of(n));
+            // A jump on flat ground takes 0.7 s.
+            let leaves = |press: f32, lands: f32| {
+                let mut hands = Hands::default();
+                let mut t = press;
+                hands.throw(false, false, Some(lands - t), &p, 1.0);
+                loop {
+                    let room = (t < lands).then_some(lands - t);
+                    let hurry = hands.hurry(false, room, &p, 1.0);
+                    t += DT;
+                    if hands.step(DT * hurry, true, room, &p, 1.0) == Now::Release {
+                        return t;
+                    }
+                }
+            };
+            for press in [0.05, 0.15, 0.25, 0.34] {
+                let t = leaves(press, 0.7);
+                assert!(t < 0.7, "style {n}, a press at {press} s: {t}");
+            }
+            // High over the ground, it keeps its weight.
+            assert!(leaves(0.15, 3.0) > 0.15 + p.wind_up - 2.0 * DT);
         }
     }
 

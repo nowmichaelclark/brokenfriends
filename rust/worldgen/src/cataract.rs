@@ -68,6 +68,14 @@ impl Plan {
         })
     }
 
+    /// How far a place is from the wide river, its fall and the gorge under it,
+    /// in metres.
+    pub fn off(&self, x: f32, z: f32) -> f32 {
+        let [edge, shore, wall] = self.at(x, z);
+        let gorge = (-edge).max(edge - 220.0).max(wall);
+        edge.max(shore).min(gorge).max(0.0)
+    }
+
     /// True where no other river may cut: in the wide river and at the face.
     pub fn keeps(&self, x: f32, z: f32) -> bool {
         let [edge, shore, wall] = self.at(x, z);

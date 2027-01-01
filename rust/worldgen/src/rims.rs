@@ -763,11 +763,15 @@ pub(crate) fn narrow_falls(water: &mut Water, heights: &HeightMap) {
         let range = c.lip + ENDS..c.foot + 1 - ENDS;
         let free: Vec<f32> = c.pts[range.clone()]
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(k, p)| {
+                // The edge of a wide fall is a bow: its sides drop later than
+                // the middle. A straight line across met the rock behind them.
+                let sigma = c.s_of(range.start + k);
                 let side = |s: f32| {
                     let mut o = LEAST * p.half;
                     while o < 0.85 * p.half {
-                        let (x, z) = (p.x - s * o * p.dir[1], p.z + s * o * p.dir[0]);
+                        let ([x, z], _) = c.place(sigma, s * o);
                         if heights.sample_world(x, z) > p.water + OVER_M {
                             return o;
                         }

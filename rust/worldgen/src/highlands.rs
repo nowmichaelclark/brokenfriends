@@ -477,8 +477,26 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let mut rivers = None;
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
         let level = land.as_ref().and_then(|b| b.sea).filter(|_| l.sea > 0.0);
-        rivers =
-            crate::landform::valleys::cut(&mut eroded, &params.valleys, strata.as_ref(), level, g);
+        let wide = land.as_ref().and_then(|b| b.cataract.as_ref());
+        let first = wide.map(|_| eroded.data.clone());
+        rivers = crate::landform::valleys::cut(
+            &mut eroded,
+            &params.valleys,
+            strata.as_ref(),
+            level,
+            land.as_ref().and_then(|b| b.inflow),
+            g,
+        );
+        // A wide river made its bed, its edge and its gorge itself: the rain
+        // and the small streams do not tear them.
+        if let (Some(wide), Some(first)) = (wide, first) {
+            let (n, m) = (eroded.size, eroded.spacing);
+            let at = |v: usize| (v as f32 - n as f32 * 0.5) * m;
+            let keep = |i: usize| 1.0 - smoothstep(8.0, 70.0, wide.off(at(i % n), at(i / n)));
+            eroded.data.par_iter_mut().enumerate().for_each(|(i, h)| {
+                *h += (first[i] - *h) * keep(i);
+            });
+        }
         let bench = params.valleys.bench;
         crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, rivers.as_ref(), bench);
         // A bare dome stands because its rock has no cracks: it stays round.
@@ -490,6 +508,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
+        }
+    }
+    if let Some(b) = land.as_ref().filter(|b| rock && b.cataract.is_none()) {
+        if let (Some(_), Some(r)) = (b.inflow, &rivers) {
+            let half = 0.45 * params.river_max_width_m;
+            crate::landform::valleys::open_way(&mut eroded, &r.way, half);
         }
     }
     let sea = match (&params.land, &params.geology) {

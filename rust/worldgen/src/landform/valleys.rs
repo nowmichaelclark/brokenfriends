@@ -64,6 +64,8 @@ const FLOOR_RISE: f32 = 0.06;
 const FLOOR_STEP: f32 = 0.9;
 /// The creases of the slopes bend by up to about half of this, in metres.
 const BEND_M: f32 = 30.0;
+/// How far along the edge of the map the rivers look for the lowest one.
+const EDGE_BASE_M: f32 = 400.0;
 /// A hollow deeper than this keeps its lake, in metres. The rock this far round it
 /// is hardly cut, in squares of 8 m.
 const LAKE_DEEP_M: f32 = 2.5;
@@ -118,9 +120,31 @@ struct Level {
     m: f32,
     /// The heights at the start.
     first: Vec<f32>,
+    /// The way of the large river that comes in from outside, from there down,
+    /// and how much land it drained before, in squares.
+    great: (Vec<u32>, f32),
 }
 
 impl Level {
+    /// Finds the way of the large river in the land at the start: later, small
+    /// streams dam its flat floor with what they leave.
+    fn lead(&mut self, inflow: Option<([f32; 2], f32)>) {
+        let Some((at, area)) = inflow else {
+            return;
+        };
+        let n = self.n;
+        let cell = |v: f32| (v / self.m + n as f32 * 0.5).clamp(0.0, n as f32 - 1.0) as usize;
+        let mut i = cell(at[1]) * n + cell(at[0]);
+        let filled = drainage::fill_basins(&self.first, n, 4e-4 * self.m, None);
+        let receiver = drainage::flow(&filled, n).receiver;
+        let mut way = vec![i as u32];
+        while receiver[i] as usize != i {
+            i = receiver[i] as usize;
+            way.push(i as u32);
+        }
+        self.great = (way, area / (self.m * self.m));
+    }
+
     fn world(&self, i: usize) -> (f32, f32) {
         let half = self.n as f32 * 0.5;
         (
@@ -139,8 +163,25 @@ impl Level {
             let v = fbm(x / 60.0, z / 60.0, hard.seed ^ 0xBE, 2, 2.0, 0.6).value;
             m * (4e-4 + 3e-3 * v * v)
         };
+        // The large river keeps its way open.
+        let (way, more) = &self.great;
+        for w in way.windows(2) {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            h[b] = h[b].min(h[a] - 4e-4 * m);
+        }
         let filled = drainage::fill_with(h, n, bend, None);
-        let flow = drainage::flow(&filled, n);
+        let mut flow = drainage::flow(&filled, n);
+        if let Some(&from) = way.first() {
+            let mut i = from as usize;
+            loop {
+                flow.area[i] += more;
+                let next = flow.receiver[i] as usize;
+                if next == i {
+                    break;
+                }
+                i = next;
+            }
+        }
         // The rivers, from the mouth up.
         let force: Vec<f32> = flow
             .area
@@ -242,13 +283,25 @@ impl Level {
             let low = if h[a] < h[b] { a } else { b };
             h[low] = h[low].min(h[i].max(h[r]) + 0.1 * m);
         }
-        // The squares at the edge of the map go down with those beside them.
-        for k in 0..n {
-            for (edge, inner) in [(k, n + k), (n * (n - 1) + k, n * (n - 2) + k)]
-                .into_iter()
-                .chain([(k * n, k * n + 1), (k * n + n - 1, k * n + n - 2)])
-            {
-                h[edge] = h[edge].min(self.first[edge] + h[inner] - self.first[inner]);
+        // The squares at the edge of the map go down with those beside them,
+        // but not under the lowest river near them: all water goes there.
+        let near = (EDGE_BASE_M / m) as usize;
+        for side in [
+            |k: usize, _: usize| k,
+            |k, n| n * (n - 1) + k,
+            |k, n| k * n,
+            |k, n| k * n + n - 1,
+        ] {
+            let first: Vec<f32> = (0..n).map(|k| self.first[side(k, n)]).collect();
+            for k in 0..n {
+                let edge = side(k, n);
+                let (x, z) = (edge % n, edge / n);
+                let inner = z.clamp(1, n - 2) * n + x.clamp(1, n - 2);
+                let base = first[k.saturating_sub(near)..(k + near).min(n)]
+                    .iter()
+                    .fold(f32::MAX, |a, h| a.min(*h));
+                let to = self.first[edge] + h[inner] - self.first[inner];
+                h[edge] = h[edge].min(to.max(base));
             }
         }
     }
@@ -353,6 +406,8 @@ pub struct Rivers {
     at: Vec<(u16, u16)>,
     /// How near each square is to a river of any size: 1 in it, 0 far off.
     near: Vec<f32>,
+    /// The way of the large river that comes in from outside (x, z).
+    pub way: Vec<[f32; 2]>,
 }
 
 /// A river is large where this much rain comes together, in square metres, and
@@ -386,14 +441,94 @@ impl Rivers {
     }
 }
 
+/// Opens the way of the large river that comes in from outside: one even bed
+/// through the sills that the cuts left. Behind each of them it became a lake
+/// that kept the water, and the canyon after it was dry.
+pub fn open_way(map: &mut HeightMap, way: &[[f32; 2]], half_m: f32) {
+    /// A lake deeper than this on the way stays one, in metres.
+    const DEEP_M: f32 = 6.0;
+    const DOWN: f32 = 6e-4;
+    const SIDE: f32 = 0.2;
+    /// The bed stops at a wall of rock that is higher than this.
+    const WALL_M: f32 = 14.0;
+    if way.len() < 9 {
+        return;
+    }
+    // The squares make a zigzag: the bed is the mean of some of them.
+    let way: Vec<[f32; 2]> = (0..way.len())
+        .map(|k| {
+            let r = 16.min(k).min(way.len() - 1 - k);
+            let part = &way[k - r..=k + r];
+            let sum = part
+                .iter()
+                .fold([0.0f32; 2], |s, p| [s[0] + p[0], s[1] + p[1]]);
+            sum.map(|v| v / part.len() as f32)
+        })
+        .collect();
+    let ground: Vec<f32> = way.iter().map(|p| map.sample_world(p[0], p[1])).collect();
+    // The water stands this high behind what comes after.
+    let mut full = ground.clone();
+    for k in (0..full.len() - 1).rev() {
+        full[k] = full[k].max(full[k + 1]);
+    }
+    let mut level = f32::MAX;
+    let levels: Vec<f32> = (0..way.len())
+        .map(|k| {
+            let step = match k {
+                0 => 0.0,
+                _ => (way[k][0] - way[k - 1][0]).hypot(way[k][1] - way[k - 1][1]),
+            };
+            level = (level - DOWN * step).min(ground[k].max(full[k] - DEEP_M));
+            level
+        })
+        .collect();
+    let (size, m) = (map.size, map.spacing);
+    let half = size as f32 * 0.5;
+    let world = |v: usize| (v as f32 - half) * m;
+    let reach = half_m + 60.0;
+    let span = |v: f32| {
+        let at = |v: f32| (v / m + half).clamp(0.0, size as f32 - 1.0) as usize;
+        at(v - reach)..=at(v + reach)
+    };
+    for (c, level) in way.iter().zip(&levels).step_by(2) {
+        for z in span(c[1]) {
+            for x in span(c[0]) {
+                let off = (world(x) - c[0]).hypot(world(z) - c[1]) - half_m;
+                let to = level + SIDE * off.max(0.0);
+                let h = &mut map.data[z * size + x];
+                if off < 60.0 && *h < to + WALL_M {
+                    *h = h.min(to);
+                }
+            }
+        }
+    }
+    // Behind the place where it comes in, the bed goes up to the edge of the
+    // map: the water does not turn round there.
+    let (a, b) = (way[0], way[8]);
+    let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(0.1);
+    let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    for z in span(a[1]) {
+        for x in span(a[0]) {
+            let d = [world(x) - a[0], world(z) - a[1]];
+            let behind = -(d[0] * dir[0] + d[1] * dir[1]);
+            if behind > 0.0 {
+                let h = &mut map.data[z * size + x];
+                *h = h.max(levels[0] + 0.02 * behind);
+            }
+        }
+    }
+}
+
 /// Cuts the net of valleys into a land.
 ///
-/// `sea`: the level of its sea, if the land says it.
+/// `sea`: the level of its sea, if the land says it. `inflow`: where a large
+/// river comes in, and how much land it drained before, in square metres.
 pub fn cut(
     map: &mut HeightMap,
     p: &ValleyParams,
     strata: Option<&Strata>,
     sea: Option<f32>,
+    inflow: Option<([f32; 2], f32)>,
     g: &Geology,
 ) -> Option<Rivers> {
     if p.rise_m <= 0.0 && p.cut <= 0.0 {
@@ -442,15 +577,24 @@ pub fn cut(
     let mut change: Vec<f32> = Vec::new();
     let mut change_n = 0;
     let mut before: Vec<f32> = Vec::new();
+    let mut way: Vec<[f32; 2]> = Vec::new();
     let total: usize = LEVELS.iter().map(|l| l.1).sum();
     for (size, steps) in LEVELS {
         let first = all.pop().expect("a level for each size");
         let n = map.size / size;
-        let level = Level {
+        let mut level = Level {
             n,
             m: map.spacing * size as f32,
             first,
+            great: (Vec::new(), 0.0),
         };
+        level.lead(inflow);
+        way = level
+            .great
+            .0
+            .iter()
+            .map(|&i| level.world(i as usize).into())
+            .collect();
         let mut h = level.first.clone();
         if change_n > 0 {
             let d = finer(&change, change_n, n / change_n);
@@ -504,12 +648,18 @@ pub fn cut(
         up + (down - up) * tz
     };
     let spacing = map.spacing;
+    let bend = |x: f32, z: f32| {
+        [0xB1, 0xB2].map(|s| BEND_M * fbm(x / 130.0, z / 130.0, seed ^ s, 2, 2.0, 0.4).value)
+    };
     map.data.par_iter_mut().enumerate().for_each(|(i, h)| {
         let (x, z) = ((i % size) as f32, (i / size) as f32);
-        let (wx, wz) = ((x - half) * spacing, (z - half) * spacing);
-        let bend = |s: u32| BEND_M * fbm(wx / 130.0, wz / 130.0, seed ^ s, 2, 2.0, 0.4).value;
-        *h = at(x + bend(0xB1) / spacing, z + bend(0xB2) / spacing);
+        let [bx, bz] = bend((x - half) * spacing, (z - half) * spacing);
+        *h = at(x + bx / spacing, z + bz / spacing);
     });
+    for p in &mut way {
+        let [bx, bz] = bend(p[0], p[1]);
+        *p = [p[0] - bx, p[1] - bz];
+    }
     // Where the large rivers run now, in squares of 8 m.
     let (mut h, mut n) = (map.data.clone(), map.size);
     while n > big_n {
@@ -527,5 +677,11 @@ pub fn cut(
         .filter(|&i| flow.area[i] * m * m > LARGE_M2)
         .map(|i| ((i % n) as u16, (i / n) as u16))
         .collect();
-    Some(Rivers { n, m, at, near })
+    Some(Rivers {
+        n,
+        m,
+        at,
+        near,
+        way,
+    })
 }

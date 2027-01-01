@@ -721,6 +721,12 @@ impl BfRope {
         if let Some(tube) = &mut self.tube {
             tube.set_mesh(&mesh);
             if let Some(material) = &mut self.tube_material {
+                // All of a rope that lies somewhere comes a little out of the rock.
+                let end = if self.show.end == RopeEnd::Bear {
+                    end
+                } else {
+                    Vec3::splat(1.0e6)
+                };
                 let end = Vector3::new(end.x, end.y, end.z);
                 material.set_shader_parameter("bear_at", &end.to_variant());
             }

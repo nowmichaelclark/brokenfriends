@@ -84,6 +84,7 @@ impl LeftRope {
             let high = -0.08 + 0.007 * turn;
             line.push(middle + off - (side * cos + ahead * sin) * (LOOP_M * k) + Vec3::Y * high);
         }
+        let line = cut(line, long);
         let cord = Cord::of(&line, POINTS).or_else(|| Cord::of(&[knot, knot], POINTS));
         // `of` fails only for an empty line.
         let mut cord = cord.expect("a line with two points");
@@ -244,6 +245,23 @@ impl LeftRope {
     }
 }
 
+/// The first `long` metres of a line. A line that is longer than its rope would pull
+/// itself up at once.
+fn cut(mut line: Vec<Vec3>, long: f32) -> Vec<Vec3> {
+    let mut left = long;
+    for i in 1..line.len() {
+        let (a, b) = (line[i - 1], line[i]);
+        let far = a.distance(b);
+        if far > left {
+            line[i] = a.lerp(b, left / far);
+            line.truncate(i + 1);
+            break;
+        }
+        left -= far;
+    }
+    line
+}
+
 /// The line through the points, with no corners, for the look.
 pub fn smooth(points: &[Vec3]) -> Vec<Vec3> {
     let n = points.len();
@@ -369,6 +387,25 @@ mod tests {
         rest(&mut rope, &mut rock);
         let low = rope.points().iter().map(|v| v.y).fold(0.0, f32::min);
         assert!(low < -9.0, "its end is at {low}");
+    }
+
+    #[test]
+    fn the_rope_falls_from_the_paws_and_never_jumps_up() {
+        let p = RopeParams::default();
+        // At the foot of a wall: the rope comes down it, and the rest is in loops.
+        let mut rock = cliff();
+        for spike in [-0.1, -2.0, -5.0] {
+            let at = Vec3::new(spike, 0.03, 0.0);
+            let way = [at, Vec3::new(0.05, 0.05, 0.0), Vec3::new(0.35, -9.7, 0.0)];
+            let mut rope = LeftRope::falls_from(&way, Vec3::Z, None, DT, &p);
+            let start = rope.points().to_vec();
+            for step in 0..400 {
+                rope.step(&mut rock, DT);
+                for (i, (a, b)) in start.iter().zip(rope.points()).enumerate() {
+                    assert!(b.y < a.y + 0.25, "step {step}, point {i}: {a} to {b}");
+                }
+            }
+        }
     }
 
     #[test]

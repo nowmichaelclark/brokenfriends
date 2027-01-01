@@ -8,12 +8,13 @@
 
 use crate::anim::LIMBS;
 use crate::bear_shape::PartId;
-use crate::lost_limb::{add_looks, setup_body, FloatShape, PartLook};
+use crate::lost_limb::{add_looks, setup_body, FloatShape, PartLook, WORLD_LAYER};
 use crate::terrain::WaterAt;
-use crate::tumble::{joint_limits, BodyDef};
+use crate::tumble::{joint_limits, BodyDef, Collider};
 use godot::classes::cone_twist_joint_3d::Param;
 use godot::classes::{
-    ConeTwistJoint3D, Joint3D, MeshInstance3D, Node3D, PhysicsBody3D, PinJoint3D, RigidBody3D,
+    ConeTwistJoint3D, Joint3D, MeshInstance3D, Node3D, PhysicsBody3D, PhysicsRayQueryParameters3D,
+    PinJoint3D, RigidBody3D,
 };
 use godot::prelude::*;
 
@@ -48,6 +49,71 @@ fn pop(t: f32) -> f32 {
         return 0.0;
     }
     (-t / POP_S).exp() * (std::f32::consts::TAU * POP_HZ * t).cos()
+}
+
+/// The middle of the bear over its feet, in metres.
+const MIDDLE_M: f32 = 0.20;
+/// A new ragdoll moves out of the rock at most this far, in metres.
+const OUT_M: f32 = 0.4;
+
+/// How far a ball with its middle at `c` is in the rock behind a surface
+/// through `p` with the normal `n`.
+fn depth_in_rock(c: Vector3, radius: f32, p: Vector3, n: Vector3) -> f32 {
+    (p - c).dot(n) + radius
+}
+
+/// The way out of the rock for the parts of a new ragdoll. A bear that is
+/// flat on a wall has the middle of its body in the rock. The ground has
+/// one side only, so a body that starts behind it falls through the hill.
+fn way_out(owner: &Gd<PhysicsBody3D>, parts: &[RagdollPart]) -> Vector3 {
+    let Some(mut space) = owner
+        .get_world_3d()
+        .and_then(|w| w.get_direct_space_state())
+    else {
+        return Vector3::ZERO;
+    };
+    let from = owner.get_global_position() + Vector3::new(0.0, MIDDLE_M, 0.0);
+    let mut query = PhysicsRayQueryParameters3D::new_gd();
+    query.set_collision_mask(WORLD_LAYER);
+    query.set_hit_back_faces(false);
+    query.set_from(from);
+    let mut balls: Vec<(Vector3, f32)> = Vec::new();
+    for part in parts {
+        let mut ball = |c: glam::Vec3, r: f32| {
+            balls.push((part.global * Vector3::new(c.x, c.y, c.z), r));
+        };
+        match part.def.collider {
+            Collider::Capsule { a, b, radius } => {
+                ball(a, radius);
+                ball(b, radius);
+            }
+            Collider::Sphere { centre, radius } => ball(centre, radius),
+        }
+    }
+    let mut out = Vector3::ZERO;
+    // In a corner, one wall comes after the other.
+    for _ in 0..4 {
+        let mut worst = (0.005, Vector3::ZERO);
+        for &(c, r) in &balls {
+            let c = c + out;
+            let way = (c - from).try_normalized().unwrap_or(Vector3::DOWN);
+            query.set_to(c + way * r);
+            let hit = space.intersect_ray(&query);
+            let (Some(p), Some(n)) = (hit.get("position"), hit.get("normal")) else {
+                continue;
+            };
+            let (p, n) = (p.to::<Vector3>(), n.to::<Vector3>());
+            let deep = depth_in_rock(c, r, p, n);
+            if deep > worst.0 {
+                worst = (deep, n * deep);
+            }
+        }
+        if worst.1 == Vector3::ZERO || (out + worst.1).length() > OUT_M {
+            break;
+        }
+        out += worst.1;
+    }
+    out
 }
 
 /// A mesh with a scale, and its place with no scale.
@@ -93,11 +159,18 @@ impl Ragdoll {
     /// gets `velocity` and turns at `spin` around the body.
     pub fn build(
         owner: &mut Gd<PhysicsBody3D>,
-        parts: Vec<RagdollPart>,
+        mut parts: Vec<RagdollPart>,
         velocity: Vector3,
         spin: Vector3,
         gravity_scale: f32,
     ) -> Ragdoll {
+        let out = way_out(owner, &parts);
+        for part in &mut parts {
+            part.global.origin += out;
+            if let Some(socket) = &mut part.dangling_socket {
+                *socket += out;
+            }
+        }
         // The root does not move with the bear.
         let mut root = Node3D::new_alloc();
         root.set_name("Ragdoll");
@@ -357,7 +430,6 @@ impl RagdollPart {
     /// The direction from the joint to the tip of a limb, in the space
     /// of the part.
     fn def_tip_dir(&self) -> Vector3 {
-        use crate::tumble::Collider;
         let dir = match self.def.collider {
             Collider::Capsule { a, b, .. } => (b - a).normalize_or(glam::Vec3::NEG_Y),
             Collider::Sphere { centre, .. } => centre.normalize_or(glam::Vec3::NEG_Y),
@@ -369,6 +441,15 @@ impl RagdollPart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_behind_a_wall_knows_how_deep_it_is() {
+        let wall = (Vector3::ZERO, Vector3::RIGHT);
+        let deep = |x: f32| depth_in_rock(Vector3::new(x, 0.3, 0.2), 0.05, wall.0, wall.1);
+        assert!((deep(-0.1) - 0.15).abs() < 1e-5);
+        assert!((deep(0.02) - 0.03).abs() < 1e-5);
+        assert!(deep(0.06) < 0.0);
+    }
 
     #[test]
     fn a_flat_bear_stays_flat_for_a_moment_and_pops_back() {

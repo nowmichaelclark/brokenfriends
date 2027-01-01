@@ -1605,7 +1605,9 @@ fn add_trenches(
                 }
             }
         }
-        if !canyon && r_bed < f.bed_chance {
+        // (The kinds can bring the bed of a river of their own.)
+        let own = sys.extra.beds.iter().any(|t| t.edge == ei);
+        if !canyon && !own && r_bed < f.bed_chance {
             if let Some((a, b)) = gentle(sys, &pts, 0.28, 1.9, -3.0) {
                 let n = b - a;
                 if n as f32 * STEP >= 18.0 {

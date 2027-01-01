@@ -17,6 +17,7 @@ mod dig;
 mod fallen;
 mod flow;
 mod fronts;
+mod river;
 mod rooms;
 mod small;
 #[cfg(test)]
@@ -555,6 +556,42 @@ pub(super) fn build(
         }
         return;
     }
+    // The rivers that go through a hill, because few hills have two sides: the
+    // longest ways of the whole world.
+    let rivers = 1 + rng.below(2) as usize;
+    let mut ways: Vec<(f32, usize, river::Line)> = all
+        .par_iter()
+        .enumerate()
+        .filter(|(_, q)| q.slope > 0.45 && !q.flat())
+        .filter_map(|(i, q)| {
+            let mut r = Rng::new(hash2(q.key as i32, 0x51EE, zone.seed), 5);
+            let line = river::through(&g, &mut r, q)?;
+            Some((line.long * r.range(0.45, 1.0), i, line))
+        })
+        .collect();
+    ways.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut dug = 0;
+    for &(_, i, line) in ways.iter().take(160) {
+        if dug == rivers {
+            break;
+        }
+        let q = &all[i];
+        if !made.iter().all(|s| far_from(s, q, 60.0)) {
+            continue;
+        }
+        let key = hash2(q.key as i32, 0x51EF, zone.seed);
+        let mut d = Dig::new(&g, geology.rock_at(q.x, q.z), key);
+        d.vary = 0.9;
+        let mut r = Rng::new(key, 3);
+        if river::river(&mut d, &mut r, q, line).is_none() {
+            continue;
+        }
+        deep::break_into(&mut d, &mut r, CaveKind::Stream);
+        if let Some(s) = done(d, CaveKind::Stream, key, made.len()) {
+            add(&mut g, s, made);
+            dug += 1;
+        }
+    }
     // Large and middle systems: each kind once, as long as others are left.
     let bigs = 1 + rng.below(3) as usize;
     let middles = 2 + rng.below(4) as usize;
@@ -795,25 +832,45 @@ const PLATE_HALF_M: f32 = 2.7;
 pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
     /// A plate stays this far from a hole, in cells of the search.
     const RIM_CELLS: i32 = 3;
-    let holes: std::collections::BTreeSet<(i32, i32)> = caves
+    let all: std::collections::BTreeSet<(i32, i32)> = caves
         .open_columns(ground, HOLE_STEP_M, 0.1)
         .into_iter()
         .map(|(i, j, _)| (i, j))
         .collect();
+    // Only the hole of a mouth itself: a second one beside it, where a notch in
+    // the land meets the roof, has no rim and gets closed.
+    let mut holes = std::collections::BTreeSet::new();
+    let mut next: Vec<(i32, i32)> = all
+        .iter()
+        .copied()
+        .filter(|(i, j)| {
+            let p = [*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M];
+            let by = |m: &Mouth| dist2([m.pos[0], m.pos[2]], p) < m.radius_m + 4.0;
+            caves.mouths().any(by)
+        })
+        .collect();
+    while let Some((i, j)) = next.pop() {
+        if holes.insert((i, j)) {
+            let beside = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (i + a, j + b)));
+            next.extend(beside.filter(|c| all.contains(c) && !holes.contains(c)));
+        }
+    }
     let by_a_hole = |i: i32, j: i32| {
         (-RIM_CELLS..=RIM_CELLS)
             .any(|a| (-RIM_CELLS..=RIM_CELLS).any(|b| holes.contains(&(i + a, j + b))))
     };
     // Straight down it is more than the thickness on a steep slope.
-    let steep = |i: i32, j: i32| {
+    let slope = |i: i32, j: i32| {
         let (x, z, e) = (i as f32 * HOLE_STEP_M, j as f32 * HOLE_STEP_M, 1.5);
         let a = ground.sample_world(x + e, z) - ground.sample_world(x - e, z);
         let b = ground.sample_world(x, z + e) - ground.sample_world(x, z - e);
-        a.hypot(b) / (2.0 * e) > 1.0
+        a.hypot(b) / (2.0 * e)
     };
     let mut near = caves.open_columns(ground, HOLE_STEP_M, CRUST_M);
-    let beside = caves.open_columns(ground, HOLE_STEP_M, 1.7 * CRUST_M);
-    near.extend(beside.into_iter().filter(|(i, j, _)| steep(*i, *j)));
+    for (deep, from) in [(1.7, 1.0), (3.2, 2.0)] {
+        let beside = caves.open_columns(ground, HOLE_STEP_M, deep * CRUST_M);
+        near.extend(beside.into_iter().filter(|(i, j, _)| slope(*i, *j) > from));
+    }
     let thin: Vec<(i32, i32, u16)> = near
         .into_iter()
         .filter(|(i, j, _)| {

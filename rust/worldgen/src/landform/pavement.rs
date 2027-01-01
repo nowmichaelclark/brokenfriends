@@ -66,7 +66,7 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             out + 0.3
         }
         Rock::Basalt => {
-            let size = 11.0 + 9.0 * u(5);
+            let size = 15.0 + 13.0 * u(5);
             let p = poly(
                 (wx + bend * 9.0) / size,
                 (wz + bend * 7.0) / (size * (0.6 + 0.4 * u(6))),
@@ -77,12 +77,8 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let e = (p.edge * 2.4).clamp(0.0, 1.0);
             let high = 0.35 + 2.1 * own * own;
             // The top broke open when the lava below pushed it up.
-            let split = 1.0
-                - smoothstep(
-                    0.03,
-                    0.09,
-                    (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs(),
-                );
+            let split =
+                1.0 - smoothstep(0.02, 0.2, (p.from[0] * j[0][0] + p.from[1] * j[0][1]).abs());
             let open = if own > 0.45 {
                 0.6 * split * smoothstep(0.25, 0.7, e)
             } else {
@@ -109,7 +105,9 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             (0.3 + 2.3 * own * own) * round + sheet * own - 0.2
         }
         Rock::Salt | Rock::Mudstone | Rock::Ice => {
-            let size = 6.0 + 7.0 * u(9);
+            // (The samples of the ground are 2 m apart: smaller plates became rows
+            // of tents.)
+            let size = 13.0 + 13.0 * u(9);
             let p = poly(
                 wx / size + bend * 0.6,
                 wz / size + bend * 0.5,
@@ -119,11 +117,11 @@ fn bare(rock: Rock, geo: &Geology, h: f32, wx: f32, wz: f32, slope: [f32; 2]) ->
             let own = hash01(p.id.0, p.id.1, seed ^ 10);
             let e = p.edge * size;
             // The edges are pushed up, with a crack in the middle of them.
-            let rim = smoothstep(0.35, 1.1, e) * (1.0 - smoothstep(1.2, 3.0, e));
+            let rim = smoothstep(0.8, 3.2, e) * (1.0 - smoothstep(3.6, 8.5, e));
             // A plate leans, and one of them stands over the next.
             let lean = (p.from[0] * (own - 0.5) + p.from[1] * (0.5 - own)) * 1.4;
             0.85 * rim * (0.4 + own) + 0.6 * (own - 0.4) + lean
-                - 0.5 * (1.0 - smoothstep(0.1, 0.7, e))
+                - 0.5 * (1.0 - smoothstep(0.4, 2.4, e))
                 - 0.3 * slope[0].hypot(slope[1])
         }
     }

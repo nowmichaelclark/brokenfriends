@@ -509,7 +509,7 @@ pub(super) fn spheres(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
     let big = size.of([3.6, 7.0, 10.0]) * r.range(0.9, 1.3);
     let tube = Sect::oval(1.5, 3.0);
     let door = d.door(p, tube, 0.0)?;
-    let count = size.of([5, 18, 56]);
+    let count = size.of([9, 18, 56]);
     let ball = |at: V3, rad: f32| (at, rad);
     let fits = |d: &Dig, (c, rad): (V3, f32)| {
         d.fits([c[0], c[1] - rad, c[2]], &Sect::slot(rad, 2.0 * rad))
@@ -566,7 +566,7 @@ pub(super) fn spheres(d: &mut Dig, r: &mut Rng, p: &Place, size: Size) -> Option
         d.tube(from, node, rad.min(new) * 0.42, rad.min(new) * 0.42);
         balls.push((node, q, new));
     }
-    if balls.len() < size.of([3, 9, 20]) {
+    if balls.len() < size.of([5, 9, 20]) {
         return None;
     }
     // The lake: the lowest ball, larger and flat.

@@ -56,7 +56,7 @@ pub fn fill_basins(
 
 /// As `fill_basins`, with its own small rise for each cell. The water takes
 /// the way with the least rise, so an uneven rise makes a river that bends.
-fn fill_with(
+pub(crate) fn fill_with(
     heights: &[f32],
     size: usize,
     rise: impl Fn(usize) -> f32,

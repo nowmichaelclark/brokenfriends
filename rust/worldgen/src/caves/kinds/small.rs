@@ -335,17 +335,32 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
             (up(*q, -r), s)
         })
         .collect();
+    // Under a notch in the land its roof comes down a little.
+    let mut steps = steps;
+    let covered: Vec<f32> = steps.iter().map(|(q, s)| d.cover(*q, s)).collect();
+    if let (Some(a), Some(b)) = (
+        covered.iter().position(|c| *c > 3.0),
+        covered.iter().rposition(|c| *c > 3.0),
+    ) {
+        let need = covered[a..=b]
+            .iter()
+            .map(|c| 2.6 - c)
+            .fold(0.0f32, f32::max);
+        for (_, s) in &mut steps[a..=b] {
+            s.high = (s.high - need).max(0.6 * s.high);
+        }
+    }
     let ends = [steps[0], steps[steps.len() - 1]];
     let nodes = ends.map(|(q, s)| d.joint(q, &s));
     d.way(nodes[0], nodes[1], &steps);
-    for (k, &(q, s)) in ends.iter().enumerate() {
-        // From the end inward to the place with rock over it.
+    // From each end inward to the place with rock over it.
+    let door = |k: usize| {
         let order: Vec<&Step> = if k == 0 {
             steps.iter().collect()
         } else {
             steps.iter().rev().collect()
         };
-        let mut reach = 0.0f32;
+        let (mut reach, mut along, mut found) = (0.0f32, 0.0f32, false);
         for w in order.windows(2) {
             let (a, b) = (w[0].0, w[1].0);
             let n = (flat(a, b) / 2.0).ceil().max(1.0) as i32;
@@ -355,13 +370,22 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
                 d.cover(c, &w[0].1) > 3.0
             });
             if let Some(i) = covered {
-                reach = reach.max(flat(q, a) + 2.0 * i as f32);
+                reach = reach.max(flat(ends[k].0, a) + 2.0 * i as f32);
+                along += 2.0 * i as f32;
+                found = true;
                 break;
             }
-            reach = reach.max(flat(q, b));
+            reach = reach.max(flat(ends[k].0, b));
+            along += flat(a, b);
         }
+        (order, reach, along, found)
+    };
+    let doors = [door(0), door(1)];
+    let total: f32 = steps.windows(2).map(|w| flat(w[0].0, w[1].0)).sum();
+    for (k, &(q, s)) in ends.iter().enumerate() {
+        let (order, reach, along, found) = &doors[k];
         // A way just under the ground is a long trench, and no door.
-        let (mut far, mut bare) = (0.0f32, 0.0f32);
+        let (mut far, mut bare, mut thin, mut best) = (0.0f32, 0.0f32, false, 0.0f32);
         for w in order.windows(2) {
             let (a, b) = (w[0].0, w[1].0);
             let l = flat(a, b);
@@ -372,11 +396,19 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
                 if far + l * t < 45.0 && d.ground(c) < c[1] + w[0].1.high + 2.0 {
                     bare += l / n;
                 }
+                // Past its door the way has a roof all along: a notch in the
+                // land over it would open a hole with no rim.
+                best = best.max(d.cover(c, &w[0].1));
+                thin |= *found
+                    && far + l * t > along + 1.0
+                    && far + l * t < total - doors[1 - k].2 - 1.0
+                    && d.cover(c, &w[0].1) < 2.2;
             }
             far += l;
         }
         let long = bare > 3.6 * s.half + 6.0;
-        if long && c.kind != CarveKind::Bridge {
+        // With no roof at all it is a trench.
+        if best < 1.2 || (long || thin) && c.kind != CarveKind::Bridge {
             return None;
         }
         let into = order[1].0;

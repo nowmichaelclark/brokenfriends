@@ -1048,8 +1048,34 @@ impl Water {
             return here;
         }
         // The nearer one ends before this point: the mesh draws the other one here.
-        let j = other?;
-        self.sheet_at(heights, (wx, wz), corners, j, self.level_of(main))
+        if let Some(j) = other {
+            return self.sheet_at(heights, (wx, wz), corners, j, self.level_of(main));
+        }
+        // The sheet of another water can go under a bank of this cell, and
+        // its edge lies higher in the bank than the one of this water.
+        let dry = corners.iter().filter(|c| self.owner[c.0] == 0);
+        let (_, id) = dry.clone().find_map(|c| self.damp_water(c.0, heights))?;
+        let level: f32 = corners
+            .iter()
+            .map(|&(j, w)| {
+                let l = match self.owner[j] {
+                    0 => self.dry_level(j, id).unwrap_or(f32::MIN),
+                    _ => self.level_of(j).unwrap_or(f32::MIN),
+                };
+                w * l.min(if self.owner[j] == 0 {
+                    heights.data[j] - DRY_UNDER_M
+                } else {
+                    f32::MAX
+                })
+            })
+            .sum();
+        let depth = level - heights.sample_world(wx, wz);
+        (depth > 0.0).then(|| WaterHere {
+            body: &self.bodies[id as usize - 1],
+            level,
+            depth,
+            flow: [0.0; 2],
+        })
     }
 
     /// The level of the sheet in a triangle with two wet corners of two waters and
@@ -1215,9 +1241,14 @@ impl Water {
     /// (`water_mesh::damp_samples`), also beside other water. The highest
     /// water of those beside it counts.
     fn damp_level(&self, i: usize, heights: &HeightMap) -> Option<f32> {
+        self.damp_water(i, heights).map(|d| d.0)
+    }
+
+    /// The same, with the body that the water belongs to.
+    fn damp_water(&self, i: usize, heights: &HeightMap) -> Option<(f32, u16)> {
         let (x, z) = (i % self.size, i / self.size);
         let near = |v: usize| v.saturating_sub(1)..=(v + 1).min(self.size - 1);
-        let mut best: Option<f32> = None;
+        let mut best: Option<(f32, u16)> = None;
         for (z, x) in near(z).flat_map(|z| near(x).map(move |x| (z, x))) {
             let id = self.owner[z * self.size + x];
             if id == 0 {
@@ -1228,12 +1259,12 @@ impl Water {
             };
             let damp = (0.0..crate::water_mesh::DAMP_M).contains(&(heights.data[i] - l));
             if damp
-                && best.is_none_or(|b| l > b)
+                && best.is_none_or(|b| l > b.0)
                 && !self
                     .river_sample_index(x, z)
                     .is_some_and(|k| self.river_sample_fall[k])
             {
-                best = Some(l);
+                best = Some((l, id));
             }
         }
         best

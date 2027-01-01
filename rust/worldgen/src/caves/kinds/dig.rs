@@ -787,6 +787,16 @@ impl<'a> Dig<'a> {
         e
     }
 
+    /// Digs a passage with exactly these steps.
+    pub fn plain_way(&mut self, a: usize, b: usize, steps: &[Step]) -> usize {
+        let steps = &necked(steps);
+        let path: Vec<V3> = steps.iter().map(|(p, s)| up(*p, s.r())).collect();
+        let radii = steps.iter().map(|(_, s)| s.r()).collect();
+        let e = self.edge(a, b, path, radii, EdgeKind::Tunnel, true);
+        self.along(e, steps);
+        e
+    }
+
     /// Things that break up a passage, one every few steps: a side loop round an
     /// island of rock, a blind alcove, a place where the roof fell in, a chimney.
     /// Water makes loops, and a hard rock falls in blocks.
@@ -1413,6 +1423,16 @@ impl<'a> Dig<'a> {
             if g <= p[1] + 0.2 && i > 0 {
                 // Out. The ground in front stays low, so it is no hollow.
                 let q = go(p, way, 5.0 + s.half * 0.5);
+                // A wide way ends in a wide round front: it would cut a hole in
+                // the other side of a gully.
+                let meets = |k: i32| {
+                    let far = s.half + 2.5;
+                    let q = go(p, way + 0.35 * k as f32, far);
+                    self.ground(q) > p[1] + 1.0
+                };
+                if s.half > 3.0 && (-3..=3).any(meets) {
+                    return None;
+                }
                 if self.ground(q) > p[1] + 1.0 || !self.on.safe_at(p[0], p[2], s.half + 12.0) {
                     return None;
                 }
@@ -1665,6 +1685,24 @@ impl<'a> Dig<'a> {
             } else {
                 -0.25 * TAU
             };
+        // The air of the arch goes on in front of it. Where the other side of a
+        // gully stands there, it would cut a hole in that.
+        let front = go(out, into, -1.5);
+        let meets = |half: f32| {
+            (1..=4).any(|k| {
+                let far = 2.0 + (half + 2.0) * k as f32 / 4.0;
+                [-0.9f32, -0.45, 0.0, 0.45, 0.9]
+                    .iter()
+                    .any(|a| self.ground(go(front, into + PI + a, far)) > front[1] + 0.8)
+            })
+        };
+        let Some(part) = [1.0f32, 0.75, 0.55, 0.4]
+            .into_iter()
+            .find(|k| half * k >= 1.1 * s.half.min(half / 1.1) && !meets(half * k))
+        else {
+            return [s.half, 0.0];
+        };
+        let (half, high) = (part * half, part * high);
         // More to one side: no arch is even.
         let off = rng.range(0.0, 0.5) * (half - s.half).max(0.0);
         let out = go(go(out, side, off), into, -1.5);

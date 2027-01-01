@@ -10,6 +10,7 @@
 //! rivers and the falls work on (`highlands.rs`). So the water follows from the
 //! shape. It also sets the values of those steps (`Kind::knobs`).
 
+pub mod benches;
 pub mod cliffs;
 mod coasts;
 pub mod flats;
@@ -23,6 +24,7 @@ pub mod rifts;
 mod sand_ice;
 pub mod sea;
 pub(crate) mod tools;
+pub mod valleys;
 
 use crate::detmath::smoothstep;
 use crate::geology::{Carve, CarveKind, Crust, Geology, Rock, Wear};
@@ -368,6 +370,59 @@ impl Kind {
         }
     }
 
+    /// How much the rain cuts this land (`valleys.rs`).
+    fn valleys(self, geo: &Geology) -> valleys::ValleyParams {
+        let rise_m = match geo.crust {
+            Crust::Quiet => 28.0,
+            Crust::Pulled => 38.0,
+            Crust::Rising => 62.0,
+            _ => 50.0,
+        };
+        let (rise, cut) = match self {
+            // The rain goes into the rock there, not over it.
+            Kind::Towers | Kind::Cockpit | Kind::Blades => (0.2, 0.3),
+            Kind::Fins | Kind::Pools => (0.3, 0.4),
+            // The river needs its bed as it is.
+            Kind::GreatFall => (0.0, 0.0),
+            // Its canyons stand under water: rain would let the water out.
+            Kind::Maze => (0.0, 0.0),
+            Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
+            // Ice made those valleys: the rain only starts to change them.
+            Kind::Glacial | Kind::Horns => (0.35, 0.45),
+            Kind::Coast => (0.5, 0.8),
+            _ => (1.0, 1.0),
+        };
+        let bench = match self {
+            // The wide fall needs its river bed as it is, and a tower its wall.
+            Kind::GreatFall | Kind::Maze | Kind::Blades | Kind::Fins | Kind::Pools => 0.0,
+            Kind::Towers | Kind::Cockpit | Kind::Spires => 0.5,
+            // Bare domes are smooth.
+            Kind::Domes => 0.0,
+            _ => 1.0,
+        };
+        // Water runs off mud at once, and sinks into limestone.
+        let start_m2 = match geo.rock {
+            Rock::Mudstone => 90.0,
+            Rock::Gypsum | Rock::Salt | Rock::Ice => 250.0,
+            Rock::Basalt | Rock::Ironstone => 700.0,
+            Rock::Sandstone | Rock::Quartzite => 1100.0,
+            Rock::Granite => 1600.0,
+            Rock::Limestone | Rock::Marble => 2600.0,
+        } * (0.6 + 1.6 * hash01(11, 0x7A11, geo.seed));
+        // In a rock of mud each gully grows into a valley. In a hard one only the
+        // large rivers cut, and the small ones fall into their canyons.
+        let (_, soft, slow) = valleys::stands(geo.rock);
+        let power = 0.58 + 0.3 * (1.0 - slow) * hash01(13, 0x7A11, geo.seed) + 0.1 * soft;
+        valleys::ValleyParams {
+            rise_m: rise_m * rise,
+            cut: cut * (0.06 + 0.12 * geo.age + 0.07 * geo.wet),
+            start_m2,
+            power,
+            floor: 0.4 + 2.0 * hash01(12, 0x7A11, geo.seed) * (0.4 + 0.6 * geo.age),
+            bench,
+        }
+    }
+
     /// Sets the steps after the base for this landform.
     fn knobs(self, p: &mut HighlandsParams, geo: &Geology) {
         // The pass that takes away thin spikes keeps the edges.
@@ -377,6 +432,7 @@ impl Kind {
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);
+        p.valleys = self.valleys(geo);
         let w = &mut p.water;
         match self {
             Kind::Ranges => {

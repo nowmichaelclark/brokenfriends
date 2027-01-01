@@ -616,6 +616,273 @@ fn sill(water: &Water, heights: &mut HeightMap, top: [f32; 3]) {
     }
 }
 
+/// Takes falls out of the water, with all the river samples of their cells and
+/// of some more `cells`. Gives the falls, and the samples that are dry now:
+/// `drop_river_samples` has to forget them.
+fn take_out(
+    water: &mut Water,
+    out: &[bool],
+    more: &std::collections::HashSet<u32>,
+) -> (
+    Vec<crate::waterfalls::Waterfall>,
+    std::collections::HashSet<usize>,
+) {
+    let new = |old: u32| -> Option<u32> {
+        let k = old as usize;
+        (!out[k]).then(|| out[..k].iter().filter(|o| !**o).count() as u32)
+    };
+    let (mut gone, mut kept) = (Vec::new(), Vec::new());
+    for (k, mut f) in std::mem::take(&mut water.falls).into_iter().enumerate() {
+        if out[k] {
+            gone.push(f);
+        } else {
+            f.joins = f.joins.and_then(new);
+            kept.push(f);
+        }
+    }
+    water.falls = kept;
+    let cells: std::collections::HashSet<u32> = gone
+        .iter()
+        .flat_map(|f| f.cells.iter().copied())
+        .chain(more.iter().copied())
+        .collect();
+    let mut samples = std::collections::HashSet::new();
+    for (k, c) in water.river_sample_cell.iter().enumerate() {
+        if cells.contains(c) {
+            samples.insert(k);
+            water.owner[water.river_samples[k] as usize] = 0;
+        }
+    }
+    (gone, samples)
+}
+
+/// Fills the small arms of a lake that reach in beside a river high over it: only
+/// a thin rib of rock stood between the two waters, with a wall on each side. A
+/// natural bank takes their place.
+pub(crate) fn bank_up_lakes(water: &mut Water, heights: &mut HeightMap) {
+    /// The river is this much higher than the lake, in metres.
+    const OVER_LAKE_M: f32 = 8.0;
+    /// The bank starts this far out from the river, and ends this far out.
+    const LEVEL_M: f32 = 3.0;
+    const REACH_M: f32 = 15.0;
+    /// The slope of the bank.
+    const SLOPE: f32 = 1.15;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let lake = |i: usize| -> Option<f32> {
+        let b = &water.bodies[(water.owner[i] as usize).checked_sub(1)?];
+        (b.kind != WaterKind::River).then_some(b.level)
+    };
+    let r = (REACH_M / water.spacing) as isize;
+    let on = |v: isize| (1..n as isize - 1).contains(&v);
+    // Below the brink of a fall, and round its foot, the water is open.
+    let falls = |x: f32, z: f32, low: f32| {
+        water.falls.iter().any(|f| {
+            let t = f.top();
+            let near = f.width_m + f.length_m + 2.0 * REACH_M;
+            if (x - t[0]).abs() > near || (z - t[2]).abs() > near {
+                return false;
+            }
+            let foot = f.bottom();
+            if (x - foot[0]).hypot(z - foot[2]) < 0.5 * f.width_m + 0.3 * REACH_M {
+                return true;
+            }
+            let c = &f.course;
+            !c.pts.is_empty()
+                && c.project(x, z).is_some_and(|(s, a)| {
+                    let p = c.at(c.sigma(s, a));
+                    p.water < low + OVER_LAKE_M && a.abs() < p.half + p.pool + REACH_M
+                })
+        })
+    };
+    let mut bank: std::collections::BTreeMap<usize, f32> = BTreeMap::new();
+    for (&s, &l) in water.river_samples.iter().zip(&water.river_sample_level) {
+        let (x, z) = ((s as usize % n) as isize, (s as usize / n) as isize);
+        let low = |dx: isize, dz: isize| {
+            let (x, z) = (x + dx, z + dz);
+            (on(x) && on(z))
+                .then(|| lake(z as usize * n + x as usize))
+                .flatten()
+                .is_some_and(|b| b < l - OVER_LAKE_M)
+        };
+        let a = r * 7 / 10;
+        let all = [
+            (r, 0),
+            (-r, 0),
+            (0, r),
+            (0, -r),
+            (a, a),
+            (a, -a),
+            (-a, a),
+            (-a, -a),
+        ];
+        if !all.iter().any(|&(x, z)| low(x, z) || low(x / 2, z / 2)) {
+            continue;
+        }
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let far = ((dx * dx + dz * dz) as f32).sqrt() * water.spacing;
+                if far > REACH_M || !on(x + dx) || !on(z + dz) {
+                    continue;
+                }
+                let top = l - 0.2 - SLOPE * (far - LEVEL_M).max(0.0);
+                let e = bank.entry((z + dz) as usize * n + (x + dx) as usize);
+                let e = e.or_insert(top);
+                *e = e.max(top);
+            }
+        }
+    }
+    let at = |i: usize| [i % n, i / n].map(|v| (v as f32 - half) * water.spacing);
+    let put: Vec<(usize, f32)> = bank
+        .into_iter()
+        .filter(|&(i, top)| {
+            let [x, z] = at(i);
+            match lake(i) {
+                Some(l) => top > l && !falls(x, z, l),
+                None => water.owner[i] == 0 && top > heights.data[i],
+            }
+        })
+        .collect();
+    // Dry ground gets the bank only beside a filled arm.
+    let arm: std::collections::BTreeSet<usize> = put
+        .iter()
+        .map(|p| p.0)
+        .filter(|i| water.owner[*i] != 0)
+        .collect();
+    // How far each place of an arm is from the water that stays: the bank goes
+    // down to it, or it ended as a straight wall.
+    let steps = (1.5 * REACH_M / water.spacing) as u32;
+    let mut out: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut edge: Vec<usize> = arm
+        .iter()
+        .copied()
+        .filter(|&i| {
+            around(i, n)
+                .iter()
+                .any(|j| !arm.contains(j) && lake(*j).is_some())
+        })
+        .collect();
+    for k in 1..steps {
+        for &i in &edge {
+            out.entry(i).or_insert(k);
+        }
+        let next: std::collections::BTreeSet<usize> = edge
+            .iter()
+            .flat_map(|&i| around(i, n))
+            .filter(|j| arm.contains(j) && !out.contains_key(j))
+            .collect();
+        edge = next.into_iter().collect();
+    }
+    let banks: Vec<(usize, f32, Option<f32>)> = put
+        .into_iter()
+        .filter_map(|(i, top)| {
+            if let Some(l) = lake(i) {
+                let far = out.get(&i).copied().unwrap_or(steps) as f32 * water.spacing;
+                return Some((i, top.min(l - 1.5 + 1.5 * far), Some(l)));
+            }
+            let m = 4isize;
+            let beside = (-m..=m).any(|dz| {
+                (-m..=m).any(|dx| arm.contains(&((i as isize + dz * n as isize + dx) as usize)))
+            });
+            beside.then_some((i, top, None))
+        })
+        .collect();
+    for (i, top, level) in banks {
+        heights.data[i] = heights.data[i].max(top);
+        if level.is_some_and(|l| heights.data[i] > l) {
+            water.owner[i] = 0;
+        }
+    }
+}
+
+/// Takes away the head of a small stream that runs on a wall: the beds and the
+/// pools beside it were dug deeper than its own, and it stood over both sides.
+/// The stream starts below that place.
+pub(crate) fn drop_streams_on_walls(water: &mut Water, heights: &mut HeightMap) {
+    /// The ground is looked at this far past the shores, in metres.
+    const SIDE_M: f32 = 12.0;
+    /// The stream goes if it stands this much over both sides.
+    const MOST_M: f32 = 5.0;
+    /// Only a stream as narrow as this, in metres, with so many cells at most.
+    const NARROW_M: f32 = 7.0;
+    const CELLS: usize = 140;
+    if water.river_cells.is_empty() {
+        return;
+    }
+    let cells = &water.river_cells;
+    let mut in_fall = vec![u32::MAX; cells.len()];
+    for (k, f) in water.falls.iter().enumerate() {
+        for c in &f.cells {
+            in_fall[*c as usize] = k as u32;
+        }
+    }
+    let mut up: Vec<Vec<u32>> = vec![Vec::new(); cells.len()];
+    for (k, c) in cells.iter().enumerate() {
+        if let Some(u) = up.get_mut(c.next as usize) {
+            u.push(k as u32);
+        }
+    }
+    let on_wall = |k: usize| {
+        let c = &cells[k];
+        let to = cells.get(c.next as usize)?;
+        let (dx, dz) = (to.at[0] - c.at[0], to.at[1] - c.at[1]);
+        let l = dx.hypot(dz);
+        if l < 0.1 || in_fall[k] != u32::MAX || c.width_m > NARROW_M {
+            return None;
+        }
+        let out = (c.width_m * 0.5 + SIDE_M) / l;
+        let side = |s: f32| heights.sample_world(c.at[0] - dz * out * s, c.at[1] + dx * out * s);
+        (c.level - side(1.0).max(side(-1.0)) > MOST_M).then_some(k as u32)
+    };
+    let mut gone = std::collections::HashSet::new();
+    for from in (0..cells.len()).filter_map(on_wall) {
+        let mut all = vec![from];
+        let mut i = 0;
+        while i < all.len() && all.len() <= CELLS {
+            all.extend(&up[all[i] as usize]);
+            i += 1;
+        }
+        if all.len() <= CELLS {
+            gone.extend(all);
+        }
+    }
+    if gone.is_empty() {
+        return;
+    }
+    // A fall goes with its first cells. The river under it then has no water
+    // from there: it goes down to the next place where another stream comes in.
+    let mut out = vec![false; water.falls.len()];
+    let mut next: Vec<u32> = gone.iter().copied().collect();
+    while let Some(k) = next.pop() {
+        let f = in_fall[k as usize];
+        if f != u32::MAX && !out[f as usize] {
+            out[f as usize] = true;
+            for c in &water.falls[f as usize].cells {
+                if gone.insert(*c) {
+                    next.push(*c);
+                }
+            }
+        }
+    }
+    let (_, samples) = take_out(water, &out, &gone);
+    // The dry bed has no wall at its sides any more.
+    for k in &samples {
+        let i = water.river_samples[*k] as usize;
+        let low = around(i, water.size)
+            .into_iter()
+            .map(|j| heights.data[j])
+            .fold(f32::MAX, f32::min);
+        heights.data[i] = heights.data[i].min(low + 1.5);
+    }
+    for k in &gone {
+        water.river_cells[*k as usize].next = u32::MAX;
+    }
+    crate::fall_site::drop_river_samples(water, &samples);
+}
+
 /// Takes away the falls that lost the river over their lip: the pool of
 /// another fall was dug behind them. The water stood there as a torn sheet on
 /// a horn of rock (seeded 42 at (-206, -96)).
@@ -651,29 +918,7 @@ pub(crate) fn drop_undercut_falls(water: &mut Water, heights: &mut HeightMap) {
     if !out.contains(&true) {
         return;
     }
-    let new = |old: u32| -> Option<u32> {
-        let k = old as usize;
-        (!out[k]).then(|| out[..k].iter().filter(|o| !**o).count() as u32)
-    };
-    let (mut gone, mut kept) = (Vec::new(), Vec::new());
-    for (k, mut f) in std::mem::take(&mut water.falls).into_iter().enumerate() {
-        if out[k] {
-            gone.push(f);
-        } else {
-            f.joins = f.joins.and_then(new);
-            kept.push(f);
-        }
-    }
-    water.falls = kept;
-    let cells: std::collections::HashSet<u32> =
-        gone.iter().flat_map(|f| f.cells.iter().copied()).collect();
-    let mut samples = std::collections::HashSet::new();
-    for (k, c) in water.river_sample_cell.iter().enumerate() {
-        if cells.contains(c) {
-            samples.insert(k);
-            water.owner[water.river_samples[k] as usize] = 0;
-        }
-    }
+    let (gone, samples) = take_out(water, &out, &std::collections::HashSet::new());
     // The horn of rock under the old lip goes too: a slope up from the hole
     // that was dug behind it.
     let n = water.size;
@@ -699,6 +944,161 @@ pub(crate) fn drop_undercut_falls(water: &mut Water, heights: &mut HeightMap) {
         }
     }
     crate::fall_site::drop_river_samples(water, &samples);
+}
+
+/// Puts a shoulder of rock beside a river at the edge of a drop, where the
+/// ground fell away on both sides of it. The higher side gets it.
+pub(crate) fn shoulder_rivers(water: &Water, heights: &mut HeightMap) {
+    /// The ground is looked at this far past the shores, in metres.
+    const SIDE_M: f32 = 12.0;
+    /// Less than this over both sides is a river on a bank.
+    const MOST_M: f32 = 5.0;
+    const SLOPE: f32 = 0.5;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let half = n as f32 * 0.5;
+    let in_fall: std::collections::HashSet<u32> = water
+        .falls
+        .iter()
+        .flat_map(|f| f.cells.iter().copied())
+        .collect();
+    for (k, c) in water.river_cells.iter().enumerate() {
+        let Some(to) = water.river_cells.get(c.next as usize) else {
+            continue;
+        };
+        let (dx, dz) = (to.at[0] - c.at[0], to.at[1] - c.at[1]);
+        let l = dx.hypot(dz);
+        if l < 0.1 || in_fall.contains(&(k as u32)) {
+            continue;
+        }
+        let edge = c.width_m * 0.5;
+        let out = [-dz / l, dx / l];
+        let at = |m: f32| [c.at[0] + out[0] * m, c.at[1] + out[1] * m];
+        let ground = |m: f32| heights.sample_world(at(m)[0], at(m)[1]);
+        let (a, b) = (ground(edge + SIDE_M), ground(-edge - SIDE_M));
+        if c.level - a.max(b) < MOST_M {
+            continue;
+        }
+        let side = if a >= b { 1.0 } else { -1.0 };
+        let reach = edge + SIDE_M + 6.0;
+        let [cx, cz] = c.at.map(|v| v / water.spacing + half);
+        let r = reach / water.spacing;
+        let on = |v: f32| (v.max(1.0) as usize).min(n - 2);
+        for z in on(cz - r)..=on(cz + r) {
+            for x in on(cx - r)..=on(cx + r) {
+                let i = z * n + x;
+                let (px, pz) = (
+                    (x as f32 - cx) * water.spacing,
+                    (z as f32 - cz) * water.spacing,
+                );
+                let across = (px * out[0] + pz * out[1]) * side;
+                let along = (px * out[1] - pz * out[0]).abs();
+                if water.owner[i] != 0 || across < edge - 1.0 {
+                    continue;
+                }
+                let top = c.level + 0.3 - SLOPE * (across - edge - 2.0).max(0.0) - 1.2 * along;
+                heights.data[i] = heights.data[i].max(top);
+            }
+        }
+    }
+}
+
+/// Takes the twist out of the squares of a cliff beside a lake. A wall that
+/// follows the steps of the grid had a rib in the light at each step.
+pub(crate) fn ease_ribs(water: &Water, heights: &mut HeightMap) {
+    /// So far from a lake, in samples.
+    const NEAR: usize = 4;
+    /// A square keeps this much of its twist, in metres.
+    const KEEP_M: f32 = 1.2;
+    const ROUNDS: usize = 5;
+    let n = water.size;
+    if water.owner.len() != n * n || heights.data.len() != n * n {
+        return;
+    }
+    let lake = |i: usize| {
+        let o = water.owner[i] as usize;
+        (o != 0 && water.bodies[o - 1].kind != WaterKind::River).then(|| water.bodies[o - 1].level)
+    };
+    // The level that the ground near a shore stays over.
+    let mut floor: BTreeMap<usize, f32> = BTreeMap::new();
+    for z in NEAR..n - NEAR {
+        for i in z * n + NEAR..(z + 1) * n - NEAR {
+            let Some(level) = lake(i) else {
+                continue;
+            };
+            if [i - 1, i + 1, i - n, i + n]
+                .iter()
+                .all(|&j| water.owner[j] != 0)
+            {
+                continue;
+            }
+            for row in 0..=2 * NEAR {
+                let first = i + row * n - NEAR * n - NEAR;
+                for j in first..=first + 2 * NEAR {
+                    if water.owner[j] == 0 {
+                        let f = floor.entry(j).or_insert(level);
+                        *f = f.max(level);
+                    }
+                }
+            }
+        }
+    }
+    for _ in 0..ROUNDS {
+        for &i in floor.keys() {
+            let four = [i, i + 1, i + n, i + n + 1];
+            if four[1..].iter().any(|j| !floor.contains_key(j)) {
+                continue;
+            }
+            let [a, b, c, d] = four.map(|j| heights.data[j]);
+            let twist = a - b - c + d;
+            let over = (twist.abs() - KEEP_M).max(0.0) * twist.signum() * 0.25;
+            if over == 0.0 {
+                continue;
+            }
+            for (j, by) in four.into_iter().zip([-over, over, over, -over]) {
+                let low = (floor[&j] + 0.1).min(heights.data[j]);
+                heights.data[j] = (heights.data[j] + by).max(low);
+            }
+        }
+    }
+}
+
+/// Cuts a notch for a thin fall that runs beside a wall: its bed is less than
+/// two samples wide, and the ground between the samples stood over it.
+pub(crate) fn free_buried_falls(water: &Water, heights: &mut HeightMap) {
+    /// Ground this much over the water hides it, in metres.
+    const OVER_M: f32 = 1.0;
+    /// Only a fall with a bed as narrow as this, in metres from the middle.
+    const NARROW_M: f32 = 1.6;
+    /// The floor of the notch, in metres from the middle.
+    const FLOOR_M: f32 = 1.1;
+    /// How far the notch reaches, and the rise of its sides.
+    const REACH_M: f32 = 3.0;
+    const RISE: f32 = 7.0;
+    let n = heights.size;
+    let half = n as f32 * 0.5;
+    for f in water.falls.iter().filter(|f| f.hole.is_none()) {
+        for p in f.course.pts.iter().filter(|p| p.half < NARROW_M) {
+            if heights.sample_world(p.x, p.z) < p.water + OVER_M {
+                continue;
+            }
+            let [cx, cz] = [p.x, p.z].map(|v| v / heights.spacing + half);
+            let r = REACH_M / heights.spacing;
+            let on = |v: f32| (v.max(0.0) as usize).min(n - 1);
+            for z in on(cz - r)..=on(cz + r + 1.0) {
+                for x in on(cx - r)..=on(cx + r + 1.0) {
+                    let d = (x as f32 - cx).hypot(z as f32 - cz) * heights.spacing;
+                    if d <= REACH_M {
+                        let top = p.bed.min(p.water - 0.1) + RISE * (d - FLOOR_M).max(0.0);
+                        let i = z * n + x;
+                        heights.data[i] = heights.data[i].min(top);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Takes away walls of rock that are one sample thick, and spikes: no rock
@@ -742,6 +1142,61 @@ pub(crate) fn shave_fins(water: &Water, heights: &mut HeightMap) {
         }
         for (i, y) in lower {
             heights.data[i] = y;
+        }
+    }
+}
+
+/// Where a wall of rock came to stand in the sheet of a fall, the fall gets
+/// narrow there: a dam beside it has to stay, and the water goes past it.
+pub(crate) fn narrow_falls(water: &mut Water, heights: &HeightMap) {
+    /// Rock this much over the water line stands in the sheet, in metres.
+    const OVER_M: f32 = 5.0;
+    /// No fall gets less than this part of its width.
+    const LEAST: f32 = 0.35;
+    /// The lip and the foot fit the river there: these points stay.
+    const ENDS: usize = 3;
+    for f in &mut water.falls {
+        let c = &f.course;
+        if c.pts.is_empty() || c.foot <= c.lip + 2 * ENDS {
+            continue;
+        }
+        let range = c.lip + ENDS..c.foot + 1 - ENDS;
+        let free: Vec<f32> = c.pts[range.clone()]
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                // The edge of a wide fall is a bow: its sides drop later than
+                // the middle. A straight line across met the rock behind them.
+                let sigma = c.s_of(range.start + k);
+                let side = |s: f32| {
+                    let mut o = LEAST * p.half;
+                    while o < 0.85 * p.half {
+                        let ([x, z], _) = c.place(sigma, s * o);
+                        if heights.sample_world(x, z) > p.water + OVER_M {
+                            return o;
+                        }
+                        o += 0.5;
+                    }
+                    p.half
+                };
+                side(1.0).min(side(-1.0))
+            })
+            .collect();
+        let mut course = c.clone();
+        let mut any = false;
+        for (k, i) in range.enumerate() {
+            // The sheet draws in before the rock, not at it.
+            let near = (0..free.len())
+                .filter(|j| j.abs_diff(k) < 24)
+                .map(|j| free[j] + 0.12 * j.abs_diff(k).saturating_sub(4) as f32)
+                .fold(f32::MAX, f32::min);
+            if near < course.pts[i].half {
+                course.pts[i].half = near;
+                any = true;
+            }
+        }
+        if any {
+            crate::fall_site::set_path(f, course);
         }
     }
 }
@@ -839,8 +1294,35 @@ pub(crate) fn sink_bumps(water: &Water, heights: &mut HeightMap) {
     }
 }
 
+/// The cells of a river that has no water there any more lead nowhere.
+pub(crate) fn forget_dry_cells(water: &mut Water) {
+    let n = water.size;
+    let half = n as f32 * 0.5;
+    let mut in_fall = vec![false; water.river_cells.len()];
+    for c in water.falls.iter().flat_map(|f| &f.cells) {
+        in_fall[*c as usize] = true;
+    }
+    for (c, _) in water
+        .river_cells
+        .iter_mut()
+        .zip(in_fall)
+        .filter(|(_, f)| !f)
+    {
+        let r = (c.width_m * 0.5 / water.spacing) as isize + 1;
+        let [x, z] = c.at.map(|v| (v / water.spacing + half).round() as isize);
+        let on = |v: isize| (0..n as isize).contains(&v);
+        let wet = (z - r..=z + r)
+            .flat_map(|z| (x - r..=x + r).map(move |x| (x, z)))
+            .any(|(x, z)| on(x) && on(z) && water.owner[z as usize * n + x as usize] != 0);
+        if !wet {
+            c.next = u32::MAX;
+        }
+    }
+}
+
 /// A fall that went away leaves its samples: the mesh of the river has holes
-/// there, because the sheet of the fall was to draw them.
+/// there, because the sheet of the fall was to draw them. A sample at the side
+/// of a fall that its sheet does not reach leaves one too.
 pub(crate) fn clear_lost_falls(water: &mut Water) {
     let n = water.size;
     let half = n as f32 * 0.5;
@@ -854,12 +1336,7 @@ pub(crate) fn clear_lost_falls(water: &mut Water) {
     for (s, f) in river_samples.iter().zip(river_sample_fall.iter_mut()) {
         let at = |v: usize| (v as f32 - half) * *spacing;
         let (x, z) = (at(*s as usize % n), at(*s as usize / n));
-        let near = |f: &crate::waterfalls::Waterfall| {
-            let reach = f.width_m + f.length_m + 10.0;
-            let t = f.path[0];
-            (x - t[0]).hypot(z - t[2]) < reach
-        };
-        *f = *f && falls.iter().any(near);
+        *f = *f && falls.iter().any(|w| w.covers(x, z, 1.0));
     }
 }
 
@@ -876,13 +1353,22 @@ pub(crate) fn share_looks(water: &mut Water) {
     const SMALL: u32 = 1500;
     let mut meet = std::collections::BTreeSet::new();
     let mut pairs = std::collections::BTreeSet::new();
-    for z in 0..n - 2 {
-        for i in z * n..(z + 1) * n - 2 {
+    // All the places up to three samples off, each pair one time.
+    const OFF: usize = 3;
+    let near: Vec<(usize, isize)> = (0..=OFF)
+        .flat_map(|a| (-(OFF as isize)..=OFF as isize).map(move |b| (a, b)))
+        .filter(|(a, b)| *a > 0 || *b > 0)
+        .collect();
+    for z in 0..n - OFF {
+        for i in z * n + OFF..(z + 1) * n - OFF {
             let a = water.owner[i];
             if a == 0 {
                 continue;
             }
-            for j in [i + 1, i + 2, i + n, i + 2 * n, i + n + 1, i + 2 * n + 2] {
+            for j in near
+                .iter()
+                .map(|(a, b)| (i + a * n).wrapping_add_signed(*b))
+            {
                 let b = water.owner[j];
                 if b != 0 && b != a {
                     pairs.insert((a.min(b), a.max(b)));

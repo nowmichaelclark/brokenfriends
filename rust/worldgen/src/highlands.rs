@@ -120,6 +120,8 @@ pub struct HighlandsParams {
     pub geology: Option<crate::geology::Geology>,
     /// The landforms (`landform/mod.rs`). The plain zones have none.
     pub land: Option<crate::landform::LandParams>,
+    /// How much the rain works on the landforms (`landform/valleys.rs`).
+    pub valleys: crate::landform::valleys::ValleyParams,
 }
 
 impl Default for HighlandsParams {
@@ -173,6 +175,7 @@ impl Default for HighlandsParams {
             slots: Default::default(),
             geology: None,
             land: None,
+            valleys: Default::default(),
         }
     }
 }
@@ -460,7 +463,9 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     // same ones.
     let strata = match (&land, &params.geology) {
         (Some(l), Some(g)) => {
-            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, eroded.min_max())
+            let (low, high) = eroded.min_max();
+            let high = high + params.valleys.rise_m;
+            crate::strata::Strata::of(g, l.breaks.as_deref(), l.lean, (low, high))
         }
         _ => None,
     };
@@ -469,13 +474,46 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     let rock = params
         .land
         .is_some_and(|l| !l.kind.loose() && l.kind != crate::landform::Kind::Pools);
+    let mut rivers = None;
     if let (true, Some(l), Some(g)) = (rock, &params.land, &params.geology) {
-        crate::landform::cliffs::joints(&mut eroded, g);
+        let level = land.as_ref().and_then(|b| b.sea).filter(|_| l.sea > 0.0);
+        let wide = land.as_ref().and_then(|b| b.cataract.as_ref());
+        let first = wide.map(|_| eroded.data.clone());
+        rivers = crate::landform::valleys::cut(
+            &mut eroded,
+            &params.valleys,
+            strata.as_ref(),
+            level,
+            land.as_ref().and_then(|b| b.inflow),
+            g,
+        );
+        // A wide river made its bed, its edge and its gorge itself: the rain
+        // and the small streams do not tear them.
+        if let (Some(wide), Some(first)) = (wide, first) {
+            let (n, m) = (eroded.size, eroded.spacing);
+            let at = |v: usize| (v as f32 - n as f32 * 0.5) * m;
+            let keep = |i: usize| 1.0 - smoothstep(8.0, 70.0, wide.off(at(i % n), at(i / n)));
+            eroded.data.par_iter_mut().enumerate().for_each(|(i, h)| {
+                *h += (first[i] - *h) * keep(i);
+            });
+        }
+        let bench = params.valleys.bench;
+        crate::landform::benches::cut(&mut eroded, strata.as_ref(), g, rivers.as_ref(), bench);
+        // A bare dome stands because its rock has no cracks: it stays round.
+        if l.kind != crate::landform::Kind::Domes {
+            crate::landform::cliffs::joints(&mut eroded, g);
+        }
         crate::landform::cliffs::ledges(&mut eroded, strata.as_ref(), g);
         // The wide fall needs its river bed as it is.
         if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
+        }
+    }
+    if let Some(b) = land.as_ref().filter(|b| rock && b.cataract.is_none()) {
+        if let (Some(_), Some(r)) = (b.inflow, &rivers) {
+            let half = 0.45 * params.river_max_width_m;
+            crate::landform::valleys::open_way(&mut eroded, &r.way, half);
         }
     }
     let sea = match (&params.land, &params.geology) {
@@ -504,7 +542,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
                 g,
                 fill,
                 params.land.is_some_and(|l| l.kind.great()),
-                |at, r| plan.is_none_or(|p| p.far_from(at, r + 20.0)),
+                |at, r| {
+                    // A great river does not run through a ring lake or a maze.
+                    plan.is_none_or(|p| p.far_from(at, r + 20.0))
+                        && rivers.as_ref().is_none_or(|v| v.far_from(at, r + 12.0))
+                },
             )
         }
         _ => Default::default(),
@@ -580,7 +622,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         own.water.stands = all;
     }
     let params = &own;
-    let surface: Vec<f32> = coarse.iter().zip(&fill).map(|(h, f)| h + f).collect();
+    let mut surface: Vec<f32> = coarse.iter().zip(&fill).map(|(h, f)| h + f).collect();
     // The wet flow (S-162): a full lake passes its water on at its spill
     // cell, and a closed lake keeps it. The riverbeds and the rivers use
     // this flow.
@@ -591,7 +633,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &params.water,
         0.0005 * cell_m,
     );
-    let routing: Vec<f32> = surface
+    let mut routing: Vec<f32> = surface
         .iter()
         .zip(&full)
         .map(|(&s, &f)| if f.is_nan() { s } else { f })
@@ -613,6 +655,64 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         };
         let on = |i: usize| !lake[i] && full[i].is_nan();
         rain.join_beside(&routing, csize, least, wide, on);
+        // No river stays on a rib of rock: it saws a gap into it, as deep as
+        // the land after the rib lets it. Where that is not enough, a small
+        // stream does not come this way: it starts below the rib.
+        let mut away = vec![false; csize * csize];
+        let sides_of = |land: &[f32], i: usize, r: usize, area: f32| {
+            let (x, z) = ((i % csize) as f32, (i / csize) as f32);
+            let (dx, dz) = ((r % csize) as f32 - x, (r / csize) as f32 - z);
+            let out = (wide(area) * 0.5 + RIB_M / cell_m) / dx.hypot(dz);
+            let side = |s: f32| {
+                let of = |v: f32| v.round().clamp(0.0, csize as f32 - 1.0) as usize;
+                land[of(z + dx * out * s) * csize + of(x - dz * out * s)]
+            };
+            side(1.0).max(side(-1.0))
+        };
+        for &i in rain.order.iter().rev() {
+            let (i, r) = (i as usize, rain.receiver[i as usize] as usize);
+            if r == i || rain.area[i] < least || !on(i) {
+                continue;
+            }
+            let top = sides_of(&surface, i, r, rain.area[i]) + RIB_TOP_M;
+            if surface[i] > top {
+                surface[i] = top.max(surface[r]);
+                routing[i] = surface[i];
+            }
+        }
+        // Two streams side by side saw away the ground between them, and the
+        // higher one stood on a rib again.
+        let mut cut = surface.clone();
+        for &i in &rain.order {
+            let i = i as usize;
+            if rain.area[i] < least || !on(i) {
+                continue;
+            }
+            let (x, z) = ((i % csize) as isize, (i / csize) as isize);
+            for (dx, dz) in (-3..=3).flat_map(|a| (-3..=3).map(move |b| (a, b))) {
+                let (x, z) = (x + dx, z + dz);
+                if x >= 0 && z >= 0 && (x as usize) < csize && (z as usize) < csize {
+                    let off = ((dx * dx + dz * dz) as f32).sqrt() * cell_m;
+                    let bank = surface[i] + 0.8 * (off - RIB_TOP_M).max(0.0);
+                    let c = &mut cut[z as usize * csize + x as usize];
+                    *c = c.min(bank);
+                }
+            }
+        }
+        for &i in rain.order.iter().rev() {
+            let (i, r) = (i as usize, rain.receiver[i as usize] as usize);
+            if r == i || rain.area[i] < least || !on(i) {
+                continue;
+            }
+            let sides = sides_of(&cut, i, r, rain.area[i]);
+            away[i] =
+                away[r] || surface[i] > sides + RIB_MOST_M && rain.area[i] < RIB_STREAM * least;
+        }
+        for (area, away) in rain.area.iter_mut().zip(&away) {
+            if *away {
+                *area = 0.0;
+            }
+        }
     }
 
     // Some shallow basins away from the rivers keep their hollow: they
@@ -1054,6 +1154,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     crate::water::deepen_shelves(&water, &mut heights);
     if params.land.is_some() {
         crate::rims::drop_undercut_falls(&mut water, &mut heights);
+        crate::rims::bank_up_lakes(&mut water, &mut heights);
+        crate::rims::drop_streams_on_walls(&mut water, &mut heights);
         crate::rims::settle_hanging(&mut water, &mut heights);
         crate::rims::drop_thin_arms(&mut water, &mut heights);
         crate::rims::fill_pits(&water, &mut heights);
@@ -1070,11 +1172,16 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         crate::fall_site::deepen_mouths(&water, &mut heights, &riverbed);
         if let (false, Some(g)) = (before.is_empty(), &params.geology) {
             crate::landform::cliffs::weather(&mut heights, &before, &water, strata.as_ref(), g);
-            crate::landform::cliffs::flights(&mut heights, &water, g);
+            // The benches of the valleys are the steps of a slope. Low steps on
+            // each hillside hid its shape.
+            if params.valleys.cut <= 0.0 {
+                crate::landform::cliffs::flights(&mut heights, &water, g);
+            }
             crate::landform::cliffs::talus(&mut heights, &water, g);
             bare = crate::landform::pavement::show(&mut heights, &water, g);
         }
         crate::rims::clear_lost_falls(&mut water);
+        crate::rims::forget_dry_cells(&mut water);
         crate::rims::share_looks(&mut water);
         crate::rims::sink_bumps(&water, &mut heights);
         // The crest of a dune beside a lagoon is round already. Lower, it lay under
@@ -1087,6 +1194,11 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if let (true, Some(g)) = (rock, &params.geology) {
             under_bridges = crate::landform::rifts::open(&mut heights, &water, g);
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
+            crate::rims::shoulder_rivers(&water, &mut heights);
+            crate::rims::ease_ribs(&water, &mut heights);
+            crate::rims::narrow_falls(&mut water, &heights);
+            crate::rims::free_buried_falls(&water, &mut heights);
+            crate::rims::clear_lost_falls(&mut water);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);
@@ -1526,6 +1638,14 @@ impl Zone {
 }
 
 /// The number of thin rock layers before they repeat.
+/// A river stands on a rib if the ground this far from its shores, on both
+/// sides, is more than `RIB_TOP_M` lower.
+const RIB_M: f32 = 12.0;
+const RIB_TOP_M: f32 = 2.0;
+/// A river that must stand this much over both sides goes another way.
+const RIB_MOST_M: f32 = 4.0;
+/// A stream with up to this many times the least area leaves such a rib.
+const RIB_STREAM: f32 = 8.0;
 const LAYERS: usize = 4096;
 
 /// The mean tone of the layers from `from` over `wide` layers, from the sums of

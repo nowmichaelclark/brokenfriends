@@ -306,6 +306,15 @@ fn rand(key: (i32, i32), seed: u32, salt: u32) -> f32 {
 }
 
 impl Zone {
+    /// If a river runs within 3 m of a place.
+    fn river_near(&self, x: f32, z: f32) -> bool {
+        let at = [-3.0, -1.5, 0.0, 1.5, 3.0];
+        at.iter().any(|dz| {
+            let wet = |dx: &f32| self.water.at(&self.heights, x + dx, z + dz).is_some();
+            at.iter().any(wet)
+        })
+    }
+
     /// Gives the start point of the zone (x, z): the flattest place on a
     /// grid of 20 m within 200 m of the centre. Of two flat places, the
     /// nearer one wins.
@@ -328,7 +337,7 @@ impl Zone {
                 let h0 = h(x, z);
                 let rise = (h(x + 2.0, z) - h0).abs() + (h(x, z + 2.0) - h0).abs();
                 let score = rise + (x.abs() + z.abs()) * 0.0005;
-                if score < best.0 {
+                if score < best.0 && !self.river_near(x, z) {
                     best = (score, x, z);
                 }
             }

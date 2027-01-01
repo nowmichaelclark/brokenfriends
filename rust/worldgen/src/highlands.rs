@@ -1200,6 +1200,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
             crate::rims::shoulder_rivers(&water, &mut heights);
             crate::rims::ease_ribs(&water, &mut heights);
+            crate::rims::join_split_falls(&mut water);
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);
             crate::rims::clear_lost_falls(&mut water);

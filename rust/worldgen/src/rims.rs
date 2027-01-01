@@ -1320,6 +1320,64 @@ pub(crate) fn forget_dry_cells(water: &mut Water) {
     }
 }
 
+/// Two falls that follow each other down one cliff, with no level water between
+/// them, are one fall. The sheet of the upper one flew out and ended in the air,
+/// over the start of the lower one.
+pub(crate) fn join_split_falls(water: &mut Water) {
+    const SAME_M: f32 = 1.2;
+    let falls = &mut water.falls;
+    let mut a = 0;
+    while a < falls.len() {
+        let after = falls[a].course.pts.last().copied().filter(|_| {
+            let f = &falls[a];
+            f.joins.is_none() && f.hole.is_none() && f.feature.of_river()
+        });
+        let next = after.and_then(|e| {
+            falls.iter().enumerate().position(|(i, f)| {
+                let s = f.course.pts.first();
+                i != a
+                    && f.hole.is_none()
+                    && s.is_some_and(|s| {
+                        (s.x - e.x).hypot(s.z - e.z) < SAME_M && (s.bed - e.bed).abs() < SAME_M
+                    })
+            })
+        });
+        let Some(b) = next else {
+            a += 1;
+            continue;
+        };
+        let low = falls.remove(b);
+        for f in falls.iter_mut() {
+            f.joins = f.joins.map(|j| match j as usize {
+                j if j == b => a as u32,
+                j => j as u32,
+            });
+        }
+        // The numbers after the one that went away are one lower.
+        let less = |j: u32| if j as usize > b { j - 1 } else { j };
+        for f in falls.iter_mut() {
+            f.joins = f.joins.map(less);
+        }
+        let a_now = less(a as u32) as usize;
+        for (i, f) in falls.iter_mut().enumerate() {
+            f.number = i as u32;
+        }
+        let f = &mut falls[a_now];
+        let steps = f.course.pts.len() - 1;
+        f.course.pts.extend(low.course.pts.iter().skip(1));
+        f.course.foot = steps + low.course.foot;
+        f.path.extend(low.path.iter().skip(1));
+        f.widths.extend(low.widths.iter().skip(1));
+        f.cells.extend(low.cells.iter().copied());
+        f.width_m = f.width_m.max(low.width_m);
+        f.height_m += low.height_m;
+        f.length_m += low.length_m;
+        f.joins = low.joins.map(less).filter(|j| *j as usize != a_now);
+        // (The same fall once more: a third part can follow.)
+        a = a_now;
+    }
+}
+
 /// A fall that went away leaves its samples: the mesh of the river has holes
 /// there, because the sheet of the fall was to draw them. A sample at the side
 /// of a fall that its sheet does not reach leaves one too.

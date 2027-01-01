@@ -1173,29 +1173,6 @@ impl Gen<'_> {
                 self.note("lake: leaks");
                 continue;
             };
-            if plan.note == RIVER_LAKE && std::env::var("ZL").is_ok() {
-                let open: Vec<_> = wet
-                    .keys()
-                    .filter(|&&(x, z)| {
-                        [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| {
-                            let q = (x + d.0, z + d.1);
-                            let (wx, wz) = self.world(q);
-                            !wet.contains_key(&q) && self.caves.cave_value([wx, level, wz]) < -0.45
-                        })
-                    })
-                    .map(|c| self.world(*c))
-                    .collect();
-                eprintln!(
-                    "ZL {:?} k {k} level {level} wet {} open {} {:?} taken {}",
-                    plan.at,
-                    wet.len(),
-                    open.len(),
-                    &open[..open.len().min(6)],
-                    wet.iter()
-                        .filter(|(c, f)| self.is_taken(**c, **f, level))
-                        .count()
-                );
-            }
             if self.open_ends(&wet, level) {
                 self.note("lake: goes on under a ledge");
                 continue;

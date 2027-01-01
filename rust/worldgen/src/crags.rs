@@ -477,7 +477,7 @@ pub fn face_light(heights: &HeightMap) -> impl Fn(usize) -> Vec<f32> + Sync + '_
                 let face = 0.3 * (sky / SKY[1] - 1.0).clamp(-1.0, 1.0);
                 // How far the ground stands out of the plane round it.
                 let out = (h - 0.25 * (w + e + n + s)) / (r as f32 * m * long);
-                let edge = (out * 1.1).clamp(-0.34, 0.24);
+                let edge = (out * 1.0).clamp(-0.34, 0.16);
                 1.0 + face + edge
             })
             .collect()

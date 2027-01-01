@@ -9,7 +9,7 @@ All numbers are first guesses.
 - **The button:** LB on the gamepad, F on the keyboard. A hint over the limb says
   so ("LB  Put the left arm back on") when one is in reach: 0.45 m
   (`sew_distance_m`), 1.5 times that in water, or 1.1 m (`limb_hop_m`) if the
-  bear sees it. A limb that dangles on its thread counts too.
+  bear sees it. A limb that still rolls away or dangles on its thread counts too.
 - **The press** stops a bear that runs, for up to 0.8 s. Held, it goes on with
   the next limb. The first one is an arm for a bear without arms, then a leg for
   a bear without legs, then the nearest one.

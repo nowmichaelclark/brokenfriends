@@ -196,8 +196,10 @@ impl BfBear {
             .filter(|&i| self.seams.stage(i) == Stage::Dangling)
             .map(|i| (i, 0.0))
             .collect();
+        // A press catches a limb that still rolls away. By itself, the bear waits.
+        let waits = self.options.is_on("sew_auto");
         for limb in self.lost_limbs() {
-            let rests = {
+            let rests = !waits || {
                 let l = limb.bind();
                 l.is_frozen() || l.is_afloat() || limb.get_linear_velocity().length() < 0.4
             };

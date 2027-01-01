@@ -35,6 +35,9 @@ const HAULED_PART: f32 = 1.1;
 const FREE_MS: f32 = 6.0;
 /// The same for a rope that hangs from its spike, with a free end.
 const FALLS_MS: f32 = 9.0;
+/// It flies up no faster than this by itself, in m/s: a heavy rope that a bear
+/// pulls up over an edge stops with the bear, and does not go on over its head.
+const FLIES_UP_MS: f32 = 1.5;
 /// The rope lies this far over the rock, in metres.
 const LIES_AT: f32 = 0.02;
 
@@ -127,13 +130,18 @@ impl Cord {
             Some(_) => f32::INFINITY,
             None => (HAULED_PART * hauls).max(FREE_MS) * small,
         };
+        let up = match (spike, paw) {
+            (Some(_), None) => FLIES_UP_MS * small,
+            _ => f32::INFINITY,
+        };
         let before = self.points.clone();
         let (spike_from, paw_from) = (self.points[0], self.points[n]);
         for s in 1..=SMALL_STEPS {
             let part = s as f32 / SMALL_STEPS as f32;
             for i in 0..=n {
                 let now = self.points[i];
-                let goes = (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                let mut goes = (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                goes.y = goes.y.min(up);
                 self.points[i] += goes.clamp_length_max(fastest);
                 self.last[i] = now;
             }
@@ -316,6 +324,20 @@ mod tests {
             before = cord.spike();
         }
         assert!(cord.spike().distance(paw) < 0.25, "{}", cord.spike());
+    }
+
+    #[test]
+    fn a_hanging_rope_does_not_fly_over_the_bear_that_jumps_up_with_it() {
+        let mut rock = air();
+        let start = Vec3::ZERO;
+        let mut cord = Cord::of(&[start, Vec3::new(0.0, -9.0, 0.0)], 90).unwrap();
+        for i in 1..=60 {
+            // Up 1 m in 0.2 s, and then the bear stands.
+            let at = start + Vec3::Y * (i as f32 / 12.0).min(1.0);
+            cord.step(&mut rock, Some(at), None, 9.0, DT);
+            let high = cord.points().iter().map(|v| v.y - at.y).fold(0.0, f32::max);
+            assert!(high < 0.25, "step {i}: {high} m over the paws");
+        }
     }
 
     #[test]

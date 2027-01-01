@@ -1896,8 +1896,10 @@ impl BfBear {
         // The bear jumped, wound up in the air, and has its feet on the ground
         // again: the spike still goes to the place that it had in view.
         let landed = !aimed && place == Place::Ground;
-        // A bear that got to a wall in the meantime needs its paws there.
-        if !(free || aimed || landed) {
+        // A bear that got to a wall in the meantime needs its paws there. But a
+        // player who still holds the trigger wants the throw, also from a wall.
+        let from_wall = place == Place::Wall && self.rope.trigger.held();
+        if !(free || aimed || landed || from_wall) {
             return;
         }
         let p = self.rope.p;

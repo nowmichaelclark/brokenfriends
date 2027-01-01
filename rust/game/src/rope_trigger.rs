@@ -45,6 +45,11 @@ pub struct Trigger {
 }
 
 impl Trigger {
+    /// Tells if the player holds it.
+    pub fn held(&self) -> bool {
+        self.was_down
+    }
+
     /// One step. `toggles`: the next press yanks, and not the release.
     pub fn step(&mut self, down: bool, spike: Spike, toggles: bool) -> Does {
         let was = std::mem::replace(&mut self.was_down, down);

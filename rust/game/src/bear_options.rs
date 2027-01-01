@@ -47,7 +47,8 @@ pub const SWITCHES: [Switch; 11] = [
             "like a rope",
             "like a heavy rope (slower)",
         ],
-        start: 1,
+        // Mikey, 2027-01-01: "Like a heavy rope".
+        start: 2,
     },
     on("give", "The rope gives a little when it catches the bear"),
     on("slip", "The rope slips sideways over an edge"),
@@ -178,11 +179,12 @@ mod tests {
     fn a_change_goes_round_and_shows() {
         let mut o = Options::default();
         assert_eq!(o.changed().count(), 0);
-        assert!(o.set("throw", o.next("throw", 1)));
         assert_eq!(o.get("throw"), 2);
-        assert_eq!(o.next("throw", 1), 0);
-        assert_eq!(o.next("throw", -1), 1);
-        assert_eq!(o.changed().collect::<Vec<_>>(), [("throw", 2)]);
+        assert!(o.set("throw", o.next("throw", 1)));
+        assert_eq!(o.get("throw"), 0);
+        assert_eq!(o.next("throw", 1), 1);
+        assert_eq!(o.next("throw", -1), 2);
+        assert_eq!(o.changed().collect::<Vec<_>>(), [("throw", 0)]);
         assert!(!o.set("throw", 3) && !o.set("wings", 1));
         assert!(!o.is_on("wings"));
     }

@@ -16,7 +16,9 @@ out="$1"; shift
 size="854x480"; fps=20; keep=""; args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --seed|--place|--script|--limbs|--nth|--back|--heading|--free) args+=("--bf-rope-${1#--}=$2"); shift 2 ;;
+    # The zone of the film first: no other zone before it.
+    --seed) args+=("--bf-rope-seed=$2" "--bf-first-seed=$2"); shift 2 ;;
+    --place|--script|--limbs|--nth|--back|--heading|--free) args+=("--bf-rope-${1#--}=$2"); shift 2 ;;
     --bear) args+=("--bf-bear=$2"); shift 2 ;;
     --recipe) args+=("--bf-recipe=$2"); shift 2 ;;
     --trace) args+=("--bf-rope-trace"); shift ;;

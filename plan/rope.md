@@ -92,9 +92,9 @@ stays as a setting, because we may go back to it.
 
 Mikey on Dec 31: the throw and the yank feel "too much like web slinging". So
 the bear now works for each throw. The dev menu has three throws, page "Bear
-and rope".
+and rope". Mikey picked "Like a heavy rope" (2027-01-01).
 
-| | Like a rope (start) | Like a heavy rope | Fast, as before |
+| | Like a rope | Like a heavy rope (start) | Fast, as before |
 |---|---|---|---|
 | The bear swings the spike around | 0.55 s | 0.95 s | no, 0.15 s of wind-up |
 | The spike flies | 17 m/s, in an arc | 12.5 m/s, in an arc | 40 m/s, straight |
@@ -105,7 +105,9 @@ and rope".
 - **The rope has weight.** The drawn rope trails behind the spike, hangs down,
   lies on the ground, and whips when the bear pulls. This is only the look. It
   never moves the bear.
-- **A falling bear hurries.** It throws after a shorter swing.
+- **A falling bear hurries.** It throws after a shorter swing. The swing also
+  gets faster when the fall starts after the press, so an early press is never
+  the later throw.
 - **A pull on the rope lifts the bear.** A bear that hangs and pulls the spike
   out goes up a little first, and then it flies on with its speed.
 - **It lands before the throw.** The spike still goes to the place that it had

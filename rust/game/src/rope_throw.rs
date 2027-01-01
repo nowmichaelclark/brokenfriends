@@ -75,7 +75,7 @@ impl ThrowParams {
                 yank: 0.42,
                 back_speed: 15.0,
                 catch: 0.08,
-                keep_press: 0.8,
+                keep_press: 1.3,
                 fall_wind_up: 0.3,
                 spin: 0.22,
                 heave: 2.5,
@@ -90,7 +90,7 @@ impl ThrowParams {
                 yank: 0.65,
                 back_speed: 10.0,
                 catch: 0.1,
-                keep_press: 1.1,
+                keep_press: 1.8,
                 fall_wind_up: 0.42,
                 spin: 0.25,
                 heave: 3.0,
@@ -283,6 +283,15 @@ impl Hands {
         *self = Hands::default();
     }
 
+    /// How many times as fast a wind-up goes in a fast fall. Without this, a
+    /// press just before the fall would throw later than a press in the fall.
+    pub fn hurry(&self, p: &ThrowParams, slow: f32) -> f32 {
+        match self.act {
+            Some((Act::Wind, _, time)) => (time / (p.fall_wind_up * slow).max(1e-3)).max(1.0),
+            _ => 1.0,
+        }
+    }
+
     /// One step. `ready`: the spike is with the bear, and it can throw.
     pub fn step(&mut self, dt: f32, ready: bool, p: &ThrowParams, slow: f32) -> Now {
         let waited = self.waits;
@@ -425,12 +434,42 @@ mod tests {
     }
 
     #[test]
+    fn an_early_press_in_a_fall_is_not_the_later_throw() {
+        for n in [0, 1, 2] {
+            let p = ThrowParams::of(Style::of(n));
+            // The fall gets fast at 0.5 s. When does the spike leave the paw?
+            let leaves = |press: f32| {
+                let mut hands = Hands::default();
+                let mut t = press;
+                hands.throw(false, t >= 0.5, &p, 1.0);
+                loop {
+                    let hurry = if t >= 0.5 { hands.hurry(&p, 1.0) } else { 1.0 };
+                    t += DT;
+                    if hands.step(DT * hurry, true, &p, 1.0) == Now::Release {
+                        return t;
+                    }
+                }
+            };
+            for early in [0.0, 0.1, 0.2, 0.3, 0.4] {
+                let (soon, late) = (leaves(early), leaves(0.5));
+                assert!(soon <= late + DT, "style {n}, {early} s: {soon}, {late}");
+            }
+        }
+    }
+
+    #[test]
     fn a_slower_style_is_slower_in_each_part() {
         let [fast, slow, slower] = [0, 1, 2].map(|n| ThrowParams::of(Style::of(n)));
         let time = |p: &ThrowParams| least_time(6.0, 6.0, p);
         assert!(time(&slow) > 1.8 * time(&fast), "{}", time(&slow));
         assert!(time(&slower) > 1.3 * time(&slow), "{}", time(&slower));
         assert!(slow.wind_up > slow.chain_wind_up && slow.chain_wind_up > slow.fall_wind_up);
+        // A press right after the yank still counts when the spike is back, also
+        // from the far end of the rope.
+        for p in [&fast, &slow, &slower] {
+            let back = p.yank + p.reach.min(15.0) / p.back_speed + p.catch;
+            assert!(p.keep_press > back - 0.1, "{back}");
+        }
         // A throw never needs more rope than there is, with what the bear pays out.
         assert!(slow.reach <= 15.0 && slower.reach < slow.reach);
     }

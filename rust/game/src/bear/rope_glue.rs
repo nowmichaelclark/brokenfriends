@@ -800,7 +800,14 @@ impl BfBear {
                 let back = planted.line.out() / real.back_speed.max(1.0);
                 self.rope.yanks.unwrap_or(0.0) + back + real.catch * slow + chain
             }
-            (_, Some((Winds, part, time, _))) => (1.0 - part) * time,
+            (_, Some((Winds, part, time, _))) => {
+                let hurry = if self.rope_place() == Place::Air && self.falls_fast() {
+                    self.rope.hands.hurry(real, slow)
+                } else {
+                    1.0
+                };
+                (1.0 - part) * time / hurry
+            }
             (_, Some((_, part, time, _))) => (1.0 - part) * time + chain,
             _ if self.rope_place() == Place::Air && self.falls_fast() => {
                 real.fall_wind_up.min(real.wind_up) * slow
@@ -1589,7 +1596,13 @@ impl BfBear {
         let ready = free && can.can_plant && self.rope.can_throw && self.rope.rope == Rope::Coiled;
         let before = self.rope.hands.now().map(|n| n.0);
         let slow = slow_part(self.limbs.arms());
-        let now = self.rope.hands.step(delta, ready, &real, slow);
+        // A bear that starts to fall during the wind-up hurries too.
+        let hurry = if place == Place::Air && self.falls_fast() {
+            self.rope.hands.hurry(&real, slow)
+        } else {
+            1.0
+        };
+        let now = self.rope.hands.step(delta * hurry, ready, &real, slow);
         let aimed = self.rope.hands.aimed;
         if before != self.rope.hands.now().map(|n| n.0)
             && matches!(self.rope.hands.now(), Some((Winds, ..)))

@@ -280,6 +280,6 @@ Where: Mikey.
 
 ## S-274
 
-**Mikey watches and picks.** The films show the throw in its three versions, the yank, the rappel and the step over the edge. Two questions about feel: which throw, and is the way down fast enough? In the game: hold Back (or F10), page "Bear and rope".
+**Mikey tries the way down.** The throw is picked (2027-01-01): "Like a heavy rope", now the start value. One question about feel is left: is the way down a wall fast enough? The other throws stay in the game: hold Back (or F10), page "Bear and rope".
 
 Where: Mikey.

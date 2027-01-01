@@ -524,8 +524,9 @@ fn cliffs(t: &BfTerrain) -> Vec<Spot> {
     out
 }
 
-/// The middle of cave rooms with a roof 5 to 13 m up and room to swing.
-fn rooms(t: &BfTerrain) -> Vec<Spot> {
+/// The middle of cave rooms with a roof 5 to 13 m up and room to swing. The
+/// first ones have a roof near `high`.
+fn rooms(t: &BfTerrain, high: f32) -> Vec<Spot> {
     let Some(world) = t.cave_world() else {
         return Vec::new();
     };
@@ -558,7 +559,7 @@ fn rooms(t: &BfTerrain) -> Vec<Spot> {
             out.push(Spot {
                 at: Vector3::new(x, floor, z),
                 way,
-                score: best.min(10.0) - (roof - 8.0).abs(),
+                score: best.min(10.0) - (roof - high).abs(),
             });
         }
     }
@@ -575,7 +576,9 @@ fn place_bear(f: &mut Film, terrain: &Gd<BfTerrain>, bear: &mut Gd<BfBear>) -> b
         .collect();
     let mut spots = match f.place.as_str() {
         "cliff" => cliffs(&t),
-        "room" => rooms(&t),
+        "room" => rooms(&t, 8.0),
+        // A swing from a high roof leaves time for the next throw.
+        "hall" => rooms(&t, 11.0),
         _ if numbers.len() == 3 => vec![Spot {
             at: Vector3::new(numbers[0], numbers[1], numbers[2]),
             way: Vector2::new(0.0, 1.0),

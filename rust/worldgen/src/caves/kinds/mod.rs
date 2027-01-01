@@ -832,25 +832,45 @@ const PLATE_HALF_M: f32 = 2.7;
 pub(super) fn thicken_the_crust(caves: &mut Caves, ground: &HeightMap) -> bool {
     /// A plate stays this far from a hole, in cells of the search.
     const RIM_CELLS: i32 = 3;
-    let holes: std::collections::BTreeSet<(i32, i32)> = caves
+    let all: std::collections::BTreeSet<(i32, i32)> = caves
         .open_columns(ground, HOLE_STEP_M, 0.1)
         .into_iter()
         .map(|(i, j, _)| (i, j))
         .collect();
+    // Only the hole of a mouth itself: a second one beside it, where a notch in
+    // the land meets the roof, has no rim and gets closed.
+    let mut holes = std::collections::BTreeSet::new();
+    let mut next: Vec<(i32, i32)> = all
+        .iter()
+        .copied()
+        .filter(|(i, j)| {
+            let p = [*i as f32 * HOLE_STEP_M, *j as f32 * HOLE_STEP_M];
+            let by = |m: &Mouth| dist2([m.pos[0], m.pos[2]], p) < m.radius_m + 4.0;
+            caves.mouths().any(by)
+        })
+        .collect();
+    while let Some((i, j)) = next.pop() {
+        if holes.insert((i, j)) {
+            let beside = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (i + a, j + b)));
+            next.extend(beside.filter(|c| all.contains(c) && !holes.contains(c)));
+        }
+    }
     let by_a_hole = |i: i32, j: i32| {
         (-RIM_CELLS..=RIM_CELLS)
             .any(|a| (-RIM_CELLS..=RIM_CELLS).any(|b| holes.contains(&(i + a, j + b))))
     };
     // Straight down it is more than the thickness on a steep slope.
-    let steep = |i: i32, j: i32| {
+    let slope = |i: i32, j: i32| {
         let (x, z, e) = (i as f32 * HOLE_STEP_M, j as f32 * HOLE_STEP_M, 1.5);
         let a = ground.sample_world(x + e, z) - ground.sample_world(x - e, z);
         let b = ground.sample_world(x, z + e) - ground.sample_world(x, z - e);
-        a.hypot(b) / (2.0 * e) > 1.0
+        a.hypot(b) / (2.0 * e)
     };
     let mut near = caves.open_columns(ground, HOLE_STEP_M, CRUST_M);
-    let beside = caves.open_columns(ground, HOLE_STEP_M, 1.7 * CRUST_M);
-    near.extend(beside.into_iter().filter(|(i, j, _)| steep(*i, *j)));
+    for (deep, from) in [(1.7, 1.0), (3.2, 2.0)] {
+        let beside = caves.open_columns(ground, HOLE_STEP_M, deep * CRUST_M);
+        near.extend(beside.into_iter().filter(|(i, j, _)| slope(*i, *j) > from));
+    }
     let thin: Vec<(i32, i32, u16)> = near
         .into_iter()
         .filter(|(i, j, _)| {

@@ -335,6 +335,21 @@ pub(super) fn carve(d: &mut Dig, c: &Carve) -> Option<()> {
             (up(*q, -r), s)
         })
         .collect();
+    // Under a notch in the land its roof comes down a little.
+    let mut steps = steps;
+    let covered: Vec<f32> = steps.iter().map(|(q, s)| d.cover(*q, s)).collect();
+    if let (Some(a), Some(b)) = (
+        covered.iter().position(|c| *c > 3.0),
+        covered.iter().rposition(|c| *c > 3.0),
+    ) {
+        let need = covered[a..=b]
+            .iter()
+            .map(|c| 2.6 - c)
+            .fold(0.0f32, f32::max);
+        for (_, s) in &mut steps[a..=b] {
+            s.high = (s.high - need).max(0.6 * s.high);
+        }
+    }
     let ends = [steps[0], steps[steps.len() - 1]];
     let nodes = ends.map(|(q, s)| d.joint(q, &s));
     d.way(nodes[0], nodes[1], &steps);

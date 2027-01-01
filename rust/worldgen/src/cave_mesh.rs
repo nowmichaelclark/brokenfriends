@@ -506,6 +506,14 @@ pub struct ChunkInput<'a> {
     pub water: Option<&'a crate::cave_water::CaveWater>,
 }
 
+impl ChunkInput<'_> {
+    /// `true` if a planet made the caves, and not the recipe of a plain zone.
+    fn made_by_a_planet(&self) -> bool {
+        let halls = crate::caves::CaveKind::Halls;
+        self.caves.systems.iter().any(|s| s.kind != halls)
+    }
+}
+
 /// The skirt starts to bend down at this edge value: the cells of the
 /// terrain that have no collision (a corner is cut) end before it.
 const SKIRT_FROM_M: f32 = 1.6;
@@ -569,6 +577,55 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
     v.map(|c| c / l)
 }
 
+/// The rock over a cave is at least this thick in the mesh, in metres, from a
+/// few metres beside a mouth. A cave that ended less than a voxel behind a
+/// cliff had a hole there, and the back of the cliff shows nothing.
+const MESH_CRUST_M: f32 = 1.3;
+
+/// Fills the air that comes nearer to the ground than [`MESH_CRUST_M`] away
+/// from the mouths.
+fn keep_the_crust(input: &ChunkInput, start: [f32; 3], m: usize, field: &mut [f32]) {
+    /// No ground is steeper than this for the crust.
+    const STEEP: f32 = 8.0;
+    /// So many samples past the ring of a mouth the crust has all of it.
+    const EASE: f32 = 4.0;
+    if !input.made_by_a_planet() {
+        return;
+    }
+    let g = input.ground;
+    let w = m + 2;
+    let at = |i: usize, axis: usize| start[axis] + (i as f32 - 1.0) * VOXEL_M;
+    let high: Vec<f32> = (0..w * w)
+        .map(|i| g.sample_world(at(i % w, 0), at(i / w, 2)))
+        .collect();
+    let top = start[1] + (m - 1) as f32 * VOXEL_M;
+    for z in 0..m {
+        for x in 0..m {
+            let k = (z + 1) * w + x + 1;
+            if high[k] - top > MESH_CRUST_M * STEEP || high[k] < start[1] {
+                continue;
+            }
+            let d = input.rim.at(at(x + 1, 0), at(z + 1, 2));
+            if d <= input.rim.ring() {
+                continue;
+            }
+            let part = (f32::from(d - input.rim.ring()) / EASE).min(1.0);
+            let crust = MESH_CRUST_M * part;
+            let a = (high[k + 1] - high[k - 1]) * 0.5 / VOXEL_M;
+            let b = (high[k + w] - high[k - w]) * 0.5 / VOXEL_M;
+            let lean = (1.0 + a * a + b * b).sqrt().min(STEEP);
+            for y in 0..m {
+                let deep = high[k] - (start[1] + y as f32 * VOXEL_M);
+                if deep <= 0.0 {
+                    break;
+                }
+                let v = &mut field[x + m * (y + m * z)];
+                *v = v.min(deep / lean - crust);
+            }
+        }
+    }
+}
+
 /// Makes the mesh of one chunk. It runs on a worker thread.
 pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     let origin = chunk_origin(key);
@@ -581,6 +638,7 @@ pub fn build_chunk(input: &ChunkInput, key: ChunkKey) -> ChunkMesh {
     input
         .caves
         .fill_air(input.ground, start, VOXEL_M, [m, m, m], &mut big);
+    keep_the_crust(input, start, m, &mut big);
     let field = split_saddles(&big, m);
     let raw = surface(&field, origin);
     let mut out = apply_ground_rules(input, key, &raw);
@@ -1309,11 +1367,7 @@ pub fn apply_ground_rules(input: &ChunkInput, key: ChunkKey, raw: &RawMesh) -> C
         key,
         ..ChunkMesh::default()
     };
-    let planet = input
-        .caves
-        .systems
-        .iter()
-        .any(|s| s.kind != crate::caves::CaveKind::Halls);
+    let planet = input.made_by_a_planet();
     // The new index of each raw vertex, or `u32::MAX` if it is left out.
     let mut remap = vec![u32::MAX; raw.positions.len()];
     for (i, (&pos, &nrm)) in raw.positions.iter().zip(&raw.normals).enumerate() {

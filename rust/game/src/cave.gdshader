@@ -874,13 +874,18 @@ void fragment() {
 			// The grain and the shape of the rock are in one tile (16 m wide).
 			vec4 shape = vec4(1.0);
 			if (relief_on > 0.0) {
-				shape = textureLod(relief_map, at * 0.5, max(lv + 1.0, 0.0));
+				shape = textureLod(relief_map, at * (nw.y < -0.6 ? 0.29 : 0.5), max(lv + 1.0, 0.0));
 			}
 			float part = (relief_on > 0.0 ? shape.r : textureLod(ground_tile, at, max(lv, 0.0)).r) / ground_flat;
 			if (lv < 0.6) {
 				part *= mix(1.0, textureLod(ground_tile, at.yx * 5.3, max(lv + 2.4, 0.0)).r / ground_flat, 0.7 * (1.0 - smoothstep(-0.6, 0.6, lv)));
 			}
 			stone *= mix(1.0, clamp(part, 0.45, 1.5), 0.75 * tiled);
+			// Silt lies on a level floor and fills its joints: bare rock comes
+			// through it in parts only. A roof has none, and its plates are larger.
+			float silt = relief_on * smoothstep(0.86, 0.97, nw.y)
+				* smoothstep(0.47, 0.57, noise3(world_pos * 0.31 + 21.0) + 0.16 * (broad - 0.5));
+			stone = mix(stone, vec3(luma(stone)) * vec3(0.86, 0.8, 0.72), 0.5 * silt * tiled);
 			if (relief_on > 0.0) {
 				// Plates, clefts and steps of the size of the bear. Where the tile
 				// turns to the next side of the rock, it fades out. Some parts of a
@@ -889,7 +894,7 @@ void fragment() {
 				bool to_x = way.x > way.z;
 				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
 				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second)
-					* (0.42 + 0.58 * smoothstep(0.36, 0.54, broad));
+					* (0.42 + 0.58 * smoothstep(0.36, 0.54, broad)) * (1.0 - 0.92 * silt);
 				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
 				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
 					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));

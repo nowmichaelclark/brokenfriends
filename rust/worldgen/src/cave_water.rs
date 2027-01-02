@@ -376,6 +376,8 @@ pub struct WaterCell {
 /// end. It is more than the 0.4 m of the picture (`cave_shore.rs`), which
 /// reads a level that is a little lower there.
 const STRIP_DEEP_M: f32 = 0.7;
+/// The note of a river in a cave.
+const RIVER: &str = "a river down a cave";
 
 /// A cell that is only in part water (see `CaveWater::strip`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1860,8 +1862,17 @@ impl CaveWater {
                     ..*w
                 };
                 if b.gour.is_none() && w.floor < w.level - STRIP_DEEP_M {
-                    // Past an open end: the surface does not show there.
-                    return None;
+                    // Past an open end: the surface does not show there. The one
+                    // of a river bends over the lip of its fall.
+                    return (b.note == RIVER).then_some((
+                        *c,
+                        Strip {
+                            body: b.number,
+                            level: w.level,
+                            floor: w.level - STRIP_DEEP_M,
+                            flow: w.flow,
+                        },
+                    ));
                 }
                 // Also on the very edge of the cell: against a wall that leans, the
                 // last water is a wedge there.
@@ -2463,7 +2474,12 @@ fn make_stream(
         top,
         max_depth,
         rng,
-        "a stream down a tunnel".to_string(),
+        if river {
+            RIVER
+        } else {
+            "a stream down a tunnel"
+        }
+        .to_string(),
     );
     body.line = line
         .iter()

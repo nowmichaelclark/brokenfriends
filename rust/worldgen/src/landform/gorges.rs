@@ -103,74 +103,93 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
         CALM_M.1 / m + 1.0,
     );
     let rivers = near(n, river, REACH_M / m);
+    // The shore is a stair of samples: the walls follow a smooth line beside it.
+    let far = soft(n, &rivers.far, |i| rivers.from[i] != u32::MAX);
     // The heights of the two terraces over the water, and how far back the second
     // one stands.
-    let first = 2.6 + 4.4 * u(2);
-    let second = first + 4.0 + 7.0 * u(3);
+    let first = 2.4 + 4.0 * u(2);
+    let second = 3.5 + 6.5 * u(3);
     let two = u(4) < 0.6;
-    let back = 12.0 + 14.0 * u(5);
-    let old = map.data.clone();
+    let back = 13.0 + 15.0 * u(5);
+    let old = &map.data;
     let at = |x: f32, z: f32| {
         let (a, b) = (x.round().max(0.0) as usize, z.round().max(0.0) as usize);
         old[b.min(n - 1) * n + a.min(n - 1)]
     };
-    let rows = map.data.par_chunks_mut(n).zip(bare.par_chunks_mut(n));
-    rows.enumerate()
-        .map(|(z, (row, bare))| {
-            let mut most = 0.0f32;
-            for (x, h) in row.iter_mut().enumerate() {
-                let i = z * n + x;
-                let s = rivers.from[i];
-                if s == u32::MAX || water.owner[i] != 0 {
-                    continue;
-                }
-                let d = rivers.far[i] * m;
-                if d < BANK_M {
-                    continue;
-                }
-                let Some(level) = water.level_at_sample(s as usize % n, s as usize / n) else {
-                    continue;
-                };
-                let quiet = smoothstep(CALM_M.0, CALM_M.1, calm.far[i].min(1.0e4) * m);
-                let (wx, wz) = ((x as f32 - half) * m, (z as f32 - half) * m);
-                // The gorge opens here and there.
-                let shut = fbm(wx / 95.0, wz / 95.0, seed ^ 3, 2, 2.0, 0.5).value;
-                let shut = quiet * smoothstep(-0.2, -0.06, shut);
-                if shut <= 0.0 {
-                    continue;
-                }
-                // Its edge breaks along the joints of the rock.
-                let block = |v: f32| (v / 5.5).floor() as i32;
-                let (a, b) = (
-                    wx * geo.joints[0][0] + wz * geo.joints[0][1],
-                    wx * geo.joints[1][0] + wz * geo.joints[1][1],
-                );
-                let rough = hash01(block(a), block(b), seed ^ 5);
-                let edge = BANK_M + 3.2 * rough * rough;
-                if d < edge {
-                    continue;
-                }
-                let high = if two && d > back + 9.0 * rough {
-                    second
-                } else {
-                    first
-                };
-                // The sides of the valley hold it: the ground farther out.
-                let (sx, sz) = ((s as usize % n) as f32, (s as usize / n) as f32);
-                let (dx, dz) = ((x as f32 - sx) * m / d, (z as f32 - sz) * m / d);
-                let out = |o: f32| at(x as f32 + dx * o / m, z as f32 + dz * o / m);
-                let side = out(22.0).max(out(40.0)).max(out(60.0));
-                let worn = 0.5 * fbm(wx / 19.0, wz / 19.0, seed ^ 7, 2, 2.0, 0.5).value;
-                let top = (level + high * shut + worn).min(side);
-                // It thins out at the end of its reach.
-                let up = (top - *h) * (1.0 - smoothstep(0.75 * REACH_M, REACH_M, d));
-                if up > 0.05 {
-                    *h += up;
-                    most = most.max(up);
-                    bare[x] = bare[x].max((255.0 * smoothstep(0.3, 1.5, up)) as u8);
-                }
+    let rise: Vec<f32> = (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            let s = rivers.from[i];
+            if s == u32::MAX || water.owner[i] != 0 || rivers.far[i] * m < BANK_M {
+                return 0.0;
             }
-            most
+            let Some(level) = water.level_at_sample(s as usize % n, s as usize / n) else {
+                return 0.0;
+            };
+            // Ground far under the water is at the foot of a fall, on another level.
+            if old[i] < level - 1.0 {
+                return 0.0;
+            }
+            let d = far[i] * m;
+            let quiet = smoothstep(CALM_M.0, CALM_M.1, calm.far[i].min(1.0e4) * m);
+            let (wx, wz) = ((x as f32 - half) * m, (z as f32 - half) * m);
+            let wave = |far: f32, k: u32| fbm(wx / far, wz / far, seed ^ k, 2, 2.0, 0.5).value;
+            // The gorge opens here and there.
+            let shut = quiet * smoothstep(-0.2, -0.02, wave(95.0, 3));
+            if shut <= 0.0 {
+                return 0.0;
+            }
+            let wall = |from: f32, high: f32| {
+                // A cliff that is round at its top.
+                let t = ((d - from) / (2.6 * high).sqrt()).clamp(0.0, 1.0);
+                high * t * (2.0 - t)
+            };
+            let bend = wave(23.0, 5);
+            let mut high = wall(BANK_M + 2.5 * (0.4 + bend).max(0.0), first * shut);
+            if two {
+                high += wall(back * (1.0 + 0.8 * bend), second * shut);
+            }
+            // The sides of the valley hold it: the ground farther out.
+            let (sx, sz) = ((s as usize % n) as f32, (s as usize / n) as f32);
+            let l = (rivers.far[i] * m).max(1e-3);
+            let (dx, dz) = ((x as f32 - sx) * m / l, (z as f32 - sz) * m / l);
+            let out = |o: f32| at(x as f32 + dx * o / m, z as f32 + dz * o / m);
+            let side = out(22.0).max(out(40.0)).max(out(60.0));
+            let top = (level + high + 0.6 * wave(19.0, 7)).min(side);
+            // It thins out at the end of its reach.
+            (top - old[i]).max(0.0) * (1.0 - smoothstep(0.7 * REACH_M, REACH_M, d))
         })
-        .reduce(|| 0.0, f32::max)
+        .collect();
+    let dry = |i: usize| water.owner[i] == 0 && rivers.far[i] * m >= BANK_M;
+    let rise = soft(n, &soft(n, &rise, dry), dry);
+    let mut most = 0.0f32;
+    for (i, up) in rise.iter().enumerate().filter(|(_, up)| **up > 0.05) {
+        map.data[i] += up;
+        most = most.max(*up);
+        if let Some(b) = bare.get_mut(i) {
+            *b = (*b).max((255.0 * smoothstep(0.3, 1.5, *up)) as u8);
+        }
+    }
+    most
+}
+
+/// The mean of each sample with its neighbours, for the samples of a set.
+fn soft(n: usize, v: &[f32], set: impl Fn(usize) -> bool + Sync) -> Vec<f32> {
+    (0..n * n)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (i % n, i / n);
+            if !set(i) || x == 0 || z == 0 || x + 1 == n || z + 1 == n {
+                return v[i];
+            }
+            let side = [i - 1, i + 1, i - n, i + n];
+            let corner = [i - n - 1, i - n + 1, i + n - 1, i + n + 1];
+            if side.iter().chain(&corner).any(|&j| v[j] == f32::MAX) {
+                return v[i];
+            }
+            let sum = |a: [usize; 4]| a.iter().map(|&j| v[j]).sum::<f32>();
+            0.25 * v[i] + 0.125 * sum(side) + 0.0625 * sum(corner)
+        })
+        .collect()
 }

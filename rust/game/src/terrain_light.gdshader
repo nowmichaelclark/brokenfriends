@@ -319,7 +319,10 @@ void fragment() {
 	// makes each step and each ridge look like soft clay.
 	// Soil on level ground stays soft.
 	float steep_part = 1.0 - smoothstep(0.72, 0.92, dot(n, VIEW_MATRIX[1].xyz));
-	n = normalize(mix(n, face, face_part * steep_part * (1.0 - sand)));
+	// Where a wall runs across the grid of the mesh, its edge has one triangle up and
+	// one down: with their own light they were the teeth of a saw.
+	float plane = smoothstep(0.72, 0.94, dot(n, face));
+	n = normalize(mix(n, face, face_part * steep_part * plane * (1.0 - sand)));
 	NORMAL = n;
 	if (ripple_wind != vec2(0.0)) {
 		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);

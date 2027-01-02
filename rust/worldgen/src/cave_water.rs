@@ -2152,26 +2152,31 @@ fn river_down(
     /// The next level starts at least this much higher, in less than this far.
     const STEP_M: (f32, f32) = (0.6, 7.0);
     /// Steeper than this the water falls.
-    const STEEP: f32 = 0.42;
+    const STEEP: f32 = 0.5;
     let (mut streams, mut falls) = (Vec::new(), Vec::new());
     let depth = gen.caves.params.forms.bed_depth_m * rng.range(0.5, 0.75);
-    // The level parts of all beds, from the lowest one up.
+    // The level parts of all beds, from the lowest one up. The true floor says
+    // where a part ends: rock does not follow the plan of the bed to the metre.
     let mut levels: Vec<Vec<([f32; 3], f32)>> = Vec::new();
     for t in beds.iter().filter(|t| t.path.len() > 1) {
         let mut part: Vec<([f32; 3], f32)> = Vec::new();
-        for (q, w) in t.path.iter().zip(&t.half_width_m) {
+        for (q, w) in resample(&t.path, &t.half_width_m, gen.cell) {
+            let Some(y) = gen.floor(gen.cell_of(q[0], q[2]), q[1] + 1.2) else {
+                levels.push(std::mem::take(&mut part));
+                continue;
+            };
             let steep = part.last().is_some_and(|(o, _)| {
-                (q[1] - o[1]).abs() > STEEP * (q[0] - o[0]).hypot(q[2] - o[2])
+                (y - o[1]).abs() > STEEP * (q[0] - o[0]).hypot(q[2] - o[2]).max(gen.cell)
             });
             if steep {
                 levels.push(std::mem::take(&mut part));
             }
-            part.push((*q, *w));
+            part.push(([q[0], y, q[2]], w));
         }
         levels.push(part);
     }
     // A short step is a part of the fall.
-    levels.retain(|p| p.len() > 2);
+    levels.retain(|p| p.len() as f32 * gen.cell > 3.5);
     for p in &levels {
         let line: Vec<_> = p.iter().map(|(q, _)| [q[0], q[1] + 1.2, q[2]]).collect();
         let wide: Vec<f32> = p.iter().map(|(_, w)| w + 0.7).collect();

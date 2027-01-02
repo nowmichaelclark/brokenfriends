@@ -120,14 +120,14 @@ fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
     // They do not all cross at the same angle.
     let off = v - 0.5 * (long(i) + long(i + 1));
     let short = |j: i32| j as f32 + 0.8 * (own(j, 31) - 0.5) + 0.5 * off * (own(j, 36) - 0.5);
-    // Four in ten of the short joints are missing: some blocks are long.
-    let gone = |j: i32| own(j, 32) < 0.4;
+    // Most of the short joints are missing: slabs, and not the bricks of a wall.
+    let gone = |j: i32| own(j, 32) < 0.64;
     let mut a = u.floor() as i32 + 1;
-    while short(a) > u || (gone(a) && a > u as i32 - 4) {
+    while short(a) > u || (gone(a) && a > u as i32 - 6) {
         a -= 1;
     }
     let mut b = a + 1;
-    while gone(b) && b < a + 4 {
+    while gone(b) && b < a + 7 {
         b += 1;
     }
     // Some joints are open and some are shut: a shut one is only a step.

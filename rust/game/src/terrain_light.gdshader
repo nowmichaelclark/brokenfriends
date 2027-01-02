@@ -119,7 +119,7 @@ uniform float relief_slope = 2.0;
 // is this much larger: the big joints of a mountain. 1: none.
 uniform float far_tile = 5.7;
 // How strong that is.
-uniform float far_part : hint_range(0.0, 1.5) = 0.8;
+uniform float far_part : hint_range(0.0, 1.5) = 1.1;
 group_uniforms;
 
 varying vec3 v_vertex;

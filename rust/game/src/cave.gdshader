@@ -570,10 +570,16 @@ void fragment() {
 		vec2 pixel_x = vec2(length(dFdx(gp)), 0.0);
 		vec2 pixel_y = vec2(0.0, length(dFdy(gp)));
 		float rough_g = textureGrad(grain, guv * 1.7, pixel_x * 1.7, pixel_y * 1.7).r;
-		float fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
-		if (next_to > 0.01 && dist < 45.0) {
+		bool two = next_to > 0.01 && dist < 45.0;
+		if (two) {
 			rough_g = mix(rough_g, textureGrad(grain, guv_2 * 1.7, pixel_x * 1.7, pixel_y * 1.7).r, next_to);
-			fine_g = mix(fine_g, textureGrad(grain, guv_2.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r, next_to);
+		}
+		float fine_g = 0.8;
+		if (fine > 0.0) {
+			fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
+			if (two) {
+				fine_g = mix(fine_g, textureGrad(grain, guv_2.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r, next_to);
+			}
 		}
 		// Far away only the large blots of the grain are left: they looked like a
 		// picture out of focus.
@@ -584,6 +590,9 @@ void fragment() {
 		// One bump all over looked like leather. A floor of dust is nearly flat.
 		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
 		relief = rough_g * mix(0.01, 0.07, worn_to) + fine_g * mix(0.003, 0.014, worn_to) * fine;
+		// With the tile of the rock, the grain is a tone and hardly a shape: the
+		// texels of it, so large, were a weave of small ridges on the wall.
+		relief *= relief_on > 0.0 ? 0.2 : 1.0;
 	}
 	vec2 tile = world_pos.xz / ground_tile_m;
 	vec2 tile_dx = dFdx(tile);

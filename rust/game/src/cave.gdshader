@@ -874,7 +874,7 @@ void fragment() {
 			// The grain and the shape of the rock are in one tile (16 m wide).
 			vec4 shape = vec4(1.0);
 			if (relief_on > 0.0) {
-				shape = textureLod(relief_map, at * (nw.y < -0.6 ? 0.29 : 0.5), max(lv + 1.0, 0.0));
+				shape = textureLod(relief_map, at * (nw.y < -0.6 ? 0.29 : (way.y > max(way.x, way.z) ? 0.5 : 0.35)), max(lv + 1.0, 0.0));
 			}
 			float part = (relief_on > 0.0 ? shape.r : textureLod(ground_tile, at, max(lv, 0.0)).r) / ground_flat;
 			if (lv < 0.6) {
@@ -889,12 +889,12 @@ void fragment() {
 			if (relief_on > 0.0) {
 				// Plates, clefts and steps of the size of the bear. Where the tile
 				// turns to the next side of the rock, it fades out. Some parts of a
-				// cave have little of it, or it is one net over all the walls.
+				// cave have hardly any: water wore them smooth. (It was one net over all walls.)
 				bool flat_on = way.y > max(way.x, way.z);
 				bool to_x = way.x > way.z;
 				float second = flat_on ? max(way.x, way.z) : max(way.y, min(way.x, way.z));
 				float k = tiled * smoothstep(0.0, 0.16, max(way.y, max(way.x, way.z)) - second)
-					* (0.42 + 0.58 * smoothstep(0.36, 0.54, broad)) * (1.0 - 0.92 * silt);
+					* (0.12 + 0.88 * smoothstep(0.42, 0.56, broad)) * (1.0 - 0.92 * silt);
 				vec2 lean = (shape.gb * 2.0 - 1.0) * 2.0 * k * (flat_on ? 0.85 : 0.7);
 				nw = normalize(nw - (flat_on ? vec3(lean.x, 0.0, lean.y)
 					: (to_x ? vec3(0.0, lean.y, lean.x) : vec3(lean.x, lean.y, 0.0))));

@@ -1827,6 +1827,19 @@ impl CaveWater {
     fn find_strips(&mut self, caves: &Caves, ground: &HeightMap) {
         self.strip.clear();
         let cell = self.cell_m;
+        // The water of a river goes over its lip only where its sheet takes it.
+        // (At both sides of the sheet it stood out in the air.)
+        let over_a_lip = |c: (i32, i32), level: f32| {
+            let (x, z) = (c.0 as f32 * cell, c.1 as f32 * cell);
+            let falls = self.falls.iter();
+            falls.filter(|f| f.source == FallSource::River).any(|f| {
+                let (dx, dz) = (x - f.top[0], z - f.top[2]);
+                let (out, side) = (dx * f.dir[0] + dz * f.dir[1], dz * f.dir[0] - dx * f.dir[1]);
+                (level - f.top[1]).abs() < 2.0
+                    && out.abs() < 3.0
+                    && side.abs() < f.width_m * 0.5 - 0.5 * cell
+            })
+        };
         for b in &self.bodies {
             let wet: HashMap<(i32, i32), f32> = b
                 .cells
@@ -1864,7 +1877,7 @@ impl CaveWater {
                 if b.gour.is_none() && w.floor < w.level - STRIP_DEEP_M {
                     // Past an open end: the surface does not show there. The one
                     // of a river bends over the lip of its fall.
-                    return (b.note == RIVER).then_some((
+                    return (b.note == RIVER && over_a_lip(*c, w.level)).then_some((
                         *c,
                         Strip {
                             body: b.number,

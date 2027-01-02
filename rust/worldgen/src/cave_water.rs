@@ -2185,7 +2185,12 @@ fn river_down(
             .flat_map(|b: &CaveBody| &b.cells)
             .filter(|(c, w)| (c.0 - here.0).abs() + (c.1 - here.1).abs() <= 1 && w.wet && near(w))
             .map(|(_, w)| w.level)
-            .fold(low, f32::max);
+            .fold(f32::INFINITY, f32::min);
+        let level = if level.is_finite() {
+            level
+        } else {
+            low + depth
+        };
         falls.push(CaveFall {
             source: FallSource::River,
             system,

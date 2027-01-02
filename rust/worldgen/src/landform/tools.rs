@@ -46,6 +46,73 @@ impl Grid {
         }
     }
 
+    /// How far each place is from the line where this map is zero, in metres:
+    /// over 0 where the map is. A map that is made of noise has a slope that
+    /// changes from place to place, and a wall on it is sheer here and a hill
+    /// there.
+    pub fn to_line(&self) -> Self {
+        let (n, cell) = (self.n, self.cell);
+        let far = f32::MAX;
+        // The nearest point of the line, in cells.
+        let mut near = vec![[far; 2]; n * n];
+        let off = |p: [f32; 2], x: usize, z: usize| {
+            if p[0] == far {
+                return far;
+            }
+            (p[0] - x as f32).hypot(p[1] - z as f32)
+        };
+        let take = |i: usize, p: [f32; 2], near: &mut Vec<[f32; 2]>| {
+            let (x, z) = (i % n, i / n);
+            if off(p, x, z) < off(near[i], x, z) {
+                near[i] = p;
+            }
+        };
+        for z in 0..n {
+            for x in 0..n {
+                let i = z * n + x;
+                for (ok, j, way) in [(x + 1 < n, i + 1, [1.0, 0.0]), (z + 1 < n, i + n, [0.0, 1.0])]
+                {
+                    if !ok || (self.data[i] > 0.0) == (self.data[j] > 0.0) {
+                        continue;
+                    }
+                    let t = self.data[i] / (self.data[i] - self.data[j]);
+                    let p = [x as f32 + way[0] * t, z as f32 + way[1] * t];
+                    take(i, p, &mut near);
+                    take(j, p, &mut near);
+                }
+            }
+        }
+        // Each cell asks the cells beside it, once from each corner.
+        for turn in 0..2 {
+            let all: Vec<usize> = if turn == 0 {
+                (0..n * n).collect()
+            } else {
+                (0..n * n).rev().collect()
+            };
+            for i in all {
+                let (x, z) = ((i % n) as i32, (i / n) as i32);
+                for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let (a, b) = (x + dx, z + dz);
+                    if a >= 0 && b >= 0 && a < n as i32 && b < n as i32 {
+                        let p = near[b as usize * n + a as usize];
+                        take(i, p, &mut near);
+                    }
+                }
+            }
+        }
+        let data = (0..n * n)
+            .map(|i| {
+                let d = off(near[i], i % n, i / n).min(4.0 * n as f32) * cell;
+                if self.data[i] > 0.0 {
+                    d
+                } else {
+                    -d
+                }
+            })
+            .collect();
+        Self { data, ..*self }
+    }
+
     /// Reads the map at a place, smooth between the cells.
     #[inline]
     pub fn at(&self, x: f32, z: f32) -> f32 {

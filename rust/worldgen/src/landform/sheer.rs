@@ -19,8 +19,8 @@ use crate::geology::Geology;
 use crate::highlands::ridged;
 use crate::noise::{fbm, gradient_noise, hash01};
 
-/// A wall of hard rock, in metres up for each metre in.
-const FACE: f32 = 5.5;
+/// A wall of hard rock, in metres up for each metre in: the least and the most.
+const FACE: (f32, f32) = (2.2, 5.4);
 /// Loose rock: 31 degrees.
 const LOOSE: f32 = 0.6;
 /// The foot of the loose rock is round for this far, in metres.
@@ -39,7 +39,7 @@ pub fn fjord(geo: &Geology) -> f32 {
 /// One side of the trough: the height over the floor, this far in from the edge
 /// of the floor. `cone` is the height of the loose rock at the foot, and `ledge`
 /// the height and the width of a ledge in the wall.
-fn side(e: f32, cone: f32, ledge: [(f32, f32); 2]) -> f32 {
+fn side(e: f32, face: f32, cone: f32, ledge: [(f32, f32); 2]) -> f32 {
     if e <= 0.0 {
         return 0.0;
     }
@@ -53,11 +53,11 @@ fn side(e: f32, cone: f32, ledge: [(f32, f32); 2]) -> f32 {
     }
     let (mut y, mut e) = (cone, e - run);
     for (at, wide) in ledge {
-        let to = (at - y).max(0.0) / FACE;
+        let to = (at - y).max(0.0) / face;
         if e < to {
-            return y + e * FACE;
+            return y + e * face;
         }
-        y += to * FACE;
+        y += to * face;
         e -= to;
         // The ledge itself slopes out.
         if e < wide {
@@ -66,7 +66,7 @@ fn side(e: f32, cone: f32, ledge: [(f32, f32); 2]) -> f32 {
         y += 0.35 * wide;
         e -= wide;
     }
-    y + e * FACE
+    y + e * face
 }
 
 /// The lower of two heights, with a round edge of `r` metres between them.
@@ -148,7 +148,7 @@ impl<'a> Land<'a> {
             let u = |s: i32| hash01(i, s, seed ^ 3);
             let (at, w) = main.point(long * (0.3 + 0.4 * u(1)));
             let to = if u(2) < 0.5 { 1.0 } else { -1.0 };
-            let off = to * (floor_m + high / FACE + 60.0 + 130.0 * u(3));
+            let off = to * (floor_m + high / FACE.1 + 60.0 + 130.0 * u(3));
             let r = 120.0 + 120.0 * u(4);
             domes.push((
                 [at[0] - w[1] * off, at[1] + w[0] * off],
@@ -164,7 +164,8 @@ impl<'a> Land<'a> {
             q.d - floor_m * (1.0 + 0.35 * gradient_noise(q.s / 420.0, 3.3, seed ^ 6).value)
                 + 120.0 * n(430.0, 7)
                 + 34.0 * n(110.0, 8)
-        });
+        })
+        .to_line();
         let bed = self.along_plane(&main);
         // The high land, with its own small valleys.
         let over = Grid::with_cell(self.half, 4.0, |x, z| {
@@ -192,7 +193,7 @@ impl<'a> Land<'a> {
         let round = if bedded { 14.0 } else { 46.0 };
         let js = self.geo.joints;
         Box::new(move |p| {
-            let (wx, wz) = (p.wx * 0.6 + p.x * 0.4, p.wz * 0.6 + p.z * 0.4);
+            let (wx, wz) = (p.wx * 0.3 + p.x * 0.7, p.wz * 0.3 + p.z * 0.7);
             let e0 = into.at(wx, wz);
             let n = |m: f32, s: u32| gradient_noise(p.x / m, p.z / m, seed ^ s).value;
             // Ribs and clefts go up the whole wall, along the cracks of the rock.
@@ -200,7 +201,10 @@ impl<'a> Land<'a> {
                 gradient_noise((j[0] * p.wx + j[1] * p.wz) / m, 0.4, seed ^ s).value
             };
             let wall = smoothstep(40.0, 110.0, e0);
-            let e = e0 + wall * (15.0 * rib(js[0], 46.0, 13) + 6.0 * rib(js[1], 17.0, 14));
+            let e = e0 + wall * (10.0 * rib(js[0], 46.0, 13) + 2.4 * rib(js[1], 17.0, 14));
+            // Sheer at the prows, and here and there a wall that a bear can climb.
+            let face = FACE.0
+                + (FACE.1 - FACE.0) * smoothstep(-0.6, 0.45, n(520.0, 20));
             let cone = high * (0.05 + 0.16 * (0.5 + 0.9 * n(150.0, 15)).clamp(0.0, 1.0));
             let ledge = [
                 (
@@ -212,12 +216,12 @@ impl<'a> Land<'a> {
                     (44.0 * n(240.0, 19) + 5.0).max(0.0),
                 ),
             ];
-            let y = bed.at(p.x, p.z) + side(e, cone, ledge);
+            let y = bed.at(p.x, p.z) + side(e, face, cone, ledge);
             let top = over.at(wx, wz);
             let h = soft_min(y, top, round);
-            let steep = smoothstep(cone * 0.9, cone * 1.2, side(e, cone, ledge));
+            let steep = smoothstep(cone * 0.9, cone * 1.2, side(e, face, cone, ledge));
             let cut = if bedded && steep > 0.0 {
-                (self.beds.cut(h, p.x, p.z) - h) * 0.5 * steep
+                (self.beds.cut(h, p.x, p.z) - h) * 0.2 * steep
             } else {
                 0.0
             };
@@ -232,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_wall_never_goes_down_and_has_its_ledge() {
-        let at = |e: f32| side(e, 60.0, [(300.0, 20.0), (600.0, 0.0)]);
+        let at = |e: f32| side(e, 5.5, 60.0, [(300.0, 20.0), (600.0, 0.0)]);
         let mut last = 0.0;
         for i in 0..4000 {
             let h = at(i as f32 * 0.1);

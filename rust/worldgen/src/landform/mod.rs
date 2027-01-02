@@ -507,7 +507,15 @@ impl Kind {
                 // The falls of the side streams are thin and tall.
                 p.falls.width_per_drop = 0.1;
             }
-            Kind::Horns | Kind::Sheer => {
+            Kind::Sheer => {
+                // A few thin falls of hundreds of metres, not a wet wall.
+                p.falls.width_per_drop = 0.08;
+                p.max_bend_m = 2.0;
+                p.river_min_area_m2 = 55_000.0;
+                w.wet_min_area_m2 = 40_000.0;
+                w.full_lake_chance = 1.0;
+            }
+            Kind::Horns => {
                 p.falls.width_per_drop = 0.1;
                 p.max_bend_m = 2.0;
                 p.river_min_area_m2 = 20_000.0;
@@ -853,6 +861,35 @@ const DROP_M: f32 = 8.0;
 const EDGE_M: f32 = 0.7;
 /// So is a square of four samples that is twisted by this much.
 const TWIST_M: f32 = 1.3;
+
+/// Takes ground away from the top of each wall that rises more than `most`
+/// metres for each metre. `dress` does this too, but only for a few samples of
+/// a wall: one of 700 m stayed as it was.
+pub fn no_steeper(map: &mut HeightMap, most: f32) {
+    let n = map.size;
+    let (side, corner) = (most * map.spacing, most * map.spacing * 1.414);
+    let h = &mut map.data;
+    for i in n + 1..n * n {
+        let x = i % n;
+        if x > 0 && x + 1 < n {
+            h[i] = h[i]
+                .min(h[i - 1] + side)
+                .min(h[i - n] + side)
+                .min(h[i - n - 1] + corner)
+                .min(h[i - n + 1] + corner);
+        }
+    }
+    for i in (0..n * n - n - 1).rev() {
+        let x = i % n;
+        if x > 0 && x + 1 < n {
+            h[i] = h[i]
+                .min(h[i + 1] + side)
+                .min(h[i + n] + side)
+                .min(h[i + n + 1] + corner)
+                .min(h[i + n - 1] + corner);
+        }
+    }
+}
 
 /// Makes the walls of a landform fit for a mesh of 1 m: edges that run across
 /// the grid get no teeth, no crest is one sample thin, and no wall is sheer.

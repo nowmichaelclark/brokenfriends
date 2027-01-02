@@ -130,6 +130,10 @@ impl<'a> Land<'a> {
                 way = [way[0] * c - way[1] * s, way[0] * s + way[1] * c];
                 q = [q[0] + way[0] * 30.0, q[1] + way[1] * 30.0];
                 p.push(q);
+                // One that left the zone and came back was a hole of 300 m.
+                if q[0].abs().max(q[1].abs()) > self.half {
+                    break;
+                }
             }
             let mut line = Line::new(p);
             // The ice of a small valley was thin: it cut less deep.

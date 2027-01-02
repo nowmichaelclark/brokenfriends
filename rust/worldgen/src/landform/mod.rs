@@ -511,7 +511,7 @@ impl Kind {
                 // A few thin falls of hundreds of metres, not a wet wall.
                 p.falls.width_per_drop = 0.08;
                 p.max_bend_m = 2.0;
-                p.river_min_area_m2 = 55_000.0;
+                p.river_min_area_m2 = 90_000.0;
                 w.wet_min_area_m2 = 40_000.0;
                 w.full_lake_chance = 1.0;
             }

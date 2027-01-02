@@ -40,7 +40,6 @@ enum Part {
 struct Big {
     room: usize,
     at: V3,
-    half: f32,
     high: f32,
     /// The step of the way in its middle.
     step: usize,
@@ -305,11 +304,10 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
             let level = steps.iter().map(|s| s.0[1]).fold(f32::MIN, f32::max);
             let mut q = steps[steps.len() / 2].0;
             q[1] = level.min(q[1] + deep);
-            if let Some((room, half, high)) = hall(d, r, (next, node), q, &steps, lake) {
+            if let Some((room, high)) = hall(d, r, (next, node), q, &steps, lake) {
                 halls.push(Big {
                     room,
                     at: q,
-                    half,
                     high,
                     step: line_of.len() - 1 - long / 2,
                 });
@@ -390,7 +388,7 @@ fn hall(
     q: V3,
     steps: &[Step],
     lake: bool,
-) -> Option<(usize, f32, f32)> {
+) -> Option<(usize, f32)> {
     for f in [1.0f32, 0.75, 0.55] {
         let (half, high) = (r.range(12.0, 24.0) * f, r.range(16.0, 38.0) * f);
         let s = Sect::slot(half, high)
@@ -422,7 +420,7 @@ fn hall(
             let hole = Sect::slot(0.32 * half, 10.0).prof([1.1, 1.0, 0.9, 1.0]);
             d.pit(room, c, hole);
         }
-        return Some((room, half, high));
+        return Some((room, high));
     }
     None
 }

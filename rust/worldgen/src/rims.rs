@@ -1328,15 +1328,18 @@ pub(crate) fn join_split_falls(water: &mut Water) {
     /// The water goes down by this for each metre on both sides of the joint.
     const STEEP: f32 = 1.5;
     const NEAR_M: f32 = 4.0;
-    // How steep a course is over its first metres, from the end that comes first.
-    fn steep<'a>(pts: impl Iterator<Item = &'a crate::fall_site::CoursePoint>) -> f32 {
+    // The lower one goes on down at once. A little later it can reach its ledge.
+    const LOW: (f32, f32) = (1.0, 1.4);
+    // How steep a course is over its first `near` metres, from the end that comes
+    // first.
+    fn steep<'a>(pts: impl Iterator<Item = &'a crate::fall_site::CoursePoint>, near: f32) -> f32 {
         let mut first: Option<&crate::fall_site::CoursePoint> = None;
         let mut out = 0.0;
         for p in pts {
             let s = *first.get_or_insert(p);
             let run = (p.x - s.x).hypot(p.z - s.z);
             out = (p.bed - s.bed).abs() / run.max(0.1);
-            if run > NEAR_M {
+            if run > near {
                 break;
             }
         }
@@ -1347,7 +1350,7 @@ pub(crate) fn join_split_falls(water: &mut Water) {
     while a < falls.len() {
         let after = falls[a].course.pts.last().copied().filter(|_| {
             let f = &falls[a];
-            let sheer = steep(f.course.pts.iter().rev()) > STEEP;
+            let sheer = steep(f.course.pts.iter().rev(), NEAR_M) > STEEP;
             sheer && f.joins.is_none() && f.hole.is_none() && f.feature.of_river()
         });
         let next = after.and_then(|e| {
@@ -1355,7 +1358,7 @@ pub(crate) fn join_split_falls(water: &mut Water) {
                 let s = f.course.pts.first();
                 i != a
                     && f.hole.is_none()
-                    && steep(f.course.pts.iter()) > STEEP
+                    && steep(f.course.pts.iter(), LOW.1) > LOW.0
                     && s.is_some_and(|s| {
                         (s.x - e.x).hypot(s.z - e.z) < SAME_M && (s.bed - e.bed).abs() < SAME_M
                     })

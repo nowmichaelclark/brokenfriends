@@ -697,7 +697,7 @@ fn river_look(
     seed: u32,
     sys: &crate::caves::CaveSystem,
     mood: Mood,
-    mineral: Option<&CaveLookWeights>,
+    mineral: Option<&CaveTable>,
 ) -> Option<CaveLook> {
     let of_river = |p: &PoolPlan| p.note == RIVER_LAKE || p.note == DIP;
     if !sys.extra.pools.iter().any(of_river) {

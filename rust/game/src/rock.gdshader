@@ -17,7 +17,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_d
 // The sky gives less light to a side that looks away from it (`BfAtmosphere`).
 global uniform float bf_sky_shape;
 // The square of how dark the darkest rock is, over `bf_sky_shape`.
-const float DARKEST = 0.0075;
+const float DARKEST = 0.0035;
 uniform sampler2D layers : source_color, filter_linear_mipmap, repeat_enable;
 // The detail of the rock: 0.5 is middle.
 uniform sampler2D detail : filter_linear_mipmap, repeat_enable;

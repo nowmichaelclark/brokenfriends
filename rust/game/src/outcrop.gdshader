@@ -29,7 +29,7 @@ uniform float sky_side = 1.0;
 // world (`BfAtmosphere`). Zero in a plain world.
 global uniform float bf_sky_shape;
 // The square of how dark the darkest rock is, over `bf_sky_shape`.
-const float DARKEST = 0.0075;
+const float DARKEST = 0.0035;
 uniform float face_shadow_lift_m = 1.0;
 
 // The big shadows of the hills on the ground, as in `terrain_light.gdshader`.
@@ -98,7 +98,7 @@ void fragment() {
 	}
 	ALBEDO = rock * grain * 1.2;
 	// As in `terrain_light.gdshader`.
-	float pale = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	float pale = dot(rock, vec3(0.3, 0.59, 0.11));
 	ALBEDO *= sqrt(1.0 + bf_sky_shape * DARKEST / max(pale * pale, 1e-5));
 	AO = 1.0 - bf_sky_shape * (0.5 - 0.5 * dot(nw, vec3(0.34, 0.90, 0.27)));
 

@@ -719,6 +719,27 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         }
     }
 
+    // A river that runs into a basin makes a lake there, also in a dry land. (It
+    // stopped dead at the edge of the dry bed.)
+    let mut own = params.clone();
+    if params.land.is_some() {
+        let wet = params.water.wet_min_area_m2 / (cell_m * cell_m);
+        for b in basins.iter().filter(|b| b.deep) {
+            let dry = lake_part(b, seed, &params.water) <= 0.0
+                && params.water.no_lakes.binary_search(&b.floor_cell).is_err();
+            if dry && b.cells.iter().any(|&c| rain.area[c as usize] >= wet) {
+                let deep = 1.5 + 6.0 * crate::water::rand(b.spill_cell, seed, 27);
+                let part = (deep / (b.spill - b.floor).max(0.1)).min(0.85);
+                let stands = &mut own.water.stands;
+                match stands.binary_search_by_key(&b.floor_cell, |s| s.0) {
+                    Ok(i) => stands[i].1 = part,
+                    Err(i) => stands.insert(i, (b.floor_cell, part)),
+                }
+            }
+        }
+    }
+    let params = &own;
+
     // Some shallow basins away from the rivers keep their hollow: they
     // become ponds. The flow above still uses the filled surface, thus
     // the rivers do not change.
@@ -1116,6 +1137,27 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
     }));
     let mut water = make_water(&heights, &candidates, csize, step, seed, &params.water);
 
+    // A river that ends on dry ground goes on to the water below it.
+    let mut beds = crate::river_ends::Beds {
+        receiver: rain.receiver.clone(),
+        order: rain.order.clone(),
+        area: rain.area.clone(),
+        width: widths.clone(),
+        natural: natural.clone(),
+        bed: bed_level.clone(),
+    };
+    if params.land.is_some() {
+        let sizes = crate::river_ends::Sizes {
+            cells: csize,
+            step,
+            wet: params.water.wet_min_area_m2 / cell_area,
+            depth_ratio: params.river_depth_ratio,
+            depth_m: (0.5, params.river_max_depth_m),
+            seed,
+        };
+        beds.run_on(&water, &heights, sizes);
+    }
+
     // The large riverbeds get water (S-162).
     add_rivers(
         &mut water,
@@ -1123,12 +1165,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         &RiverInput {
             coarse_size: csize,
             step,
-            receiver: &rain.receiver,
-            order: &rain.order,
-            area_cells: &rain.area,
-            width: &widths,
-            natural_width: &natural,
-            bed: &bed_level,
+            receiver: &beds.receiver,
+            order: &beds.order,
+            area_cells: &beds.area,
+            width: &beds.width,
+            natural_width: &beds.natural,
+            bed: &beds.bed,
             depth_ratio: params.river_depth_ratio,
             max_depth_m: params.river_max_depth_m,
             max_bank_m: params.river_max_bank_m,
@@ -1204,6 +1246,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);
             crate::rims::clear_lost_falls(&mut water);
+            crate::landform::gorges::terrace(&mut heights, &water, g, &mut bare);
+            crate::landform::gorges::blunt(&mut heights, &water);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);

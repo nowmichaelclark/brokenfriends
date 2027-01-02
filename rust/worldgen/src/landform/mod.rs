@@ -16,6 +16,7 @@ mod coasts;
 pub mod facets;
 pub mod flats;
 mod forms;
+pub mod gorges;
 pub mod great;
 mod levels;
 pub mod outcrops;
@@ -430,6 +431,9 @@ impl Kind {
         p.max_bend_m = 2.4;
         // A river eats the outer bank of a bend and builds a bar at the inner.
         p.water.channel.cut_bank = 1.0;
+        p.water.channel.spring_pools = 0.7;
+        // Wide pools with narrow places between them, and not a canal.
+        p.water.channel.width_wobble = 0.8;
         // Even floors: rough ones give ragged shores.
         p.detail_height_m *= 0.4;
         p.river_min_area_m2 = p.river_min_area_m2.min(30_000.0);

@@ -99,8 +99,13 @@ forms put on a slope looked like a wall that somebody had built.)
 - A river cave is narrow where a hard band crosses it, and opens into halls
   with a lake or a stream below ledges (`caves/kinds/river.rs`). Old river beds
   are balconies in the wall. Two river caves keep apart.
-- The river cuts a trench of 2.4 to 4.6 m in the floor. It winds from wall to
-  wall, and the old floor stays as shelves. One cave has one colour of water.
+- The river cuts a trench in the floor. It winds from wall to wall, and the old
+  floor stays as shelves. One cave has one colour of water.
+- The trench has levels. Where it goes up a step of 2 to 4 m, the river falls into
+  a pool (`river_down` in `cave_water.rs`).
+- Soft beds make ledges in the walls. They are level, and the river goes down, so
+  the bear walks out on one and ends high over the water.
+- In a high hall the roof came down in places, in blocks as large as a car.
 - Water in a cave stops before an opening in a wall, and does not hang there.
 
 ## Rock with no layers (2027-01-02)
@@ -203,3 +208,15 @@ water parts in `tools/places.txt` are estimates [unverified].
 - `pluto-sputnik`: [source](https://arxiv.org/pdf/2104.12033), [picture](https://science.nasa.gov/photojournal/the-mountainous-shoreline-of-sputnik-planum/)
 - `comet-67p`: [source](https://arxiv.org/pdf/1509.02707), [picture](https://commons.wikimedia.org/wiki/File:Hathor_and_Seth_%E2%80%93_NavCam.jpg)
 - `moon-hadley-rille`: [source](https://en.wikipedia.org/wiki/Hadley%E2%80%93Apennine), [picture](https://commons.wikimedia.org/wiki/Category:Rima_Hadley)
+
+## Terraces beside the rivers (2027-01-02)
+
+- `landform/gorges.rs`: a river cut a gorge in the floor of its own valley, and the
+  old floor stays as one or two flat terraces. The water does not move. The ground
+  comes up beside it, as far as the sides of the valley hold it.
+- In about half of these worlds the gorge is deep (to 32 m in seeded 42). A high
+  wall has a ledge in it, and the bear can walk along that ledge.
+- There is no terrace near a lake or a fall, and the gorge opens here and there, so
+  the bear can walk down to the water.
+- The joints of bare rock are straight (`ground_relief.rs`). The edge of a bed goes
+  along them.

@@ -170,6 +170,9 @@ void fragment() {
 		// `water_colour`: it fades with no shore.
 		float full = clamp(COLOR.a / 0.22, 0.0, 1.0);
 		float line = full * smoothstep(0.0, 0.05, lap) * (1.0 - smoothstep(0.06, 0.3, lap));
+		// A whole line round each rock was a drawing. It shows in parts, which
+		// move slowly along the shore.
+		line *= smoothstep(0.42, 0.68, texture(ripples, world_pos.xz * 0.19 + vec2(TIME * 0.011, TIME * 0.008)).z);
 		emission += lit * shore_line * line * (0.4 + pattern) * (0.3 + 0.7 * COLOR.a);
 		alpha = clamp(max(COLOR.a, froth) + fresnel * fresnel_alpha + line * 0.12, 0.0, 1.0);
 		alpha *= smoothstep(0.0, shore_fade_m, lap) * full;

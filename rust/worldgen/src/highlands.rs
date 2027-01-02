@@ -1204,6 +1204,8 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);
             crate::rims::clear_lost_falls(&mut water);
+            crate::landform::gorges::terrace(&mut heights, &water, g, &mut bare);
+            crate::landform::gorges::blunt(&mut heights, &water);
         }
     }
     crate::holes::cut_ways(&mut heights, &water, &holes);

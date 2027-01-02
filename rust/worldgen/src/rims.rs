@@ -868,8 +868,12 @@ pub(crate) fn drop_streams_on_walls(water: &mut Water, heights: &mut HeightMap) 
         }
     }
     let (_, samples) = take_out(water, &out, &gone);
-    // The dry bed has no wall at its sides any more.
-    for k in &samples {
+    // The dry bed has no wall at its sides any more. Each step looks at the
+    // ground that the step before it changed, so the order has to be the same
+    // each time.
+    let mut in_order: Vec<usize> = samples.iter().copied().collect();
+    in_order.sort_unstable();
+    for k in &in_order {
         let i = water.river_samples[*k] as usize;
         let low = around(i, water.size)
             .into_iter()

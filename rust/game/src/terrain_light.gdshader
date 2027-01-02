@@ -309,8 +309,11 @@ void fragment() {
 	face = dot(face, n) < 0.0 ? -face : face;
 	// In the near half of the shadow map (to 10 m) a pixel is small, and a
 	// large lift shows as lit triangles in a shadow: it has a cap.
+	// Where the face and the smooth normal disagree most, at the edge of a wall, the
+	// cap is higher: the shadow of each second triangle on itself was a dark tooth.
+	float agree = dot(n, face);
 	float lift_m = min(face_shadow_lift_m * length(cross(face, n)),
-		mix(0.04, 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
+		mix(mix(0.5, 0.04, smoothstep(0.76, 0.92, agree)), 1.0, smoothstep(6.0, 9.5, -VERTEX.z)));
 	// The simple ground that throws the shadows has no relief.
 	LIGHT_VERTEX = VERTEX + face * lift_m + mat3(VIEW_MATRIX) * v_back;
 	// The sand of a dune takes up to 0.35 from the alpha.
@@ -319,7 +322,10 @@ void fragment() {
 	// makes each step and each ridge look like soft clay.
 	// Soil on level ground stays soft.
 	float steep_part = 1.0 - smoothstep(0.72, 0.92, dot(n, VIEW_MATRIX[1].xyz));
-	n = normalize(mix(n, face, face_part * steep_part * (1.0 - sand)));
+	// Where a wall runs across the grid of the mesh, its edge has one triangle up and
+	// one down: with their own light they were the teeth of a saw.
+	float plane = smoothstep(0.84, 0.98, agree);
+	n = normalize(mix(n, face, face_part * steep_part * plane * (1.0 - sand)));
 	NORMAL = n;
 	if (ripple_wind != vec2(0.0)) {
 		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);

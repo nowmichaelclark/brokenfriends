@@ -177,6 +177,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
     let mut halls: Vec<Big> = Vec::new();
     let cut = Cut::new(&mut r.fork(611));
     let mut line_of: Vec<(V3, f32)> = Vec::new();
+    let mut gorge: Vec<(usize, V3, Sect)> = Vec::new();
     let mut stops: Vec<(usize, V3)> = Vec::new();
     let mut run: Option<(usize, Vec<Step>)> = None;
     let mut from_lake: Option<Step> = None;
@@ -275,6 +276,19 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
             (up(*q, deep * (4.0 * t * (1.0 - t)).min(1.0)), s.half)
         }));
         let e = d.plain_way(node, next, &steps);
+        gorge.extend(
+            steps
+                .iter()
+                .skip(usize::from(!gorge.is_empty()))
+                .map(|&(q, s)| {
+                    // (No ledge in a cave under water, or in a crack.)
+                    let high = match part {
+                        Part::Dive | Part::Squeeze => 0.0,
+                        _ => s.high,
+                    };
+                    (e, q, Sect { high, ..s })
+                }),
+        );
         match part {
             Part::Dive | Part::Hall if deep > 0.0 => {
                 dives += usize::from(part == Part::Dive);
@@ -346,6 +360,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
         }
     }
     balconies(d, r, &halls, &line_of);
+    ledges(d, &mut r.fork(612), &gorge);
     // Old dry ways, higher up.
     let sides = size.of([1, 2, 4]);
     for (k, &(n, q)) in stops.iter().enumerate().take(sides + 1).skip(1) {
@@ -525,6 +540,83 @@ fn bed(d: &mut Dig, edge: usize, steps: &[Step], cut: Cut) {
     }
     end_slot(&mut slot, d);
     d.extra.beds.push(t);
+}
+
+/// Ledges in the walls over the river. Water ate into the soft beds of the rock, so
+/// each ledge is level, and the river comes up to it from below: where the floor is
+/// as high as the bed, the bear walks out on the ledge, and a long way down the
+/// river it stands high over the water.
+fn ledges(d: &mut Dig, r: &mut Rng, line: &[(usize, V3, Sect)]) {
+    const AIR_M: f32 = 2.1;
+    /// The least length, in places of 2 m.
+    const LEAST: usize = 6;
+    let gap = r.range(3.6, 6.5);
+    let floor = |k: usize| line[k].1[1];
+    let (lo, hi) = (0..line.len())
+        .map(floor)
+        .fold((f32::MAX, f32::MIN), |a, y| (a.0.min(y), a.1.max(y)));
+    let first = lo + r.range(1.6, gap);
+    let n = (((hi + 30.0 - first) / gap) as usize).min(14);
+    for b in 0..=n {
+        let y = first + b as f32 * gap;
+        let (wave, phase) = (r.range(26.0, 60.0), r.range(0.0, TAU));
+        // Not each bed is soft.
+        if r.f() < 0.2 {
+            continue;
+        }
+        let mut run: Vec<(V3, f32)> = Vec::new();
+        let mut edge = 0;
+        for i in 0..=3 * line.len() {
+            let k = i / 3;
+            let here = (k + 1 < line.len())
+                .then(|| {
+                    let f = (i % 3) as f32 / 3.0;
+                    let ((e, a, s), (_, o, u)) = (line[k], line[k + 1]);
+                    let q = [0, 1, 2].map(|j| a[j] + (o[j] - a[j]) * f);
+                    let (half, high) = (
+                        s.half + (u.half - s.half) * f,
+                        s.high + (u.high - s.high) * f,
+                    );
+                    let roof = q[1] + 0.8 * high;
+                    if s.high.min(u.high) <= 0.0 || y < q[1] - 0.2 || y + AIR_M > roof {
+                        return None;
+                    }
+                    // Now at one wall, now at the other.
+                    let side = sin_cos(TAU * i as f32 * 2.0 / wave + phase).0;
+                    let way = heading([o[0] - a[0], o[2] - a[2]]);
+                    let mut p = go(q, way + 0.5 * PI, 1.7 * side);
+                    p[1] = y;
+                    let w = half + 1.1;
+                    let fits = d.fits(p, &Sect::slot(w + 0.5, AIR_M + 0.5));
+                    fits.then_some((e, p, w))
+                })
+                .flatten();
+            if let Some((e, p, w)) = here {
+                if run.is_empty() {
+                    edge = e;
+                }
+                run.push((p, w));
+                continue;
+            }
+            if run.len() >= LEAST {
+                let last = run.len() - 1;
+                // It grows out of the wall at its ends.
+                let taper = |i: usize| 1.6 * (1.0 - (i.min(last - i) as f32 / 3.0).min(1.0));
+                d.extra.canyons.push(Trench {
+                    edge,
+                    path: run.iter().map(|q| q.0).collect(),
+                    half_width_m: run
+                        .iter()
+                        .enumerate()
+                        .map(|(i, q)| (q.1 - taper(i)).max(0.8))
+                        .collect(),
+                    depth_m: vec![0.0; run.len()],
+                    rise_m: vec![AIR_M; run.len()],
+                });
+            }
+            run.clear();
+        }
+    }
 }
 
 /// A hall in the middle of a part: its roof fell in, and the blocks lie in a hill

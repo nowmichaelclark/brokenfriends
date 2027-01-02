@@ -472,9 +472,11 @@ impl CaveFall {
         let half = (self.width_m * 0.5).max(0.3);
         let horiz = (self.bottom[0] - self.top[0]).hypot(self.bottom[2] - self.top[2]);
         let throw = 1.2 * (2.0 * h / 9.8).sqrt();
+        // A river falls between two walls: the sheet stays as wide as its bed.
+        let river = self.source == FallSource::River;
         (
             horiz.clamp(0.3, throw.max(0.3)),
-            (half * 0.45).clamp(0.2, 2.0),
+            (half * if river { 0.12 } else { 0.45 }).clamp(0.2, 2.0),
         )
     }
 
@@ -483,7 +485,7 @@ impl CaveFall {
     /// foot too high hung in the air, with the end of the sheet under it.
     fn on_the_floor(&self, floor: impl Fn([f32; 3]) -> Option<f32>) -> Self {
         let mut f = self.clone();
-        if f.pool.is_some() || f.source == FallSource::Sink {
+        if f.pool.is_some() || matches!(f.source, FallSource::Sink | FallSource::River) {
             return f;
         }
         let (reach, bow) = f.reach_m();
@@ -2175,13 +2177,22 @@ fn river_down(
             gen.note("river: a step that is no fall");
             continue;
         }
+        // It lands on the water of the next level.
+        let near = |w: &WaterCell| w.level > low && w.level < top;
+        let here = gen.cell_of(land[0], land[2]);
+        let level = streams
+            .iter()
+            .flat_map(|b: &CaveBody| &b.cells)
+            .filter(|(c, w)| (c.0 - here.0).abs() + (c.1 - here.1).abs() <= 1 && w.wet && near(w))
+            .map(|(_, w)| w.level)
+            .fold(low, f32::max);
         falls.push(CaveFall {
             source: FallSource::River,
             system,
             top: [lip[0], top + 0.5 * depth, lip[2]],
-            bottom: [land[0], low, land[2]],
+            bottom: [land[0], level, land[2]],
             dir,
-            width_m: 1.5 * two[1].half_width_m[0],
+            width_m: 2.0 * two[1].half_width_m[0] + 0.6,
             look,
             colour: look.colour(),
             sky: [0.0; 2],
@@ -2915,10 +2926,14 @@ impl CaveWaterMesh {
             let side = [-d[1], d[0]];
             let (reach, bow) = f.reach_m();
             let thick = (0.25 + half * 0.12).min(0.9);
+            let spread = |s: f32| match f.source {
+                FallSource::River => 1.0 + 0.12 * s,
+                _ => 1.0 + 0.5 * s + 0.9 * s * s * s,
+            };
             // The front of the sheet at a place, moved out by `more`.
             let at = |s: f32, a: f32, more: f32| -> [f32; 3] {
                 // It spreads and breaks up near the foot.
-                let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
+                let wide = half * spread(s);
                 let curl = a * a * a * a;
                 let out = 0.2 + more + reach * s.sqrt() + bow * (1.0 - a * a) - curl * bow * 0.8
                     + rib(a) * thick * (0.5 + s);
@@ -2958,7 +2973,7 @@ impl CaveWaterMesh {
                     let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
                     let push = push[r.round() as usize * (COLS + 1) + k.round() as usize];
                     let s = s * long;
-                    let wide = half * (1.0 + 0.5 * s + 0.9 * s * s * s);
+                    let wide = half * spread(s);
                     let mut p = at(s, a, push - (1.0 - layer) * thick);
                     p[1] += lip(k.round() as usize) * (1.0 - s * h / 3.0).max(0.0);
                     // The normal turns with the bow, so the light rolls
@@ -2981,7 +2996,11 @@ impl CaveWaterMesh {
         }
         // The splash: a disc of foam at the foot. It is flat on a pool. On a
         // dry floor it follows the rock, or the rock cuts it with hard edges.
-        let rad = half * 2.0 + 1.0 + (h * 0.05).min(3.0);
+        let river = f.source == FallSource::River;
+        let rad = match river {
+            true => half + 0.9 + 0.15 * h,
+            false => half * 2.0 + 1.0 + (h * 0.05).min(3.0),
+        };
         let y = f.bottom[1] + 0.05;
         let rings = SPLASH_RINGS;
         let seg = 24u32;
@@ -2990,7 +3009,7 @@ impl CaveWaterMesh {
             // Foam does not lie on a slope: it fades where the floor goes
             // up or down from the foot.
             // On a pool it is flat, up to where the floor comes out of the water.
-            let wet = f.pool.is_some();
+            let wet = f.pool.is_some() || river;
             let under = floor([x, f.bottom[1], z]);
             let (at, r) = match under {
                 Some(v) if !wet || v + SPLASH_LIFT_M > y => {
@@ -3028,7 +3047,11 @@ impl CaveWaterMesh {
             }
         }
         // A skirt of spray that rises from the foot and thins out upward.
-        let mist_h = (1.5 + h * 0.14).min(9.0);
+        let mist_h = if river {
+            0.5 + 0.25 * h
+        } else {
+            (1.5 + h * 0.14).min(9.0)
+        };
         let mist_r = rad * 0.8;
         self.add_grid(3, 16, |s, a| {
             let ang = (a + 1.0) * std::f32::consts::PI;

@@ -361,10 +361,10 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			thin *= smoothstep(0.4, 0.66, noise3(p * 0.16 + k * 3.7));
 		}
 		float low = 0.45 + 0.55 * wall;
-		stone *= 1.0 + (0.16 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
+		stone *= 1.0 + (0.1 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
 		// The light needs a few pixels for each bed: with less, it drew them as
 		// hard stripes.
-		relief += 0.025 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
+		relief += 0.008 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
 	} else if (form == 5) {
 		// Ice: white sheets of old cracks, and rows of bubbles between them.
 		vec3 b = p + 0.35 * sin(p.yzx * 0.8);
@@ -770,7 +770,8 @@ void fragment() {
 			vec2 w = fwidth(q) * bed_lie.w / how.w;
 			// The line is rough, and not each crack opened: it runs over one
 			// bed or a few blocks, and ends.
-			off += (g - 0.7) * 0.22;
+			// (Not by the grain: with that, a crack was a band of dots.)
+			off += (noise3(world_pos * 1.7 + 30.0) - 0.5) * 0.3;
 			vec2 cell = floor(q);
 			float row = how.y > 0.5 ? k : floor(h / (bed_lie.w * 1.3));
 			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));

@@ -220,10 +220,14 @@ impl<'a> Land<'a> {
                     (44.0 * n(240.0, 19) + 5.0).max(0.0),
                 ),
             ];
-            let y = bed.at(p.x, p.z) + side(e, face, cone, ledge);
+            let wall = side(e, face, cone, ledge);
+            // Also a wall with a wide foot of loose rock gets to the top: without
+            // this, a part of one went on behind the rim as a pit of 300 m.
+            let late = (e - 150.0).max(0.0);
+            let y = bed.at(p.x, p.z) + wall + 0.012 * late * late;
             let top = over.at(wx, wz);
             let h = soft_min(y, top, round);
-            let steep = smoothstep(cone * 0.9, cone * 1.2, side(e, face, cone, ledge));
+            let steep = smoothstep(cone * 0.9, cone * 1.2, wall);
             let cut = if bedded && steep > 0.0 {
                 (self.beds.cut(h, p.x, p.z) - h) * 0.2 * steep
             } else {

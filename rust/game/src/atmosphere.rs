@@ -34,7 +34,7 @@ fn flat_ambient(top: Color, horizon: Color) -> Color {
 }
 
 /// The light in the shade of a land world, against `ambient_energy`.
-const SHADE_MORE: f32 = 1.9;
+const SHADE_MORE: f32 = 2.3;
 
 /// The light in the shade of a world of its own. A red sky over red ground gave
 /// nearly black: the ground throws light back and the eye gets used to it. So the

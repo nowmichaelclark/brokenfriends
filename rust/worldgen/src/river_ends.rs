@@ -92,6 +92,11 @@ impl Beds {
         });
         let mut found = 0;
         for m in mouths {
+            // The way of another river can take this one with it.
+            let r = self.receiver[m] as usize;
+            if r != m && wet[r] {
+                continue;
+            }
             let ground = |c: usize| heights.data[sample(c)];
             let Some(way) = self.way(m, &wet, &still, &ground, s) else {
                 continue;
@@ -134,12 +139,14 @@ impl Beds {
         let place = |c: usize| (c as i32 % cs, c as i32 / cs);
         let (mx, mz) = place(m);
         let top = ground(m);
-        // No way through the river itself.
-        let goes_to_me = |c: usize| {
-            let mut at = c;
+        // The water of a river must not come back to it. A river that ends beside the
+        // way runs into the way.
+        let comes_back = |way: &[usize]| {
+            let on: HashSet<usize> = way.iter().copied().collect();
+            let mut at = way[way.len() - 1];
             loop {
                 let r = self.receiver[at] as usize;
-                if at == m {
+                if on.contains(&r) && r != at {
                     return true;
                 }
                 if r == at || !wet[r] {
@@ -159,7 +166,7 @@ impl Beds {
             if c != m {
                 let here = match still(c) {
                     Some(level) => level < self.bed[m] + LEVEL_M,
-                    None => wet[c] && self.bed[c] < self.bed[m] + 0.1 && !goes_to_me(c),
+                    None => wet[c] && self.bed[c] < self.bed[m] + 0.1,
                 };
                 if here {
                     let mut way = vec![c];
@@ -169,7 +176,9 @@ impl Beds {
                         way.push(at);
                     }
                     way.reverse();
-                    return (way.len() > 1).then_some(way);
+                    if still(c).is_some() || !comes_back(&way) {
+                        return Some(way);
+                    }
                 }
                 if wet[c] || still(c).is_some() {
                     continue;
@@ -327,6 +336,31 @@ mod tests {
             assert!(beds.bed[r] <= beds.bed[c] || water.owner[r] != 0);
             assert!(beds.width[c] > 0.0);
             c = r;
+        }
+    }
+
+    /// A second river runs the other way, and it ends where the way of the first one
+    /// goes: the water must not run in a ring.
+    #[test]
+    fn two_rivers_never_run_in_a_ring() {
+        let (mut beds, mut water, heights) = land(0.5);
+        // No lake: each river looks for the other one.
+        water.owner = vec![0; N * N];
+        for x in 22..=40 {
+            let c = 34 * N + x;
+            (beds.width[c], beds.natural[c]) = (4.0, 4.0);
+            beds.area[c] = 500.0;
+            beds.bed[c] = 9.5;
+            beds.receiver[c] = (c - 1) as u32;
+        }
+        beds.run_on(&water, &heights, SIZES);
+        for start in [32 * N + 4, 34 * N + 40] {
+            let (mut c, mut count) = (start, 0);
+            while beds.receiver[c] as usize != c {
+                c = beds.receiver[c] as usize;
+                count += 1;
+                assert!(count < N * N, "a ring at {c}");
+            }
         }
     }
 

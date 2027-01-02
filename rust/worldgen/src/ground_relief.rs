@@ -168,10 +168,15 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// A block leans by less than this from its middle to its end, in metres.
+const TILT_M: f32 = 0.15;
+
 /// A block of a net: its own height, its own lean, and a cleft round it.
 /// `drop`: how much lower the lowest block is; `cleft`: how deep and how wide.
 fn block(c: &Plate, drop: f32, lean: f32, cleft: (f32, f32)) -> f32 {
     let tilt = lean * (c.from[0] * (c.own[0] - 0.5) + c.from[1] * (c.own[1] - 0.5));
+    // (The end of a long slab stood over the map, and was cut flat.)
+    let tilt = tilt / (1.0 + tilt.abs() / TILT_M);
     let top = -drop * c.own[0] * c.own[1] + tilt;
     top - cleft.0 * (1.0 - smooth(0.25 * cleft.1, cleft.1, c.edge))
 }

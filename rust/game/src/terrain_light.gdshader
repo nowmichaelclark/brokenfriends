@@ -94,6 +94,9 @@ uniform float grain_gain = 1.2;
 // The mean of the tile (linear), how strong the tile is, and its pixels for
 // each metre.
 uniform float grain_flat = 0.72;
+// How much of the light on the ground follows the flat faces of the mesh (1) and
+// not the smooth normal (0).
+uniform float face_part : hint_range(0.0, 1.0) = 0.7;
 // How strong the small grit is that shows near the eye.
 uniform float grit_part : hint_range(0.0, 1.0) = 0.8;
 uniform float grain_more = 1.5;
@@ -112,6 +115,11 @@ uniform float hollow_high = 1.3;
 uniform float relief_deep_m = 0.36;
 uniform float sky_side = 1.0;
 uniform float relief_slope = 2.0;
+// Far away the joints of the tile are thinner than a pixel. There the same tile
+// is this much larger: the big joints of a mountain. 1: none.
+uniform float far_tile = 5.7;
+// How strong that is.
+uniform float far_part : hint_range(0.0, 1.5) = 1.1;
 group_uniforms;
 
 varying vec3 v_vertex;
@@ -307,6 +315,12 @@ void fragment() {
 	LIGHT_VERTEX = VERTEX + face * lift_m + mat3(VIEW_MATRIX) * v_back;
 	// The sand of a dune takes up to 0.35 from the alpha.
 	float sand = clamp((1.0 - colour.a) * 2.83, 0.0, 1.0);
+	// Rock has flat faces with edges between them. The smooth normal alone
+	// makes each step and each ridge look like soft clay.
+	// Soil on level ground stays soft.
+	float steep_part = 1.0 - smoothstep(0.72, 0.92, dot(n, VIEW_MATRIX[1].xyz));
+	n = normalize(mix(n, face, face_part * steep_part * (1.0 - sand)));
+	NORMAL = n;
 	if (ripple_wind != vec2(0.0)) {
 		vec2 across = vec2(-ripple_wind.y, ripple_wind.x);
 		vec2 at = vec2(dot(v_vertex.xz, ripple_wind), dot(v_vertex.xz, across));
@@ -331,7 +345,16 @@ void fragment() {
 	float level = 0.5 * log2(max(max(dot(wide_x, wide_x), dot(wide_y, wide_y)), 1e-8) * grain_px * grain_px);
 	float grain = grain_flat;
 	float near = 1.0 - smoothstep(3.4, 4.4, level);
-	if (near > 0.0) {
+	// A shape that is one pixel wide is no shape: the large one starts there.
+	float far = 0.0;
+	// (Level ground far away is seen from the side: no joint shows there.)
+	if (relief_m > 0.0 && far_tile > 1.0) {
+		far = smoothstep(1.9, 2.4, level);
+		near = 1.0 - far;
+		far *= (1.0 - smoothstep(4.9, 5.9, level)) * steep_part;
+		far = far < 0.1 ? 0.0 : far;
+	}
+	if (near + far > 0.0) {
 		// The smooth normal picks the side that the tile lies on, so it goes on from
 		// one triangle to the next. Where that draws it out in streaks (a steep
 		// triangle with a flat smooth normal), the face picks it.
@@ -343,10 +366,19 @@ void fragment() {
 		bool to_x = !flat_on && out_to.x > out_to.z;
 		vec2 on = flat_on ? v_vertex.xz : (to_x ? v_vertex.zy : v_vertex.xy);
 		if (relief_m > 0.0) {
-			// The grain and the shape of the ground are in one tile: one read.
-			vec4 shape = textureLod(relief_map, on / relief_m, max(level + 1.0, 0.0));
-			grain = mix(grain, shape.r, near);
-			float part = near * (v_relief.x + v_relief.y);
+			// The grain and the shape of the ground are in one tile: one read, and
+			// two where the small tile goes over into the large one.
+			vec4 shape = vec4(grain_flat, 0.5, 0.5, 1.0);
+			if (near > 0.0) {
+				shape = mix(shape, textureLod(relief_map, on / relief_m, max(level + 1.0, 0.0)), near);
+			}
+			if (far > 0.0) {
+				vec4 big = textureLod(relief_map, on.yx / (relief_m * far_tile), max(round(level + 1.0 - log2(far_tile)), 0.0));
+				big.gb = big.bg;
+				shape += (big - vec4(grain_flat, 0.5, 0.5, 1.0)) * vec4(0.5, 1.0, 1.0, 1.0) * far * far_part;
+			}
+			grain = shape.r;
+			float part = v_relief.x + v_relief.y;
 			vec2 lean = (shape.gb * 2.0 - 1.0) * relief_slope * part;
 			vec3 along = to_x ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[0].xyz;
 			vec3 up = flat_on ? VIEW_MATRIX[2].xyz : VIEW_MATRIX[1].xyz;

@@ -1320,6 +1320,86 @@ pub(crate) fn forget_dry_cells(water: &mut Water) {
     }
 }
 
+/// Two falls that follow each other down one cliff, with no level water between
+/// them, are one fall. The sheet of the upper one flew out and ended in the air,
+/// over the start of the lower one. On a ledge the two stay two.
+pub(crate) fn join_split_falls(water: &mut Water) {
+    const SAME_M: f32 = 1.2;
+    /// The water goes down by this for each metre on both sides of the joint.
+    const STEEP: f32 = 1.5;
+    const NEAR_M: f32 = 4.0;
+    // The lower one goes on down at once. A little later it can reach its ledge.
+    const LOW: (f32, f32) = (1.0, 1.4);
+    // How steep a course is over its first `near` metres, from the end that comes
+    // first.
+    fn steep<'a>(pts: impl Iterator<Item = &'a crate::fall_site::CoursePoint>, near: f32) -> f32 {
+        let mut first: Option<&crate::fall_site::CoursePoint> = None;
+        let mut out = 0.0;
+        for p in pts {
+            let s = *first.get_or_insert(p);
+            let run = (p.x - s.x).hypot(p.z - s.z);
+            out = (p.bed - s.bed).abs() / run.max(0.1);
+            if run > near {
+                break;
+            }
+        }
+        out
+    }
+    let falls = &mut water.falls;
+    let mut a = 0;
+    while a < falls.len() {
+        let after = falls[a].course.pts.last().copied().filter(|_| {
+            let f = &falls[a];
+            let sheer = steep(f.course.pts.iter().rev(), NEAR_M) > STEEP;
+            sheer && f.joins.is_none() && f.hole.is_none() && f.feature.of_river()
+        });
+        let next = after.and_then(|e| {
+            falls.iter().enumerate().position(|(i, f)| {
+                let s = f.course.pts.first();
+                i != a
+                    && f.hole.is_none()
+                    && steep(f.course.pts.iter(), LOW.1) > LOW.0
+                    && s.is_some_and(|s| {
+                        (s.x - e.x).hypot(s.z - e.z) < SAME_M && (s.bed - e.bed).abs() < SAME_M
+                    })
+            })
+        });
+        let Some(b) = next else {
+            a += 1;
+            continue;
+        };
+        let low = falls.remove(b);
+        for f in falls.iter_mut() {
+            f.joins = f.joins.map(|j| match j as usize {
+                j if j == b => a as u32,
+                j => j as u32,
+            });
+        }
+        // The numbers after the one that went away are one lower.
+        let less = |j: u32| if j as usize > b { j - 1 } else { j };
+        for f in falls.iter_mut() {
+            f.joins = f.joins.map(less);
+        }
+        let a_now = less(a as u32) as usize;
+        for (i, f) in falls.iter_mut().enumerate() {
+            f.number = i as u32;
+        }
+        let f = &mut falls[a_now];
+        let steps = f.course.pts.len() - 1;
+        f.course.pts.extend(low.course.pts.iter().skip(1));
+        f.course.foot = steps + low.course.foot;
+        f.path.extend(low.path.iter().skip(1));
+        f.widths.extend(low.widths.iter().skip(1));
+        f.cells.extend(low.cells.iter().copied());
+        f.width_m = f.width_m.max(low.width_m);
+        f.height_m += low.height_m;
+        f.length_m += low.length_m;
+        f.joins = low.joins.map(less).filter(|j| *j as usize != a_now);
+        // (The same fall once more: a third part can follow.)
+        a = a_now;
+    }
+}
+
 /// A fall that went away leaves its samples: the mesh of the river has holes
 /// there, because the sheet of the fall was to draw them. A sample at the side
 /// of a fall that its sheet does not reach leaves one too.
@@ -1382,6 +1462,15 @@ pub(crate) fn share_looks(water: &mut Water) {
             }
         }
     }
+    // The waters that are one water. A chain of ponds has one look: that of the
+    // largest in it. Pair by pair, the look of a pond depended on the order.
+    let mut group: Vec<usize> = (0..water.bodies.len()).collect();
+    let root = |group: &[usize], mut k: usize| {
+        while group[k] != k {
+            k = group[k];
+        }
+        k
+    };
     for pair in pairs {
         let (a, b) = (pair.0 as usize - 1, pair.1 as usize - 1);
         let lake = |k: usize| water.bodies[k].kind != WaterKind::River;
@@ -1392,13 +1481,21 @@ pub(crate) fn share_looks(water: &mut Water) {
         if !same && (glows || !small || !meet.contains(&pair)) {
             continue;
         }
+        let (a, b) = (root(&group, a), root(&group, b));
         let (to, from) = if water.bodies[a].wet_samples < water.bodies[b].wet_samples {
             (a, b)
         } else {
             (b, a)
         };
+        group[to] = from;
+    }
+    for k in 0..group.len() {
+        let from = root(&group, k);
+        if from == k {
+            continue;
+        }
         let of = water.bodies[from].clone();
-        let to = &mut water.bodies[to];
+        let to = &mut water.bodies[k];
         to.look = of.look;
         to.deep_colour = of.deep_colour;
         to.clarity_m = of.clarity_m;

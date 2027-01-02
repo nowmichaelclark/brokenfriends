@@ -13,6 +13,7 @@
 pub mod benches;
 pub mod cliffs;
 mod coasts;
+pub mod facets;
 pub mod flats;
 mod forms;
 pub mod great;

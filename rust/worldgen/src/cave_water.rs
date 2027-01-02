@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::cave_light::Lamps;
 use crate::cave_shore::{self, Surface};
-use crate::caves::forms::{Gours, PoolPlan, DIP};
+use crate::caves::forms::{Gours, PoolPlan, DIP, RIVER_LAKE};
 use crate::caves::{Caves, EdgeKind, HookKind, MouthKind, VoidKind};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
@@ -692,6 +692,28 @@ pub fn under_rock_note(lake: [f32; 3]) -> &'static str {
     near.map_or(UNDER_ROCK[0].0, |n| n.0)
 }
 
+/// The one look of the water of a cave that a river made. `None` for the others.
+fn river_look(
+    seed: u32,
+    sys: &crate::caves::CaveSystem,
+    mood: Mood,
+    mineral: Option<&CaveTable>,
+) -> Option<CaveLook> {
+    let of_river = |p: &PoolPlan| p.note == RIVER_LAKE || p.note == DIP;
+    if !sys.extra.pools.iter().any(of_river) {
+        return None;
+    }
+    let mut r = Rng::new(seed ^ sys.key, 901);
+    Some(match r.pick(&[1.0, 0.7, 0.35, 0.2, 0.25]) {
+        _ if mineral.is_some() => CaveLook::pick(&mut r, mood, mineral),
+        0 => CaveLook::Turquoise,
+        1 => CaveLook::Clear,
+        2 => CaveLook::Milky,
+        3 => CaveLook::GlowBlue,
+        _ => CaveLook::Silty,
+    })
+}
+
 /// The look that a plan asks for, if it is the water of a way under the rock.
 fn under_rock_look(note: &str) -> Option<CaveLook> {
     UNDER_ROCK.iter().find(|n| n.0 == note).map(|n| n.1)
@@ -889,6 +911,22 @@ impl Gen<'_> {
         self.taken.get(&c).is_some_and(|all| {
             all.iter()
                 .any(|&o| near(o, level) || near((floor, level), o.1))
+        })
+    }
+
+    /// True if the floor at `at` ends beside a drop within `r`.
+    fn at_an_edge(&self, at: [f32; 3], r: f32) -> bool {
+        if self.caves.grain.is_none() {
+            return false;
+        }
+        let air = |q: [f32; 3]| self.caves.cave_value(q) < -0.3;
+        (0..16).any(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let far = if k < 8 { r + 0.5 } else { 0.5 * r };
+            let (x, z) = (at[0] + far * a.cos(), at[2] + far * a.sin());
+            [0.4, -0.6, -1.4, -2.2]
+                .iter()
+                .all(|up| air([x, at[1] + up, z]))
         })
     }
 
@@ -1138,7 +1176,7 @@ impl Gen<'_> {
             return (wet.len() >= 4).then_some((wet, plan.level));
         }
         let start = self.cell_of(plan.at[0], plan.at[2]);
-        if under_rock_look(plan.note).is_some() {
+        if under_rock_look(plan.note).is_some() || self.under.contains_key(&id) {
             return self.under.remove(&id);
         }
         // A basin whose rim is lower than planned gets less water.
@@ -1415,11 +1453,28 @@ impl CaveWater {
                 }
             }
         }
+        // So do the lakes of a river: its parts end in them.
+        for (si, sys) in caves.systems.iter().enumerate() {
+            for (pi, plan) in sys.extra.pools.iter().enumerate() {
+                if plan.note != RIVER_LAKE {
+                    continue;
+                }
+                if let Some((wet, level)) = gen.planned((si, pi), plan) {
+                    for (&c, &f) in &wet {
+                        gen.take(c, f, level);
+                    }
+                    gen.under.insert((si, pi), (wet, level));
+                }
+            }
+        }
         for (si, sys) in caves.systems.iter().enumerate() {
             let mood = system_moods[si];
             let ch = mood.chances();
             let mut rng = Rng::new(caves.seed ^ sys.key, 100);
             let look = CaveLook::pick(&mut rng, mood, mineral);
+            // All the water of a river is one water: its pools, its lakes and its
+            // streams.
+            let river = river_look(caves.seed, sys, mood, mineral);
 
             // Falls first: their feet are pool starts.
             let mut starts: Vec<Start> = Vec::new();
@@ -1513,6 +1568,7 @@ impl CaveWater {
                 } else {
                     CaveLook::pick(&mut rng, mood, mineral)
                 };
+                let stream_look = river.unwrap_or(stream_look);
                 let stream_look = if stream_look == CaveLook::Mud {
                     CaveLook::Silty
                 } else {
@@ -1649,6 +1705,7 @@ impl CaveWater {
                     _ => CaveLook::GlowGreen,
                 };
                 let pool_look = under_rock_look(plan.note).unwrap_or(pool_look);
+                let pool_look = river.unwrap_or(pool_look);
                 if under_rock_look(plan.note).is_none() {
                     for (&c, &f) in &wet {
                         gen.take(c, f, lvl);
@@ -1670,6 +1727,7 @@ impl CaveWater {
                 } else {
                     CaveLook::pick(&mut rng, mood, mineral)
                 };
+                let pool_look = river.unwrap_or(pool_look);
                 let Some((wet, lvl)) = gen.pool(s, mood, &mut rng) else {
                     continue;
                 };
@@ -2078,6 +2136,12 @@ fn make_stream(
             _ => true,
         }
     };
+    // A shelf over a hall: the water would end in the open at its edge.
+    let edge: Vec<bool> = pts
+        .iter()
+        .zip(&floor)
+        .map(|((p, r), f)| f.is_some_and(|f| gen.at_an_edge([p[0], f, p[2]], *r)))
+        .collect();
     // The longest gentle run with a floor and no landing or mouth.
     let mut best = (0usize, 0usize);
     let mut run_start = None;
@@ -2085,6 +2149,7 @@ fn make_stream(
         let ok = i < pts.len()
             && floor[i].is_some()
             && !steep(i)
+            && !edge[i]
             && !gen.keep.iter().any(|k| {
                 let (dx, dz) = (pts[i].0[0] - k.x, pts[i].0[2] - k.z);
                 // The water beside the line stays out too.
@@ -2252,6 +2317,27 @@ fn make_stream(
     if cells.len() < 8 {
         gen.note("stream: too few wet cells");
         return None;
+    }
+    if gen.caves.grain.is_some() {
+        let air = |q: (i32, i32), y: f32| {
+            let (x, z) = gen.world(q);
+            [0.3, 1.0, 2.0]
+                .iter()
+                .all(|d| gen.caves.cave_value([x, y - d, z]) < -0.3)
+        };
+        let open = cells
+            .iter()
+            .filter(|(c, w)| {
+                [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|d| {
+                    let q = (c.0 + d.0, c.1 + d.1);
+                    !cells.contains_key(&q) && air(q, w.level)
+                })
+            })
+            .count();
+        if 12 * open > cells.len() {
+            gen.note("stream: hangs over an edge");
+            return None;
+        }
     }
     let max_depth = cells.values().fold(0.0f32, |m, w| m.max(w.level - w.floor));
     let top = level[0];

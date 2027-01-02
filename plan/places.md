@@ -96,6 +96,26 @@ forms put on a slope looked like a wall that somebody had built.)
   (`keep_the_crust` in `cave_mesh.rs`).
 - A great canyon has one river with one bed from side to side (`open_way` in
   `landform/valleys.rs`). Its walls have ledges and side canyons.
+- A river cave is narrow where a hard band crosses it, and opens into halls
+  with a lake or a stream below ledges (`caves/kinds/river.rs`). Old river beds
+  are balconies in the wall. Two river caves keep apart.
+- The river cuts a trench of 2.4 to 4.6 m in the floor. It winds from wall to
+  wall, and the old floor stays as shelves. One cave has one colour of water.
+- Water in a cave stops before an opening in a wall, and does not hang there.
+
+## Rock with no layers (2027-01-02)
+
+Granite, marble and quartzite have no beds. Cracks cut them in slabs.
+
+- `landform/facets.rs` cuts a steep slope along two nets of cracks: slabs 17 to
+  32 m wide, and small ones of 9 by 5 m. Granite gets the full cut, and basalt
+  40% of it. Domes stay round, because they shed curved sheets.
+- The ground colour of such rock has slab tones and upright veins, not layers.
+- The baked light knows the edges, the cracks and the side to the sky
+  (`face_light` in `crags.rs`). A mountain 800 m away shows its faces at no cost
+  for each frame.
+- Two falls that follow each other down one cliff are one fall
+  (`join_split_falls` in `rims.rs`).
 
 ## Scale
 

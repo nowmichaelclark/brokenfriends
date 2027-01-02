@@ -571,12 +571,14 @@ pub(super) fn build(
         .collect();
     ways.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut dug = 0;
+    let mut lines: Vec<(usize, river::Line)> = Vec::new();
     for &(_, i, line) in ways.iter().take(160) {
         if dug == rivers {
             break;
         }
         let q = &all[i];
-        if !made.iter().all(|s| far_from(s, q, 60.0)) {
+        let alone = |(k, l): &(usize, river::Line)| river::apart((&all[*k], l), (q, &line));
+        if !made.iter().all(|s| far_from(s, q, 60.0)) || !lines.iter().all(alone) {
             continue;
         }
         let key = hash2(q.key as i32, 0x51EF, zone.seed);
@@ -589,6 +591,7 @@ pub(super) fn build(
         deep::break_into(&mut d, &mut r, CaveKind::Stream);
         if let Some(s) = done(d, CaveKind::Stream, key, made.len()) {
             add(&mut g, s, made);
+            lines.push((i, line));
             dug += 1;
         }
     }

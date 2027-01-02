@@ -295,7 +295,9 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
 		gap *= wide / max(wide, vec3(px));
 		float crack = max(gap.x, max(gap.y, gap.z));
-		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.32), d)) * open_to;
+		// (The next set of cracks starts at 0.15 of a block. Where the round edge went
+		// past that, it stopped at once: a line of stitches.)
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(min(0.32, 0.14 * size)), d)) * open_to;
 		float worn = max(round_off.x, max(round_off.y, round_off.z));
 		// Dust fills the cracks of a floor: with their full depth they looked
 		// like hoses that lie there.
@@ -304,7 +306,8 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		worn *= dusty;
 		float own = hash3(block + 2.0);
 		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
-		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
+		// (A crack is as thin as a pixel: as a shape it was a row of teeth.)
+		relief -= 0.16 * worn * worn * seen;
 		float near = (1.0 - smoothstep(0.008, 0.03, px)) * (1.0 - crack);
 		if (near > 0.0) {
 			float gem = smoothstep(0.68, 0.78, noise3(p * 26.0));
@@ -359,10 +362,10 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 			thin *= smoothstep(0.4, 0.66, noise3(p * 0.16 + k * 3.7));
 		}
 		float low = 0.45 + 0.55 * wall;
-		stone *= 1.0 + (0.16 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
+		stone *= 1.0 + (0.1 * (wave - 0.5) * thin + 0.26 * band * low - 0.4 * cut * low) * seen;
 		// The light needs a few pixels for each bed: with less, it drew them as
 		// hard stripes.
-		relief += 0.025 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
+		relief += 0.008 * wave * thin * seen * (1.0 - smoothstep(0.006, 0.02, px));
 	} else if (form == 5) {
 		// Ice: white sheets of old cracks, and rows of bubbles between them.
 		vec3 b = p + 0.35 * sin(p.yzx * 0.8);
@@ -570,10 +573,16 @@ void fragment() {
 		vec2 pixel_x = vec2(length(dFdx(gp)), 0.0);
 		vec2 pixel_y = vec2(0.0, length(dFdy(gp)));
 		float rough_g = textureGrad(grain, guv * 1.7, pixel_x * 1.7, pixel_y * 1.7).r;
-		float fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
-		if (next_to > 0.01 && dist < 45.0) {
+		bool two = next_to > 0.01 && dist < 45.0;
+		if (two) {
 			rough_g = mix(rough_g, textureGrad(grain, guv_2 * 1.7, pixel_x * 1.7, pixel_y * 1.7).r, next_to);
-			fine_g = mix(fine_g, textureGrad(grain, guv_2.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r, next_to);
+		}
+		float fine_g = 0.8;
+		if (fine > 0.0) {
+			fine_g = textureGrad(grain, guv.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r;
+			if (two) {
+				fine_g = mix(fine_g, textureGrad(grain, guv_2.yx * 11.0, pixel_x * 11.0, pixel_y * 11.0).r, next_to);
+			}
 		}
 		// Far away only the large blots of the grain are left: they looked like a
 		// picture out of focus.
@@ -584,6 +593,9 @@ void fragment() {
 		// One bump all over looked like leather. A floor of dust is nearly flat.
 		worn_to *= worn_to * (1.0 - 0.6 * smoothstep(0.75, 0.95, nw.y));
 		relief = rough_g * mix(0.01, 0.07, worn_to) + fine_g * mix(0.003, 0.014, worn_to) * fine;
+		// With the tile of the rock, the grain is a tone and hardly a shape: the
+		// texels of it, so large, were a weave of small ridges on the wall.
+		relief *= relief_on > 0.0 ? 0.2 : 1.0;
 	}
 	vec2 tile = world_pos.xz / ground_tile_m;
 	vec2 tile_dx = dFdx(tile);
@@ -759,7 +771,8 @@ void fragment() {
 			vec2 w = fwidth(q) * bed_lie.w / how.w;
 			// The line is rough, and not each crack opened: it runs over one
 			// bed or a few blocks, and ends.
-			off += (g - 0.7) * 0.22;
+			// (Not by the grain: with that, a crack was a band of dots.)
+			off += (noise3(world_pos * 1.7 + 30.0) - 0.5) * 0.3;
 			vec2 cell = floor(q);
 			float row = how.y > 0.5 ? k : floor(h / (bed_lie.w * 1.3));
 			vec2 open = step(vec2(hash3(vec3(cell.x, row, 5.0 + cell.y)), hash3(vec3(cell.y, row, 9.0 + cell.x))), vec2(0.6));
@@ -768,10 +781,11 @@ void fragment() {
 			// It gets thin and fades out, so it does not look drawn.
 			float gone = smoothstep(0.3, 0.62, broad);
 			float c = max(line(off.x, 0.012 + 0.02 * gone, w.x) * along.x * open.x, line(off.y, 0.012 + 0.02 * gone, w.y) * along.y * open.y);
-			// It is a cut, so the light shows it. As a dark line it looked drawn.
+			// It is a cut, so the light shows it. As a dark line it looked drawn. (With
+			// the tile of the rock there are cuts enough, and this one is a stain.)
 			c *= how.z * gone * mix(0.15, 1.0, steep);
-			relief -= 0.09 * c;
-			stone *= 1.0 - 0.14 * c;
+			relief -= relief_on > 0.0 ? 0.0 : 0.09 * c;
+			stone *= 1.0 - (relief_on > 0.0 ? 0.3 : 0.14) * c;
 		}
 		// Speckles of a grainy rock.
 		stone *= 1.0 + look.x * (g - 0.7) * 1.3;

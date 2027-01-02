@@ -508,6 +508,10 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         if l.kind != crate::landform::Kind::GreatFall {
             crate::landform::cliffs::runnels(&mut eroded, g);
             crate::landform::flats::roll(&mut eroded, g);
+            // The last of them, so the small runnels do not hide the flat faces.
+            if l.kind != crate::landform::Kind::Domes {
+                crate::landform::facets::cut(&mut eroded, g, rivers.as_ref());
+            }
         }
     }
     if let Some(b) = land.as_ref().filter(|b| rock && b.cataract.is_none()) {
@@ -1196,6 +1200,7 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
             crate::landform::outcrops::stand(&mut heights, &water, g, &mut bare);
             crate::rims::shoulder_rivers(&water, &mut heights);
             crate::rims::ease_ribs(&water, &mut heights);
+            crate::rims::join_split_falls(&mut water);
             crate::rims::narrow_falls(&mut water, &heights);
             crate::rims::free_buried_falls(&water, &mut heights);
             crate::rims::clear_lost_falls(&mut water);
@@ -1501,12 +1506,23 @@ impl Zone {
         let half = size as f32 * 0.5;
         let seed = self.seed;
         let light = shape_light(&self.heights);
+        let faces = self
+            .land
+            .is_some()
+            .then(|| crate::crags::face_light(&self.heights));
         // The tone of the thin rock layers, from low to high.
         let mut sums = vec![0.0f64];
         for i in 0..LAYERS {
             let own = gradient_noise(i as f32 / 16.0, 7.5, seed ^ 0x51ED_6E04).value;
             sums.push(sums[i] + f64::from(own));
         }
+        // Rock with no beds has no layers of colour: each slab has its tone, water
+        // leaves streaks on the walls, and the minerals stand in upright veins.
+        let solid = self.geology.as_ref().filter(|_| {
+            self.strata.is_none() && self.land.as_ref().is_some_and(|l| !l.kind.loose())
+        });
+        let vein = solid.map(|g| g.joints[1]);
+        let tones = solid.and_then(|g| crate::landform::facets::tones(g, half * spacing));
         // Some layers have a mineral of their own.
         let minerals = crate::looks::Minerals::new(palette, seed);
         // The height where the lowest and the highest ground start.
@@ -1532,7 +1548,11 @@ impl Zone {
         let lies = slow(&|x, z| gradient_noise(x / 95.0, z / 95.0, seed ^ 0x51ED_6E03).value);
         let mut out = vec![[0u8; 3]; size * size];
         out.par_chunks_mut(size).enumerate().for_each(|(z, row)| {
-            let light = light(z);
+            let mut light = light(z);
+            if let Some(faces) = &faces {
+                let own = faces(z);
+                light.iter_mut().zip(own).for_each(|(l, f)| *l *= f);
+            }
             let patches = read_row(&patches, n, SLOW, z, size);
             let lies = read_row(&lies, n, SLOW, z, size);
             for (x, px) in row.iter_mut().enumerate() {
@@ -1540,7 +1560,15 @@ impl Zone {
                 let patches = patches[x];
                 let bare = g.rock * (1.0 - g.sand);
                 // Thin layers in the steep rock, in the lie of the ledges.
-                let u = (self.heights.data[z * size + x] + lies[x] * 9.0) / 2.3 * 16.0;
+                let (wx, wz) = ((x as f32 - half) * spacing, (z as f32 - half) * spacing);
+                let u = match vein {
+                    Some(v) => (wx * v[0] + wz * v[1] + lies[x] * 30.0) / 6.0 * 16.0,
+                    None => (self.heights.data[z * size + x] + lies[x] * 9.0) / 2.3 * 16.0,
+                };
+                let ash_part = match vein {
+                    Some(_) => smoothstep(-0.2, 0.3, patches),
+                    None => g.ash,
+                };
                 let mut c = mix(ochre, dust, (patches * 0.9 + 0.5).clamp(0.0, 1.0));
                 match &self.strata {
                     // A layer also shows on the loose rock of its own slope.
@@ -1551,7 +1579,7 @@ impl Zone {
                         let h = self.heights.data[z * size + x] + lies[x] * 3.0;
                         c = mix(c, layers.at(h, at(x), at(z), palette), part);
                     }
-                    None => c = mix(c, mix(rust, ash, g.ash), g.rock),
+                    None => c = mix(c, mix(rust, ash, ash_part), g.rock),
                 }
                 if let Some(shows) = self.bare.get(z * size + x) {
                     let part = f32::from(*shows) / 255.0 * (1.0 - g.rock) * (1.0 - g.sand);
@@ -1562,7 +1590,7 @@ impl Zone {
                                 let h = self.heights.data[z * size + x] + lies[x] * 3.0;
                                 layers.at(h, at(x), at(z), palette)
                             }
-                            None => mix(rust, ash, g.ash),
+                            None => mix(rust, ash, ash_part),
                         };
                         // Dust lies on it, more in some places.
                         let clean = (0.62 + 0.5 * patches).clamp(0.3, 0.85);
@@ -1607,7 +1635,11 @@ impl Zone {
                     c = mix(c, own, f32::from(*on) / 255.0);
                 }
                 let mut tone = light[x];
-                if bare > 0.0 {
+                if let (Some(_), true) = (vein, bare > 0.0) {
+                    let own = tones.as_ref().map_or(0.0, |t| t(wx, wz));
+                    let streak = gradient_noise(wx / 3.1, wz / 3.1, seed ^ 0x57EA).value;
+                    tone *= 1.0 + bare * (0.16 * own + 0.14 * streak);
+                } else if bare > 0.0 {
                     // The mean over the height that the sample covers: on a
                     // steep face one sample goes over some layers, and the
                     // tone of one of them made a grid of stripes.

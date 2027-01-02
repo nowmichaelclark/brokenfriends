@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::cave_light::Lamps;
 use crate::cave_shore::{self, Surface};
-use crate::caves::forms::{Gours, PoolPlan, DIP, RIVER_LAKE};
+use crate::caves::forms::{Gours, PoolPlan, Trench, DIP, RIVER_LAKE};
 use crate::caves::{Caves, EdgeKind, HookKind, MouthKind, VoidKind};
 use crate::heightmap::HeightMap;
 use crate::noise::hash01;
@@ -425,6 +425,8 @@ pub enum FallSource {
     WallOutlet,
     /// Down a sinkhole from the ground (rain water that comes in).
     Sink,
+    /// A river in a cave, over a step of its bed.
+    River,
 }
 
 impl FallSource {
@@ -433,6 +435,7 @@ impl FallSource {
             FallSource::Ledge => "ledge",
             FallSource::WallOutlet => "wall_outlet",
             FallSource::Sink => "sink",
+            FallSource::River => "river",
         }
     }
 }
@@ -1537,8 +1540,21 @@ impl CaveWater {
 
             // Streams down the tunnels.
             let mut streams: Vec<CaveBody> = Vec::new();
+            if let Some(look) = river {
+                let (s, f) = river_down(&mut gen, si, &sys.extra.beds, look, &mut rng);
+                streams.extend(s);
+                falls.extend(f);
+            }
+            // The water of a river goes on over its falls: nothing seeps from it.
+            let of_river = streams.len();
+            for f in &mut falls {
+                if f.source == FallSource::River {
+                    f.sky = [f.top, f.bottom]
+                        .map(|q| caves.sky_visibility(ground, [q[0], q[1] + 0.5, q[2]]));
+                }
+            }
             for (ei, e) in sys.edges.iter().enumerate() {
-                if e.kind != EdgeKind::Tunnel {
+                if e.kind != EdgeKind::Tunnel || river.is_some() {
                     continue;
                 }
                 // Where the caves have cut stream beds, the streams run in
@@ -1574,9 +1590,16 @@ impl CaveWater {
                 } else {
                     stream_look
                 };
-                if let Some(b) =
-                    make_stream(&mut gen, si, &path, &radii, depth, stream_look, &mut rng)
-                {
+                if let Some(b) = make_stream(
+                    &mut gen,
+                    si,
+                    &path,
+                    &radii,
+                    depth,
+                    stream_look,
+                    &mut rng,
+                    false,
+                ) {
                     gen.note("stream: made");
                     streams.push(b);
                 }
@@ -1587,11 +1610,11 @@ impl CaveWater {
             // the hollow where it stops, which can hold a pool.
             let mut sources: Vec<([f32; 3], CaveLook, Option<usize>)> = Vec::new();
             for (fi, f) in falls.iter().enumerate() {
-                if f.source != FallSource::Sink {
+                if f.source != FallSource::Sink && f.source != FallSource::River {
                     sources.push((f.bottom, f.look, Some(fi)));
                 }
             }
-            for b in &streams {
+            for b in &streams[of_river..] {
                 if let Some(end) = b.line.last() {
                     sources.push((*end, b.look, None));
                 }
@@ -1606,7 +1629,9 @@ impl CaveWater {
                     let width = rng.range(0.6, 2.2);
                     let radii = vec![width; up.len()];
                     let depth = rng.range(0.06, 0.16);
-                    if let Some(b) = make_stream(&mut gen, si, &up, &radii, depth, rl, &mut rng) {
+                    if let Some(b) =
+                        make_stream(&mut gen, si, &up, &radii, depth, rl, &mut rng, false)
+                    {
                         gen.note("rivulet: made");
                         rivulets.push(b);
                     }
@@ -2102,6 +2127,71 @@ fn lowest_floor(
     best
 }
 
+/// A river down its beds (`caves/kinds/river.rs`): a stream on each level, and a
+/// fall at each step from one level to the next one.
+fn river_down(
+    gen: &mut Gen,
+    system: usize,
+    beds: &[Trench],
+    look: CaveLook,
+    rng: &mut Rng,
+) -> (Vec<CaveBody>, Vec<CaveFall>) {
+    /// The next level starts this much higher, in less than this far.
+    const STEP_M: (f32, f32) = (0.7, 0.9);
+    let (mut streams, mut falls) = (Vec::new(), Vec::new());
+    let depth = gen.caves.params.forms.bed_depth_m * rng.range(0.5, 0.75);
+    for t in beds.iter().filter(|t| t.path.len() > 2) {
+        let line: Vec<_> = t.path.iter().map(|q| [q[0], q[1] + 1.2, q[2]]).collect();
+        let wide: Vec<f32> = t.half_width_m.iter().map(|w| w + 0.7).collect();
+        let b = make_stream(gen, system, &line, &wide, depth, look, rng, true);
+        gen.note(if b.is_some() {
+            "river: a level"
+        } else {
+            "river: a level with no water"
+        });
+        streams.extend(b);
+    }
+    for two in beds.windows(2) {
+        let (Some(&foot), Some(&lip)) = (two[0].path.last(), two[1].path.first()) else {
+            continue;
+        };
+        let (dx, dz) = (foot[0] - lip[0], foot[2] - lip[2]);
+        let l = dx.hypot(dz);
+        if l > STEP_M.1 || lip[1] - foot[1] < STEP_M.0 || l < 1e-3 {
+            continue;
+        }
+        // Down the stream is back along the line.
+        let dir = [dx / l, dz / l];
+        let at = |m: f32, y: f32| [lip[0] + m * dir[0], y, lip[2] + m * dir[1]];
+        let (up, land) = (at(-2.4, lip[1] + 1.2), at(1.5, lip[1]));
+        let (Some(top), Some(low)) = (
+            gen.floor(gen.cell_of(up[0], up[2]), up[1]),
+            gen.floor(gen.cell_of(land[0], land[2]), land[1]),
+        ) else {
+            gen.note("river: a step with no floor");
+            continue;
+        };
+        if !(0.6..=14.0).contains(&(top - low)) {
+            gen.note("river: a step that is no fall");
+            continue;
+        }
+        falls.push(CaveFall {
+            source: FallSource::River,
+            system,
+            top: [lip[0], top + 0.5 * depth, lip[2]],
+            bottom: [land[0], low, land[2]],
+            dir,
+            width_m: 1.5 * two[1].half_width_m[0],
+            look,
+            colour: look.colour(),
+            sky: [0.0; 2],
+            pool: None,
+        });
+        gen.note("river: a fall");
+    }
+    (streams, falls)
+}
+
 /// Makes a stream along a tunnel path, or `None` if the tunnel floor
 /// does not hold one.
 fn make_stream(
@@ -2112,6 +2202,7 @@ fn make_stream(
     depth: f32,
     look: CaveLook,
     rng: &mut Rng,
+    river: bool,
 ) -> Option<CaveBody> {
     let pts = resample(path, radii, gen.cell);
     // The floor under each point of the line.
@@ -2148,8 +2239,8 @@ fn make_stream(
     for i in 0..=pts.len() {
         let ok = i < pts.len()
             && floor[i].is_some()
-            && !steep(i)
-            && !edge[i]
+            // (A river is cut in parts at its falls: it runs to their lips.)
+            && (river || !steep(i) && !edge[i])
             && !gen.keep.iter().any(|k| {
                 let (dx, dz) = (pts[i].0[0] - k.x, pts[i].0[2] - k.z);
                 // The water beside the line stays out too.
@@ -2168,7 +2259,9 @@ fn make_stream(
         }
     }
     let (a, b) = best;
-    if ((b - a) as f32) * gen.cell < gen.p.stream_min_m {
+    // Between two falls a level can be short.
+    let least_m = if river { 4.0 } else { gen.p.stream_min_m };
+    if ((b - a) as f32) * gen.cell < least_m {
         gen.note("stream: no long run of floor");
         return None;
     }
@@ -2179,7 +2272,7 @@ fn make_stream(
     if line[0].2 < line[line.len() - 1].2 {
         line.reverse();
     }
-    let mut level = stream_levels(&line, depth);
+    let mut level = stream_levels(&line, depth, river);
     // Air above the water: a flooded dip that reaches the roof is a sump.
     // The water above it is under the rock; the stream starts after it.
     let mut cut = None;
@@ -2191,18 +2284,19 @@ fn make_stream(
                 .caves
                 .ray_hit(gen.ground, p, [0.0, 1.0, 0.0], 40.0)
                 .unwrap_or(40.0);
-        if level[k] > roof - gen.p.headroom_m {
+        // (A river goes on under a low roof.)
+        if !river && level[k] > roof - gen.p.headroom_m {
             cut = Some(k);
         }
     }
     if let Some(k) = cut {
         gen.note("stream: starts after a sump");
         line.drain(..=k);
-        if (line.len() as f32) * gen.cell < gen.p.stream_min_m {
+        if (line.len() as f32) * gen.cell < least_m {
             gen.note("stream: too short after a sump");
             return None;
         }
-        level = stream_levels(&line, depth);
+        level = stream_levels(&line, depth, river);
     }
     let n = line.len();
     // Flow along the line, faster where the level falls more.
@@ -2334,7 +2428,9 @@ fn make_stream(
                 })
             })
             .count();
-        if 12 * open > cells.len() {
+        // A level of a river is open at its lip.
+        let most = if river { 4 } else { 12 };
+        if most * open > cells.len() {
             gen.note("stream: hangs over an edge");
             return None;
         }
@@ -2364,11 +2460,12 @@ fn make_stream(
 /// The levels of a stream along its line (floor points from the high end
 /// to the low end): the floor plus `depth`, never lower than the level
 /// downstream, so a dip fills to its lower lip. The ends thin out (the
-/// water seeps in at the source and soaks away at the end).
-fn stream_levels(line: &[([f32; 3], f32, f32)], depth: f32) -> Vec<f32> {
+/// water seeps in at the source and soaks away at the end), but not those of a
+/// river: it goes on.
+fn stream_levels(line: &[([f32; 3], f32, f32)], depth: f32, river: bool) -> Vec<f32> {
     let n = line.len();
     let mut level = vec![0.0f32; n];
-    let taper = 4usize.min(n / 4);
+    let taper = if river { 0 } else { 4usize.min(n / 4) };
     let d = |k: usize| {
         let from_end = (n - 1 - k).min(k);
         if from_end < taper {

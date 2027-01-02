@@ -347,10 +347,12 @@ void fragment() {
 	float near = 1.0 - smoothstep(3.4, 4.4, level);
 	// A shape that is one pixel wide is no shape: the large one starts there.
 	float far = 0.0;
+	// (Level ground far away is seen from the side: no joint shows there.)
 	if (relief_m > 0.0 && far_tile > 1.0) {
-		far = smoothstep(1.7, 2.6, level);
+		far = smoothstep(1.9, 2.4, level);
 		near = 1.0 - far;
-		far *= 1.0 - smoothstep(5.6, 6.8, level);
+		far *= (1.0 - smoothstep(4.9, 5.9, level)) * steep_part;
+		far = far < 0.1 ? 0.0 : far;
 	}
 	if (near + far > 0.0) {
 		// The smooth normal picks the side that the tile lies on, so it goes on from
@@ -371,7 +373,7 @@ void fragment() {
 				shape = mix(shape, textureLod(relief_map, on / relief_m, max(level + 1.0, 0.0)), near);
 			}
 			if (far > 0.0) {
-				vec4 big = textureLod(relief_map, on.yx / (relief_m * far_tile), max(level + 1.0 - log2(far_tile), 0.0));
+				vec4 big = textureLod(relief_map, on.yx / (relief_m * far_tile), max(round(level + 1.0 - log2(far_tile)), 0.0));
 				big.gb = big.bg;
 				shape += (big - vec4(grain_flat, 0.5, 0.5, 1.0)) * vec4(0.5, 1.0, 1.0, 1.0) * far * far_part;
 			}

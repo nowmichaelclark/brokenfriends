@@ -73,6 +73,8 @@ pub struct ChannelParams {
     /// A part of the springs (this one, from 0 to 1) is a round pool that the river
     /// runs out of, and not a point.
     pub spring_pools: f32,
+    /// The part of the steep streams that go down in steps, with a pool on each.
+    pub stairs: f32,
     /// A river that ends on dry ground gets thin over this length and
     /// goes into the sand.
     pub fade_length_m: f32,
@@ -110,6 +112,7 @@ impl Default for ChannelParams {
             cut_bank: 0.0,
             spring_length_m: 14.0,
             spring_pools: 0.0,
+            stairs: 0.0,
             fade_length_m: 18.0,
             mouth_slope: 0.35,
             lip_flat_m: 4.0,

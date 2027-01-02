@@ -560,6 +560,12 @@ pub fn generate(seed: u32, size: usize, spacing: f32, params: &HighlandsParams) 
         .land
         .is_some_and(|l| l.kind != crate::landform::Kind::Ranges)
     {
+        if params
+            .land
+            .is_some_and(|l| l.kind == crate::landform::Kind::Sheer)
+        {
+            crate::landform::no_steeper(&mut eroded, 9.5);
+        }
         crate::landform::dress(&mut eroded);
     }
     let holes = crate::holes::holes(&eroded, seed, &params.holes);

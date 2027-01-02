@@ -6,7 +6,7 @@
 //! go under. The sea is one still lake at one height. Its far shore is a low
 //! rise behind the smoke at the border of the zone.
 
-use super::Kind;
+use super::{sheer, Kind};
 use crate::detmath::{exp, smoothstep};
 use crate::drainage::Basin;
 use crate::geology::Geology;
@@ -46,6 +46,8 @@ pub fn share(kind: Kind, geo: &Geology) -> f32 {
         Kind::IceFront => return 0.3 + 0.06 * hash01(2, 0x5EA, geo.seed),
         // Its form is made round its sea (`coasts.rs`).
         Kind::Coast => return 0.45,
+        // A fjord, or a valley with a river (`sheer.rs`).
+        Kind::Sheer => return 0.45 * sheer::fjord(geo),
         // These have their own water, or a great river that needs its fall.
         _ => return 0.0,
     };

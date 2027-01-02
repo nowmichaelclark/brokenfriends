@@ -25,6 +25,7 @@ pub mod places;
 pub mod rifts;
 mod sand_ice;
 pub mod sea;
+mod sheer;
 pub(crate) mod tools;
 pub mod valleys;
 
@@ -104,10 +105,12 @@ pub enum Kind {
     Pools,
     /// The bowl of a great impact, with peaks in the middle.
     Crater,
+    /// One deep trough between walls of a kilometre: a valley or a fjord.
+    Sheer,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 31] = [
+    pub const ALL: [Kind; 32] = [
         Kind::Ranges,
         Kind::Towers,
         Kind::Cockpit,
@@ -139,6 +142,7 @@ impl Kind {
         Kind::Spires,
         Kind::Pools,
         Kind::Crater,
+        Kind::Sheer,
     ];
 
     /// The words for the report and the dev menu.
@@ -175,6 +179,7 @@ impl Kind {
             Kind::Spires => "stone spires",
             Kind::Pools => "white steps",
             Kind::Crater => "impact crater",
+            Kind::Sheer => "sheer valley",
         }
     }
 
@@ -205,6 +210,7 @@ impl Kind {
                 | Kind::Spires
                 | Kind::Pools
                 | Kind::Crater
+                | Kind::Sheer
         )
     }
 
@@ -318,6 +324,14 @@ impl Kind {
                     * wear(Wear::Dissolving, 1.5)
             }
             Kind::Crater => 0.16 * crust(Crust::Quiet, 2.0),
+            Kind::Sheer => {
+                on(
+                    is(&[Granite, Quartzite, Marble, Basalt, Limestone, Sandstone]),
+                    0.3,
+                ) * wear(Wear::Glaciers, 3.0)
+                    * crust(Crust::Pulled, 1.8)
+                    * crust(Crust::Rising, 1.6)
+            }
             Kind::GreatFall => {
                 on(
                     is(&[Limestone, Basalt, Sandstone, Quartzite, Mudstone]),
@@ -339,13 +353,16 @@ impl Kind {
     pub fn later(self) -> bool {
         matches!(
             self,
-            Kind::Coast | Kind::Spires | Kind::Pools | Kind::Crater
+            Kind::Coast | Kind::Spires | Kind::Pools | Kind::Crater | Kind::Sheer
         )
     }
 
     /// The lands of `great.rs`, that have their real size.
     pub fn great(self) -> bool {
-        matches!(self, Kind::Canyon | Kind::Horns | Kind::GreatFall)
+        matches!(
+            self,
+            Kind::Canyon | Kind::Horns | Kind::GreatFall | Kind::Sheer
+        )
     }
 
     /// The smallest and the largest size that this land has on real worlds.
@@ -353,7 +370,7 @@ impl Kind {
     fn sizes(self) -> (f32, f32) {
         match self {
             Kind::Ranges => (1.0, 1.0),
-            Kind::Canyon | Kind::Horns | Kind::GreatFall => (0.88, 1.08),
+            Kind::Canyon | Kind::Horns | Kind::GreatFall | Kind::Sheer => (0.88, 1.08),
             Kind::Tables | Kind::Domes => (0.7, 2.5),
             Kind::Towers => (0.7, 2.3),
             // Its ridges are high already: `Horns` has the real height.
@@ -390,7 +407,7 @@ impl Kind {
             Kind::Maze => (0.0, 0.0),
             Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
             // Ice made those valleys: the rain only starts to change them.
-            Kind::Glacial | Kind::Horns => (0.35, 0.45),
+            Kind::Glacial | Kind::Horns | Kind::Sheer => (0.35, 0.45),
             Kind::Coast => (0.5, 0.8),
             _ => (1.0, 1.0),
         };
@@ -432,6 +449,8 @@ impl Kind {
         // A river eats the outer bank of a bend and builds a bar at the inner.
         p.water.channel.cut_bank = 1.0;
         p.water.channel.spring_pools = 0.7;
+        p.water.channel.stairs = 0.75;
+        p.water.fall_gap_cells = 3;
         // Wide pools with narrow places between them, and not a canal.
         p.water.channel.width_wobble = 0.8;
         // Even floors: rough ones give ragged shores.
@@ -487,6 +506,14 @@ impl Kind {
                 w.full_lake_chance = 1.0;
                 // The falls of the side streams are thin and tall.
                 p.falls.width_per_drop = 0.1;
+            }
+            Kind::Sheer => {
+                // A few thin falls of hundreds of metres, not a wet wall.
+                p.falls.width_per_drop = 0.08;
+                p.max_bend_m = 2.0;
+                p.river_min_area_m2 = 90_000.0;
+                w.wet_min_area_m2 = 40_000.0;
+                w.full_lake_chance = 1.0;
             }
             Kind::Horns => {
                 p.falls.width_per_drop = 0.1;
@@ -835,6 +862,35 @@ const EDGE_M: f32 = 0.7;
 /// So is a square of four samples that is twisted by this much.
 const TWIST_M: f32 = 1.3;
 
+/// Takes ground away from the top of each wall that rises more than `most`
+/// metres for each metre. `dress` does this too, but only for a few samples of
+/// a wall: one of 700 m stayed as it was.
+pub fn no_steeper(map: &mut HeightMap, most: f32) {
+    let n = map.size;
+    let (side, corner) = (most * map.spacing, most * map.spacing * 1.414);
+    let h = &mut map.data;
+    for i in n + 1..n * n {
+        let x = i % n;
+        if x > 0 && x + 1 < n {
+            h[i] = h[i]
+                .min(h[i - 1] + side)
+                .min(h[i - n] + side)
+                .min(h[i - n - 1] + corner)
+                .min(h[i - n + 1] + corner);
+        }
+    }
+    for i in (0..n * n - n - 1).rev() {
+        let x = i % n;
+        if x > 0 && x + 1 < n {
+            h[i] = h[i]
+                .min(h[i + 1] + side)
+                .min(h[i + n] + side)
+                .min(h[i + n + 1] + corner)
+                .min(h[i + n - 1] + corner);
+        }
+    }
+}
+
 /// Makes the walls of a landform fit for a mesh of 1 m: edges that run across
 /// the grid get no teeth, no crest is one sample thin, and no wall is sheer.
 pub fn dress(map: &mut HeightMap) {
@@ -1056,6 +1112,32 @@ mod tests {
             share(&|s| s < 0.1),
             wet,
         ]
+    }
+
+    #[test]
+    fn no_wall_is_steeper_than_asked() {
+        // A tower of 300 m in one step, and a ramp that is fine as it is.
+        let mut m = HeightMap::new(128, 1.0);
+        for i in 0..128 * 128 {
+            let (x, z) = (i % 128, i / 128);
+            m.data[i] = if x > 60 && z > 60 {
+                300.0
+            } else {
+                2.0 * x as f32
+            };
+        }
+        let old = m.data.clone();
+        no_steeper(&mut m, 9.0);
+        for z in 1..126 {
+            for x in 1..126 {
+                let i = z * 128 + x;
+                assert!((m.data[i] - m.data[i + 1]).abs() < 9.01);
+                assert!((m.data[i] - m.data[i + 128]).abs() < 9.01);
+                assert!(m.data[i] <= old[i]);
+            }
+        }
+        assert_eq!(m.data[40 * 128 + 40], old[40 * 128 + 40]);
+        assert_eq!(m.data[110 * 128 + 110], 300.0);
     }
 
     #[test]

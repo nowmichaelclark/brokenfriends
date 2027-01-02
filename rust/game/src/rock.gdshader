@@ -14,6 +14,10 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled;
 
 // The colours of the layers, one period from left to right.
+// The sky gives less light to a side that looks away from it (`BfAtmosphere`).
+global uniform float bf_sky_shape;
+// The square of how dark the darkest rock is, over `bf_sky_shape`.
+const float DARKEST = 0.0035;
 uniform sampler2D layers : source_color, filter_linear_mipmap, repeat_enable;
 // The detail of the rock: 0.5 is middle.
 uniform sampler2D detail : filter_linear_mipmap, repeat_enable;
@@ -69,6 +73,10 @@ void fragment() {
 	vec3 rock = texture(layers, vec2(UV.x, 0.5)).rgb * (UV.y * 2.0);
 	rock *= 1.0 + (d - 0.5) * 2.0 * detail_strength * mix(0.45, 1.0, side);
 	ALBEDO = mix(cover * mix(1.0, g, grain_strength), rock, a);
+	// As in `terrain_light.gdshader`.
+	float pale = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	ALBEDO *= sqrt(1.0 + bf_sky_shape * DARKEST / max(pale * pale, 1e-5));
+	AO = 1.0 - bf_sky_shape * (0.5 - 0.5 * dot(normalize(world_nrm), vec3(0.34, 0.90, 0.27)));
 
 	// The shadow test moves out from a triangle that is not parallel to its
 	// smooth normal, as in terrain_light.gdshader: if not, a steep triangle

@@ -214,7 +214,18 @@ vec3 ripple_normal(vec2 p, float churn, out float pattern) {
 		vec2 drift = vec2(t, t * 0.6);
 		vec3 a = vec3(0.0);
 		if (river < 1.0) {
-			vec3 still = textureGrad(ripples, p / ripple_scale_m + drift, px / ripple_scale_m, py / ripple_scale_m).xyz;
+			// A large lake showed the tile of the ripples as a grid. Far away the
+			// same tile lies turned and five times as large.
+			float wide = smoothstep(25.0, 80.0, cam_dist);
+			vec3 still = vec3(0.5);
+			if (wide < 1.0) {
+				still = textureGrad(ripples, p / ripple_scale_m + drift, px / ripple_scale_m, py / ripple_scale_m).xyz;
+			}
+			if (wide > 0.0) {
+				mat2 turned = mat2(vec2(0.161, 0.118), vec2(-0.118, 0.161)) / ripple_scale_m;
+				vec3 large = textureGrad(ripples, turned * p + 0.3 * drift, turned * px, turned * py).xyz;
+				still = mix(still, large, wide);
+			}
 			a += vec3(still.xy * 2.0 - 1.0, still.z) * (1.0 - river);
 		}
 		if (river > 0.0) {

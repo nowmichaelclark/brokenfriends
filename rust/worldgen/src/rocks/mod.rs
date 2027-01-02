@@ -1487,7 +1487,16 @@ fn place_in(
                     // `fit_budget` can make its voxels larger, and that moves it.
                     form.shape(&style.look, [w[0], y, w[2]], form.voxel_m) > -0.1
                 });
-            if hangs {
+            // On a step of a cliff the foot of an arch is drawn as dark shards.
+            let on_a_step = zone.geology.is_some()
+                && matches!(kind, Kind::Arch | Kind::Bridge)
+                && form.feet.iter().any(|foot| {
+                    let w = form.to_world([foot[0], 0.0, foot[1]]);
+                    let y = |dx: f32, dz: f32| zone.heights.sample_world(w[0] + dx, w[2] + dz);
+                    (y(FOOT_M, 0.0) - y(-FOOT_M, 0.0)).hypot(y(0.0, FOOT_M) - y(0.0, -FOOT_M))
+                        > 2.0 * FOOT_M * FOOT_SLOPE
+                });
+            if hangs || on_a_step {
                 continue;
             }
             forms.push(form);
@@ -1506,6 +1515,11 @@ fn place_in(
         giants,
     }
 }
+
+/// The slope of the ground at the foot of an arch counts over this far to each
+/// side, in metres, and may be this much.
+const FOOT_M: f32 = 2.5;
+const FOOT_SLOPE: f32 = 1.5;
 
 /// True if a part of the form stands at least `SHOWS_M` over the ground. On
 /// uneven ground the whole form can be in the slope.

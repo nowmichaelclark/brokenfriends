@@ -114,6 +114,11 @@ uniform float hollow_low = 0.58;
 uniform float hollow_high = 1.3;
 uniform float relief_deep_m = 0.36;
 uniform float sky_side = 1.0;
+// How much less light the sky gives to a side that looks away from it, in a land
+// world (`BfAtmosphere`). Zero in a plain world.
+global uniform float bf_sky_shape;
+// The square of how dark the darkest rock is, over `bf_sky_shape`.
+const float DARKEST = 0.0035;
 uniform float relief_slope = 2.0;
 // Far away the joints of the tile are thinner than a pixel. There the same tile
 // is this much larger: the big joints of a mountain. 1: none.
@@ -468,7 +473,13 @@ void fragment() {
 		colour.rgb *= 1.0 + cell.r * part;
 		NORMAL = normalize(NORMAL - (VIEW_MATRIX[0].xyz * cell.g + VIEW_MATRIX[2].xyz * cell.b) * part);
 	}
-	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength);
+	// No rock is darker than wet basalt: a wet wall in a gully at a lake was
+	// dark four times over, a black sheet with no shape.
+	float pale = dot(colour.rgb, vec3(0.3, 0.59, 0.11));
+	ALBEDO = colour.rgb * mix(1.0, grain, grain_strength) * sqrt(1.0 + bf_sky_shape * DARKEST / max(pale * pale, 1e-5));
+	// Most of the light in the shade comes from above: with one flat colour, a
+	// cliff in the shade had no shape.
+	AO = 1.0 - bf_sky_shape * (0.5 - 0.5 * dot((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.34, 0.90, 0.27)));
 }
 
 // The same as `diffuse_lambert`, but the sun does not reach the ground

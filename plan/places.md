@@ -223,3 +223,25 @@ water parts in `tools/places.txt` are estimates [unverified].
   the bear can walk down to the water.
 - The joints of bare rock are straight (`ground_relief.rs`). The edge of a bed goes
   along them.
+
+## Valleys with walls of a kilometre (2027-01-02)
+
+- `landform/sheer.rs`: one deep trough between walls of 450 to 1100 m, in real size.
+  It is the land of `yosemite`, `naeroyfjord`, `angel-falls-auyan`,
+  `miranda-verona-rupes` and the rifts of Mars. Before it, the highest wall in 200
+  worlds was 350 m.
+- The seed picks the height, the width of the floor, the prows and bays of the wall,
+  its ledges, the small valleys that hang over the trough with a thin fall each, and
+  the domes on the rim. On a wet planet the sea fills the lower part: a fjord.
+- The wall is measured from the line of its foot (`Grid::to_line`). If not, the slope
+  of the noise made it sheer at one place and a hill at the next.
+- `no_steeper` takes ground away where a wall rises more than 9.5 m for each metre:
+  the mesh has one point for each metre.
+
+## Light in the shade (2027-01-02)
+
+- The sky gives less light to a side that looks away from it (`bf_sky_shape`), so a
+  cliff in the shade keeps its shape. No rock is darker than wet basalt. Plain
+  worlds do not change.
+- A stream on a steep slope comes down in falls and pools (`rivers.rs`), not as a
+  smooth ribbon.

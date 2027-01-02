@@ -168,6 +168,7 @@ impl INode3D for BfRocks {
         self.base_mut().add_to_group(ROCKS_GROUP);
         self.fixed_fps = crate::autoplay::fixed_fps();
         let mut shader = Shader::new_gd();
+        crate::caves::register_cave_sky_global();
         shader.set_code(ROCK_SHADER);
         let mut material = ShaderMaterial::new_gd();
         material.set_shader(&shader);
@@ -178,6 +179,7 @@ impl INode3D for BfRocks {
         }
         self.material = Some(material);
         let mut shader = Shader::new_gd();
+        crate::caves::register_cave_sky_global();
         shader.set_code(OUTCROP_SHADER);
         let mut outcrop = ShaderMaterial::new_gd();
         outcrop.set_shader(&shader);

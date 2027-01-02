@@ -45,6 +45,8 @@ struct Plate {
     own: [f32; 2],
     /// The point from the middle of the polygon, in metres.
     from: [f32; 2],
+    /// The middle of the polygon on the tile, in metres.
+    middle: [f32; 2],
 }
 
 /// A net of polygons, `cells` on each side of the tile. `even` is 1 for a net
@@ -84,6 +86,7 @@ fn net(p: [f32; 2], cells: i32, even: f32, seed: u32) -> Plate {
         edge: edge / k,
         own: own.1,
         from: [(u - own.0[0]) / k, (v - own.0[1]) / k],
+        middle: [own.0[0] / k, own.0[1] / k],
     }
 }
 
@@ -99,8 +102,11 @@ fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
         a
     };
     let same = near(strips, turn);
-    let bend =
-        0.5 * soft(p, 7, seed ^ 23) + 0.16 * soft(p, 19, seed ^ 25) + 0.08 * soft(p, 43, seed ^ 24);
+    // (A joint is a clean break. With bends of half a metre, rock looked like
+    // leather.)
+    let bend = 0.24 * soft(p, 7, seed ^ 23)
+        + 0.08 * soft(p, 19, seed ^ 25)
+        + 0.05 * soft(p, 43, seed ^ 24);
     let (x, y) = ((p[0] + bend) / RELIEF_M, (p[1] - bend) / RELIEF_M);
     let v = strips as f32 * y + turn as f32 * x;
     let long = |i: i32| i as f32 + 0.9 * (hash01(i.rem_euclid(same), 3, seed) - 0.5);
@@ -111,7 +117,9 @@ fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
     let strip = i.rem_euclid(same);
     let u = cross as f32 * x;
     let own = |j: i32, k: u32| hash01(strip, j.rem_euclid(cross), seed ^ k);
-    let short = |j: i32| j as f32 + 0.9 * (own(j, 31) - 0.5);
+    // They do not all cross at the same angle.
+    let off = v - 0.5 * (long(i) + long(i + 1));
+    let short = |j: i32| j as f32 + 0.8 * (own(j, 31) - 0.5) + 0.5 * off * (own(j, 36) - 0.5);
     // Four in ten of the short joints are missing: some blocks are long.
     let gone = |j: i32| own(j, 32) < 0.4;
     let mut a = u.floor() as i32 + 1;
@@ -147,6 +155,11 @@ fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
             (u - 0.5 * (short(a) + short(b))) * deep,
             (v - 0.5 * (long(i) + long(i + 1))) * wide,
         ],
+        middle: {
+            let x = 0.5 * (short(a) + short(b)) / cross as f32;
+            let y = (0.5 * (long(i) + long(i + 1)) - turn as f32 * x) / strips as f32;
+            [x * RELIEF_M, y * RELIEF_M]
+        },
     }
 }
 
@@ -199,12 +212,13 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let cup = smooth(0.0, 0.55, c.edge);
             -(0.12 + 0.14 * c.own[0]) * cup + 0.3 * rough - 0.02
         }
-        // The beds come out one over the other, and each one is broken in flags.
+        // The beds come out one over the other, and each one is broken in flags: the
+        // edge of a bed goes along the joints, from flag to flag.
         Some(Rock::Sandstone) => {
             let c = joints(p, 10, 5, 9, 71);
             let flag = 0.9 * (c.own[0] - 0.5) + 0.05 * smooth(0.3, 0.0, c.edge);
-            let t = 3.0 * (0.5 + 1.1 * soft(p, 4, 72) + 0.3 * soft(p, 13, 73)) + flag;
-            let step = t.floor() + smooth(0.0, 0.09, t - t.floor());
+            let bed = 3.0 * (0.5 + 1.1 * soft(c.middle, 4, 72) + 0.3 * soft(c.middle, 13, 73));
+            let step = (bed + flag).floor() + 1.0;
             let joint = 0.05 * (1.0 - smooth(0.03, 0.1, c.edge));
             0.13 * (step - 2.7) - joint + 0.5 * rough
         }
@@ -219,7 +233,11 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let c = joints(p, 6, 3, 5, 91);
             let round = 0.1 * smooth(0.0, 0.9, c.edge);
             // On a sheet lies a part of the one that was over it.
-            let sheet = smooth(0.0, 0.03, soft(p, 7, 92) + 0.3 * soft(p, 19, 93) - 0.06);
+            let sheet = smooth(
+                0.0,
+                0.03,
+                soft(c.middle, 7, 92) + 0.3 * soft(c.middle, 19, 93) - 0.06,
+            );
             block(&c, 0.34, 0.1, (0.05, 0.16)) + round + 0.09 * sheet - 0.2 + 0.6 * rough
         }
         // Flat blocks with deep clefts between them, and pans on them.

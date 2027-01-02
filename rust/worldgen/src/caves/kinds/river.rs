@@ -492,26 +492,29 @@ fn bed(d: &mut Dig, edge: usize, steps: &[Step], cut: Cut) {
             d.extra.canyons.push(done);
         }
     };
-    let put = |t: &mut Trench, slot: &mut Trench, d: &mut Dig, q: V3, low: f32, half: f32| {
-        let deep = q[1] - low;
-        let wide = (0.3 * half).clamp(1.15, 2.4);
-        t.path.push([q[0], low - DEEP_M, q[2]]);
-        t.half_width_m.push(if deep > 0.8 {
-            wide + 0.3
-        } else {
-            (0.5 * half).clamp(1.2, 3.2)
-        });
-        t.depth_m.push(DEEP_M);
-        t.rise_m.push(0.0);
-        if deep > 0.5 {
-            slot.path.push([q[0], low - 0.2, q[2]]);
-            slot.half_width_m.push(wide);
-            slot.depth_m.push(deep);
-            slot.rise_m.push(deep + 1.0);
-        } else {
-            end_slot(slot, d);
-        }
-    };
+    // `swell`: the water is no canal. It widens under a fall and in the slack
+    // places, and it is narrow between them.
+    let put =
+        |t: &mut Trench, slot: &mut Trench, d: &mut Dig, q: V3, low: f32, half: f32, swell: f32| {
+            let deep = q[1] - low;
+            let wide = ((0.3 * half).clamp(1.15, 2.4) * swell).clamp(1.0, (half - 1.0).max(1.15));
+            t.path.push([q[0], low - DEEP_M, q[2]]);
+            t.half_width_m.push(if deep > 0.8 {
+                wide + 0.3
+            } else {
+                ((0.5 * half).clamp(1.2, 3.2) * swell).clamp(1.1, half.max(1.2))
+            });
+            t.depth_m.push(DEEP_M);
+            t.rise_m.push(0.0);
+            if deep > 0.5 {
+                slot.path.push([q[0], low - 0.2, q[2]]);
+                slot.half_width_m.push(wide);
+                slot.depth_m.push(deep);
+                slot.rise_m.push(deep + 1.0);
+            } else {
+                end_slot(slot, d);
+            }
+        };
     let mut before: Option<(V3, f32)> = None;
     for (i, r) in way_up.iter().enumerate() {
         let m = i as f32 * STEP_M / 3.0;
@@ -523,19 +526,26 @@ fn bed(d: &mut Dig, edge: usize, steps: &[Step], cut: Cut) {
         // The pools between two falls are not equally deep.
         let wave = 0.5 + 0.5 * sin_cos(TAU * m / cut.pool.0 + cut.pool.1).0;
         let deep = low[i] - 1.1 * wave * r.room * ends;
+        let slack = 0.5 + 0.5 * sin_cos(TAU * m / (0.61 * cut.pool.0) + 2.0 * cut.pool.1).0;
+        let under_fall = falls.iter().any(|&f| i < f && i + 4 > f);
+        let swell = if under_fall {
+            1.7
+        } else {
+            0.7 + 1.0 * slack * slack
+        };
         if let (true, Some((o, under))) = (falls.contains(&i), before) {
             // The foot of the fall stands just below its lip.
             let f = 1.0 - 0.15;
             let foot = [0, 1, 2].map(|j| o[j] + (q[j] - o[j]) * f);
-            put(&mut t, &mut slot, d, foot, under, r.half);
+            put(&mut t, &mut slot, d, foot, under, r.half, swell);
             // Each level is a bed of its own, with an upright end.
             end_slot(&mut slot, d);
             d.extra.beds.push(std::mem::replace(&mut t, line(edge)));
-            put(&mut t, &mut slot, d, q, low[i], r.half);
+            put(&mut t, &mut slot, d, q, low[i], r.half, swell);
             before = Some((q, low[i]));
             continue;
         }
-        put(&mut t, &mut slot, d, q, deep, r.half);
+        put(&mut t, &mut slot, d, q, deep, r.half, swell);
         before = Some((q, deep));
     }
     end_slot(&mut slot, d);

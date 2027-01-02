@@ -2720,6 +2720,8 @@ pub const CAVE_GLOW_FLAG: f32 = 10.0;
 pub const CAVE_SKY_STEP: f32 = 20.0;
 /// `UV.y` of a fall vertex has this added.
 pub const CAVE_FALL_FLAG: f32 = 1000.0;
+/// The sheet of a river fall starts this far behind its lip, in metres.
+const OVER_LIP_M: f32 = 2.4;
 /// `UV.y` of a splash vertex has this added.
 pub const CAVE_SPLASH_FLAG: f32 = 2000.0;
 /// `UV.y` of a spray vertex has this added.
@@ -3014,6 +3016,37 @@ impl CaveWaterMesh {
             let push = over_the_rock(rows, COLS, |s, a, more| {
                 rock(at((s * long).min(1.0), a, more))
             });
+            // A river comes over the rock of its lip before it falls: the sheet
+            // starts this far back. (The water stopped at the lip, and the fall
+            // started in the air under it.)
+            let back = match f.source {
+                FallSource::River => OVER_LIP_M,
+                _ => 0.0,
+            };
+            if back > 0.0 {
+                self.add_grid(4, COLS, |t, a| {
+                    let k = ((a + 1.0) * 0.5 * COLS as f32).round() as usize;
+                    let end = at(0.0, a, push[k]);
+                    let m = back * (1.0 - t);
+                    let wide = half * (0.75 + 0.25 * t);
+                    let x = end[0] - d[0] * m - side[0] * (half - wide) * a;
+                    let z = end[2] - d[1] * m - side[1] * (half - wide) * a;
+                    let edge = end[1] + lip(k);
+                    let y = floor([x, f.top[1], z]).map_or(edge, |y| y + 0.08);
+                    let y = y.clamp(edge - 0.8, edge + 0.9);
+                    let y = y + (edge - y) * t * t * t * t;
+                    (
+                        [x, y, z],
+                        [0.4 * d[0], 0.9, 0.4 * d[1]],
+                        [lin[0], lin[1], lin[2], half / 8.0],
+                        [
+                            t * back / (h + back),
+                            flags(0.0, glow, sky_at(0.0), CAVE_FALL_FLAG),
+                        ],
+                        [a * half, t * back],
+                    )
+                });
+            }
             for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
                 self.add_grid(rows, COLS, |s, a| {
                     let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
@@ -3029,8 +3062,11 @@ impl CaveWaterMesh {
                         p,
                         n,
                         [colour[0], colour[1], colour[2], wide / 8.0],
-                        [s, flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG)],
-                        [a * wide, h * s],
+                        [
+                            (h * s + back) / (h + back),
+                            flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG),
+                        ],
+                        [a * wide, h * s + back],
                     )
                 });
             }

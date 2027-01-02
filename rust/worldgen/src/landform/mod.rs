@@ -16,6 +16,7 @@ mod coasts;
 pub mod facets;
 pub mod flats;
 mod forms;
+pub mod gorges;
 pub mod great;
 mod levels;
 pub mod outcrops;

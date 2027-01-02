@@ -26,6 +26,9 @@ const CALM_M: (f32, f32) = (14.0, 44.0);
 /// The same for a fall: a gorge starts at the foot of the fall that made it.
 const FALL_M: (f32, f32) = (9.0, 24.0);
 
+/// A wall over this height has a ledge in it, in metres.
+const LEDGE_OVER_M: f32 = 7.0;
+
 /// The nearest sample of a set for each sample, and how far it is in samples.
 struct Near {
     from: Vec<u32>,
@@ -106,10 +109,17 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
     // The shore is a stair of samples: the walls follow a smooth line beside it.
     let far = soft(n, &rivers.far, |i| rivers.from[i] != u32::MAX);
     // The heights of the two terraces over the water, and how far back the second
-    // one stands.
-    let first = 2.4 + 4.0 * u(2);
-    let second = 3.5 + 6.5 * u(3);
+    // one stands. Where the land came up fast, the gorge is deep.
+    let deep = if u(6) < 0.5 { 2.0 + 0.9 * u(7) } else { 1.0 };
+    let first = (2.4 + 4.0 * u(2)) * deep;
+    let second = (3.5 + 6.5 * u(3)) * deep;
     let two = u(4) < 0.6;
+    if std::env::var("GG").is_ok() {
+        eprintln!(
+            "gorge: deep {deep:.1} first {first:.1} second {second:.1} two {two} back {back:.0}",
+            back = 13.0 + 15.0 * u(5)
+        );
+    }
     let back = 13.0 + 15.0 * u(5);
     let old = &map.data;
     let at = |x: f32, z: f32| {
@@ -141,12 +151,22 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
             if shut <= 0.0 {
                 return 0.0;
             }
-            let wall = |from: f32, high: f32| {
-                // A cliff that is round at its top.
+            let bend = wave(23.0, 5);
+            // A cliff that is round at its top.
+            let cliff = |from: f32, high: f32| {
                 let t = ((d - from) / (2.6 * high).sqrt()).clamp(0.0, 1.0);
                 high * t * (2.0 - t)
             };
-            let bend = wave(23.0, 5);
+            // A high one has a ledge in it, wide here and gone there: a way along
+            // the gorge, and a place to rest on a climb.
+            let wall = |from: f32, high: f32| {
+                if high < LEDGE_OVER_M {
+                    return cliff(from, high);
+                }
+                let low = high * (0.45 + 0.25 * wave(41.0, 11));
+                let wide = (1.0 + 9.0 * wave(31.0, 13)).clamp(0.0, 5.0);
+                cliff(from, low) + cliff(from + (2.6 * low).sqrt() + wide, high - low)
+            };
             let mut high = wall(BANK_M + 2.5 * (0.4 + bend).max(0.0), first * shut);
             if two {
                 high += wall(back * (1.0 + 0.8 * bend), second * shut);
@@ -157,7 +177,9 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
             let (dx, dz) = ((x as f32 - sx) * m / l, (z as f32 - sz) * m / l);
             let out = |o: f32| at(x as f32 + dx * o / m, z as f32 + dz * o / m);
             let side = out(22.0).max(out(40.0)).max(out(60.0));
-            let top = (level + high + 0.6 * wave(19.0, 7)).min(side);
+            // (A deep one also goes through a low back of rock that it lifted itself.)
+            let held = if deep > 1.0 { side + 0.45 * high } else { side };
+            let top = (level + high + 0.6 * wave(19.0, 7)).min(held);
             // It thins out at the end of its reach.
             (top - old[i]).max(0.0) * (1.0 - smoothstep(0.7 * REACH_M, REACH_M, d))
         })

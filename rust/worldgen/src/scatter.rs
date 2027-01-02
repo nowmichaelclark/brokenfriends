@@ -568,7 +568,7 @@ pub fn chunk_instances(
                     // in some reaches the bear can hop across on them.
                     let reach = if of_cliffs && ground.water >= 0.5 {
                         let v = gradient_noise(x / 31.0, z / 31.0, clump_seed ^ 0xB0CC).value;
-                        smoothstep(0.02, 0.3, v)
+                        smoothstep(-0.08, 0.12, v)
                     } else {
                         0.0
                     };
@@ -576,12 +576,12 @@ pub fn chunk_instances(
                         0.0 => None,
                         _ => zone.water.at(&zone.heights, x, z),
                     };
-                    let stream = match wet.filter(|w| w.depth < 1.1) {
+                    let stream = match wet.filter(|w| w.depth < 1.6) {
                         Some(w) => {
                             // Its top is over the water.
                             let high = 0.8 * sy * (1.0 - sink_part(class));
-                            size = size.max((w.depth + 0.3) / high);
-                            1.9 * reach
+                            size = size.max((w.depth + 0.3) / high).min(cp.size_max_m);
+                            2.2 * reach
                         }
                         None => 0.0,
                     };

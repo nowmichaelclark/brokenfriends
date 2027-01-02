@@ -114,12 +114,6 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
     let first = (2.4 + 4.0 * u(2)) * deep;
     let second = (3.5 + 6.5 * u(3)) * deep;
     let two = u(4) < 0.6;
-    if std::env::var("GG").is_ok() {
-        eprintln!(
-            "gorge: deep {deep:.1} first {first:.1} second {second:.1} two {two} back {back:.0}",
-            back = 13.0 + 15.0 * u(5)
-        );
-    }
     let back = 13.0 + 15.0 * u(5);
     let old = &map.data;
     let at = |x: f32, z: f32| {

@@ -533,6 +533,17 @@ fn bed(d: &mut Dig, edge: usize, steps: &[Step], cut: Cut) {
         } else {
             0.7 + 1.0 * slack * slack
         };
+        // Near a way out, and where the hill is thin, a wide bed broke through the
+        // side of it.
+        let near = (i.min(last - i) as f32 / 14.0).min(1.0);
+        let thin = [[9.0, 0.0], [-9.0, 0.0], [0.0, 9.0], [0.0, -9.0]]
+            .iter()
+            .any(|o| d.ground([q[0] + o[0], q[1], q[2] + o[1]]) < q[1] + 9.0);
+        let swell = if thin {
+            swell.min(1.0)
+        } else {
+            swell.min(1.0 + near)
+        };
         if let (true, Some((o, under))) = (falls.contains(&i), before) {
             // The foot of the fall stands just below its lip.
             let f = 1.0 - 0.15;

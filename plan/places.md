@@ -99,6 +99,8 @@ forms put on a slope looked like a wall that somebody had built.)
 - A river cave is narrow where a hard band crosses it, and opens into halls
   with a lake or a stream below ledges (`caves/kinds/river.rs`). Old river beds
   are balconies in the wall. Two river caves keep apart.
+- The river cuts a trench of 2.4 to 4.6 m in the floor. It winds from wall to
+  wall, and the old floor stays as shelves. One cave has one colour of water.
 - Water in a cave stops before an opening in a wall, and does not hang there.
 
 ## Rock with no layers (2027-01-02)

@@ -295,7 +295,9 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		vec3 gap = (1.0 - smoothstep(wide * 0.4, wide + px, d)) * smoothstep(vec3(0.0), vec3(0.3), open_to);
 		gap *= wide / max(wide, vec3(px));
 		float crack = max(gap.x, max(gap.y, gap.z));
-		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(0.32), d)) * open_to;
+		// (The next set of cracks starts at 0.15 of a block. Where the round edge went
+		// past that, it stopped at once: a line of stitches.)
+		vec3 round_off = (1.0 - smoothstep(vec3(0.0), vec3(min(0.32, 0.14 * size)), d)) * open_to;
 		float worn = max(round_off.x, max(round_off.y, round_off.z));
 		// Dust fills the cracks of a floor: with their full depth they looked
 		// like hoses that lie there.

@@ -475,7 +475,7 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>, colours: &[[u8; 3]]) -> Vec<u8> {
 }
 
 /// The least and the most light of [`hollow_light`].
-pub const HOLLOW: (f32, f32) = (0.4, 1.3);
+pub const HOLLOW: (f32, f32) = (0.58, 1.3);
 
 /// How much of the open sky each square sees against a flat face with the same
 /// slope, from `HOLLOW.0` (0) to `HOLLOW.1` (255): a gully in a cliff and the

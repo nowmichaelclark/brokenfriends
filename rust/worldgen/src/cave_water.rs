@@ -1905,6 +1905,10 @@ impl CaveWater {
                     })
                     .filter(|f| *f < w.level - 0.05)
                     .fold(f32::INFINITY, f32::min);
+                let in_the_air = floor < w.level - STRIP_DEEP_M;
+                if in_the_air && b.note == RIVER && !over_a_lip(*c, w.level) {
+                    return None;
+                }
                 floor.is_finite().then(|| {
                     let s = Strip {
                         body: b.number,

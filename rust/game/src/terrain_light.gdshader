@@ -110,7 +110,7 @@ uniform sampler2D relief_map : filter_linear_mipmap, repeat_enable;
 uniform sampler2D relief_low : filter_linear_mipmap, repeat_enable;
 uniform sampler2D relief_mask : hint_default_black, filter_linear, repeat_disable;
 // Its second value is the light in the hollows of a cliff: 0 and 1 are these.
-uniform float hollow_low = 0.4;
+uniform float hollow_low = 0.58;
 uniform float hollow_high = 1.3;
 uniform float relief_deep_m = 0.36;
 uniform float sky_side = 1.0;

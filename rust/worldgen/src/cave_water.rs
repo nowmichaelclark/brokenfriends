@@ -2192,7 +2192,7 @@ fn river_down(
             top: [lip[0], top + 0.5 * depth, lip[2]],
             bottom: [land[0], level, land[2]],
             dir,
-            width_m: 2.0 * two[1].half_width_m[0] + 0.6,
+            width_m: 1.7 * two[1].half_width_m[0],
             look,
             colour: look.colour(),
             sky: [0.0; 2],
@@ -3013,7 +3013,9 @@ impl CaveWaterMesh {
             let under = floor([x, f.bottom[1], z]);
             let (at, r) = match under {
                 Some(v) if !wet || v + SPLASH_LIFT_M > y => {
-                    let off = (v - f.bottom[1]).abs() / SPLASH_SLOPE_M;
+                    // (Between the walls of a river it does not climb up them.)
+                    let slope = if river { 0.35 } else { SPLASH_SLOPE_M };
+                    let off = (v - f.bottom[1]).abs() / slope;
                     (v + SPLASH_LIFT_M, r.max(off.min(1.0)))
                 }
                 _ if wet => (y, r),

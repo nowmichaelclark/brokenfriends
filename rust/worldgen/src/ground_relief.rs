@@ -220,7 +220,7 @@ fn shape(rock: Option<Rock>, p: [f32; 2]) -> f32 {
             let bed = 3.0 * (0.5 + 1.1 * soft(c.middle, 4, 72) + 0.3 * soft(c.middle, 13, 73));
             let step = (bed + flag).floor() + 1.0;
             let joint = 0.05 * (1.0 - smooth(0.03, 0.1, c.edge));
-            0.13 * (step - 2.7) - joint + 0.5 * rough
+            0.12 * (step.min(3.0) - 3.0) - 0.03 - joint + 0.5 * rough
         }
         // Sharp pieces that lean.
         Some(Rock::Quartzite) => {

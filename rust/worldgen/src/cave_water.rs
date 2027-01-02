@@ -2226,10 +2226,27 @@ fn river_down(
         } else {
             low + depth
         };
+        // It starts at the water of the upper level.
+        let over = gen.cell_of(up[0], up[2]);
+        let from = streams
+            .iter()
+            .flat_map(|b: &CaveBody| &b.cells)
+            .filter(|(c, w)| {
+                (c.0 - over.0).abs() + (c.1 - over.1).abs() <= 2
+                    && w.wet
+                    && (top..top + 2.5).contains(&w.level)
+            })
+            .map(|(_, w)| w.level)
+            .fold(f32::INFINITY, f32::min);
+        let from = if from.is_finite() {
+            from
+        } else {
+            top + 0.5 * depth
+        };
         falls.push(CaveFall {
             source: FallSource::River,
             system,
-            top: [lip[0], top + 0.5 * depth, lip[2]],
+            top: [lip[0], from, lip[2]],
             bottom: [land[0], level, land[2]],
             dir,
             width_m: 1.7 * half,
@@ -3006,6 +3023,9 @@ impl CaveWaterMesh {
                 })
                 .collect();
             let lip = |k: usize| {
+                if f.source == FallSource::River {
+                    return 0.0;
+                }
                 let (l, n) = (lip[k.saturating_sub(1)], lip[(k + 1).min(COLS)]);
                 0.25 * l + 0.5 * lip[k] + 0.25 * n
             };
@@ -3017,8 +3037,8 @@ impl CaveWaterMesh {
                 rock(at((s * long).min(1.0), a, more))
             });
             // A river comes over the rock of its lip before it falls: the sheet
-            // starts this far back. (The water stopped at the lip, and the fall
-            // started in the air under it.)
+            // starts this far back. (The water ended over the lip, and the fall
+            // started under it, with bare rock between the two.)
             let back = match f.source {
                 FallSource::River => OVER_LIP_M,
                 _ => 0.0,
@@ -3031,10 +3051,8 @@ impl CaveWaterMesh {
                     let wide = half * (0.75 + 0.25 * t);
                     let x = end[0] - d[0] * m - side[0] * (half - wide) * a;
                     let z = end[2] - d[1] * m - side[1] * (half - wide) * a;
-                    let edge = end[1] + lip(k);
-                    let y = floor([x, f.top[1], z]).map_or(edge, |y| y + 0.08);
-                    let y = y.clamp(edge - 0.8, edge + 0.9);
-                    let y = y + (edge - y) * t * t * t * t;
+                    // (Just under the water that it comes from.)
+                    let y = end[1] - 0.03 * (1.0 - t);
                     (
                         [x, y, z],
                         [0.4 * d[0], 0.9, 0.4 * d[1]],

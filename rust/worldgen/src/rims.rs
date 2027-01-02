@@ -1440,6 +1440,15 @@ pub(crate) fn share_looks(water: &mut Water) {
             }
         }
     }
+    // The waters that are one water. A chain of ponds has one look: that of the
+    // largest in it. Pair by pair, the look of a pond depended on the order.
+    let mut group: Vec<usize> = (0..water.bodies.len()).collect();
+    let root = |group: &[usize], mut k: usize| {
+        while group[k] != k {
+            k = group[k];
+        }
+        k
+    };
     for pair in pairs {
         let (a, b) = (pair.0 as usize - 1, pair.1 as usize - 1);
         let lake = |k: usize| water.bodies[k].kind != WaterKind::River;
@@ -1450,13 +1459,21 @@ pub(crate) fn share_looks(water: &mut Water) {
         if !same && (glows || !small || !meet.contains(&pair)) {
             continue;
         }
+        let (a, b) = (root(&group, a), root(&group, b));
         let (to, from) = if water.bodies[a].wet_samples < water.bodies[b].wet_samples {
             (a, b)
         } else {
             (b, a)
         };
+        group[to] = from;
+    }
+    for k in 0..group.len() {
+        let from = root(&group, k);
+        if from == k {
+            continue;
+        }
         let of = water.bodies[from].clone();
-        let to = &mut water.bodies[to];
+        let to = &mut water.bodies[k];
         to.look = of.look;
         to.deep_colour = of.deep_colour;
         to.clarity_m = of.clarity_m;

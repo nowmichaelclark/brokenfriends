@@ -306,7 +306,8 @@ void draw_form(int form, float size, vec3 p, vec3 n, vec2 at, float h, float px,
 		worn *= dusty;
 		float own = hash3(block + 2.0);
 		stone *= 1.0 + ((own - 0.5) * 0.12 - 0.5 * crack - 0.1 * worn) * seen;
-		relief -= (0.16 * worn * worn + 0.04 * crack) * seen;
+		// (A crack is as thin as a pixel: as a shape it was a row of teeth.)
+		relief -= 0.16 * worn * worn * seen;
 		float near = (1.0 - smoothstep(0.008, 0.03, px)) * (1.0 - crack);
 		if (near > 0.0) {
 			float gem = smoothstep(0.68, 0.78, noise3(p * 26.0));
@@ -780,10 +781,11 @@ void fragment() {
 			// It gets thin and fades out, so it does not look drawn.
 			float gone = smoothstep(0.3, 0.62, broad);
 			float c = max(line(off.x, 0.012 + 0.02 * gone, w.x) * along.x * open.x, line(off.y, 0.012 + 0.02 * gone, w.y) * along.y * open.y);
-			// It is a cut, so the light shows it. As a dark line it looked drawn.
+			// It is a cut, so the light shows it. As a dark line it looked drawn. (With
+			// the tile of the rock there are cuts enough, and this one is a stain.)
 			c *= how.z * gone * mix(0.15, 1.0, steep);
-			relief -= 0.09 * c;
-			stone *= 1.0 - 0.14 * c;
+			relief -= relief_on > 0.0 ? 0.0 : 0.09 * c;
+			stone *= 1.0 - (relief_on > 0.0 ? 0.3 : 0.14) * c;
 		}
 		// Speckles of a grainy rock.
 		stone *= 1.0 + look.x * (g - 0.7) * 1.3;

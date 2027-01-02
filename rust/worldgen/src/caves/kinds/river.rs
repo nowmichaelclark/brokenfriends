@@ -175,6 +175,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
     let mut last = Part::Tube;
     let mut dives = 0;
     let mut halls: Vec<Big> = Vec::new();
+    let cut = Cut::new(&mut r.fork(611));
     let mut line_of: Vec<(V3, f32)> = Vec::new();
     let mut stops: Vec<(usize, V3)> = Vec::new();
     let mut run: Option<(usize, Vec<Step>)> = None;
@@ -291,13 +292,13 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
                 let (_, all) = run.get_or_insert_with(|| (e, Vec::new()));
                 all.extend_from_slice(&steps[more..]);
                 if more > 0 {
-                    d.extra.beds.push(bed(e, &[]));
+                    bed(d, e, &[], cut);
                 }
             }
         }
         if deep > 0.0 || end {
             if let Some((e, all)) = run.take() {
-                d.extra.beds.push(bed(e, &all));
+                bed(d, e, &all, cut);
             }
         }
         if part == Part::Hall {
@@ -318,7 +319,7 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
         stops.push((next, q));
     }
     if let Some((e, all)) = run.take() {
-        d.extra.beds.push(bed(e, &all));
+        bed(d, e, &all, cut);
     }
     // Out to the day, where the river sinks into the hill.
     let s = Sect::slot(r.range(2.4, 4.5), r.range(4.5, 9.0)).prof([1.0, 1.05, 0.95, 0.7]);
@@ -348,22 +349,47 @@ pub(super) fn river(d: &mut Dig, r: &mut Rng, p: &Place, line: Line) -> Option<(
     Some(())
 }
 
-/// The bed of the river in the floor of a part.
-fn bed(edge: usize, steps: &[Step]) -> Trench {
+/// How the river cuts down into the floor of its cave.
+#[derive(Clone, Copy)]
+struct Cut {
+    /// The most that it cut, in metres.
+    deep: f32,
+    /// The length of its bends and of its pools, and where they start.
+    bend: (f32, f32),
+    pool: (f32, f32),
+}
+
+impl Cut {
+    fn new(r: &mut Rng) -> Self {
+        Self {
+            deep: r.range(2.4, 4.6),
+            bend: (r.range(21.0, 36.0), r.range(0.0, TAU)),
+            pool: (r.range(34.0, 60.0), r.range(0.0, TAU)),
+        }
+    }
+}
+
+/// The bed of the river in the floor of a part. The water filled the whole cave
+/// once. Then it fell, and cut a slot in the floor that winds from wall to wall.
+/// The old floor stands beside it as shelves. Where the slot is deepest, the water
+/// is a pool to swim in.
+fn bed(d: &mut Dig, edge: usize, steps: &[Step], cut: Cut) {
     const DEEP_M: f32 = 1.1;
-    let mut t = Trench {
+    let line = |edge| Trench {
         edge,
         path: Vec::new(),
         half_width_m: Vec::new(),
         depth_m: Vec::new(),
         rise_m: Vec::new(),
     };
-    if steps.len() < 2 {
-        return t;
-    }
-    let n = steps.len() - 1;
+    let (mut t, mut slot) = (line(edge), line(edge));
+    let n = steps.len().saturating_sub(1);
     // Every 2 m, so that the line is smooth.
-    for i in 0..=3 * n {
+    let last = 3 * n;
+    for i in 0..=last {
+        if n == 0 {
+            break;
+        }
         let (k, f) = (
             (i / 3).min(n - 1),
             i as f32 / 3.0 - (i / 3).min(n - 1) as f32,
@@ -371,12 +397,46 @@ fn bed(edge: usize, steps: &[Step]) -> Trench {
         let ((a, s), (b, u)) = (steps[k], steps[k + 1]);
         let q = [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * f);
         let half = s.half + (u.half - s.half) * f;
-        t.path.push([q[0], q[1] - DEEP_M, q[2]]);
-        t.half_width_m.push((0.5 * half).clamp(1.2, 3.2));
+        let m = i as f32 * STEP_M / 3.0;
+        // Both ends are level with the floor: there the next part starts.
+        let ends = (i.min(last - i) as f32 / 5.0).min(1.0);
+        let wide = (0.3 * half).clamp(1.15, 2.4);
+        let room = ((half - 1.3) / 1.6).clamp(0.0, 1.0);
+        let wave = 0.5 + 0.5 * sin_cos(TAU * m / cut.pool.0 + cut.pool.1).0;
+        let deep = cut.deep * (0.25 + 0.75 * wave) * room * ends;
+        let way = heading([b[0] - a[0], b[2] - a[2]]);
+        let bend = sin_cos(TAU * m / cut.bend.0 + cut.bend.1).0;
+        let q = go(
+            q,
+            way + 0.5 * PI,
+            (half - wide - 1.1).max(0.0) * bend * ends,
+        );
+        let low = q[1] - deep;
+        t.path.push([q[0], low - DEEP_M, q[2]]);
+        t.half_width_m.push(if deep > 0.8 {
+            wide + 0.3
+        } else {
+            (0.5 * half).clamp(1.2, 3.2)
+        });
         t.depth_m.push(DEEP_M);
         t.rise_m.push(0.0);
+        if deep > 0.5 {
+            slot.path.push([q[0], low - 0.2, q[2]]);
+            slot.half_width_m.push(wide);
+            slot.depth_m.push(deep);
+            slot.rise_m.push(deep + 1.0);
+        } else if slot.path.len() > 1 {
+            d.extra
+                .canyons
+                .push(std::mem::replace(&mut slot, line(edge)));
+        } else {
+            slot = line(edge);
+        }
     }
-    t
+    if slot.path.len() > 1 {
+        d.extra.canyons.push(slot);
+    }
+    d.extra.beds.push(t);
 }
 
 /// A hall in the middle of a part: its roof fell in, and the blocks lie in a hill

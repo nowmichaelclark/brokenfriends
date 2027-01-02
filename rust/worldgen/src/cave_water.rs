@@ -692,6 +692,28 @@ pub fn under_rock_note(lake: [f32; 3]) -> &'static str {
     near.map_or(UNDER_ROCK[0].0, |n| n.0)
 }
 
+/// The one look of the water of a cave that a river made. `None` for the others.
+fn river_look(
+    seed: u32,
+    sys: &crate::caves::CaveSystem,
+    mood: Mood,
+    mineral: Option<&CaveLookWeights>,
+) -> Option<CaveLook> {
+    let of_river = |p: &PoolPlan| p.note == RIVER_LAKE || p.note == DIP;
+    if !sys.extra.pools.iter().any(of_river) {
+        return None;
+    }
+    let mut r = Rng::new(seed ^ sys.key, 901);
+    Some(match r.pick(&[1.0, 0.7, 0.35, 0.2, 0.25]) {
+        _ if mineral.is_some() => CaveLook::pick(&mut r, mood, mineral),
+        0 => CaveLook::Turquoise,
+        1 => CaveLook::Clear,
+        2 => CaveLook::Milky,
+        3 => CaveLook::GlowBlue,
+        _ => CaveLook::Silty,
+    })
+}
+
 /// The look that a plan asks for, if it is the water of a way under the rock.
 fn under_rock_look(note: &str) -> Option<CaveLook> {
     UNDER_ROCK.iter().find(|n| n.0 == note).map(|n| n.1)
@@ -1450,6 +1472,9 @@ impl CaveWater {
             let ch = mood.chances();
             let mut rng = Rng::new(caves.seed ^ sys.key, 100);
             let look = CaveLook::pick(&mut rng, mood, mineral);
+            // All the water of a river is one water: its pools, its lakes and its
+            // streams.
+            let river = river_look(caves.seed, sys, mood, mineral);
 
             // Falls first: their feet are pool starts.
             let mut starts: Vec<Start> = Vec::new();
@@ -1543,6 +1568,7 @@ impl CaveWater {
                 } else {
                     CaveLook::pick(&mut rng, mood, mineral)
                 };
+                let stream_look = river.unwrap_or(stream_look);
                 let stream_look = if stream_look == CaveLook::Mud {
                     CaveLook::Silty
                 } else {
@@ -1679,6 +1705,7 @@ impl CaveWater {
                     _ => CaveLook::GlowGreen,
                 };
                 let pool_look = under_rock_look(plan.note).unwrap_or(pool_look);
+                let pool_look = river.unwrap_or(pool_look);
                 if under_rock_look(plan.note).is_none() {
                     for (&c, &f) in &wet {
                         gen.take(c, f, lvl);
@@ -1700,6 +1727,7 @@ impl CaveWater {
                 } else {
                     CaveLook::pick(&mut rng, mood, mineral)
                 };
+                let pool_look = river.unwrap_or(pool_look);
                 let Some((wet, lvl)) = gen.pool(s, mood, &mut rng) else {
                     continue;
                 };

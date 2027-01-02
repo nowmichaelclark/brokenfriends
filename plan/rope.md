@@ -48,6 +48,7 @@ that is out, and it comes back with the rope.
 | A, on the rope | With a wall at the feet: kicks off the wall and stays on the rope. In free air: leaps off with the speed of the swing and takes the spike along. |
 | A, in the air | With the spike planted above: takes the rope. |
 | B, on a wall | Lets go of the wall, as today (R21). With a planted spike, the rope catches the bear. |
+| LB, hold, on the ground | Unties the rope: it stays here with its spike ("Leave it behind"). |
 | B, on the rope | Lets go of the rope. The spike and the rope stay, and the bear can take the rope again. |
 
 Keyboard and mouse: the left button throws and yanks as RT, and the right
@@ -269,6 +270,26 @@ to its belly. It can go down, pull the spike back and let go.
   the bear in the curtain.
 - The float and the swim stay as the swim rules make them. The rope only takes
   away the part of the speed that goes past its end.
+
+## Leave it behind
+
+Mikey (2027-01-01): "can there also be the option that the rope + stake stays
+somewhere and the bear can walk away from it?", and "just one rope". LB is the button
+for the paws (it puts limbs back on, too). B makes the bear roll on the ground, and X
+takes it over an edge. All of this is a pick until Mikey has played it.
+
+- **Leave it.** Stand with the spike planted and hold LB (F) for 0.7 s. The bear unties
+  the knot, and the rope falls down. Near an edge it goes over it and hangs there. A
+  sign says what the button does, and letting go early stops it.
+- **Walk away.** The bear wears no rope, so the player sees that it is gone. It
+  stays as long as the player likes, and it can't throw in this time.
+- **Use it.** At the rope, Y goes up it and X goes down it. A bear that jumps at it
+  takes it. The bear holds it with its paws only. When it steps off, lets go or leaps,
+  the rope stays.
+- **Take it.** LB at the rope ties it on again. Then RT yanks the spike out, as always.
+- **Far away.** RT, LT or X shows where it is, and how far. Hold RT for 1 s, and the rope
+  comes back from anywhere. Thus no place holds a bear that left its rope.
+- A spike in soft ground still works loose under a load. Then the rope comes back.
 
 ## The other end, later
 

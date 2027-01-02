@@ -21,6 +21,8 @@ pub enum Spike {
     Holds,
     /// The bear pulls it out, or it comes back.
     Back,
+    /// The bear left it somewhere: the trigger does nothing.
+    Away,
 }
 
 /// What the bear must do in this step.
@@ -53,12 +55,17 @@ impl Trigger {
     /// One step. `toggles`: the next press yanks, and not the release.
     pub fn step(&mut self, down: bool, spike: Spike, toggles: bool) -> Does {
         let was = std::mem::replace(&mut self.was_down, down);
+        if spike == Spike::Away {
+            (self.due, self.yanks) = (false, false);
+            return Does::Nothing;
+        }
         match (was, down) {
             (false, true) => match spike {
                 Spike::InPaw | Spike::Back => self.due = true,
                 Spike::Holds if toggles => return Does::Yank,
                 // The player holds on again in time.
                 Spike::OnItsWay | Spike::Holds => self.yanks = false,
+                Spike::Away => {}
             },
             (true, false) if self.due => {
                 self.due = false;
@@ -86,7 +93,7 @@ impl Trigger {
                 self.yanks = false;
                 Does::Nothing
             }
-            Spike::Holds => Does::Nothing,
+            Spike::Holds | Spike::Away => Does::Nothing,
         }
     }
 }
@@ -161,5 +168,18 @@ mod tests {
         assert_eq!(t.step(true, Holds, true), Does::Yank);
         // The same press does not throw again.
         assert_eq!(t.step(true, InPaw, true), Does::Nothing);
+    }
+
+    #[test]
+    fn a_rope_that_the_bear_left_does_nothing_and_remembers_nothing() {
+        let mut t = Trigger::default();
+        for down in [true, true, false, true, false] {
+            assert_eq!(t.step(down, Spike::Away, false), Does::Nothing);
+        }
+        // The press that called the rope back throws nothing.
+        t.step(true, Spike::Away, false);
+        assert_eq!(t.step(true, Spike::InPaw, false), Does::Nothing);
+        assert_eq!(t.step(false, Spike::InPaw, false), Does::Nothing);
+        assert_eq!(t.step(true, Spike::InPaw, false), Does::Throw);
     }
 }

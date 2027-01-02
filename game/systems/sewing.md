@@ -3,7 +3,7 @@
 Mikey, 2027-01-01: a button for it, "a bit of an animation for each limb, but
 also a different animation depending on if the bear is crawling, or hopping, only
 has one arm to re-attach, etc." The rules are in `sew.rs`, the poses in
-`sew_pose.rs`, the world in `bear/sew_glue.rs`, and the hint in `sew_hint.rs`.
+`sew_pose.rs`, the world in `bear/sew_glue.rs`, and the hint in `button_hint.rs`.
 All numbers are first guesses.
 
 - **The button:** LB on the gamepad, F on the keyboard. A hint over the limb says

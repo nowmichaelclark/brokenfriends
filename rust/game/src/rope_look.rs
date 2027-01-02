@@ -40,6 +40,10 @@ pub struct RopeShow {
     pub pins: Vec<Vec3>,
     /// The end of the rope: on the bear, or a place in the world.
     pub end: RopeEnd,
+    /// The rope below the bear, if it holds a rope that stays: from its knot on.
+    pub tail: Vec<Vec3>,
+    /// The rope lies in the world and does not move: no new mesh.
+    pub rests: bool,
     /// The way that the spike points, into the surface.
     pub spike_dir: Vec3,
     /// The rope pulls: it is a straight line.
@@ -372,6 +376,8 @@ pub struct BfRope {
     shake_time: f32,
     /// The line of the drawn rope, for the touch check.
     kept: Option<Vec<Vector3>>,
+    /// The rope that rests, as it is drawn now.
+    drawn: Option<RopeShow>,
     tube: Option<Gd<MeshInstance3D>>,
     tube_material: Option<Gd<ShaderMaterial>>,
     spike: Option<Gd<MeshInstance3D>>,
@@ -649,6 +655,10 @@ impl BfRope {
         self.shake_time += dt;
         self.shake *= (-3.5 * dt).exp();
         self.draw_sign();
+        if self.show.rests && self.drawn.as_ref() == Some(&self.show) {
+            return;
+        }
+        self.drawn = (self.show.rests && self.shake < 1e-4).then(|| self.show.clone());
         let mut pins = self.show.pins.clone();
         let paw = self.show.paw.and_then(|arm| self.bear()?.bind().paw(arm));
         if let Some(paw) = paw {
@@ -700,6 +710,9 @@ impl BfRope {
             }
             None => line,
         };
+        let end = line[line.len() - 1];
+        let mut line = line;
+        line.extend(self.show.tail.iter().skip(1));
         if let Some(kept) = &mut self.kept {
             kept.clear();
             kept.extend(line.iter().map(|p| Vector3::new(p.x, p.y, p.z)));
@@ -708,7 +721,12 @@ impl BfRope {
         if let Some(tube) = &mut self.tube {
             tube.set_mesh(&mesh);
             if let Some(material) = &mut self.tube_material {
-                let end = line[line.len() - 1];
+                // All of a rope that lies somewhere comes a little out of the rock.
+                let end = if self.show.end == RopeEnd::Bear {
+                    end
+                } else {
+                    Vec3::splat(1.0e6)
+                };
                 let end = Vector3::new(end.x, end.y, end.z);
                 material.set_shader_parameter("bear_at", &end.to_variant());
             }

@@ -13,7 +13,7 @@
 use crate::climb::Surface;
 use glam::Vec3;
 
-/// The number of points.
+/// The number of points of a rope between the bear and its spike.
 pub const POINTS: usize = 26;
 /// The small steps in one physics step.
 const SMALL_STEPS: usize = 6;
@@ -33,14 +33,19 @@ const KEEPS_ON_GROUND: f32 = 0.6;
 /// before, and the spike shoots past the bear.
 const HAULED_PART: f32 = 1.1;
 const FREE_MS: f32 = 6.0;
+/// The same for a rope that hangs from its spike, with a free end.
+const FALLS_MS: f32 = 9.0;
+/// It flies up no faster than this by itself, in m/s: a heavy rope that a bear
+/// pulls up over an edge stops with the bear, and does not go on over its head.
+const FLIES_UP_MS: f32 = 1.5;
 /// The rope lies this far over the rock, in metres.
 const LIES_AT: f32 = 0.02;
 
 /// The rope from the spike (the first point) to the paw (the last point).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cord {
-    points: [Vec3; POINTS],
-    last: [Vec3; POINTS],
+    points: Vec<Vec3>,
+    last: Vec<Vec3>,
     /// The length of the rope in the last step.
     long: Option<f32>,
 }
@@ -48,10 +53,15 @@ pub struct Cord {
 impl Cord {
     /// A rope at rest along this line, from the spike to the paw.
     pub fn along(line: &[Vec3]) -> Option<Cord> {
-        let points = resample(line)?;
+        Cord::of(line, POINTS)
+    }
+
+    /// The same with this number of points.
+    pub fn of(line: &[Vec3], points: usize) -> Option<Cord> {
+        let points = resample(line, points.max(2))?;
         Some(Cord {
+            last: points.clone(),
             points,
-            last: points,
             long: None,
         })
     }
@@ -74,44 +84,70 @@ impl Cord {
     /// Gives the spike this velocity, and the rope behind it less and less of
     /// it. `dt` is the length of a step.
     pub fn kick(&mut self, velocity: Vec3, dt: f32) {
+        let n = self.points.len() - 1;
+        self.push(dt, |i| velocity * (1.0 - i as f32 / n as f32));
+    }
+
+    /// Gives each point the velocity that `of` says.
+    pub fn push(&mut self, dt: f32, of: impl Fn(usize) -> Vec3) {
         let small = dt / SMALL_STEPS as f32;
-        for i in 0..POINTS {
-            let part = 1.0 - i as f32 / (POINTS - 1) as f32;
-            self.last[i] = self.points[i] - velocity * (part * small);
+        for (i, last) in self.last.iter_mut().enumerate() {
+            *last = self.points[i] - of(i) * small;
         }
     }
 
+    /// The farthest that a point goes in one step of this length, in metres.
+    pub fn moves(&self) -> f32 {
+        let far = self
+            .points
+            .iter()
+            .zip(&self.last)
+            .map(|(a, b)| a.distance(*b));
+        far.fold(0.0, f32::max) * SMALL_STEPS as f32
+    }
+
     /// One step. `spike` is the place of the spike, or `None` if it falls and
-    /// hangs free. `long` is the rope between the spike and the paw.
+    /// hangs free. `paw` is the other end, or `None` if nobody holds it. `long` is
+    /// the rope between the two.
     pub fn step(
         &mut self,
         surface: &mut impl Surface,
         spike: Option<Vec3>,
-        paw: Vec3,
+        paw: impl Into<Option<Vec3>>,
         long: f32,
         dt: f32,
     ) {
-        let n = POINTS - 1;
+        let paw = paw.into();
+        let n = self.points.len() - 1;
         let piece = long.max(0.05) / n as f32;
         let small = dt / SMALL_STEPS as f32;
         let keeps = KEEPS.powf(60.0 * small);
         let hauls = self.long.map_or(0.0, |was| (was - long) / dt.max(1e-4));
         self.long = Some(long);
         let fastest = match spike {
+            // A rope that nobody holds only falls. Its own pull never shoots it away.
+            Some(_) if paw.is_none() => FALLS_MS * small,
             Some(_) => f32::INFINITY,
             None => (HAULED_PART * hauls).max(FREE_MS) * small,
         };
-        let before = self.points;
+        let up = match (spike, paw) {
+            (Some(_), None) => FLIES_UP_MS * small,
+            _ => f32::INFINITY,
+        };
+        let before = self.points.clone();
         let (spike_from, paw_from) = (self.points[0], self.points[n]);
         for s in 1..=SMALL_STEPS {
             let part = s as f32 / SMALL_STEPS as f32;
             for i in 0..=n {
                 let now = self.points[i];
-                let goes = (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                let mut goes = (now - self.last[i]) * keeps - Vec3::Y * (GRAVITY * small * small);
+                goes.y = goes.y.min(up);
                 self.points[i] += goes.clamp_length_max(fastest);
                 self.last[i] = now;
             }
-            self.points[n] = paw_from.lerp(paw, part);
+            if let Some(paw) = paw {
+                self.points[n] = paw_from.lerp(paw, part);
+            }
             if let Some(at) = spike {
                 self.points[0] = spike_from.lerp(at, part);
             }
@@ -127,7 +163,7 @@ impl Cord {
                     let gives = |k: usize| match k {
                         0 if spike.is_some() => 0.0,
                         0 => SPIKE_GIVES,
-                        k if k == n => 0.0,
+                        k if k == n && paw.is_some() => 0.0,
                         _ => 1.0,
                     };
                     let (a, b) = (gives(i), gives(i + 1));
@@ -136,20 +172,28 @@ impl Cord {
                     self.points[i + 1] -= back * (b / all);
                 }
             }
-            for i in 0..n {
-                self.points[i] = near(self.points[i], self.points[n], piece * (n - i) as f32);
-                if let (Some(_), true) = (spike, i > 0) {
+            for i in 0..=n {
+                if paw.is_some() {
+                    let end = self.points[n];
+                    self.points[i] = near(self.points[i], end, piece * (n - i) as f32);
+                }
+                if let (Some(_), true) = (spike, i > 0 && (i < n || paw.is_none())) {
                     self.points[i] = near(self.points[i], self.points[0], piece * i as f32);
                 }
             }
-            if spike.is_none() {
-                let goes = self.points[0] - self.last[0];
-                self.points[0] = self.last[0] + goes.clamp_length_max(fastest);
+            let free = match (spike, paw) {
+                (None, _) => 0..1,
+                (Some(_), None) => 1..n + 1,
+                _ => 0..0,
+            };
+            for i in free {
+                let goes = self.points[i] - self.last[i];
+                self.points[i] = self.last[i] + goes.clamp_length_max(fastest);
             }
         }
         // The rock stops each point that went into it in this step.
-        for (i, &from) in before.iter().enumerate().take(n) {
-            if i == 0 && spike.is_some() {
+        for (i, &from) in before.iter().enumerate() {
+            if i == 0 && spike.is_some() || i == n && paw.is_some() {
                 continue;
             }
             let to = self.points[i];
@@ -187,16 +231,16 @@ fn near(at: Vec3, end: Vec3, far: f32) -> Vec3 {
 }
 
 /// Puts the points at equal distances along a line.
-fn resample(line: &[Vec3]) -> Option<[Vec3; POINTS]> {
+pub fn resample(line: &[Vec3], points: usize) -> Option<Vec<Vec3>> {
     let (&first, &end) = (line.first()?, line.last()?);
     let long: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let mut out = [first; POINTS];
+    let mut out = vec![first; points];
     if long < 1e-4 {
         return Some(out);
     }
     let (mut k, mut gone) = (0, 0.0);
     for (i, point) in out.iter_mut().enumerate() {
-        let want = long * i as f32 / (POINTS - 1) as f32;
+        let want = long * i as f32 / (points - 1) as f32;
         while k + 2 < line.len() && gone + line[k].distance(line[k + 1]) < want {
             gone += line[k].distance(line[k + 1]);
             k += 1;
@@ -204,14 +248,14 @@ fn resample(line: &[Vec3]) -> Option<[Vec3; POINTS]> {
         let piece = line[k].distance(line[k + 1]).max(1e-6);
         *point = line[k].lerp(line[k + 1], ((want - gone) / piece).clamp(0.0, 1.0));
     }
-    out[POINTS - 1] = end;
+    out[points - 1] = end;
     Some(out)
 }
 
 /// Goes from the line of a cord to a different line: `k` is 0 for the cord and 1
 /// for the other line. Both go from the spike to the bear.
 pub fn blend(cord: &Cord, line: &[Vec3], k: f32) -> Vec<Vec3> {
-    match resample(line) {
+    match resample(line, cord.points.len()) {
         Some(to) => cord
             .points
             .iter()
@@ -280,6 +324,20 @@ mod tests {
             before = cord.spike();
         }
         assert!(cord.spike().distance(paw) < 0.25, "{}", cord.spike());
+    }
+
+    #[test]
+    fn a_hanging_rope_does_not_fly_over_the_bear_that_jumps_up_with_it() {
+        let mut rock = air();
+        let start = Vec3::ZERO;
+        let mut cord = Cord::of(&[start, Vec3::new(0.0, -9.0, 0.0)], 90).unwrap();
+        for i in 1..=60 {
+            // Up 1 m in 0.2 s, and then the bear stands.
+            let at = start + Vec3::Y * (i as f32 / 12.0).min(1.0);
+            cord.step(&mut rock, Some(at), None, 9.0, DT);
+            let high = cord.points().iter().map(|v| v.y - at.y).fold(0.0, f32::max);
+            assert!(high < 0.25, "step {i}: {high} m over the paws");
+        }
     }
 
     #[test]

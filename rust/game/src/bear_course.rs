@@ -1261,12 +1261,16 @@ impl BfBearCourse {
                 (h.climb > 0.0, " up"),
                 (h.climb < 0.0, " down"),
                 (h.sew, " LB"),
+                (h.throw, " RT"),
+                (h.x, " X"),
+                (h.y, " Y"),
             ] {
                 if on {
                     keys.push_str(name);
                 }
             }
-            if let Some(way) = bear.bind().sew_way() {
+            let bear_now = bear.bind();
+            if let Some(way) = bear_now.sew_way().or(bear_now.left_rope()) {
                 keys = format!("{keys}  {way}");
             }
             let v = bear.get_velocity();

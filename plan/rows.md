@@ -283,3 +283,15 @@ Where: Mikey.
 **Mikey tries the button that puts a limb back on** (LB or F, `game/systems/sewing.md`). He asked for it on 2027-01-01, with other moves for a bear that crawls, hops or has one arm. In the game: keys 1 to 4 (or the dev menu, Limbs page) take a limb off. Questions: are 2 to 3 s right, is LB the right button, and should the old way (stand still on it) stay off?
 
 Where: Mikey.
+
+## S-276
+
+**Mikey tries the rope that stays behind** (`rope.md`, "Leave it behind"). He asked for it on 2027-01-01. Questions: is LB (F) right for the knot, is 0.7 s right, and should the rope come back from anywhere (hold RT for 1 s), or must the bear fetch it?
+
+Where: Mikey.
+
+## S-277
+
+**Build: three things that look off when a limb goes back on** (`game/systems/sewing.md`). The mouth does not open when it pulls the thread. The thread is a straight line; it should hang a little. A bear with one arm slides off a steep wall while that arm sews: it must hold on with its legs, or not sew there.
+
+Where: Claude Code. Model: Opus 5.5, medium.

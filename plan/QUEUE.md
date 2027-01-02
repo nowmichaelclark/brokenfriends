@@ -6,7 +6,7 @@ Updated: 2026-12-24 (a night of fixes: caves, falls, shores, the smoke wall.) Wr
 Build → Speed → Fix → Hygiene → Mikey plays → Tune → Bird's-eye. One session at a time, or up to three with `/cycle start`. Research runs while the cycle waits. A Fix session can run at any time.
 - **Next: Mikey plays** S-137 and S-167 in one sitting (build 860ac76 or newer). Then Tune (S-174, S-109). Speed (S-258) needs the laptop and can run before the play.
 - **While the cycle waits, in the cloud:** Fix, S-262: only smaller faults stay.
-- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-276. A worker numbers its new rows from the range in its brief.
+- **Play gate: closed** (2 play rows are ready: S-137 and S-167). The Builder does only rows with "–" or a ready play row in the "Play" column. Next number: S-278. A worker numbers its new rows from the range in its brief.
 
 ## Waits on Mikey (`sessions/play.md`). Do all ready rows in one sitting.
 | # | Row | Status |

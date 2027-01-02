@@ -16,6 +16,7 @@ materials are guesses.
 | `rope_trigger.rs` | The right trigger: a press throws, letting go yanks (switch `release`: the next press yanks). |
 | `rope_best.rs` | The best place for a throw with no aim: points for 60 lines around the bear. |
 | `worn_rope.rs` | The rope on the body: three loops and the spike, from `BfBearModel::skin`. |
+| `rope_left.rs` | The rope that the bear leaves somewhere: `rope-left.md`. |
 | `rope_lie.rs` | How the drawn rope lies on rock and ground. |
 | `rope_pose.rs` | The pose on the rope, over the pose of `anim.rs`: paws, pump, look, and the stretch and tuck after a leap. |
 | `rope_throw.rs` | The times of a real throw and yank, in three styles (`Style`), the swing of the spike and the arc of its flight. |

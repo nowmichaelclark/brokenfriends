@@ -659,6 +659,12 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("rope_pad_aim", "rope_wall", "", "f @z1.8/3; 0+look-22 .3; 0+lt+look-22 .6 #aim; 0+lt+rt+look-22 2 #throw; 0+rt .6; 0 2.2 #yank"),
     ("rope_pad_short", "rope_wall", "", "f @z1.8/3; 0+rt .1 #throw; 0 3.5 #yank"),
     ("rope_pad_edge", "rope_edge", "", "f @z1.55/3; 0 .4; 0+x .1 #plant; 0 .4; 0+x @rope/3 #over_edge; 0 .6 #hang; 0+x 1.2 #down; 0 .5; 0+y @top/8 #up; b .8 #walk_on; 0+rt .1; 0 1.5 #yank"),
+    // The rope and its spike stay, and the bear walks away (`rope_left.rs`).
+    ("left_flat", "flat", "", "0+x .1 #plant; 0 .3; f 1; 0 .3; 0+lb .8 #leave; 0 2.5; f+jog 2 #walk_away; 0+rt .2 #where; 0 1; b+jog 1.9 #back; 0 .5; 0+lb .1 #tie; 0 .7; 0+rt .1 #yank; 0 1.6"),
+    ("left_call", "flat", "", "0+x .1 #plant; 0 .3; f .6; 0 .3; 0+lb .8 #leave; 0 1; f+jog 2 #walk_away; 0+rt 1.2 #get_back; 0 .8"),
+    ("left_edge", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+x .1 #plant; 0 .4; 0+lb .8 #leave; 0 2.5; b+jog 1 #walk_away; f @z1.5/3 #back; 0 .3; 0+x @rope/3 #over_edge; 0+x @floor/12 #down; 0 1; f 1.2 #walk_away; b 1.2; 0 .3; 0+y @top/16 #up; 0 .6; b 1.2 #walk_on; 0 .5"),
+    ("left_foot", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+x .1 #plant; 0 .4; 0+x @rope/3 #over_edge; 0+x @floor/12 #down; 0 1; 0+lb .8 #leave; 0 2; f+jog 1.2 #walk_away; b+jog 1.1 #back; 0 .3; 0+y 3 #up; 0+drop .1 #let_go; 0 1.5"),
+    ("left_jump", "rope_cliff", "", "f @z1.5/3; 0 .3; 0+x .1 #plant; 0 .4; 0+lb .8 #leave; 0 2.5; f @rope/3 #step_off; 0 1.5 #hang; 0+y 2 #up; 0 .5"),
     // The button that puts a limb back on (`sew.rs`): one case for each way.
     ("sew_arm_on_two_legs", "flat", "", "0+off-L 1.6; 0+lb .1 #sew; 0 3.2"),
     ("sew_arm_on_one_leg", "flat", "l", "0+off-L 1.6; 0+lb .1 #sew; 0 3.2"),

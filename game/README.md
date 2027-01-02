@@ -19,6 +19,7 @@ Read only the files that your row touches.
 | Water | `systems/water.md` | `BfWater`: lakes, ponds, rivers and falls |
 | Water look | `systems/water-look.md` | The look of lakes, ponds and rivers: depth colour, shore wash, plumes, foam where falls land, one look from a lake down its river |
 | Swimming and diving | `systems/swimming.md` | The bear in water: controls, strokes, floating limbs, `BfUnderWater` (the view under water) |
+| The rope that stays behind | `systems/rope-left.md` | The bear leaves its rope and spike somewhere, and comes back to it |
 | Lost limbs | `systems/sewing.md` | The button that puts a limb back on, and the moves for it |
 | The bear | `systems/bear.md` | `BfBear`, climbing, `BfBearModel`, the animation, limbs and gaits, tumbles and torn seams, `BfFollowCamera` |
 | When the bear fails | `systems/bear-fails.md` | Dust, stuffing, open seams and stitches: `BfBearPuffs`, `show_wounds` |
@@ -88,6 +89,8 @@ makes the zip of the crashed session.
 | Plant the spike by hand | R | left button (X) |
 | Go down the rope, over an edge | Q | X, with the spike planted |
 | Go up the rope | E | top button (Y) |
+| Leave the rope here (hold), or tie it on again | F | LB |
+| Get a rope back that is far away | left mouse button, hold | hold the right trigger |
 | Turn the camera | mouse | right stick |
 | Release the mouse | Esc (click the window to hold it again) | |
 | Dev menu | F10 | hold Back/Select for 0.6 s |

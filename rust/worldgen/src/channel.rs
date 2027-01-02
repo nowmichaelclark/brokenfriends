@@ -70,6 +70,9 @@ pub struct ChannelParams {
     pub cut_bank: f32,
     /// A river starts at a point (a spring) and is full after this length.
     pub spring_length_m: f32,
+    /// A part of the springs (this one, from 0 to 1) is a round pool that the river
+    /// runs out of, and not a point.
+    pub spring_pools: f32,
     /// A river that ends on dry ground gets thin over this length and
     /// goes into the sand.
     pub fade_length_m: f32,
@@ -106,6 +109,7 @@ impl Default for ChannelParams {
             bank_reach_m: 16.0,
             cut_bank: 0.0,
             spring_length_m: 14.0,
+            spring_pools: 0.0,
             fade_length_m: 18.0,
             mouth_slope: 0.35,
             lip_flat_m: 4.0,
@@ -402,7 +406,7 @@ impl Finder<'_> {
             };
             let wide = smooth01((half - 3.0) / 9.0);
             let v = (1.0 - wide) * n(9.0, 0x51AB_0C3D) + wide * n(28.0, 0x2C1B_3C6D);
-            1.0 + self.params.width_wobble * v.clamp(-1.0, 1.0)
+            (1.0 + self.params.width_wobble * v.clamp(-1.0, 1.0)).max(0.45)
         };
         // The nearest link: the least distance past its shore, for each
         // half width. A thin link (a spring) is not nearest far away.

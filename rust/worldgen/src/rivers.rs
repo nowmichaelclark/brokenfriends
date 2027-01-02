@@ -890,8 +890,19 @@ pub fn add_rivers(
         if run < 3.0 {
             continue;
         }
+        // Ground water comes out at the foot of a slope, in a pool that it dug
+        // itself. The river leaves it over a narrow place.
+        let pool = run > 9.0 && rand(cell_of[i] as u32, seed, 23) < ch.spring_pools;
         for (k, d) in line {
-            nodes[k].half_m *= ease(d / run);
+            let t = d / run;
+            if pool {
+                let wide = 1.5 + 1.7 * rand(cell_of[i] as u32, seed, 24);
+                let round = wide * (1.0 - ease((d / (4.0 * wide)).min(1.0)));
+                nodes[k].half_m *= round.max(0.45 + 0.55 * ease(t));
+                nodes[k].depth_m *= 1.0 + 0.8 * (1.0 - ease(t));
+            } else {
+                nodes[k].half_m *= ease(t);
+            }
         }
     }
     for (k, &m) in mouths.iter().enumerate() {

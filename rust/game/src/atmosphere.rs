@@ -33,6 +33,9 @@ fn flat_ambient(top: Color, horizon: Color) -> Color {
     )
 }
 
+/// The light in the shade of a land world, against `ambient_energy`.
+const SHADE_MORE: f32 = 1.9;
+
 /// The light in the shade of a world of its own. A red sky over red ground gave
 /// nearly black: the ground throws light back and the eye gets used to it. So the
 /// light is less red than the sky, and it has a floor.
@@ -554,7 +557,10 @@ impl BfAtmosphere {
             env.set_ambient_light_color(if own_sky { shade_light(light) } else { light });
             env.set_reflection_source(ReflectionSource::DISABLED);
         }
-        env.set_ambient_light_energy(self.ambient_energy);
+        // Smog spreads the light of the sun: the shade of a hill is not black. (Its
+        // dark side had a thirteenth of the light of its bright side.)
+        let spread = if own_sky { SHADE_MORE } else { 1.0 };
+        env.set_ambient_light_energy(self.ambient_energy * spread);
         env.set_adjustment_saturation(self.grade_saturation);
         env.set_adjustment_contrast(self.grade_contrast);
         env.set_adjustment_brightness(self.grade_brightness);

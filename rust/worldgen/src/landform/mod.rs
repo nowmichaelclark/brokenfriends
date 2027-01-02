@@ -432,6 +432,8 @@ impl Kind {
         // A river eats the outer bank of a bend and builds a bar at the inner.
         p.water.channel.cut_bank = 1.0;
         p.water.channel.spring_pools = 0.7;
+        p.water.channel.stairs = 0.75;
+        p.water.fall_gap_cells = 3;
         // Wide pools with narrow places between them, and not a canal.
         p.water.channel.width_wobble = 0.8;
         // Even floors: rough ones give ragged shores.

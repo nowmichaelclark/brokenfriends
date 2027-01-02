@@ -383,6 +383,64 @@ pub fn add_rivers(
         }
     }
     run_down(&mut level);
+    if ch.stairs > 0.0 {
+        // The upstream cell first: each stream goes down from its start.
+        let chosen =
+            |i: usize| rand(sample_index(mouths[sys[i] as usize]) as u32, seed, 28) < ch.stairs;
+        let old = level.clone();
+        let mut done = vec![false; n];
+        // (The ground is steep here, but it is no cliff.)
+        let steep_reach = |i: usize| {
+            let (mut c, mut run) = (i, 0.0f32);
+            while run < STAIR_LOOK_M {
+                let r = receiver(c);
+                if r == c || !wet[r] || (old[c] - old[r]) / dist(c, r) > STAIR_SLOPE.1 {
+                    return None;
+                }
+                run += dist(c, r);
+                c = r;
+            }
+            let slope = (old[i] - old[c]) / run;
+            (slope > STAIR_SLOPE.0).then_some(slope)
+        };
+        for &i in inp.order {
+            let mut at = i as usize;
+            while wet[at] && !done[at] && chosen(at) {
+                let Some(slope) = steep_reach(at) else {
+                    break;
+                };
+                let high = 2.9 + 2.6 * rand(sample_index(at) as u32, seed, 29);
+                let long = (high / slope).max(STAIR_POOL_M);
+                // The pool stands at the level of its lower end: it is cut into the slope.
+                let (mut pool, mut run) = (vec![at], 0.0f32);
+                while run < long {
+                    let a = pool[pool.len() - 1];
+                    let r = receiver(a);
+                    if r == a
+                        || !wet[r]
+                        || done[r]
+                        || (old[a] - old[r]) / dist(a, r) > STAIR_SLOPE.1
+                    {
+                        break;
+                    }
+                    run += dist(a, r);
+                    pool.push(r);
+                }
+                let end = pool[pool.len() - 1];
+                for &c in &pool {
+                    level[c] = old[end];
+                    bed[c] = bed[c].min(old[end] - depth[c]);
+                    done[c] = true;
+                }
+                let r = receiver(end);
+                if r == end {
+                    break;
+                }
+                at = r;
+            }
+        }
+        run_down(&mut level);
+    }
 
     // The end of each river: the water that it runs into.
     let mut outlet: Vec<Option<(usize, f32)>> = vec![None; mouths.len()];
@@ -1325,6 +1383,12 @@ fn on_path(path: &[[f32; 3]], p: [f32; 2]) -> bool {
     })
 }
 
+/// A stream with a slope between these goes down in steps.
+const STAIR_SLOPE: (f32, f32) = (0.24, 1.3);
+/// The slope is that of so many metres down the stream.
+const STAIR_LOOK_M: f32 = 14.0;
+/// A pool on the steps is at least this long.
+const STAIR_POOL_M: f32 = 8.0;
 /// The Water view test prefers a rapid with a drop up to this, in metres.
 const MODERATE_RAPID_M: f32 = 1.2;
 

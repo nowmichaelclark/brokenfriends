@@ -21,6 +21,7 @@
 
 use crate::channel::{ChannelParams, Channels, Node, Pool};
 use crate::heightmap::HeightMap;
+use crate::noise::gradient_noise;
 use crate::water::{
     look_from_weights, look_values, rand, Water, WaterBody, WaterKind, WaterParams,
 };
@@ -385,23 +386,27 @@ pub fn add_rivers(
     run_down(&mut level);
     if ch.stairs > 0.0 {
         // The upstream cell first: each stream goes down from its start.
-        let chosen =
-            |i: usize| rand(sample_index(mouths[sys[i] as usize]) as u32, seed, 28) < ch.stairs;
+        let chosen = |i: usize| {
+            let (x, z) = sample_of(i);
+            let v = gradient_noise(x as f32 / 130.0, z as f32 / 130.0, seed ^ 0x57A1).value;
+            0.5 + 0.8 * v < ch.stairs
+        };
         let old = level.clone();
         let mut done = vec![false; n];
-        // (The ground is steep here, but it is no cliff.)
+        // The slope down to the next cliff. (The ground is steep here, but it is no
+        // cliff itself.)
         let steep_reach = |i: usize| {
             let (mut c, mut run) = (i, 0.0f32);
             while run < STAIR_LOOK_M {
                 let r = receiver(c);
                 if r == c || !wet[r] || (old[c] - old[r]) / dist(c, r) > STAIR_SLOPE.1 {
-                    return None;
+                    break;
                 }
                 run += dist(c, r);
                 c = r;
             }
-            let slope = (old[i] - old[c]) / run;
-            (slope > STAIR_SLOPE.0).then_some(slope)
+            let slope = (old[i] - old[c]) / run.max(1.0);
+            (run > 3.0 && slope > STAIR_SLOPE.0).then_some(slope)
         };
         for &i in inp.order {
             let mut at = i as usize;

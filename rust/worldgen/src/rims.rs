@@ -1322,21 +1322,40 @@ pub(crate) fn forget_dry_cells(water: &mut Water) {
 
 /// Two falls that follow each other down one cliff, with no level water between
 /// them, are one fall. The sheet of the upper one flew out and ended in the air,
-/// over the start of the lower one.
+/// over the start of the lower one. On a ledge the two stay two.
 pub(crate) fn join_split_falls(water: &mut Water) {
     const SAME_M: f32 = 1.2;
+    /// The water goes down by this for each metre on both sides of the joint.
+    const STEEP: f32 = 1.5;
+    const NEAR_M: f32 = 4.0;
+    // How steep a course is over its first metres, from the end that comes first.
+    fn steep<'a>(pts: impl Iterator<Item = &'a crate::fall_site::CoursePoint>) -> f32 {
+        let mut first: Option<&crate::fall_site::CoursePoint> = None;
+        let mut out = 0.0;
+        for p in pts {
+            let s = *first.get_or_insert(p);
+            let run = (p.x - s.x).hypot(p.z - s.z);
+            out = (p.bed - s.bed).abs() / run.max(0.1);
+            if run > NEAR_M {
+                break;
+            }
+        }
+        out
+    }
     let falls = &mut water.falls;
     let mut a = 0;
     while a < falls.len() {
         let after = falls[a].course.pts.last().copied().filter(|_| {
             let f = &falls[a];
-            f.joins.is_none() && f.hole.is_none() && f.feature.of_river()
+            let sheer = steep(f.course.pts.iter().rev()) > STEEP;
+            sheer && f.joins.is_none() && f.hole.is_none() && f.feature.of_river()
         });
         let next = after.and_then(|e| {
             falls.iter().enumerate().position(|(i, f)| {
                 let s = f.course.pts.first();
                 i != a
                     && f.hole.is_none()
+                    && steep(f.course.pts.iter()) > STEEP
                     && s.is_some_and(|s| {
                         (s.x - e.x).hypot(s.z - e.z) < SAME_M && (s.bed - e.bed).abs() < SAME_M
                     })

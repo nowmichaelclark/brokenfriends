@@ -2245,6 +2245,7 @@ fn river_down(
 
 /// Makes a stream along a tunnel path, or `None` if the tunnel floor
 /// does not hold one.
+#[allow(clippy::too_many_arguments)]
 fn make_stream(
     gen: &mut Gen,
     system: usize,

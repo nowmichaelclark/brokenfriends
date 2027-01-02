@@ -231,3 +231,33 @@ pub fn blunt(map: &mut HeightMap, water: &Water) {
             });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blunt_takes_only_the_points() {
+        let n = 16;
+        let mut map = HeightMap {
+            size: n,
+            spacing: 2.0,
+            data: (0..n * n).map(|i| (i % n) as f32).collect(),
+        };
+        let slope = map.data.clone();
+        let water = Water {
+            size: n,
+            owner: vec![0; n * n],
+            ..Water::default()
+        };
+        blunt(&mut map, &water);
+        assert!(map.data == slope, "a slope has no points");
+        map.data[7 * n + 7] += 9.0;
+        blunt(&mut map, &water);
+        let over = map.data[7 * n + 7] - slope[7 * n + 7];
+        assert!(
+            (0.0..=1.1).contains(&over),
+            "the point stands {over} m over"
+        );
+    }
+}

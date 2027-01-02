@@ -214,6 +214,8 @@ water parts in `tools/places.txt` are estimates [unverified].
 - `landform/gorges.rs`: a river cut a gorge in the floor of its own valley, and the
   old floor stays as one or two flat terraces. The water does not move. The ground
   comes up beside it, as far as the sides of the valley hold it.
+- In about half of these worlds the gorge is deep (to 32 m in seeded 42). A high
+  wall has a ledge in it, and the bear can walk along that ledge.
 - There is no terrace near a lake or a fall, and the gorge opens here and there, so
   the bear can walk down to the water.
 - The joints of bare rock are straight (`ground_relief.rs`). The edge of a bed goes

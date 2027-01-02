@@ -120,14 +120,14 @@ fn joints(p: [f32; 2], strips: i32, turn: i32, cross: i32, seed: u32) -> Plate {
     // They do not all cross at the same angle.
     let off = v - 0.5 * (long(i) + long(i + 1));
     let short = |j: i32| j as f32 + 0.8 * (own(j, 31) - 0.5) + 0.5 * off * (own(j, 36) - 0.5);
-    // Four in ten of the short joints are missing: some blocks are long.
-    let gone = |j: i32| own(j, 32) < 0.4;
+    // Most of the short joints are missing: slabs, and not the bricks of a wall.
+    let gone = |j: i32| own(j, 32) < 0.64;
     let mut a = u.floor() as i32 + 1;
-    while short(a) > u || (gone(a) && a > u as i32 - 4) {
+    while short(a) > u || (gone(a) && a > u as i32 - 6) {
         a -= 1;
     }
     let mut b = a + 1;
-    while gone(b) && b < a + 4 {
+    while gone(b) && b < a + 7 {
         b += 1;
     }
     // Some joints are open and some are shut: a shut one is only a step.
@@ -168,10 +168,15 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// A block leans by less than this from its middle to its end, in metres.
+const TILT_M: f32 = 0.15;
+
 /// A block of a net: its own height, its own lean, and a cleft round it.
 /// `drop`: how much lower the lowest block is; `cleft`: how deep and how wide.
 fn block(c: &Plate, drop: f32, lean: f32, cleft: (f32, f32)) -> f32 {
     let tilt = lean * (c.from[0] * (c.own[0] - 0.5) + c.from[1] * (c.own[1] - 0.5));
+    // (The end of a long slab stood over the map, and was cut flat.)
+    let tilt = tilt / (1.0 + tilt.abs() / TILT_M);
     let top = -drop * c.own[0] * c.own[1] + tilt;
     top - cleft.0 * (1.0 - smooth(0.25 * cleft.1, cleft.1, c.edge))
 }
@@ -475,7 +480,7 @@ pub fn mask(zone: &Zone, edge: Option<&[u8]>, colours: &[[u8; 3]]) -> Vec<u8> {
 }
 
 /// The least and the most light of [`hollow_light`].
-pub const HOLLOW: (f32, f32) = (0.4, 1.3);
+pub const HOLLOW: (f32, f32) = (0.58, 1.3);
 
 /// How much of the open sky each square sees against a flat face with the same
 /// slope, from `HOLLOW.0` (0) to `HOLLOW.1` (255): a gully in a cliff and the

@@ -377,7 +377,7 @@ pub struct WaterCell {
 /// reads a level that is a little lower there.
 const STRIP_DEEP_M: f32 = 0.7;
 /// The note of a river in a cave.
-const RIVER: &str = "a river down a cave";
+pub(crate) const RIVER: &str = "a river down a cave";
 
 /// A cell that is only in part water (see `CaveWater::strip`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2226,10 +2226,27 @@ fn river_down(
         } else {
             low + depth
         };
+        // It starts at the water of the upper level.
+        let over = gen.cell_of(up[0], up[2]);
+        let from = streams
+            .iter()
+            .flat_map(|b: &CaveBody| &b.cells)
+            .filter(|(c, w)| {
+                (c.0 - over.0).abs() + (c.1 - over.1).abs() <= 2
+                    && w.wet
+                    && (top..top + 2.5).contains(&w.level)
+            })
+            .map(|(_, w)| w.level)
+            .fold(f32::INFINITY, f32::min);
+        let from = if from.is_finite() {
+            from
+        } else {
+            top + 0.5 * depth
+        };
         falls.push(CaveFall {
             source: FallSource::River,
             system,
-            top: [lip[0], top + 0.5 * depth, lip[2]],
+            top: [lip[0], from, lip[2]],
             bottom: [land[0], level, land[2]],
             dir,
             width_m: 1.7 * half,
@@ -2720,6 +2737,8 @@ pub const CAVE_GLOW_FLAG: f32 = 10.0;
 pub const CAVE_SKY_STEP: f32 = 20.0;
 /// `UV.y` of a fall vertex has this added.
 pub const CAVE_FALL_FLAG: f32 = 1000.0;
+/// The sheet of a river fall starts this far behind its lip, in metres.
+const OVER_LIP_M: f32 = 2.4;
 /// `UV.y` of a splash vertex has this added.
 pub const CAVE_SPLASH_FLAG: f32 = 2000.0;
 /// `UV.y` of a spray vertex has this added.
@@ -3004,6 +3023,9 @@ impl CaveWaterMesh {
                 })
                 .collect();
             let lip = |k: usize| {
+                if f.source == FallSource::River {
+                    return 0.0;
+                }
                 let (l, n) = (lip[k.saturating_sub(1)], lip[(k + 1).min(COLS)]);
                 0.25 * l + 0.5 * lip[k] + 0.25 * n
             };
@@ -3014,6 +3036,35 @@ impl CaveWaterMesh {
             let push = over_the_rock(rows, COLS, |s, a, more| {
                 rock(at((s * long).min(1.0), a, more))
             });
+            // A river comes over the rock of its lip before it falls: the sheet
+            // starts this far back. (The water ended over the lip, and the fall
+            // started under it, with bare rock between the two.)
+            let back = match f.source {
+                FallSource::River => OVER_LIP_M,
+                _ => 0.0,
+            };
+            if back > 0.0 {
+                self.add_grid(4, COLS, |t, a| {
+                    let k = ((a + 1.0) * 0.5 * COLS as f32).round() as usize;
+                    let end = at(0.0, a, push[k]);
+                    let m = back * (1.0 - t);
+                    let wide = half * (0.75 + 0.25 * t);
+                    let x = end[0] - d[0] * m - side[0] * (half - wide) * a;
+                    let z = end[2] - d[1] * m - side[1] * (half - wide) * a;
+                    // (Just under the water that it comes from.)
+                    let y = end[1] - 0.03 * (1.0 - t);
+                    (
+                        [x, y, z],
+                        [0.4 * d[0], 0.9, 0.4 * d[1]],
+                        [lin[0], lin[1], lin[2], half / 8.0],
+                        [
+                            t * back / (h + back),
+                            flags(0.0, glow, sky_at(0.0), CAVE_FALL_FLAG),
+                        ],
+                        [a * half, t * back],
+                    )
+                });
+            }
             for (layer, colour) in [(0.0f32, dark), (1.0, lin)] {
                 self.add_grid(rows, COLS, |s, a| {
                     let (r, k) = (s * rows as f32, (a + 1.0) * 0.5 * COLS as f32);
@@ -3029,8 +3080,11 @@ impl CaveWaterMesh {
                         p,
                         n,
                         [colour[0], colour[1], colour[2], wide / 8.0],
-                        [s, flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG)],
-                        [a * wide, h * s],
+                        [
+                            (h * s + back) / (h + back),
+                            flags(0.0, glow, sky_at(s), CAVE_FALL_FLAG),
+                        ],
+                        [a * wide, h * s + back],
                     )
                 });
             }

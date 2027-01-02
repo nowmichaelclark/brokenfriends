@@ -47,6 +47,7 @@ pub mod plants;
 pub mod props;
 pub mod recipe;
 mod rims;
+pub mod river_ends;
 pub mod rivers;
 pub mod rocks;
 pub mod salt_cells;

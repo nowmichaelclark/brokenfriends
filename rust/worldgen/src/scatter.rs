@@ -486,7 +486,7 @@ pub fn chunk_instances(
             let u = rand(gx, gz, seed, 2);
             // In a land with cliffs more of the rocks are large enough to climb.
             let span = cp.size_max_m - cp.size_min_m;
-            let size = if of_cliffs {
+            let mut size = if of_cliffs {
                 2.0 * cp.size_min_m + span * u * u
             } else {
                 cp.size_min_m + span * u * u * u
@@ -564,7 +564,28 @@ pub fn chunk_instances(
                     } else {
                         0.25 + 1.5 * clump
                     };
-                    field.max(talus)
+                    // A river carries the small stones away and leaves the large ones:
+                    // in some reaches the bear can hop across on them.
+                    let reach = if of_cliffs && ground.water >= 0.5 {
+                        let v = gradient_noise(x / 31.0, z / 31.0, clump_seed ^ 0xB0CC).value;
+                        smoothstep(-0.08, 0.12, v)
+                    } else {
+                        0.0
+                    };
+                    let wet = match reach {
+                        0.0 => None,
+                        _ => zone.water.at(&zone.heights, x, z),
+                    };
+                    let stream = match wet.filter(|w| w.depth < 1.6) {
+                        Some(w) => {
+                            // Its top is over the water.
+                            let high = 0.8 * sy * (1.0 - sink_part(class));
+                            size = size.max((w.depth + 0.3) / high).min(cp.size_max_m);
+                            2.2 * reach
+                        }
+                        None => 0.0,
+                    };
+                    field.max(talus).max(stream)
                         + (if of_cliffs { 0.6 } else { 0.35 } + 0.9 * ground.rock)
                             * group
                             * (1.0 - 0.9 * ground.lake)
@@ -609,7 +630,11 @@ pub fn chunk_instances(
             }
 
             // A rock sits on the lowest ground under it: the uphill side
-            // goes into the slope.
+            // goes into the slope. (A rock in a river can be larger by now.)
+            let foot = match class {
+                Class::Rock if of_cliffs => foot.max(0.5 * size * sx.max(sz)),
+                _ => foot,
+            };
             let mut y = ground_h(x, z);
             if class == Class::Rock {
                 for (dx, dz) in [(foot, 0.0), (-foot, 0.0), (0.0, foot), (0.0, -foot)] {

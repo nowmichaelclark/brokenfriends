@@ -112,7 +112,7 @@ impl<'a> Land<'a> {
     /// The height of a river line at each place: true at the line, and an even
     /// slope far from it. (The nearest point of a line jumps where two bends are
     /// equally near.)
-    fn along_plane(&self, line: &Line) -> Grid {
+    pub(super) fn along_plane(&self, line: &Line) -> Grid {
         let along = |q: [f32; 2]| q[0] * self.down[0] + q[1] * self.down[1];
         let (a, b) = (line.p[0], line.p[line.p.len() - 1]);
         let k = (line.y[line.y.len() - 1] - line.y[0]) / (along(b) - along(a)).max(1.0);

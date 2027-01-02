@@ -350,6 +350,7 @@ impl<'a> Land<'a> {
             Kind::Spires => self.spires(),
             Kind::Pools => self.pools(),
             Kind::Crater => self.crater(),
+            Kind::Sheer => self.sheer(),
             Kind::Ridges => self.ridges(),
             Kind::Canyon => self.canyon(),
             Kind::Horns => self.horns(),

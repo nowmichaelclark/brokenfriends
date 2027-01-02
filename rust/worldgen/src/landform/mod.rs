@@ -25,6 +25,7 @@ pub mod places;
 pub mod rifts;
 mod sand_ice;
 pub mod sea;
+mod sheer;
 pub(crate) mod tools;
 pub mod valleys;
 
@@ -104,10 +105,12 @@ pub enum Kind {
     Pools,
     /// The bowl of a great impact, with peaks in the middle.
     Crater,
+    /// One deep trough between walls of a kilometre: a valley or a fjord.
+    Sheer,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 31] = [
+    pub const ALL: [Kind; 32] = [
         Kind::Ranges,
         Kind::Towers,
         Kind::Cockpit,
@@ -139,6 +142,7 @@ impl Kind {
         Kind::Spires,
         Kind::Pools,
         Kind::Crater,
+        Kind::Sheer,
     ];
 
     /// The words for the report and the dev menu.
@@ -175,6 +179,7 @@ impl Kind {
             Kind::Spires => "stone spires",
             Kind::Pools => "white steps",
             Kind::Crater => "impact crater",
+            Kind::Sheer => "sheer valley",
         }
     }
 
@@ -205,6 +210,7 @@ impl Kind {
                 | Kind::Spires
                 | Kind::Pools
                 | Kind::Crater
+                | Kind::Sheer
         )
     }
 
@@ -318,6 +324,14 @@ impl Kind {
                     * wear(Wear::Dissolving, 1.5)
             }
             Kind::Crater => 0.16 * crust(Crust::Quiet, 2.0),
+            Kind::Sheer => {
+                on(
+                    is(&[Granite, Quartzite, Marble, Basalt, Limestone, Sandstone]),
+                    0.3,
+                ) * wear(Wear::Glaciers, 3.0)
+                    * crust(Crust::Pulled, 1.8)
+                    * crust(Crust::Rising, 1.6)
+            }
             Kind::GreatFall => {
                 on(
                     is(&[Limestone, Basalt, Sandstone, Quartzite, Mudstone]),
@@ -339,13 +353,16 @@ impl Kind {
     pub fn later(self) -> bool {
         matches!(
             self,
-            Kind::Coast | Kind::Spires | Kind::Pools | Kind::Crater
+            Kind::Coast | Kind::Spires | Kind::Pools | Kind::Crater | Kind::Sheer
         )
     }
 
     /// The lands of `great.rs`, that have their real size.
     pub fn great(self) -> bool {
-        matches!(self, Kind::Canyon | Kind::Horns | Kind::GreatFall)
+        matches!(
+            self,
+            Kind::Canyon | Kind::Horns | Kind::GreatFall | Kind::Sheer
+        )
     }
 
     /// The smallest and the largest size that this land has on real worlds.
@@ -353,7 +370,7 @@ impl Kind {
     fn sizes(self) -> (f32, f32) {
         match self {
             Kind::Ranges => (1.0, 1.0),
-            Kind::Canyon | Kind::Horns | Kind::GreatFall => (0.88, 1.08),
+            Kind::Canyon | Kind::Horns | Kind::GreatFall | Kind::Sheer => (0.88, 1.08),
             Kind::Tables | Kind::Domes => (0.7, 2.5),
             Kind::Towers => (0.7, 2.3),
             // Its ridges are high already: `Horns` has the real height.
@@ -390,7 +407,7 @@ impl Kind {
             Kind::Maze => (0.0, 0.0),
             Kind::LakeStair | Kind::Caldera | Kind::Crater => (0.5, 0.6),
             // Ice made those valleys: the rain only starts to change them.
-            Kind::Glacial | Kind::Horns => (0.35, 0.45),
+            Kind::Glacial | Kind::Horns | Kind::Sheer => (0.35, 0.45),
             Kind::Coast => (0.5, 0.8),
             _ => (1.0, 1.0),
         };
@@ -490,7 +507,7 @@ impl Kind {
                 // The falls of the side streams are thin and tall.
                 p.falls.width_per_drop = 0.1;
             }
-            Kind::Horns => {
+            Kind::Horns | Kind::Sheer => {
                 p.falls.width_per_drop = 0.1;
                 p.max_bend_m = 2.0;
                 p.river_min_area_m2 = 20_000.0;

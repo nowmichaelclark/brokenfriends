@@ -50,6 +50,9 @@ const OPEN_EDGE_M: f32 = -0.3;
 /// is wet where it starts to show, and where it has its full look. A pool
 /// goes a little under the stream that leaves it, so no dry strip shows.
 const OPEN_WET_STREAM: (f32, f32) = (0.1, 0.5);
+/// The level of a river ends at its lip: the sheet of its fall starts before it.
+/// (At both sides of the fall, a thin wing of water stood in the air.)
+const OPEN_WET_RIVER: (f32, f32) = (0.46, 0.7);
 const OPEN_WET_POOL: (f32, f32) = (0.04, 0.4);
 /// The place around, in water cells.
 const OPEN_REACH: i32 = 2;
@@ -159,6 +162,8 @@ pub fn surface(body: &CaveBody, caves: &Caves, ground: &HeightMap, cell: f32) ->
     if body.gour.is_none() {
         let wet = if body.kind == CaveWaterKind::Pool {
             OPEN_WET_POOL
+        } else if body.note == crate::cave_water::RIVER {
+            OPEN_WET_RIVER
         } else {
             OPEN_WET_STREAM
         };

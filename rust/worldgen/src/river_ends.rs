@@ -238,3 +238,103 @@ impl Beds {
         self.order = order;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::water::{Look, WaterBody, WaterKind};
+
+    const N: usize = 64;
+
+    /// Flat ground with a river that stops at (20, 32), and a lake from x = 44 on.
+    fn land(rise: f32) -> (Beds, Water, HeightMap) {
+        let heights = HeightMap::from_fn(N, 2.0, |x, _| match x {
+            0..=20 => 12.0 - x as f32 * 0.1,
+            21..=43 => 10.0 + rise,
+            _ => 6.0,
+        });
+        let at = |x: usize, z: usize| z * N + x;
+        let body = WaterBody {
+            number: 0,
+            kind: WaterKind::Lake,
+            level: 9.0,
+            spill: 10.0,
+            spill_sample: (0, 0),
+            deepest_sample: (50, 32),
+            min: (44, 0),
+            max: (63, 63),
+            wet_samples: 20 * N as u32,
+            area_m2: 80.0 * N as f32,
+            max_depth_m: 3.0,
+            fill_part: 0.8,
+            look: Look::ClearSpring,
+            deep_colour: [0.1, 0.4, 0.4],
+            clarity_m: 4.0,
+            viscosity: 0.0,
+            density: 1.0,
+            temperature: 0.1,
+            flow_mps: 0.0,
+        };
+        let mut water = Water {
+            size: N,
+            spacing: 2.0,
+            bodies: vec![body],
+            ..Default::default()
+        };
+        water.owner = (0..N * N).map(|i| (i % N >= 44) as u16).collect();
+        let mut beds = Beds {
+            receiver: (0..(N * N) as u32).collect(),
+            order: (0..(N * N) as u32).collect(),
+            area: vec![1.0; N * N],
+            width: vec![0.0; N * N],
+            natural: vec![0.0; N * N],
+            bed: heights.data.clone(),
+        };
+        for x in 4..=20 {
+            let c = at(x, 32);
+            (beds.width[c], beds.natural[c]) = (4.0, 4.0);
+            beds.area[c] = 500.0;
+            if x < 20 {
+                beds.receiver[c] = at(x + 1, 32) as u32;
+            }
+        }
+        (beds, water, heights)
+    }
+
+    const SIZES: Sizes = Sizes {
+        cells: N,
+        step: 1,
+        wet: 100.0,
+        depth_ratio: 0.2,
+        depth_m: (0.5, 3.0),
+        seed: 7,
+    };
+
+    #[test]
+    fn a_river_goes_on_to_the_lake_below_it() {
+        let (mut beds, water, heights) = land(0.5);
+        assert_eq!(beds.run_on(&water, &heights, SIZES), 1);
+        let mut place = vec![0; N * N];
+        for (k, &c) in beds.order.iter().enumerate() {
+            place[c as usize] = k;
+        }
+        assert_eq!(beds.order.len(), N * N);
+        let mut c = 32 * N + 4;
+        while water.owner[c] == 0 {
+            let r = beds.receiver[c] as usize;
+            assert!(r != c, "it stops at {c}");
+            assert!(place[c] < place[r] || water.owner[r] != 0);
+            assert!(beds.bed[r] <= beds.bed[c] || water.owner[r] != 0);
+            assert!(beds.width[c] > 0.0);
+            c = r;
+        }
+    }
+
+    #[test]
+    fn a_river_does_not_go_over_a_hill() {
+        let (mut beds, water, heights) = land(RISE_M + 1.0);
+        let before = beds.receiver.clone();
+        assert_eq!(beds.run_on(&water, &heights, SIZES), 0);
+        assert_eq!(beds.receiver, before);
+    }
+}

@@ -2149,13 +2149,32 @@ fn river_down(
     look: CaveLook,
     rng: &mut Rng,
 ) -> (Vec<CaveBody>, Vec<CaveFall>) {
-    /// The next level starts this much higher, in less than this far.
-    const STEP_M: (f32, f32) = (0.7, 0.9);
+    /// The next level starts at least this much higher, in less than this far.
+    const STEP_M: (f32, f32) = (0.6, 7.0);
+    /// Steeper than this the water falls.
+    const STEEP: f32 = 0.42;
     let (mut streams, mut falls) = (Vec::new(), Vec::new());
     let depth = gen.caves.params.forms.bed_depth_m * rng.range(0.5, 0.75);
-    for t in beds.iter().filter(|t| t.path.len() > 2) {
-        let line: Vec<_> = t.path.iter().map(|q| [q[0], q[1] + 1.2, q[2]]).collect();
-        let wide: Vec<f32> = t.half_width_m.iter().map(|w| w + 0.7).collect();
+    // The level parts of all beds, from the lowest one up.
+    let mut levels: Vec<Vec<([f32; 3], f32)>> = Vec::new();
+    for t in beds.iter().filter(|t| t.path.len() > 1) {
+        let mut part: Vec<([f32; 3], f32)> = Vec::new();
+        for (q, w) in t.path.iter().zip(&t.half_width_m) {
+            let steep = part.last().is_some_and(|(o, _)| {
+                (q[1] - o[1]).abs() > STEEP * (q[0] - o[0]).hypot(q[2] - o[2])
+            });
+            if steep {
+                levels.push(std::mem::take(&mut part));
+            }
+            part.push((*q, *w));
+        }
+        levels.push(part);
+    }
+    // A short step is a part of the fall.
+    levels.retain(|p| p.len() > 2);
+    for p in &levels {
+        let line: Vec<_> = p.iter().map(|(q, _)| [q[0], q[1] + 1.2, q[2]]).collect();
+        let wide: Vec<f32> = p.iter().map(|(_, w)| w + 0.7).collect();
         let b = make_stream(gen, system, &line, &wide, depth, look, rng, true);
         gen.note(if b.is_some() {
             "river: a level"
@@ -2164,8 +2183,8 @@ fn river_down(
         });
         streams.extend(b);
     }
-    for two in beds.windows(2) {
-        let (Some(&foot), Some(&lip)) = (two[0].path.last(), two[1].path.first()) else {
+    for two in levels.windows(2) {
+        let (Some(&(foot, _)), Some(&(lip, half))) = (two[0].last(), two[1].first()) else {
             continue;
         };
         let (dx, dz) = (foot[0] - lip[0], foot[2] - lip[2]);
@@ -2176,7 +2195,7 @@ fn river_down(
         // Down the stream is back along the line.
         let dir = [dx / l, dz / l];
         let at = |m: f32, y: f32| [lip[0] + m * dir[0], y, lip[2] + m * dir[1]];
-        let (up, land) = (at(-2.4, lip[1] + 1.2), at(1.5, lip[1]));
+        let (up, land) = (at(-2.4, lip[1] + 1.2), at(1.5f32.max(l + 0.4), lip[1]));
         let (Some(top), Some(low)) = (
             gen.floor(gen.cell_of(up[0], up[2]), up[1]),
             gen.floor(gen.cell_of(land[0], land[2]), land[1]),
@@ -2208,7 +2227,7 @@ fn river_down(
             top: [lip[0], top + 0.5 * depth, lip[2]],
             bottom: [land[0], level, land[2]],
             dir,
-            width_m: 1.7 * two[1].half_width_m[0],
+            width_m: 1.7 * half,
             look,
             colour: look.colour(),
             sky: [0.0; 2],

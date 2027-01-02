@@ -1115,6 +1115,32 @@ mod tests {
     }
 
     #[test]
+    fn no_wall_is_steeper_than_asked() {
+        // A tower of 300 m in one step, and a ramp that is fine as it is.
+        let mut m = HeightMap::new(128, 1.0);
+        for i in 0..128 * 128 {
+            let (x, z) = (i % 128, i / 128);
+            m.data[i] = if x > 60 && z > 60 {
+                300.0
+            } else {
+                2.0 * x as f32
+            };
+        }
+        let old = m.data.clone();
+        no_steeper(&mut m, 9.0);
+        for z in 1..126 {
+            for x in 1..126 {
+                let i = z * 128 + x;
+                assert!((m.data[i] - m.data[i + 1]).abs() < 9.01);
+                assert!((m.data[i] - m.data[i + 128]).abs() < 9.01);
+                assert!(m.data[i] <= old[i]);
+            }
+        }
+        assert_eq!(m.data[40 * 128 + 40], old[40 * 128 + 40]);
+        assert_eq!(m.data[110 * 128 + 110], 300.0);
+    }
+
+    #[test]
     fn the_seeds_reach_each_landform_and_none_is_too_common() {
         let mut count = std::collections::HashMap::new();
         for seed in 0..900 {

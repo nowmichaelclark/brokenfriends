@@ -207,8 +207,7 @@ impl<'a> Land<'a> {
             let wall = smoothstep(40.0, 110.0, e0);
             let e = e0 + wall * (10.0 * rib(js[0], 46.0, 13) + 2.4 * rib(js[1], 17.0, 14));
             // Sheer at the prows, and here and there a wall that a bear can climb.
-            let face = FACE.0
-                + (FACE.1 - FACE.0) * smoothstep(-0.6, 0.45, n(520.0, 20));
+            let face = FACE.0 + (FACE.1 - FACE.0) * smoothstep(-0.6, 0.45, n(520.0, 20));
             let cone = high * (0.05 + 0.16 * (0.5 + 0.9 * n(150.0, 15)).clamp(0.0, 1.0));
             let ledge = [
                 (

@@ -21,8 +21,10 @@ use rayon::prelude::*;
 const REACH_M: f32 = 76.0;
 /// The water keeps a bank of this width, in metres.
 const BANK_M: f32 = 2.6;
-/// No terrace this near to a lake or a fall, and a full one from the second number.
+/// No terrace this near to a lake, and a full one from the second number.
 const CALM_M: (f32, f32) = (14.0, 44.0);
+/// The same for a fall: a gorge starts at the foot of the fall that made it.
+const FALL_M: (f32, f32) = (9.0, 24.0);
 
 /// The nearest sample of a set for each sample, and how far it is in samples.
 struct Near {
@@ -97,11 +99,9 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
             falls[z as usize * n + x as usize] = true;
         }
     }
-    let calm = near(
-        n,
-        |i| falls[i] || water.owner[i] != 0 && !river(i),
-        CALM_M.1 / m + 1.0,
-    );
+    let lake = |i: usize| water.owner[i] != 0 && !river(i);
+    let calm = near(n, lake, CALM_M.1 / m + 1.0);
+    let fall = near(n, |i| falls[i], FALL_M.1 / m + 1.0);
     let rivers = near(n, river, REACH_M / m);
     // The shore is a stair of samples: the walls follow a smooth line beside it.
     let far = soft(n, &rivers.far, |i| rivers.from[i] != u32::MAX);
@@ -132,7 +132,8 @@ pub fn terrace(map: &mut HeightMap, water: &Water, geo: &Geology, bare: &mut [u8
                 return 0.0;
             }
             let d = far[i] * m;
-            let quiet = smoothstep(CALM_M.0, CALM_M.1, calm.far[i].min(1.0e4) * m);
+            let quiet = smoothstep(CALM_M.0, CALM_M.1, calm.far[i].min(1.0e4) * m)
+                * smoothstep(FALL_M.0, FALL_M.1, fall.far[i].min(1.0e4) * m);
             let (wx, wz) = ((x as f32 - half) * m, (z as f32 - half) * m);
             let wave = |far: f32, k: u32| fbm(wx / far, wz / far, seed ^ k, 2, 2.0, 0.5).value;
             // The gorge opens here and there.
@@ -192,4 +193,41 @@ fn soft(n: usize, v: &[f32], set: impl Fn(usize) -> bool + Sync) -> Vec<f32> {
             0.25 * v[i] + 0.125 * sum(side) + 0.0625 * sum(corner)
         })
         .collect()
+}
+
+/// Takes the points off the ground. A single sample that stands over all its
+/// neighbours was a pyramid with four flat sides, and no rock looks like that.
+pub fn blunt(map: &mut HeightMap, water: &Water) {
+    /// A point may stand over the mean of its neighbours by this much, in metres.
+    const TIP_M: f32 = 0.5;
+    let n = map.size;
+    if water.owner.len() != n * n {
+        return;
+    }
+    for _ in 0..2 {
+        let old = map.data.clone();
+        map.data
+            .par_chunks_mut(n)
+            .enumerate()
+            .filter(|(z, _)| *z > 0 && z + 1 < n)
+            .for_each(|(z, row)| {
+                for (x, h) in row.iter_mut().enumerate().take(n - 1).skip(1) {
+                    let i = z * n + x;
+                    let side = [i - 1, i + 1, i - n, i + n];
+                    let mean = side.iter().map(|&j| old[j]).sum::<f32>() * 0.25;
+                    if *h - mean <= TIP_M || water.owner[i] != 0 {
+                        continue;
+                    }
+                    let corner = [i - n - 1, i - n + 1, i + n - 1, i + n + 1];
+                    let most = side
+                        .iter()
+                        .chain(&corner)
+                        .map(|&j| old[j])
+                        .fold(f32::MIN, f32::max);
+                    if *h > most {
+                        *h = most.max(mean + TIP_M);
+                    }
+                }
+            });
+    }
 }

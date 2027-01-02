@@ -2459,7 +2459,7 @@ fn make_stream(
             cells.remove(&c);
         }
     }
-    if cells.len() < 8 {
+    if cells.len() < if river { 4 } else { 8 } {
         gen.note("stream: too few wet cells");
         return None;
     }

@@ -19,6 +19,8 @@ type V = [f32; 3];
 
 /// The half size of a stone, from the smallest to the largest, in metres.
 const SIZE_M: (f32, f32) = (0.24, 1.2);
+/// How much larger the blocks are where a roof fell in, in metres.
+const HEAP_M: f32 = 1.5;
 /// The most stones for each square metre, in the middle of a field.
 const MOST: f32 = 0.3;
 /// The most stones in one chunk.
@@ -90,7 +92,11 @@ pub(crate) fn add(input: &ChunkInput, out: &mut ChunkMesh) {
             continue;
         }
         let u = at(2);
-        let largest = if edge { 0.6 } else { SIZE_M.1 };
+        // In a high hall the roof came down in places: a hill of blocks that are
+        // as large as a car, for the bear to climb.
+        let heap = gradient_noise(mid[0] / 23.0, mid[2] / 23.0, own ^ 0x4EA9).value;
+        let heap = smoothstep(0.1, 0.34, heap) * smoothstep(2.6, 5.0, up(5.0));
+        let largest = if edge { 0.6 } else { SIZE_M.1 + HEAP_M * heap };
         let size = SIZE_M.0 + (largest - SIZE_M.0) * u * u;
         // It does not block a way, and does not stand in a wall.
         if up(size.max(0.3)) < 0.8 * size || (size > 0.45 && free < size + 0.75) {
@@ -169,7 +175,8 @@ fn stone(
         out.baked[like],
     );
     // Dust lies on the floor and less on a stone, so a stone is darker.
-    let tone = 0.62 + 0.3 * r(7);
+    // (Much darker, they were black boxes.)
+    let tone = 0.78 + 0.26 * r(7);
     let mut face = |t: [V; 3]| {
         let a = [0, 1, 2].map(|k| t[1][k] - t[0][k]);
         let b = [0, 1, 2].map(|k| t[2][k] - t[0][k]);
@@ -184,7 +191,7 @@ fn stone(
             // Dark where it meets the floor, as in a corner.
             let up = ((p[1] - at[1]) / (0.7 * high).max(0.05)).clamp(0.0, 1.0);
             // The top has the most light of the hall.
-            let k = tone * (0.6 + 0.4 * up) * (0.84 + 0.26 * n[1].max(0.0));
+            let k = tone * (0.68 + 0.32 * up) * (0.84 + 0.26 * n[1].max(0.0));
             out.indices.push(out.positions.len() as u32);
             out.positions.push(p);
             out.normals.push(n);

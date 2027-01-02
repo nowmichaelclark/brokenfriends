@@ -25,6 +25,11 @@ uniform float bed_low = 0.0;
 uniform vec2 bed_lean = vec2(0.0);
 // How much more light comes from one side of the sky.
 uniform float sky_side = 1.0;
+// How much less light the sky gives to a side that looks away from it, in a land
+// world (`BfAtmosphere`). Zero in a plain world.
+global uniform float bf_sky_shape;
+// The square of how dark the darkest rock is, over `bf_sky_shape`.
+const float DARKEST = 0.0075;
 uniform float face_shadow_lift_m = 1.0;
 
 // The big shadows of the hills on the ground, as in `terrain_light.gdshader`.
@@ -92,6 +97,10 @@ void fragment() {
 		grain *= mix(1.0, grit / ground_flat, 0.8 * (1.0 - smoothstep(-0.6, 0.6, fine)));
 	}
 	ALBEDO = rock * grain * 1.2;
+	// As in `terrain_light.gdshader`.
+	float pale = dot(ALBEDO, vec3(0.3, 0.59, 0.11));
+	ALBEDO *= sqrt(1.0 + bf_sky_shape * DARKEST / max(pale * pale, 1e-5));
+	AO = 1.0 - bf_sky_shape * (0.5 - 0.5 * dot(nw, vec3(0.34, 0.90, 0.27)));
 
 	// The shadow test moves out from a triangle that is not parallel to its
 	// smooth normal, as in `terrain_light.gdshader`.

@@ -10,6 +10,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled;
 
 // 0.5 is middle.
+// The sky gives less light to a side that looks away from it (`BfAtmosphere`).
+global uniform float bf_sky_shape;
 uniform sampler2D detail : filter_linear_mipmap, repeat_enable;
 uniform float clear_part = 0.5;
 // How strong the lines of growth across the face are (quartz), and the
@@ -102,6 +104,7 @@ void fragment() {
 	c *= 0.82 + 0.34 * dot(normalize(world_nrm), normalize(vec3(0.62, 0.45, -0.64)));
 
 	ALBEDO = clamp(c, 0.0, 0.92);
+	AO = 1.0 - bf_sky_shape * (1.0 - cave) * (0.5 - 0.5 * dot(normalize(world_nrm), vec3(0.34, 0.90, 0.27)));
 	if (cave > 0.5) {
 		// Each face has its own tone, as the crystals of the cave mesh.
 		vec3 nw = normalize(world_nrm);

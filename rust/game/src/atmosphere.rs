@@ -34,7 +34,10 @@ fn flat_ambient(top: Color, horizon: Color) -> Color {
 }
 
 /// The light in the shade of a land world, against `ambient_energy`.
-const SHADE_MORE: f32 = 2.3;
+const SHADE_MORE: f32 = 3.3;
+
+/// How much less of it a side gets that looks away from the sky (0 to 1).
+const SKY_SHAPE: f32 = 0.45;
 
 /// The light in the shade of a world of its own. A red sky over red ground gave
 /// nearly black: the ground throws light back and the eye gets used to it. So the
@@ -293,6 +296,8 @@ pub struct BfAtmosphere {
     dust_wind_speed: f32,
 
     environment: Option<Gd<Environment>>,
+    /// The value of `SKY_SHAPE_GLOBAL` now.
+    sky_shape: f32,
     sky_material: Option<Gd<ProceduralSkyMaterial>>,
     /// The deep-cave cut is on: the sun makes no shadows (S-166).
     shadows_cut: bool,
@@ -561,6 +566,14 @@ impl BfAtmosphere {
         // dark side had a thirteenth of the light of its bright side.)
         let spread = if own_sky { SHADE_MORE } else { 1.0 };
         env.set_ambient_light_energy(self.ambient_energy * spread);
+        let shape: f32 = if own_sky { SKY_SHAPE } else { 0.0 };
+        if self.sky_shape != shape {
+            self.sky_shape = shape;
+            RenderingServer::singleton().global_shader_parameter_set(
+                &StringName::from(crate::caves::SKY_SHAPE_GLOBAL),
+                &shape.to_variant(),
+            );
+        }
         env.set_adjustment_saturation(self.grade_saturation);
         env.set_adjustment_contrast(self.grade_contrast);
         env.set_adjustment_brightness(self.grade_brightness);

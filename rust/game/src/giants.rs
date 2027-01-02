@@ -84,6 +84,7 @@ impl INode3D for BfGiants {
     fn ready(&mut self) {
         self.base_mut().add_to_group(GIANTS_GROUP);
         let mut shader = Shader::new_gd();
+        crate::caves::register_cave_sky_global();
         shader.set_code(GIANT_SHADER);
         self.shader = Some(shader);
         self.detail = detail_texture();

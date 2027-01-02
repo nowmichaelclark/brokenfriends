@@ -82,6 +82,9 @@ const BACKSTOP_M: f32 = 20.0;
 /// bear (0 to 1). The fur shader reads it (`global uniform float`).
 pub const CAVE_SKY_GLOBAL: &str = "bf_cave_sky";
 
+/// How much less light the sky gives to a side that looks away from it.
+pub const SKY_SHAPE_GLOBAL: &str = "bf_sky_shape";
+
 /// Makes the global shader uniform `bf_cave_sky` (1: open sky) if it does
 /// not exist. Call it before a shader that reads it is compiled.
 pub fn register_cave_sky_global() {
@@ -95,6 +98,11 @@ pub fn register_cave_sky_global() {
         &StringName::from(CAVE_SKY_GLOBAL),
         GlobalShaderParameterType::FLOAT,
         &1.0f32.to_variant(),
+    );
+    RenderingServer::singleton().global_shader_parameter_add(
+        &StringName::from(SKY_SHAPE_GLOBAL),
+        GlobalShaderParameterType::FLOAT,
+        &0.0f32.to_variant(),
     );
 }
 

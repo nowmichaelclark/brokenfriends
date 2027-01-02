@@ -15,6 +15,8 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_disabled, fog_disabled;
 
 // The grain texture of the ground (the same as on the terrain).
+// The sky gives less light to a side that looks away from it (`BfAtmosphere`).
+global uniform float bf_sky_shape;
 uniform sampler2D grain : source_color, filter_linear_mipmap, repeat_enable;
 // The grain repeats each 1 / grain_scale metres (the terrain uses 0.25).
 uniform float grain_scale = 0.25;
@@ -961,6 +963,7 @@ void fragment() {
 	// looked drilled, with soot round it.
 	float eye = mix(pow(min(sky * 1.18, 1.0), mouth_dark_power * 1.25), 1.0, camera_in_cave);
 	AO = mix(dark_level, 1.0, smoothstep(0.0, 0.85, sky)) * eye;
+	AO *= 1.0 - bf_sky_shape * sky * (0.5 - 0.5 * dot((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz, vec3(0.34, 0.90, 0.27)));
 	AO_LIGHT_AFFECT = 1.0;
 
 	// The ground of a mouth lies 2 cm under the cut edge of the terrain. In

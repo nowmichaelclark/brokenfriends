@@ -1538,6 +1538,7 @@ impl BfTerrain {
             return shader.clone();
         }
         let mut shader = Shader::new_gd();
+        crate::caves::register_cave_sky_global();
         shader.set_code(LIGHT_SHADER);
         self.light_shader_res = Some(shader.clone());
         shader

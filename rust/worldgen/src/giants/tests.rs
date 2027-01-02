@@ -42,7 +42,11 @@ fn each_seeded_world_has_giants_and_the_first_is_near_the_start() {
 
 #[test]
 fn the_same_seed_gives_the_same_giants_and_a_plain_world_has_none() {
-    assert_eq!(world(4).1, worlds()[2].1);
+    // The ground too, to the last bit, and not only the giants on it.
+    let (again, first) = (world(4), &worlds()[2]);
+    let ground = |w: &World| (w.0.heights_before_obstacles, w.0.zone.heights.checksum());
+    assert_eq!(ground(&again), ground(first));
+    assert_eq!(again.1, first.1);
     let recipe = ZoneRecipe::plain(1, &crate::recipe::Base::default());
     let g = crate::fingerprint::game_zone_of(&recipe);
     let rocks = crate::rocks::place(&g.zone, Some(&g.caves), &g.obstacles, &recipe);

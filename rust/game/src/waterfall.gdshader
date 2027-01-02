@@ -226,8 +226,10 @@ void vertex() {
 		// stays low, so the cards of a fall lie over each other.
 		phase = fract(TIME * 0.09 + seed);
 		world += vec3(sin(seed * 40.0 + TIME * 0.3) * size * 0.25, phase * size * mist_rise, cos(seed * 40.0 + TIME * 0.3) * size * 0.25);
+		// The cloud of a high fall shows over the whole valley.
+		float far_m = max(mist_far_m, size * size * 12.0);
 		fade = sin(phase * 3.14159) * mist_alpha * mist_on
-			* smoothstep(mist_far_m, mist_far_m * 0.6, dist)
+			* smoothstep(far_m, far_m * 0.6, dist)
 			* smoothstep(size * 1.0, size * 3.0, dist);
 		s = size * vec2(1.3 + 0.7 * phase, 0.75 + 0.45 * phase);
 	}

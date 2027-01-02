@@ -1177,6 +1177,11 @@ const LANDS_MPS: f32 = 3.0;
 
 /// The most half width of a mist card, in metres.
 const MIST_MAX_M: f32 = 9.0;
+/// A fall that drops more than this has a cloud at its foot that shows from far
+/// away. It gets wider by this part of the rest of the drop.
+const PLUME_FROM_M: f32 = 40.0;
+const PLUME: f32 = 0.12;
+const PLUME_TO_M: f32 = 130.0;
 
 /// The room for a cloud of mist round a point: the distance to the nearest
 /// rock that is higher than the point, up to `most` metres. The rock behind
@@ -1241,8 +1246,15 @@ fn add_effects(t: &mut TileFalls, f: &Waterfall, s: &Sheet, heights: &HeightMap,
     let mut nth = 0u32;
     for (n, i) in list.iter().enumerate() {
         let place = |r: f32| i.at[((r * i.at.len() as f32) as usize).min(i.at.len() - 1)];
-        let size = ((1.0 + 1.9 * i.drop_m.sqrt() * (0.55 + 0.45 * q)) * (1.0 + 0.003 * i.width_m))
-            .min(MIST_MAX_M);
+        // The foot of a stair of falls gets the water of all its steps.
+        let tall = if n + 1 == list.len() {
+            i.drop_m
+                .max(0.6 * list.iter().map(|i| i.drop_m).sum::<f32>())
+        } else {
+            i.drop_m
+        };
+        let size = ((1.0 + 1.9 * tall.sqrt() * (0.55 + 0.45 * q)) * (1.0 + 0.003 * i.width_m))
+            .min(MIST_MAX_M + PLUME * (tall - PLUME_FROM_M).clamp(0.0, PLUME_TO_M));
         let cards = share(n, p.mist_max, mist_all, &heavy);
         for k in 0..cards {
             nth += 1;

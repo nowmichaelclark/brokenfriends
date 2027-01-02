@@ -377,6 +377,8 @@ impl PoolPlan {
 
 /// The note of the water in a dip of a passage.
 pub const DIP: &str = "the dip of a passage";
+/// The note of a lake that a river in a cave runs through.
+pub const RIVER_LAKE: &str = "a hall that a river runs through";
 
 /// A line cut in the floor of a tunnel.
 #[derive(Clone, Debug, PartialEq)]

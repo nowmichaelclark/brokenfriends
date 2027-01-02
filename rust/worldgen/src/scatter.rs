@@ -630,7 +630,11 @@ pub fn chunk_instances(
             }
 
             // A rock sits on the lowest ground under it: the uphill side
-            // goes into the slope.
+            // goes into the slope. (A rock in a river can be larger by now.)
+            let foot = match class {
+                Class::Rock if of_cliffs => foot.max(0.5 * size * sx.max(sz)),
+                _ => foot,
+            };
             let mut y = ground_h(x, z);
             if class == Class::Rock {
                 for (dx, dz) in [(foot, 0.0), (-foot, 0.0), (0.0, foot), (0.0, -foot)] {
